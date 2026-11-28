@@ -29,8 +29,8 @@ import tools.jackson.databind.node.ObjectNode;
  * Transaction and File of the REST API with token authentication, the methods that create a folder
  * and attach a file, kept in memory. With {@link #withApp()} it has the Bankbote app too: its
  * methods {@code bankbote.api.ping} and {@code bankbote.api.deliver_statement} and the resource
- * Bank Statement, as the contract of the app describes them; without the app, Frappe answers a
- * method of the app with HTTP 417 and the resource with HTTP 404.
+ * Bank Statement, as the real app answers in the suite erpnextTest; without the app, Frappe answers
+ * a method of the app with HTTP 417 and the resource with HTTP 403.
  */
 public final class FakeErpNext implements AutoCloseable {
 
@@ -301,7 +301,7 @@ public final class FakeErpNext implements AutoCloseable {
     }
     if (request.method().equals("GET") && path.equals("/api/resource/Bank%20Statement")) {
       if (appApi == null) {
-        return Response.json(404, "{\"exc_type\":\"DoesNotExistError\"}");
+        return Response.json(403, "{\"exc_type\":\"PermissionError\"}");
       }
       return list(bankStatements.stream().filter(doc -> matches(doc, query)).toList(), query);
     }

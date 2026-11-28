@@ -23,7 +23,8 @@ import org.testcontainers.containers.Network;
  * Redis, set up as the site test of that repository does it, with ERPNext as the only app on a new
  * site. The site is named {@code localhost}, the host its clients reach it by, because Frappe picks
  * the site by the host of a request. The password of the Administrator and the root password of the
- * database are generated for each start.
+ * database are generated for each start. {@link #startWithApp} installs the Bankbote app of this
+ * checkout on the site as well.
  */
 public final class ErpNextServer implements AutoCloseable, LogSource {
 
@@ -32,32 +33,58 @@ public final class ErpNextServer implements AutoCloseable, LogSource {
 
   private static final String SECRETS = "/run/secrets/erpnext";
 
+  /** Where the sources of the Bankbote app of this checkout are mounted, read-only. */
+  private static final String APP_SOURCES = "/opt/bankbote-app";
+
+  /**
+   * The system property with the root of this checkout, which holds the app in {@code bankbote/}
+   * and {@code pyproject.toml}; build.gradle.kts sets it.
+   */
+  public static final String APP_PROPERTY = "bankbote.app";
+
   /**
    * The script of the ERPNext container, mounted read-only and run by bash. It writes the shared
-   * configuration, creates the site with ERPNext only, makes sure the site has its encryption key
-   * before the workers of gunicorn start, and then starts gunicorn as the image does.
+   * configuration, creates the site with ERPNext only, or with ERPNext and the Bankbote app, makes
+   * sure the site has its encryption key before the workers of gunicorn start, and then starts
+   * gunicorn as the image does.
+   *
+   * <p>The app is installed as the image installs its own apps: its sources in {@code apps/} and a
+   * {@code .pth} file that puts them on the path of the Python of the bench, which needs neither
+   * pip nor the network.
    */
-  private static final String SCRIPT =
-      String.join(
-          "\n",
-          "set -eu",
-          "root_password=$(head -n 1 " + SECRETS + "/db-root-password)",
-          "admin_password=$(head -n 1 " + SECRETS + "/admin-password)",
-          "ls -1 apps > sites/apps.txt",
-          "bench set-config -g db_host db",
-          "bench set-config -gp db_port 3306",
-          "bench set-config -g redis_cache redis://redis:6379",
-          "bench set-config -g redis_queue redis://redis:6379",
-          "bench set-config -g redis_socketio redis://redis:6379",
-          "wait-for-it -t 120 db:3306",
-          "wait-for-it -t 120 redis:6379",
-          "bench new-site --mariadb-user-host-login-scope='%' --db-root-username=root"
-              + " --db-root-password=\"$root_password\" --admin-password=\"$admin_password\""
-              + " --install-app erpnext --set-default "
-              + SITE,
-          "bench --site " + SITE + " execute frappe.utils.password.get_encryption_key > /dev/null",
-          "echo 'bankbote: site ready'",
-          "exec start.sh");
+  private static String script(boolean withApp) {
+    return String.join(
+        "\n",
+        "set -eu",
+        "root_password=$(head -n 1 " + SECRETS + "/db-root-password)",
+        "admin_password=$(head -n 1 " + SECRETS + "/admin-password)",
+        withApp
+            ? "mkdir apps/bankbote && cp -r "
+                + APP_SOURCES
+                + "/bankbote "
+                + APP_SOURCES
+                + "/pyproject.toml apps/bankbote/"
+                + " && echo \"$PWD/apps/bankbote\""
+                + " > \"$(ls -d env/lib/python3*/site-packages | head -n 1)/bankbote.pth\""
+            : "true",
+        "ls -1 apps > sites/apps.txt",
+        "bench set-config -g db_host db",
+        "bench set-config -gp db_port 3306",
+        "bench set-config -g redis_cache redis://redis:6379",
+        "bench set-config -g redis_queue redis://redis:6379",
+        "bench set-config -g redis_socketio redis://redis:6379",
+        "wait-for-it -t 120 db:3306",
+        "wait-for-it -t 120 redis:6379",
+        "bench new-site --mariadb-user-host-login-scope='%' --db-root-username=root"
+            + " --db-root-password=\"$root_password\" --admin-password=\"$admin_password\""
+            + " --install-app erpnext"
+            + (withApp ? " --install-app bankbote" : "")
+            + " --set-default "
+            + SITE,
+        "bench --site " + SITE + " execute frappe.utils.password.get_encryption_key > /dev/null",
+        "echo 'bankbote: site ready'",
+        "exec start.sh");
+  }
 
   private final Network network;
   private final GenericContainer<?> database;
@@ -82,13 +109,30 @@ public final class ErpNextServer implements AutoCloseable, LogSource {
   }
 
   /** Starts the database, Redis and ERPNext and waits until the site answers. */
-  @SuppressWarnings("resource")
   public static ErpNextServer start(Path secrets) {
+    return start(secrets, null);
+  }
+
+  /**
+   * Starts ERPNext as {@link #start} does, with the Bankbote app of this checkout installed on the
+   * site, from the directory that {@link #APP_PROPERTY} names.
+   */
+  public static ErpNextServer startWithApp(Path secrets) {
+    String root = System.getProperty(APP_PROPERTY);
+    if (root == null) {
+      throw new IllegalStateException(
+          "the system property " + APP_PROPERTY + " names no checkout; run the suite with Gradle");
+    }
+    return start(secrets, Path.of(root));
+  }
+
+  @SuppressWarnings("resource")
+  private static ErpNextServer start(Path secrets, Path app) {
     String adminPassword = randomPassword();
     String rootPassword = randomPassword();
     writeSecret(secrets, "admin-password", adminPassword);
     writeSecret(secrets, "db-root-password", rootPassword);
-    writeSecret(secrets, "start-site.sh", SCRIPT);
+    writeSecret(secrets, "start-site.sh", script(app != null));
     Network network = Network.newNetwork();
     GenericContainer<?> database =
         new GenericContainer<>(Images.image("mariadb"))
@@ -119,6 +163,15 @@ public final class ErpNextServer implements AutoCloseable, LogSource {
                     .withCmd("bash", SECRETS + "/start-site.sh"))
             .withExposedPorts(8000)
             .waitingFor(LogOrExit.line("bankbote: site ready", 1, Duration.ofMinutes(15)));
+    if (app != null) {
+      erpnext
+          .withFileSystemBind(
+              app.resolve("bankbote").toString(), APP_SOURCES + "/bankbote", BindMode.READ_ONLY)
+          .withFileSystemBind(
+              app.resolve("pyproject.toml").toString(),
+              APP_SOURCES + "/pyproject.toml",
+              BindMode.READ_ONLY);
+    }
     ErpNextServer server =
         new ErpNextServer(network, database, redis, erpnext, adminPassword, rootPassword);
     try {
