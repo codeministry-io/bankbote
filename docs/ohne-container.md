@@ -9,14 +9,14 @@ Ab 0.4.1 trägt jedes GitHub-Release neben dem [Image](betrieb.md#das-image) den
 | Datei am Release | `bankbote-connector-X.Y.Z.jar` | `bankbote-connector-X.Y.Z-linux-amd64`, `bankbote-connector-X.Y.Z-linux-arm64` |
 | läuft auf | jedem System, auf dem Java 25 läuft | Linux auf `amd64` oder `arm64` mit glibc |
 | braucht | eine Laufzeitumgebung von Java 25 | glibc in Version **2.34** oder neuer, sonst nichts |
-| Start und Speicher | MESSWERT_JAR | MESSWERT_NATIV |
-| prüft die CI | unter Linux `amd64` mit Java 25 als systemd-Dienst mit der Unit unten, mit denselben Prüfungen wie das Image | auf einem Runner der eigenen Plattform als systemd-Dienst mit der Unit unten, mit denselben Prüfungen wie das Image; dazu, dass es keine Bibliothek außer glibc und keine neuere glibc als oben braucht |
+| Start und Speicher, [gemessen](#gemessen) | etwa 2 bis 3 s bis zum Start, etwa 230 bis 300 MiB resident | etwa 0,1 s bis zum Start, etwa 160 MiB (`amd64`) und 200 MiB (`arm64`) resident |
+| prüft die CI | unter Linux `amd64` mit der Laufzeitumgebung von Java 25 als systemd-Dienst mit der Unit unten, mit denselben Prüfungen wie das Image | auf einem Runner der eigenen Plattform als systemd-Dienst mit der Unit unten, mit denselben Prüfungen wie das Image; dazu, dass es keine Bibliothek außer glibc und keine neuere glibc als oben braucht |
 
 Wer einen Container betreiben kann, nimmt das [Image](betrieb.md#das-image): Dort grenzt der Netzwerk-Namespace Bankbote vom Rest des Hosts ab, siehe [Auf dem Host](#auf-dem-host).
 
 ## Voraussetzungen
 
-- **Jar:** eine Laufzeitumgebung von Java 25 (`java -version` nennt 25). Ein JDK ist nicht nötig.
+- **Jar:** eine Laufzeitumgebung von Java 25 (`java -version` nennt 25); ein JDK ist nicht nötig, die CI startet das Jar mit der JRE.
 - **Natives Programm:** Linux auf `amd64` (x86-64) oder `arm64` (aarch64) mit glibc in Version **2.34** oder neuer; `ldd --version` nennt die Version. Alles außer glibc ist in das Programm gelinkt. Systeme mit musl statt glibc, etwa Alpine, gehen nicht. macOS und Windows gehen nicht; dort das Jar nehmen.
 - **Beide:** ausgehend HTTPS zum Hibiscus Server und zu jeder ERPNext-Site, beschreibbar ein Verzeichnis für temporäre Dateien (`/tmp` oder `java.io.tmpdir`): Der eingebettete Tomcat legt dort beim Start sein Arbeitsverzeichnis an.
 
@@ -129,6 +129,20 @@ Was die Härtung erlaubt und warum das genügt:
 
 `Restart=on-failure` startet Bankbote nach einem Absturz neu. Eine fehlerhafte Konfiguration beendet Bankbote beim Start mit der Meldung der Prüfung; die Unit startet es dann alle 30 s neu, bis die Konfiguration stimmt, und das Journal zeigt jedes Mal die Meldung.
 
+### Gemessen
+
+Gemessen vom Rauchtest der CI mit der Konfiguration des Tests, einem Hibiscus Server, der nicht antwortet, und ohne Einstellungen für Heap oder Garbage Collector: die Zeit, die Spring Boot beim Start nennt (`Started BankboteApplication in … seconds`), und `VmRSS` des Prozesses nach dem ersten, fehlgeschlagenen Lauf. Mit echter Konfiguration und echten Läufen sind die Werte andere; der Speicher hängt auch vom Arbeitsspeicher des Rechners ab, nach dem die JVM und das native Programm ihren Heap bemessen.
+
+| Variante | Umgebung | Start | resident |
+|---|---|---|---|
+| natives Programm `amd64` | GitHub-Runner `ubuntu-latest` (Ubuntu 26.04), 4 CPUs, 15 983 MiB | 0,099 s und 0,111 s | 160 MiB |
+| natives Programm `arm64` | GitHub-Runner `ubuntu-26.04-arm`, 4 CPUs, 15 940 MiB | 0,112 s und 0,111 s | 202 MiB |
+| Jar, JRE Temurin 25.0.5.1 | GitHub-Runner `ubuntu-latest` (Ubuntu 26.04), 4 CPUs, 15 983 MiB | 2,05 s | 226 MiB |
+| Jar, JDK Temurin 25.0.5 | ebenso | 3,10 s | 241 MiB |
+| Jar, JVM von GraalVM CE 25.0.2, ohne systemd | Arbeitsplatzrechner mit AMD Ryzen 9 6900HX, 16 Threads, 27 GiB, NixOS, drei Starts | 2,20 s bis 2,21 s | 280 bis 296 MiB, 15 s später 241 bis 256 MiB |
+
+Das native Programm lief in zwei Läufen der CI mit demselben Speicher, das Jar mit JRE und mit JDK in je einem.
+
 ## Updates
 
 Die neue Datei herunterladen und prüfen wie oben, an die Stelle der alten legen und den Dienst neu starten:
@@ -144,13 +158,13 @@ Für das Jar ebenso mit `install -m 0644 … /opt/bankbote-connector/bankbote-co
 
 Getestet ist in der CI, in jedem Pull Request, der den Dienst, seinen Build oder diese Seite berührt, und vor jedem Release, bevor etwas veröffentlicht wird:
 
-- das native Programm für `linux/amd64` auf `ubuntu-latest` und für `linux/arm64` auf `ubuntu-26.04-arm`, je auf einem Runner der eigenen Plattform; das Jar mit Temurin 25 auf `ubuntu-latest` (`amd64`);
+- das native Programm für `linux/amd64` auf `ubuntu-latest` und für `linux/arm64` auf `ubuntu-26.04-arm`, je auf einem Runner der eigenen Plattform; das Jar mit der JRE Temurin 25 auf `ubuntu-latest` (`amd64`); `ubuntu-latest` und `ubuntu-26.04-arm` sind heute Ubuntu 26.04 mit glibc 2.43;
 - beide als systemd-Dienst unter einem Systembenutzer `bankbote` mit genau der Härtung der Unit oben (der Rauchtest vergleicht seine Einstellungen mit dieser Seite), Konfiguration und Geheimnisse wie oben nur für die Gruppe lesbar, mit denselben Prüfungen wie das Image: `config/application.yaml` des Arbeitsverzeichnisses ohne Argument, Health, ein fehlgeschlagener Lauf gegen einen Hibiscus Server, der nicht antwortet, Probe-Port von einer anderen Adresse des Hosts als Loopback, Port 8089 dort nicht erreichbar, Umgebungsvariablen und Argumente, kein Geheimnis im Log, Start ohne Konfiguration und mit falscher Zuordnung; dazu, dass der Dienst als `bankbote` läuft, ohne Capabilities und ohne neue Rechte;
 - dass das native Programm dieselbe Datei ist wie `/bankbote` im getesteten Image und, beim Release, im veröffentlichten Image (SHA-256), und dass es keine Bibliothek außer glibc und keine neuere glibc als die oben genannte braucht.
 
 **Nicht getestet:**
 
 - das Jar unter macOS, Windows und auf `arm64`, mit einer anderen Java-Distribution als Temurin und auf einer anderen Linux-Distribution als der des Runners. Es läuft, wo Java 25 läuft, aber die CI startet es nur unter Linux;
-- das native Programm auf einer anderen Distribution als der des Runners und mit einer älteren glibc als der des Runners. Dass es mit glibc 2.34 auskommt, folgt aus den Versionen, die es verlangt; gestartet wird es in der CI nur mit der neueren glibc des Runners;
+- das native Programm auf einer anderen Distribution als der des Runners und mit einer älteren glibc als der des Runners. Dass es mit glibc 2.34 auskommt, folgt aus den Versionen, die es verlangt; gestartet wird es in der CI nur mit der glibc des Runners, heute 2.43;
 - die Abschnitte `[Unit]` und `[Install]` der Unit, `Restart=` und das Lesen eines Ordners mit Kontoauszügen unter dieser Härtung. Der Rauchtest startet den Dienst als vorübergehende Unit mit den Einstellungen aus `[Service]`, ohne Kontoauszüge;
 - echte Systeme, wie im [README](../README.md#was-getestet-ist-und-was-nicht).
