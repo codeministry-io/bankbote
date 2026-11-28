@@ -8,6 +8,7 @@ import com.encircle360.oss.bankbote.delivery.Delivery;
 import com.encircle360.oss.bankbote.delivery.Route;
 import com.encircle360.oss.bankbote.delivery.RunCoordinator;
 import com.encircle360.oss.bankbote.delivery.RunReportLog;
+import com.encircle360.oss.bankbote.delivery.StatementMode;
 import com.encircle360.oss.bankbote.erpnext.ErpNextClient;
 import com.encircle360.oss.bankbote.hibiscus.HibiscusClient;
 import com.encircle360.oss.bankbote.hibiscus.HibiscusSource;
@@ -17,6 +18,7 @@ import com.encircle360.oss.bankbote.tls.TlsContexts;
 import java.time.Clock;
 import java.time.ZoneId;
 import java.util.List;
+import java.util.stream.Collectors;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.scheduling.annotation.EnableScheduling;
@@ -62,7 +64,13 @@ public class BankboteConfiguration {
                         statements.maxSize().toBytes(),
                         statements.extensions(),
                         clock),
-                    statements.folder()));
+                    statements.folder(),
+                    properties.targets().stream()
+                        .collect(
+                            Collectors.toMap(
+                                Target::name,
+                                target ->
+                                    StatementMode.parse(target.statementMode()).orElseThrow()))));
     return new RunCoordinator(
         delivery::run,
         clock,

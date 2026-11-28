@@ -73,6 +73,7 @@ public final class StatementDirectory implements StatementSource {
     for (Path entry : entries(root)) {
       if (Iban.tryParse(name(entry)).equals(Optional.of(iban))) {
         if (Files.isDirectory(entry, LinkOption.NOFOLLOW_LINKS)) {
+          scan.account = entry;
           Files.walkFileTree(entry, scan);
         } else {
           scan.skip("is a symbolic link or no directory");
@@ -157,6 +158,13 @@ public final class StatementDirectory implements StatementSource {
     return name(path).startsWith(".");
   }
 
+  /** The path of a file below the directory of its account, with {@code /} between the levels. */
+  private static String sourcePath(Path account, Path file) {
+    List<String> names = new ArrayList<>();
+    account.relativize(file).forEach(name -> names.add(name.toString()));
+    return String.join("/", names);
+  }
+
   private static String extension(Path path) {
     String name = name(path);
     int dot = name.lastIndexOf('.');
@@ -168,6 +176,7 @@ public final class StatementDirectory implements StatementSource {
 
     private final Iban iban;
     private final List<Statement> statements = new ArrayList<>();
+    private Path account;
     private int skipped;
     private int failed;
 
@@ -207,7 +216,8 @@ public final class StatementDirectory implements StatementSource {
             attributes.size(),
             maxSize);
       } else {
-        statements.add(new Statement(file, iban.value() + "_" + name(file)));
+        statements.add(
+            new Statement(file, iban.value() + "_" + name(file), sourcePath(account, file)));
       }
       return FileVisitResult.CONTINUE;
     }

@@ -8,11 +8,19 @@ import java.util.List;
  * @param name the name of the target
  * @param accounts the accounts mapped to the target
  * @param error the error that stopped deliveries to the target in this run, or null
+ * @param statementMode how statements go to the target, {@code attachment} or {@code document}, or
+ *     null when statements are not delivered
  */
-public record TargetReport(String name, List<AccountReport> accounts, String error) {
+public record TargetReport(
+    String name, List<AccountReport> accounts, String error, String statementMode) {
 
   public TargetReport {
     accounts = List.copyOf(accounts);
+  }
+
+  /** The report of a target without statements. */
+  public TargetReport(String name, List<AccountReport> accounts, String error) {
+    this(name, accounts, error, null);
   }
 
   /** Whether every account of the target went through without a failure. */
