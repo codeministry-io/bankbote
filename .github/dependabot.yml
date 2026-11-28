@@ -57,6 +57,8 @@ updates:
         update-types: ['version-update:semver-major']
     labels: []
 
+  # requirements-dev.txt: pre-commit, zizmor and the test tools of the Frappe app. The app itself
+  # has no dependency of its own; bench installs Frappe and ERPNext.
   - package-ecosystem: pip
     directory: /
     multi-ecosystem-group: development-tools
