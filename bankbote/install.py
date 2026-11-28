@@ -1,0 +1,94 @@
+"""The role Bankbote of the service user and what installing, migrating and removing the app do with it.
+
+The rights on the stock DocTypes go through Frappe's own permission API, the one the Role Permissions Manager
+uses: the first change to a DocType copies its standard permissions into Custom DocPerm
+(frappe.permissions.setup_custom_perms), so every other role keeps the rights it had. A right that is already
+set is left as it is, and nothing is written when nothing is missing, so a second migrate changes nothing. Rights
+the role holds beyond these are left too: an administrator may have given them on purpose."""
+
+import frappe
+from frappe.core.doctype.custom_docperm.custom_docperm import update_custom_docperm
+from frappe.core.doctype.doctype.doctype import validate_permissions_for_doctype
+from frappe.permissions import add_permission
+
+from bankbote.about import BLOCK
+
+ROLE = "Bankbote"
+SIDEBAR = "Bankbote"
+# The rights a rule of Custom DocPerm carries at permission level 0.
+FLAGS = (
+	"select",
+	"read",
+	"write",
+	"create",
+	"delete",
+	"submit",
+	"cancel",
+	"amend",
+	"report",
+	"export",
+	"import",
+	"share",
+	"print",
+	"email",
+)
+RIGHTS = {
+	"Bank Transaction": ("read", "create", "submit"),
+	"Bank Account": ("read",),
+}
+
+
+def after_install():
+	grant_rights()
+
+
+def after_migrate():
+	grant_rights()
+
+
+def after_uninstall():
+	"""Frappe removes the module with its workspace and sidebar, but deletes the sidebar without its on_trash, which
+	would drop the rows of the rail that lead to it; the dock and the block have no module at all."""
+	from frappe.desk.doctype.dock.dock import remove_sidebar_rows
+
+	remove_sidebar_rows(SIDEBAR)
+	for dock in frappe.get_all("Dock", filters={"app": "bankbote"}, pluck="name"):
+		frappe.delete_doc("Dock", dock, ignore_permissions=True, force=True)
+	if frappe.db.exists("Custom HTML Block", BLOCK):
+		frappe.delete_doc("Custom HTML Block", BLOCK, ignore_permissions=True, force=True)
+
+
+def grant_rights():
+	ensure_role()
+	for doctype, rights in RIGHTS.items():
+		_grant(doctype, rights)
+
+
+def ensure_role():
+	"""Syncing Bank Statement creates the role from its permissions; a site may also hold it already."""
+	if not frappe.db.exists("Role", ROLE):
+		frappe.get_doc({"doctype": "Role", "role_name": ROLE, "desk_access": 1}).insert(
+			ignore_permissions=True
+		)
+
+
+def _row(doctype: str) -> str | None:
+	return frappe.db.get_value(
+		"Custom DocPerm", {"parent": doctype, "role": ROLE, "permlevel": 0, "if_owner": 0}
+	)
+
+
+def _grant(doctype: str, rights: tuple[str, ...]) -> None:
+	row = _row(doctype)
+	if not row:
+		add_permission(doctype, ROLE, permlevel=0, ptype=rights[0])
+		row = _row(doctype)
+		# A new rule starts with the defaults of Custom DocPerm, which include Export; the app's own rule holds
+		# exactly the rights the service needs.
+		extra = frappe.db.get_value("Custom DocPerm", row, list(FLAGS), as_dict=True)
+		update_custom_docperm(row, {flag: 0 for flag, value in extra.items() if value and flag not in rights})
+	held = frappe.db.get_value("Custom DocPerm", row, list(rights), as_dict=True)
+	missing = {right: 1 for right in rights if not held[right]}
+	if missing:
+		update_custom_docperm(row, missing)
+		validate_permissions_for_doctype(doctype)

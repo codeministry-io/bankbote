@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40" width="40" height="40" role="img" aria-label="Bankbote">
+	<rect width="40" height="40" rx="9" fill="#1d4f91"/>
+	<g fill="none" stroke="#ffffff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+		<path d="M20 8 8 15.5h24Z" fill="#7fb2ea"/>
+		<path d="M9.5 31.5h21M12.5 18.5v10M17.5 18.5v10M22.5 18.5v10M27.5 18.5v10M10.5 28.5h19"/>
+	</g>
+</svg>

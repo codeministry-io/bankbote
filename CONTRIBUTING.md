@@ -11,10 +11,10 @@ Bitte ein [Issue über die Vorlagen](https://github.com/encircle360-oss/bankbote
 ## Ein Pull Request
 
 1. **Fork und Branch.** Branches heißen nach dem Thema, etwa `quelle-camt-dateien`.
-2. **Test zuerst.** Jede Änderung beginnt mit einem Test, der ohne sie fehlschlägt, als eigener Commit vor dem Code. Kein bestehender Test wird abgeschwächt oder gelöscht, um grün zu werden. Die Abdeckung von Zeilen und Zweigen bleibt bei 100 %.
+2. **Test zuerst.** Jede Änderung beginnt mit einem Test, der ohne sie fehlschlägt, als eigener Commit vor dem Code. Kein bestehender Test wird abgeschwächt oder gelöscht, um grün zu werden. Die Abdeckung von Zeilen und Zweigen bleibt bei 100 %, im Connector und in den Modulen der App ohne Frappe.
 3. **Quelle nennen.** Jedes Verhalten von Hibiscus Server oder ERPNext, auf das sich Bankbote verlässt, braucht einen Beleg: die Stelle im Quelltext mit Commit oder die Dokumentation. Der Beleg steht in `docs/`, nicht nur im Pull Request.
 4. **Ein Thema pro Pull Request**, Dokumentation im selben Pull Request.
-5. **Lokal prüfen:** `./gradlew check` im Verzeichnis `connector/` und `pre-commit run --all-files` im Wurzelverzeichnis, siehe [Entwicklung](docs/entwicklung.md).
+5. **Lokal prüfen:** `./gradlew check` im Verzeichnis `connector/`, `pytest --cov` und `pre-commit run --all-files` im Wurzelverzeichnis; wer Frappe-Teile der App ändert, zusätzlich `bench --site <site> run-tests --app bankbote`, siehe [Entwicklung](docs/entwicklung.md).
 6. **Pull Request stellen.** Die Vorlage fragt nach Änderung, Quelle und Checkliste. Die CI muss grün sein.
 7. **Review.** Änderungen an Zuordnung, Idempotenz, vorgemerkten Umsätzen, TLS und Geheimnissen merged erst, wenn ein Maintainer sie geprüft hat.
 
@@ -27,7 +27,7 @@ Bitte ein [Issue über die Vorlagen](https://github.com/encircle360-oss/bankbote
 - **Kommentare erklären das Warum**, nie das Was und nie die Geschichte einer Änderung.
 - **Keine neuen Abhängigkeiten ohne Grund.** Was dazukommt, wird exakt gepinnt und im Pull Request begründet.
 - **Kein fremder Code.** Andere Projekte dürfen inspirieren; Bankbote wird eigenständig geschrieben und spricht mit Hibiscus und ERPNext nur über ihre Schnittstellen.
-- **Stil:** google-java-format über Spotless, `javac` mit `-Xlint:all -Werror`.
+- **Stil:** im Connector google-java-format über Spotless, `javac` mit `-Xlint:all -Werror`; in der App `ruff` mit der Konfiguration in `pyproject.toml` (Tabs, 110 Zeichen, doppelte Anführungszeichen).
 
 ## Commits
 

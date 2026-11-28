@@ -25,11 +25,16 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Check that the tag names the version of connector/build.gradle.kts and of CHANGELOG.md
+      - name: Check that the tag names the version of connector/build.gradle.kts, of the app and of CHANGELOG.md
         run: |
           version=$(sed -n 's/^version = "\(.*\)"$/\1/p' connector/build.gradle.kts)
           if [[ "v$version" != "$GITHUB_REF_NAME" ]]; then
             echo "::error::The tag $GITHUB_REF_NAME does not match the version $version of connector/build.gradle.kts."
+            exit 1
+          fi
+          app_version=$(sed -n 's/^__version__ = "\(.*\)"$/\1/p' bankbote/__init__.py)
+          if [[ "v$app_version" != "$GITHUB_REF_NAME" ]]; then
+            echo "::error::The tag $GITHUB_REF_NAME does not match the version $app_version of bankbote/__init__.py."
             exit 1
           fi
           if ! grep -q "^## \[$version\] - " CHANGELOG.md; then

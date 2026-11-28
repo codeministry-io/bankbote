@@ -1,0 +1,71 @@
+{
+ "charts": [],
+ "content": "[{\"id\": \"bbhead0001\", \"type\": \"header\", \"data\": {\"text\": \"<span class=\\\"h4\\\"><b>Bank Statements</b></span>\", \"col\": 12}}, {\"id\": \"bbshort0001\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Bank Statements\", \"col\": 4}}, {\"id\": \"bbshort0002\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Bank Transactions\", \"col\": 4}}, {\"id\": \"bbshort0003\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Bank Accounts\", \"col\": 4}}, {\"id\": \"bbspace0001\", \"type\": \"spacer\", \"data\": {\"col\": 12}}, {\"id\": \"bbabout0001\", \"type\": \"custom_block\", \"data\": {\"custom_block_name\": \"Über Bankbote\", \"col\": 12}}]",
+ "creation": "2026-11-28 12:00:00.000000",
+ "custom_blocks": [
+  {
+   "custom_block_name": "Über Bankbote",
+   "label": "Über Bankbote"
+  }
+ ],
+ "docstatus": 0,
+ "doctype": "Workspace",
+ "for_user": "",
+ "hide_custom": 0,
+ "icon": "landmark",
+ "idx": 0,
+ "is_hidden": 0,
+ "label": "Bankbote",
+ "links": [],
+ "modified": "2026-11-28 12:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Bankbote",
+ "name": "Bankbote",
+ "number_cards": [],
+ "owner": "Administrator",
+ "parent_page": "",
+ "public": 1,
+ "quick_lists": [],
+ "restrict_to_domain": "",
+ "roles": [
+  {
+   "role": "Accounts Manager"
+  },
+  {
+   "role": "Accounts User"
+  },
+  {
+   "role": "Auditor"
+  },
+  {
+   "role": "System Manager"
+  }
+ ],
+ "sequence_id": 31.0,
+ "shortcuts": [
+  {
+   "color": "Grey",
+   "doc_view": "List",
+   "label": "Bank Statements",
+   "link_to": "Bank Statement",
+   "type": "DocType"
+  },
+  {
+   "color": "Grey",
+   "doc_view": "List",
+   "label": "Bank Transactions",
+   "link_to": "Bank Transaction",
+   "type": "DocType"
+  },
+  {
+   "color": "Grey",
+   "doc_view": "List",
+   "label": "Bank Accounts",
+   "link_to": "Bank Account",
+   "type": "DocType"
+  }
+ ],
+ "standard": 1,
+ "title": "Bankbote",
+ "type": "Workspace"
+}

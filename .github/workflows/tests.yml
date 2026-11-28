@@ -3,7 +3,11 @@ name: Tests
 on:
   push:
     branches: [main]
+  # A pull request that touches only the app or the documentation does not build the connector; app.yml tests the app.
   pull_request:
+    paths:
+      - connector/**
+      - .github/workflows/tests.yml
   workflow_dispatch:
 
 permissions:
