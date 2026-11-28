@@ -13,6 +13,8 @@ repos:
         args: ['--fix=lf']
         exclude: '\.bat$'
       - id: check-merge-conflict
+      - id: check-ast
+      - id: debug-statements
       - id: check-json
       - id: check-toml
       - id: check-yaml
@@ -33,6 +35,14 @@ repos:
       - id: hadolint
         files: '^connector/Containerfile$'
         types: [file]
+
+  # The Frappe app, with the settings of pyproject.toml: tabs, 110 characters, double quotes.
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    rev: v0.17.5
+    hooks:
+      - id: ruff-check
+        args: ['--fix']
+      - id: ruff-format
 
   - repo: https://github.com/zizmorcore/zizmor-pre-commit
     rev: v1.32.0
