@@ -125,6 +125,36 @@ Die Nachricht geht asynchron weiter (`MessagingQueue`), und der Saldenabruf läu
 
 **Folgen für Bankbote:** Die Benachrichtigung ist nur ein Hinweis. Bankbote liest ihren Rumpf nicht, wartet `bankbote.notify-delay` (vorgegeben 60 s) und startet dann einen Lauf über alle Konten; alle Benachrichtigungen in dieser Zeit ergeben denselben Lauf. Der Zeitplan fängt Synchronisierungen ohne Saldenabruf auf. Weil der Hibiscus Server keine Anmeldung mitschicken kann und jedem Zertifikat traut, ist die Benachrichtigung über `http://127.0.0.1:8089/notify` im gemeinsamen Netzwerk-Namespace vorgesehen, siehe [Sicherheit](sicherheit.md#die-endpunkte).
 
+## Elektronische Kontoauszüge
+
+Hibiscus ruft elektronische Kontoauszüge (PDF) über FinTS ab und legt jeden als Datei ab. Bankbote liefert diese Dateien, wenn `bankbote.statements.directory` gesetzt ist, siehe [Betrieb](betrieb.md#elektronische-kontoauszüge). Gelesen in Hibiscus 2.12.4 (`2f610866`), Hibiscus Server 2.12.4 (`7ca698ef`) und hibiscus.xmlrpc (`556dfef1`, im Image als 2.11.0-nightly).
+
+**Keine Schnittstelle außer den Dateien.**
+
+- `hibiscus.server/src/de/willuhn/jameica/hbci/payment/web/rest/` hat genau fünf Beans: `BankBean` (`/hibiscus/bank/search`), `JobsBean` (`/hibiscus/jobs/list$`), `KontoBean` (`/hibiscus/konto/list$`), `UeberweisungBean` (`/hibiscus/ueberweisung/…`) und `UmsatzBean` (`/hibiscus/konto/…/umsaetze…`, `/hibiscus/umsaetze/query/…`). Keine davon gibt Kontoauszüge; „kontoauszug“ kommt im ganzen Repository nur in der Web-Konsole vor (`lib/velocity/account.vm` Zeile 62, `web/beans/Account.java` Zeile 127).
+- hibiscus.xmlrpc meldet in `plugin.xml` (Zeilen 24–30) sieben Dienste: `address`, `konto`, `umsatz`, `sepaueberweisung`, `sepalastschrift`, `sepasammellastschrift`, `sepasammelueberweisung`. Keiner liest Kontoauszüge.
+- Im Image der Integrationstests enthalten `plugins/hibiscus.server/hibiscus.server.jar` und `plugins/hibiscus.xmlrpc/hibiscus.xmlrpc.jar` keine Klasse mit „Kontoauszug“; Abruf und Ablage (`HBCISynchronizeJobKontoauszugPdf`, `KontoauszugPdfUtil`) stecken in `plugins/hibiscus/hibiscus.jar` und laufen auch ohne Oberfläche.
+
+**Wo die Dateien liegen** (`hibiscus/src/de/willuhn/jameica/hbci/MetaKey.java`, Zeilen 89–99, und `server/KontoauszugPdfUtil.java`):
+
+| Einstellung je Konto | Schlüssel | Vorgabe |
+|---|---|---|
+| Ablageort | `kontoauszug.store.path` | Arbeitsverzeichnis des Plugins Hibiscus und `kontoauszuege`, im Image also `/data/hibiscus/kontoauszuege` |
+| Ordner | `kontoauszug.template.path` | `${iban}/${jahr}` |
+| Dateiname | `kontoauszug.template.name` | `${jahr}-${nummer}`, dazu `.pdf` |
+
+- `KontoauszugPdfUtil.createPath`, Zeilen 410–414: `${iban}` ist die IBAN des Kontos ohne Leerzeichen, in der Schreibweise, in der Hibiscus sie hält; hat das Konto keine IBAN, die Kontonummer, sonst nichts. `${nummer}` ist dreistellig mit Nullen (Zeilen 444–445), etwa `2026-010.pdf`.
+- Zeilen 276–282 legen fehlende Ordner an und brechen mit „Erstellen des Ordners fehlgeschlagen“ oder „Kein Schreibzugriff“ ab, wenn Hibiscus dort nicht schreiben darf. Eine vorhandene Datei wird nie überschrieben; eine weitere bekommt `-00001` vor der Endung (Zeilen 293–336).
+- Mit `kontoauszug.store.messaging` legt Hibiscus die Auszüge in einem Archiv-Plugin statt im Dateisystem ab (Zeilen 259–267); dann gibt es für Bankbote nichts zu lesen.
+
+**Was Bankbote daraus macht:** Die erste Ebene unter dem Verzeichnis ist die IBAN des Kontos, alles darunter gehört zu diesem Konto. Bankbote vergleicht den Namen des Ordners nach Normalisierung mit der IBAN, also auch mit Leerzeichen oder Kleinbuchstaben. Ordner-Vorlage und Ablageort müssen deshalb bleiben, wie sie sind, oder mit `${iban}` beginnen; ein Konto ohne IBAN landet in einem Ordner mit seiner Kontonummer, den Bankbote keinem Konto zuordnet und als Datei ohne Konto meldet.
+
+**Den Abruf einschalten:**
+
+- Die Web-Konsole des Servers hat je Konto das Kästchen „Elektr. Kontoauszüge abrufen“ (`lib/velocity/account.vm` Zeile 62). Es setzt in `web/beans/Account.java` Zeile 127 `SynchronizeOptions.setSyncKontoauszuegePdf`, gespeichert als `sync.konto.<id>.kontoauszugpdf` in den Einstellungen des Plugins (`hibiscus/src/de/willuhn/jameica/hbci/SynchronizeOptions.java`, Zeilen 147 und 235; Vorgabe aus).
+- Das allein ruft noch nichts ab. `synchronize/hbci/HBCISynchronizeJobProviderKontoauszugPdf.java`, Zeilen 55–66, legt den Auftrag nur an, wenn außerdem das **Intervall** fällig ist: `kontoauszug.interval` (`MetaKey.java` Zeile 74) mit den Werten `never` (Vorgabe), `always`, `weekly`, `biweekly` und `monthly` (`KontoauszugInterval.java`, Zeilen 36–47). Mit `never` holt die Synchronisierung nie einen Kontoauszug.
+- Das Intervall lässt sich in der Web-Konsole nicht einstellen; sie hat kein Feld dafür, auch keines für Ablageort und Vorlagen. Es geht im Desktop-Client von Hibiscus (Einstellungen der elektronischen Kontoauszüge eines Kontos, `KontoauszugPdfSettingsDialog`) oder in der Datenbank des Servers: Die Werte je Konto stehen in der Tabelle `property` unter `meta.konto.<ID des Kontos>.kontoauszug.interval` (`AbstractHibiscusDBObject.java` Zeilen 44–72, `DBPropertyUtil.java` Zeilen 239–277), etwa mit dem Wert `monthly`. Das ist eine Grenze der Web-Konsole, keine von Bankbote; aus dem Quelltext gelesen, nicht gegen einen laufenden Server mit Bank geprüft.
+
 ## Gegen einen laufenden Server geprüft
 
 Die Suite `hibiscusTest` (siehe [Entwicklung](entwicklung.md#integrationstests)) startet Hibiscus Server 2.12.4 aus dem Image von encircle360-oss/hibiscus-server-image mit MariaDB 11.8 in `utf8mb3`, so wie ein Betreiber ihn betreibt: Root-Dateisystem schreibgeschützt, ohne Capabilities, Master-Passwort und Passwort der Datenbank als Dateien, beide bei jedem Lauf neu erzeugt. Eine Bank gibt es nicht; Konten und Umsätze schreibt der Test über JDBC in die Tabellen `konto` und `umsatz` des Schemas des Herstellers (`plugins/hibiscus/sql/mysql-create.sql`), mit erfundenen Werten.

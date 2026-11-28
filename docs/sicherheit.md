@@ -12,7 +12,7 @@ Bankbote dreht die Richtung um:
 
 - **Das Master-Passwort kennen nur der Hibiscus Server und Bankbote.** Bankbote läuft neben dem Hibiscus Server, liest dort und schiebt in die ERPNext-Installationen. Kein ERPNext hält einen Zugang zum Hibiscus Server.
 - **Jedes ERPNext bekommt nur seine Konten.** Jedes Konto ist genau einem Ziel zugeordnet; die Zuordnung ist fest in der Konfiguration, wird beim Start geprüft und schlägt geschlossen fehl: Ein Konto ohne Zuordnung geht nirgendwohin, ein Konto mit zwei Zuordnungen oder einem unbekannten Ziel verhindert den Start.
-- **Jedes ERPNext hat seinen eigenen, engen Schlüssel.** Der Dienstbenutzer darf Bankumsätze lesen, anlegen und einreichen und Bankkonten lesen, sonst nichts ([Betrieb](betrieb.md#der-dienstbenutzer-in-erpnext)). Bankbote liest nur Bankkonten des Unternehmens und Bankumsätze mit eigenen Kennungen.
+- **Jedes ERPNext hat seinen eigenen, engen Schlüssel.** Der Dienstbenutzer darf Bankumsätze lesen, anlegen und einreichen und Bankkonten lesen, sonst nichts ([Betrieb](betrieb.md#der-dienstbenutzer-in-erpnext)); mit Kontoauszügen dazu die geteilten Bankkonten schreiben ([Kontoauszüge](#kontoauszüge)). Bankbote liest nur Bankkonten des Unternehmens, Bankumsätze mit eigenen Kennungen und die Anhänge der Bankkonten, an die es liefert.
 - **Der Schlüssel eines ERPNext geht nur an dessen Adresse.** Jedes Ziel hat einen eigenen Client, der jede Anfrage aus seiner konfigurierten Adresse und einem festen Pfad bildet und Weiterleitungen nie folgt. Eine Weiterleitung, auch eine auf eine andere Site, endet als Fehler dieses Ziels. Getestet mit zwei und drei Zielen, mit Weiterleitungen auf fremde Server und mit Fehlern.
 - **Kein Ziel kann ein anderes aufhalten.** Jedes Ziel läuft in einem eigenen Thread mit eigenen Zeitlimits.
 
@@ -41,6 +41,18 @@ Verwendungszwecke, Namen der Gegenseite und Beträge sind persönliche Daten. Ba
 - Die Records, die Umsätze tragen, zeigen in `toString()` nur ihre ID.
 
 Ein Test des ganzen Dienstes prüft, dass Log und Health-Ausgabe weder Geheimnisse noch volle IBANs, Zwecke oder Namen enthalten; der Rauchtest der CI prüft das Log des nativen Images.
+
+## Kontoauszüge
+
+Nur, wenn `bankbote.statements.directory` gesetzt ist ([Betrieb](betrieb.md#elektronische-kontoauszüge)).
+
+**Was Bankbote lesen kann:** alles, was im eingehängten Verzeichnis liegt und für den Benutzer 65532 lesbar ist. Geliefert wird davon nur, was unter dem Ordner einer zugeordneten IBAN liegt, die Regeln zu Endung und Größe erfüllt und eine reguläre Datei ist; jeder Auszug geht an das eine Ziel seines Kontos, wie dessen Umsätze. Symbolischen Links folgt Bankbote nie, auch nicht beim Öffnen, und es verlässt das Verzeichnis nicht. Es schreibt dort nichts.
+
+**Nur den Ordner der Kontoauszüge einhängen, nur lesend.** Das Volume `/data` des Hibiscus Servers hält neben den Auszügen die Konfiguration, den Schlüsselspeicher mit dem privaten Schlüssel des Servers (`/data/cfg/jameica.keystore`) und die verschlüsselten Zugänge zur Bank. Bankbote braucht davon nichts; ein Fehler in Bankbote oder eine falsche Konfiguration soll davon nichts erreichen können. Eingehängt wird deshalb nur `hibiscus/kontoauszuege`, als `subPath` und `readOnly`, siehe das [Beispiel für Kubernetes](betrieb.md#kubernetes-neben-dem-hibiscus-server). Schreibend eingehängt könnte ein fehlerhaftes Bankbote Auszüge verändern, die Hibiscus nicht wieder abruft.
+
+**Was der Dienstbenutzer in ERPNext dazu darf:** Write auf genau die Bankkonten, die mit ihm geteilt sind ([Rechte für Kontoauszüge](betrieb.md#rechte-für-kontoauszüge)). Damit kann der Schlüssel diese Bankkonten auch ändern, etwa ihre IBAN oder ihr Sachkonto; ERPNext hält das in der Versionshistorie fest. Andere Bankkonten, etwa die von Lieferanten, kann er nicht ändern. Write auf Bank Account in der Rolle gäbe dagegen alle Bankkonten der Site frei; das ist nicht vorgesehen. Wie jeder System User darf der Dienstbenutzer außerdem Ordner anlegen und seine eigenen Dateien ändern, öffentlich machen und löschen. Bankbote lädt nur hoch, immer privat, und prüft jede Antwort: Hält ERPNext eine Datei nicht privat und am richtigen Bankkonto, liefert Bankbote an dieses Ziel keine weiteren Auszüge in diesem Lauf.
+
+**Wer die Auszüge in ERPNext sieht:** jeder Benutzer, der das Bankkonto lesen darf, und sonst niemand; die Datei ist privat und nur angemeldet abrufbar. Log und Health-Ausgabe enthalten nur maskierte IBANs und Zähler, nie Namen, Pfade oder Inhalte von Dateien. Der Name der Datei in ERPNext enthält die volle IBAN; sie steht dort ohnehin im Bankkonto.
 
 ## Die Endpunkte
 
