@@ -3,6 +3,7 @@ package com.encircle360.oss.bankbote.erpnext;
 import com.encircle360.oss.bankbote.erpnext.ErpNextException.Kind;
 import com.encircle360.oss.bankbote.net.Failures;
 import com.encircle360.oss.bankbote.secret.Secret;
+import com.encircle360.oss.bankbote.statements.StatementNumber;
 import java.io.IOException;
 import java.net.URI;
 import java.net.URLEncoder;
@@ -38,6 +39,14 @@ public final class ErpNextClient {
   private static final String FILE = "api/resource/File";
   private static final String CREATE_FOLDER = "api/method/frappe.core.api.file.create_new_folder";
   private static final String ATTACH_FILE = "api/method/frappe.client.attach_file";
+  private static final String BANK_STATEMENT = "api/resource/Bank%20Statement";
+  private static final String PING = "api/method/bankbote.api.ping";
+  private static final String DELIVER_STATEMENT = "api/method/bankbote.api.deliver_statement";
+  private static final String APP = "bankbote";
+
+  /** The version of the API of the Bankbote app this connector speaks. */
+  static final int APP_API = 1;
+
   private static final String BANK_ACCOUNT_DOCTYPE = "Bank Account";
   private static final String HOME_FOLDER = "Home";
   private static final List<String> FILE_FIELDS =
@@ -277,6 +286,152 @@ public final class ErpNextClient {
     }
   }
 
+  /**
+   * Makes sure ERPNext has the Bankbote app with the API this connector speaks. Frappe answers a
+   * method of an app that is not installed with HTTP 417 ({@code AppNotInstalledError} turned into
+   * a {@code ValidationError} by {@code frappe/handler.py}, {@code execute_cmd}).
+   */
+  public void requireApp() throws ErpNextException {
+    JsonNode answer;
+    try {
+      answer = send("GET", PING, null);
+    } catch (ErpNextException e) {
+      if (e.kind() == Kind.REJECTED) {
+        throw new ErpNextException(
+            Kind.REJECTED,
+            "ERPNext "
+                + target
+                + " has no Bankbote app: its ping answered HTTP "
+                + e.status()
+                + "; install the app there or use the statement mode attachment",
+            e.status());
+      }
+      throw e;
+    }
+    JsonNode message = answer.path("message");
+    if (!message.isObject() || !APP.equals(text(message, "app")) || !message.path("api").isInt()) {
+      throw new ErpNextException(
+          Kind.INCONSISTENT,
+          "ERPNext "
+              + target
+              + " answered the ping of the Bankbote app with something Bankbote cannot read");
+    }
+    int api = message.path("api").asInt();
+    if (api != APP_API) {
+      throw new ErpNextException(
+          Kind.INCONSISTENT,
+          "ERPNext "
+              + target
+              + " has the Bankbote app with API "
+              + api
+              + ", but this connector speaks API "
+              + APP_API
+              + "; bring both to the same release");
+    }
+  }
+
+  /** The Bank Statements of a Bank Account, without their files. */
+  public List<StatementDocument> statementDocuments(String bankAccount) throws ErpNextException {
+    List<JsonNode> rows;
+    try {
+      rows =
+          list(
+              BANK_STATEMENT,
+              List.of(List.of("bank_account", "=", bankAccount)),
+              List.of("name", "content_sha256"));
+    } catch (ErpNextException e) {
+      if (e.status() == 403) {
+        throw new ErpNextException(
+            Kind.REJECTED,
+            "ERPNext "
+                + target
+                + " does not let the service user read Bank Statement (HTTP 403); give it the"
+                + " role Bankbote of the app",
+            403);
+      }
+      throw e;
+    }
+    List<StatementDocument> documents = new ArrayList<>();
+    for (JsonNode row : rows) {
+      documents.add(new StatementDocument(text(row, "name"), text(row, "content_sha256")));
+    }
+    return documents;
+  }
+
+  /**
+   * Hands a statement to the Bankbote app as multipart form, which keeps it as a Bank Statement of
+   * the Bank Account with a private file. What the app answers is the document it kept, which the
+   * caller checks.
+   *
+   * @param sourcePath the path of the file below the directory of its account, or null
+   * @param number the year and number of the statement, or null when they are not known
+   */
+  public DeliveredStatement deliverStatement(
+      String bankAccount,
+      String fileName,
+      String sourcePath,
+      StatementNumber number,
+      byte[] content)
+      throws ErpNextException {
+    MultipartForm form = new MultipartForm();
+    form.field("bank_account", bankAccount);
+    if (sourcePath != null) {
+      form.field("source_path", sourcePath);
+    }
+    if (number != null) {
+      form.field("statement_year", Integer.toString(number.year()));
+      form.field("statement_number", Integer.toString(number.number()));
+    }
+    form.file("file", fileName, content);
+    JsonNode message;
+    try {
+      message =
+          message(
+              send(
+                  "POST",
+                  DELIVER_STATEMENT,
+                  form.contentType(),
+                  HttpRequest.BodyPublishers.ofByteArray(form.finish())));
+    } catch (ErpNextException e) {
+      if (e.status() == 403) {
+        throw new ErpNextException(
+            Kind.REJECTED,
+            "ERPNext "
+                + target
+                + " refused a statement of the bank account (HTTP 403); the service user needs the"
+                + " role Bankbote of the app and read access to this Bank Account",
+            403);
+      }
+      if (e.status() == 404) {
+        throw new ErpNextException(
+            Kind.REJECTED,
+            "ERPNext " + target + " does not find the bank account of a statement (HTTP 404)",
+            404);
+      }
+      if (e.status() == 413) {
+        throw new ErpNextException(
+            Kind.REJECTED,
+            "ERPNext "
+                + target
+                + " refused a statement as larger than the site accepts (HTTP 413); raise"
+                + " max_file_size of the site or lower bankbote.statements.max-size",
+            413);
+      }
+      throw e;
+    }
+    JsonNode created = message.path("created");
+    if (!created.isBoolean()) {
+      throw unreadable();
+    }
+    return new DeliveredStatement(
+        text(message, "name"),
+        created.asBoolean(),
+        text(message, "bank_account"),
+        text(message, "content_sha256"),
+        text(message, "file_url"),
+        message.path("is_private").asInt(0) == 1);
+  }
+
   private static AttachedFile file(JsonNode row) {
     return new AttachedFile(
         text(row, "name"),
@@ -314,6 +469,18 @@ public final class ErpNextClient {
   }
 
   private JsonNode send(String method, String path, Object body) throws ErpNextException {
+    return body == null
+        ? send(method, path, null, null)
+        : send(
+            method,
+            path,
+            "application/json",
+            HttpRequest.BodyPublishers.ofString(JSON.writeValueAsString(body)));
+  }
+
+  private JsonNode send(
+      String method, String path, String contentType, HttpRequest.BodyPublisher body)
+      throws ErpNextException {
     HttpRequest.Builder request =
         HttpRequest.newBuilder(base.resolve(path))
             .timeout(requestTimeout)
@@ -322,9 +489,7 @@ public final class ErpNextClient {
     if (body == null) {
       request.GET();
     } else {
-      request
-          .header("Content-Type", "application/json")
-          .method(method, HttpRequest.BodyPublishers.ofString(JSON.writeValueAsString(body)));
+      request.header("Content-Type", contentType).method(method, body);
     }
     HttpResponse<String> response;
     try {

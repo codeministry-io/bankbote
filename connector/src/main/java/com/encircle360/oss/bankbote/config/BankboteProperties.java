@@ -93,6 +93,8 @@ public record BankboteProperties(
    * @param certificateAuthorities a PEM file with the authorities to trust instead of those of the
    *     system, or null
    * @param allowPlainHttp whether {@code http} is accepted, for a site in the same trusted network
+   * @param statementMode how statements reach this target, {@code attachment} or {@code document};
+   *     a text, so that {@link ConfigurationCheck} names an unknown value
    */
   public record Target(
       String name,
@@ -102,7 +104,34 @@ public record BankboteProperties(
       Path certificateAuthorities,
       @DefaultValue("false") boolean allowPlainHttp,
       @DefaultValue("10s") Duration connectTimeout,
-      @DefaultValue("60s") Duration requestTimeout) {}
+      @DefaultValue("60s") Duration requestTimeout,
+      @DefaultValue("attachment") String statementMode) {
+
+    @ConstructorBinding
+    public Target {}
+
+    /** A target whose statements are attached to the Bank Account. */
+    public Target(
+        String name,
+        URI url,
+        Path apiKeyFile,
+        Path apiSecretFile,
+        Path certificateAuthorities,
+        boolean allowPlainHttp,
+        Duration connectTimeout,
+        Duration requestTimeout) {
+      this(
+          name,
+          url,
+          apiKeyFile,
+          apiSecretFile,
+          certificateAuthorities,
+          allowPlainHttp,
+          connectTimeout,
+          requestTimeout,
+          "attachment");
+    }
+  }
 
   /**
    * An account and the one target it goes to.

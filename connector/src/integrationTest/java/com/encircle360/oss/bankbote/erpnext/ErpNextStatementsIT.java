@@ -508,4 +508,26 @@ class ErpNextStatementsIT {
         .hasMessageMatching(
             "ERPNext company-a cannot read the file as a PDF \\(HTTP 500, Pdf(Read|Stream)Error\\)");
   }
+
+  @Test
+  @Order(8)
+  void aSiteWithoutTheAppAnswersItsMethodsWith417AndItsDocTypeWith403() throws Exception {
+    Answer ping = send(key, "GET", "/api/method/bankbote.api.ping", null, null);
+
+    assertThat(ping.status()).isEqualTo(417);
+    assertThat(ping.body().path("exc_type").asString()).isEqualTo("ValidationError");
+    assertThatThrownBy(() -> client().requireApp())
+        .isInstanceOfSatisfying(
+            ErpNextException.class,
+            e -> {
+              assertThat(e.kind()).isEqualTo(Kind.REJECTED);
+              assertThat(e.status()).isEqualTo(417);
+            })
+        .hasMessage(
+            "ERPNext company-a has no Bankbote app: its ping answered HTTP 417; install the app"
+                + " there or use the statement mode attachment");
+    // Frappe checks the permission on an unknown DocType before its existence.
+    assertThat(send(key, "GET", FrappeAdmin.resource("Bank Statement"), null, null).status())
+        .isEqualTo(403);
+  }
 }

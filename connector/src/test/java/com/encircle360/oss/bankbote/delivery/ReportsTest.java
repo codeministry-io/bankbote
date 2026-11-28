@@ -194,4 +194,28 @@ class ReportsTest {
 
     assertThat(output.getAll()).doesNotContain("; statements:", "statements directory");
   }
+
+  @Test
+  void logsTheStatementsOfATargetInDocumentModeAsDocuments(CapturedOutput output) {
+    RunReportLog.log(
+        new RunReport(
+            null,
+            null,
+            LocalDate.of(2026, 11, 13),
+            null,
+            List.of(
+                new TargetReport("company-a", List.of(WITH_STATEMENTS), null, "attachment"),
+                new TargetReport("company-b", List.of(WITH_STATEMENTS), null, "document")),
+            List.of(),
+            List.of()));
+
+    assertThat(output.getAll())
+        .contains(
+            "target company-a account DE17…0001: found 2, delivered 2, existing 0, pending 0, failed"
+                + " 0, with bank id 1; statements: found 3",
+            "target company-b account DE17…0001: found 2, delivered 2, existing 0, pending 0, failed"
+                + " 0, with bank id 1; statements as documents: found 3, delivered 1, existing 2,"
+                + " skipped 1, failed 0");
+    assertThat(new TargetReport("company-a", List.of(), null).statementMode()).isNull();
+  }
 }

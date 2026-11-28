@@ -3,6 +3,7 @@ package com.encircle360.oss.bankbote.testing;
 import com.encircle360.oss.bankbote.testing.FakeHttpServer.Request;
 import com.encircle360.oss.bankbote.testing.FakeHttpServer.Response;
 import java.net.URLDecoder;
+import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -26,14 +27,46 @@ import tools.jackson.databind.node.ObjectNode;
 /**
  * An ERPNext of one company, as far as Bankbote talks to it: the resources Bank Account, Bank
  * Transaction and File of the REST API with token authentication, the methods that create a folder
- * and attach a file, kept in memory.
+ * and attach a file, kept in memory. With {@link #withApp()} it has the Bankbote app too: its
+ * methods {@code bankbote.api.ping} and {@code bankbote.api.deliver_statement} and the resource
+ * Bank Statement, as the real app answers in the suite erpnextTest; without the app, Frappe answers
+ * a method of the app with HTTP 417 and the resource with HTTP 403.
  */
 public final class FakeErpNext implements AutoCloseable {
 
   private static final JsonMapper JSON = JsonMapper.builder().build();
+  private static final java.util.regex.Pattern CONTROL =
+      java.util.regex.Pattern.compile("[\\x00-\\x1f\\x7f]");
 
   /** A bank account of the fake. */
   public record BankAccount(String name, String iban, boolean companyAccount) {}
+
+  /** A part of a multipart form, with the file name it came with or null. */
+  public record Part(String fileName, byte[] content) {
+
+    public String text() {
+      return new String(content, StandardCharsets.UTF_8);
+    }
+  }
+
+  /**
+   * The message Frappe 16 gives for a method of an app that is not installed: {@code get_attr}
+   * raises {@code AppNotInstalledError}, which {@code execute_cmd} turns into a {@code
+   * ValidationError}, HTTP 417 (frappe/handler.py and frappe/__init__.py on the branch version-16).
+   */
+  public static final String APP_NOT_INSTALLED =
+      JSON.writeValueAsString(
+          Map.of(
+              "exc_type",
+              "ValidationError",
+              "_server_messages",
+              JSON.writeValueAsString(
+                  List.of(
+                      JSON.writeValueAsString(
+                          Map.of(
+                              "message",
+                              "Failed to get method for command bankbote.api.ping with App"
+                                  + " bankbote is not installed"))))));
 
   private final FakeHttpServer server;
   private final String token;
@@ -48,6 +81,12 @@ public final class FakeErpNext implements AutoCloseable {
   private final Set<String> refusedBankAccounts = ConcurrentHashMap.newKeySet();
   private volatile boolean refusesFolders;
   private volatile UnaryOperator<ObjectNode> keepFileAs = UnaryOperator.identity();
+  private volatile Integer appApi;
+  private volatile long maxRequestSize = 25L * 1024 * 1024;
+  private final List<ObjectNode> bankStatements = new CopyOnWriteArrayList<>();
+  private final Map<String, byte[]> statementContents = new ConcurrentHashMap<>();
+  private final Set<String> refusedStatementAccounts = ConcurrentHashMap.newKeySet();
+  private volatile UnaryOperator<ObjectNode> keepStatementAs = UnaryOperator.identity();
 
   public FakeErpNext(String apiKey, String apiSecret) {
     this.token = "token " + apiKey + ":" + apiSecret;
@@ -116,6 +155,56 @@ public final class FakeErpNext implements AutoCloseable {
   /** Changes each attached file before the fake keeps it and answers with it. */
   public FakeErpNext keepFileAs(UnaryOperator<ObjectNode> change) {
     this.keepFileAs = change;
+    return this;
+  }
+
+  /** Installs the Bankbote app with API 1. */
+  public FakeErpNext withApp() {
+    return withApp(1);
+  }
+
+  /** Installs the Bankbote app with the given version of its API. */
+  public FakeErpNext withApp(int api) {
+    this.appApi = api;
+    return this;
+  }
+
+  /**
+   * Cuts off a request to {@code deliver_statement} above this many bytes with HTTP 413, as Frappe
+   * does with {@code max_file_size} of the site configuration (25 MB unless set) before the app
+   * sees it.
+   */
+  public FakeErpNext maxRequestSize(long bytes) {
+    this.maxRequestSize = bytes;
+    return this;
+  }
+
+  /** Refuses statements of a bank account, as without read access to it or the role of the app. */
+  public FakeErpNext refuseStatementsFor(String bankAccount) {
+    refusedStatementAccounts.add(bankAccount);
+    return this;
+  }
+
+  /** Changes each new Bank Statement before the fake keeps it and answers with it. */
+  public FakeErpNext keepStatementAs(UnaryOperator<ObjectNode> change) {
+    this.keepStatementAs = change;
+    return this;
+  }
+
+  /** The Bank Statements the app holds. */
+  public List<ObjectNode> bankStatements() {
+    return List.copyOf(bankStatements);
+  }
+
+  /** The content of the file of a Bank Statement. */
+  public byte[] statementContent(String name) {
+    return statementContents.get(name);
+  }
+
+  /** Removes a Bank Statement and its file, as a person deleting it in the desk would. */
+  public FakeErpNext deleteStatement(String name) {
+    bankStatements.removeIf(doc -> doc.get("name").asString().equals(name));
+    statementContents.remove(name);
     return this;
   }
 
@@ -197,6 +286,37 @@ public final class FakeErpNext implements AutoCloseable {
       transactions.add(doc);
       return Response.json(200, JSON.writeValueAsString(Map.of("data", doc)));
     }
+    if (path.equals("/api/method/bankbote.api.ping")) {
+      if (appApi == null) {
+        return Response.json(417, APP_NOT_INSTALLED);
+      }
+      if (!request.method().equals("GET")) {
+        return Response.json(403, "{\"exc_type\":\"PermissionError\"}");
+      }
+      return Response.json(
+          200,
+          JSON.writeValueAsString(
+              Map.of(
+                  "message", Map.of("app", "bankbote", "version", "0.4.0.dev0", "api", appApi))));
+    }
+    if (request.method().equals("GET") && path.equals("/api/resource/Bank%20Statement")) {
+      if (appApi == null) {
+        return Response.json(403, "{\"exc_type\":\"PermissionError\"}");
+      }
+      return list(bankStatements.stream().filter(doc -> matches(doc, query)).toList(), query);
+    }
+    if (path.equals("/api/method/bankbote.api.deliver_statement")) {
+      if (appApi == null) {
+        return Response.json(417, APP_NOT_INSTALLED);
+      }
+      if (!request.method().equals("POST")) {
+        return Response.json(403, "{\"exc_type\":\"PermissionError\"}");
+      }
+      if (request.bytes().length > maxRequestSize) {
+        return new Response(413, "text/html", "<h1>Request Entity Too Large</h1>", Map.of());
+      }
+      return deliverStatement(request);
+    }
     if (request.method().equals("GET") && path.equals("/api/resource/File")) {
       return list(files.stream().filter(doc -> matches(doc, query)).toList(), query);
     }
@@ -259,6 +379,205 @@ public final class FakeErpNext implements AutoCloseable {
       return Response.json(404, "{\"exc_type\":\"DoesNotExistError\"}");
     }
     return Response.json(404, "{}");
+  }
+
+  /**
+   * {@code bankbote.api.deliver_statement}: the checks, the identity by bank account and SHA-256,
+   * and the answer as the contract of the app gives them.
+   */
+  private Response deliverStatement(Request request) {
+    Map<String, Part> form = multipart(request);
+    if (form == null || !form.containsKey("bank_account")) {
+      return validationError();
+    }
+    String bankAccount = form.get("bank_account").text();
+    BankAccount account =
+        bankAccounts.stream()
+            .filter(candidate -> candidate.name().equals(bankAccount))
+            .findFirst()
+            .orElse(null);
+    if (account == null) {
+      return Response.json(404, "{\"exc_type\":\"DoesNotExistError\"}");
+    }
+    if (refusedStatementAccounts.contains(bankAccount)) {
+      return Response.json(403, "{\"exc_type\":\"PermissionError\"}");
+    }
+    Part file = form.get("file");
+    Part sourcePath = form.get("source_path");
+    if (!account.companyAccount()
+        || !inRange(form.get("statement_year"), 1000, 9999)
+        || !inRange(form.get("statement_number"), 1, 999_999_999)
+        || (sourcePath != null && !validSourcePath(sourcePath.text()))
+        || file == null
+        || file.content().length == 0
+        || !validFileName(file.fileName())) {
+      return validationError();
+    }
+    // The app catches the error of the PDF check of Frappe and refuses the file itself.
+    if (file.fileName().toLowerCase(java.util.Locale.ROOT).endsWith(".pdf")
+        && !new String(file.content(), StandardCharsets.ISO_8859_1).startsWith("%PDF-")) {
+      return validationError();
+    }
+    String hash = sha256(file.content());
+    for (ObjectNode doc : bankStatements) {
+      if (doc.get("bank_account").asString().equals(bankAccount)
+          && doc.get("content_sha256").asString().equals(hash)) {
+        return statementAnswer(doc, false);
+      }
+    }
+    ObjectNode doc = JSON.createObjectNode();
+    doc.put("name", documentName());
+    doc.put("bank_account", bankAccount);
+    doc.put("content_sha256", hash);
+    doc.put("file_name", file.fileName());
+    doc.put("file_url", "/private/files/" + file.fileName());
+    doc.put("is_private", 1);
+    doc.put("source_path", sourcePath == null ? "" : sourcePath.text());
+    doc.put("statement_year", number(form.get("statement_year")));
+    doc.put("statement_number", number(form.get("statement_number")));
+    ObjectNode kept = keepStatementAs.apply(doc);
+    statementContents.put(kept.get("name").asString(), file.content());
+    bankStatements.add(kept);
+    return statementAnswer(kept, true);
+  }
+
+  private static Response statementAnswer(ObjectNode doc, boolean created) {
+    Map<String, Object> message = new LinkedHashMap<>();
+    message.put("name", doc.get("name").asString());
+    message.put("created", created);
+    message.put("bank_account", doc.get("bank_account").asString());
+    message.put("content_sha256", doc.get("content_sha256").asString());
+    message.put("file_url", doc.get("file_url").asString());
+    message.put("is_private", doc.get("is_private").asInt());
+    return Response.json(200, JSON.writeValueAsString(Map.of("message", message)));
+  }
+
+  private static Response validationError() {
+    return Response.json(417, "{\"exc_type\":\"ValidationError\"}");
+  }
+
+  /** Absent or empty is unknown; a value that is given must lie in its range, 0 included. */
+  private static boolean inRange(Part part, int from, int to) {
+    if (part == null || part.text().isBlank()) {
+      return true;
+    }
+    String text = part.text().strip();
+    if (!text.matches("[0-9]{1,10}")) {
+      return false;
+    }
+    long value = Long.parseLong(text);
+    return value >= from && value <= to;
+  }
+
+  private static boolean validFileName(String name) {
+    return name != null
+        && !name.isBlank()
+        && !name.contains("/")
+        && !name.contains("\\")
+        && !name.equals(".")
+        && !name.equals("..")
+        && !CONTROL.matcher(name).find()
+        && name.length() <= 140;
+  }
+
+  private static boolean validSourcePath(String path) {
+    if (path.isBlank()) {
+      return true;
+    }
+    List<String> parts = List.of(path.replace('\\', '/').split("/", -1));
+    return !path.startsWith("/")
+        && !path.startsWith("\\")
+        && !parts.contains("..")
+        && !parts.contains("")
+        && !CONTROL.matcher(path).find()
+        && path.length() <= 140;
+  }
+
+  /** Like the app, a random name of ten characters. */
+  private static String documentName() {
+    String letters = "abcdefghijklmnopqrstuvwxyz0123456789";
+    StringBuilder name = new StringBuilder();
+    for (int i = 0; i < 10; i++) {
+      name.append(letters.charAt(java.util.concurrent.ThreadLocalRandom.current().nextInt(36)));
+    }
+    return name.toString();
+  }
+
+  private static int number(Part part) {
+    return part == null || part.text().isBlank() ? 0 : Integer.parseInt(part.text().strip());
+  }
+
+  /**
+   * The parts of a body of {@code multipart/form-data}, by name, or null when the request has none;
+   * a file name in {@code filename*} (RFC 5987) takes precedence over {@code filename}.
+   */
+  public static Map<String, Part> multipart(Request request) {
+    String type = request.header("Content-Type");
+    String prefix = "multipart/form-data; boundary=";
+    if (type == null || !type.startsWith(prefix)) {
+      return null;
+    }
+    String boundary = "--" + type.substring(prefix.length());
+    String raw = new String(request.bytes(), StandardCharsets.ISO_8859_1);
+    Map<String, Part> parts = new LinkedHashMap<>();
+    int at = raw.indexOf(boundary);
+    while (at >= 0 && !raw.startsWith("--", at + boundary.length())) {
+      int start = at + boundary.length() + 2;
+      int end = raw.indexOf("\r\n" + boundary, start);
+      String part = raw.substring(start, end);
+      int split = part.indexOf("\r\n\r\n");
+      String disposition =
+          part.substring(0, split)
+              .lines()
+              .filter(line -> line.startsWith("Content-Disposition: form-data"))
+              .findFirst()
+              .orElseThrow();
+      String name = parameter(disposition, ";\\s*name=\"([^\"]*)\"");
+      String encoded = parameter(disposition, ";\\s*filename\\*=UTF-8''([^;\\s]+)");
+      String fileName =
+          encoded != null
+              ? percentDecoded(encoded)
+              : utf8(parameter(disposition, ";\\s*filename=\"([^\"]*)\""));
+      parts.put(
+          utf8(name),
+          new Part(fileName, part.substring(split + 4).getBytes(StandardCharsets.ISO_8859_1)));
+      at = end + 2;
+    }
+    return parts;
+  }
+
+  private static String parameter(String header, String regex) {
+    java.util.regex.Matcher matcher = java.util.regex.Pattern.compile(regex).matcher(header);
+    return matcher.find() ? matcher.group(1) : null;
+  }
+
+  private static String utf8(String latin1) {
+    return latin1 == null
+        ? null
+        : new String(latin1.getBytes(StandardCharsets.ISO_8859_1), StandardCharsets.UTF_8);
+  }
+
+  private static String percentDecoded(String text) {
+    ByteBuffer bytes = ByteBuffer.allocate(text.length());
+    for (int i = 0; i < text.length(); i++) {
+      char c = text.charAt(i);
+      if (c == '%') {
+        bytes.put((byte) Integer.parseInt(text.substring(i + 1, i + 3), 16));
+        i += 2;
+      } else {
+        bytes.put((byte) c);
+      }
+    }
+    return new String(bytes.array(), 0, bytes.position(), StandardCharsets.UTF_8);
+  }
+
+  /** The SHA-256 of a content in lower-case hexadecimal, as the Bankbote app stores it. */
+  public static String sha256(byte[] content) {
+    try {
+      return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(content));
+    } catch (NoSuchAlgorithmException e) {
+      throw new IllegalStateException(e);
+    }
   }
 
   /** The MD5 of a content in hexadecimal, as Frappe stores it in {@code content_hash}. */

@@ -119,9 +119,13 @@ Die Suite `erpnextTest` legt genau diese Rolle in einem echten ERPNext 16.61 an 
 
 Für ein ERPNext mit mehreren Unternehmen kann eine User Permission auf *Company* den Benutzer zusätzlich auf die Unternehmen beschränken, deren Konten Bankbote liefert; das ist nicht getestet.
 
+**Mit der App Bankbote** ([App](app.md)) muss die Rolle nicht von Hand angelegt werden: Die App bringt die Rolle „Bankbote“ mit diesen Rechten mit und dazu Read und Create auf ihren DocType Bank Statement. Eine schon von Hand angelegte Rolle gleichen Namens bleibt dabei richtig; das belegt der Workflow App mit einer echten Site ([App](app.md)). Die Suite `erpnextTest` gibt dem Dienstbenutzer nur die Rolle der App und belegt, dass sie für Umsätze und Kontoauszüge genügt.
+
 ### Rechte für Kontoauszüge
 
 Nur nötig, wenn Bankbote [Kontoauszüge](#elektronische-kontoauszüge) liefert. Ohne `bankbote.statements.directory` bleibt die Rolle, wie oben.
+
+Dieser Abschnitt gilt für Ziele mit `statement-mode: attachment`, die Vorgabe. Für ein Ziel mit `statement-mode: document` braucht der Dienstbenutzer nur die Rolle „Bankbote“ der App und kein geteiltes Bankkonto, siehe [Anhang oder Dokument](#anhang-oder-dokument).
 
 Eine Datei an ein Dokument hängen erlaubt Frappe 16 nur, wer **dieses Dokument schreiben** darf: `upload_file` und `frappe.client.attach_file` prüfen es vorher (`frappe/handler.py`, `check_write_permission`), und jedes Anlegen eines File-Dokuments mit `attached_to_*` prüft es noch einmal (`frappe/core/doctype/file/file.py`, `validate_attachment_references`). Die Rolle oben mit Read auf Bank Account reicht dafür nicht. Am kleinsten ist:
 
@@ -181,6 +185,44 @@ Hibiscus kann die elektronischen Kontoauszüge (PDF) eines Kontos abrufen und le
 - **Der Ordner** wird angelegt, wenn er fehlt, auch mehrere Ebenen unter `Home`; das erlaubt Frappe jedem System User. Lässt ein ERPNext es nicht zu, meldet Bankbote `… does not let the service user create the folder … (HTTP 403); create it there`; dann den Ordner in ERPNext anlegen.
 - **Rechte:** Anhängen braucht Write auf das Bankkonto, siehe [Rechte für Kontoauszüge](#rechte-für-kontoauszüge).
 - Frappe liest jede PDF-Datei beim Hochladen; eine Datei, die keine gültige PDF ist, lehnt es ab (HTTP 500 mit `PdfReadError` oder `PdfStreamError`). Bankbote zählt sie als fehlgeschlagen und liefert die übrigen weiter. Laut Quelltext lehnt Frappe außerdem Dateien über seiner eigenen Grenze ab (System Settings, „Max File Size“, ohne Eintrag 25 MB; `frappe/core/api/file.py`, `get_max_file_size`); `bankbote.statements.max-size` sollte darunter bleiben.
+
+### Anhang oder Dokument
+
+Je Ziel wählt `bankbote.targets[n].statement-mode`, wie die Auszüge ankommen ([Konfiguration](konfiguration.md#ziele)):
+
+| | `attachment` (Vorgabe) | `document` |
+|---|---|---|
+| in ERPNext | private Datei am Bankkonto, im Ordner `bankbote.statements.folder` | ein Dokument „Bank Statement“ (deutsch „Kontoauszug“) je Auszug mit privater Datei, Bankkonto, Unternehmen und, wo der Pfad es hergibt, Jahr und Nummer |
+| braucht | nur ERPNext 16 | die App Bankbote aus diesem Repository in der Site, siehe [App](app.md) |
+| Rechte des Dienstbenutzers | die Rolle oben und Write auf die belieferten Bankkonten durch Teilen, siehe [Rechte für Kontoauszüge](#rechte-für-kontoauszüge) | nur die Rolle „Bankbote“, die die App mitbringt; kein Bankkonto muss geteilt werden |
+| vorhanden ist ein Auszug, wenn | am Bankkonto eine Datei mit seinem MD5 (`content_hash`) hängt | das Bankkonto ein Bank Statement mit seinem SHA-256 (`content_sha256`) hat |
+| Ordner im Dateimanager | wird angelegt, wenn er fehlt | keiner |
+| wer ihn sieht | wer das Bankkonto lesen darf | wer Bank Statement lesen darf: Accounts User, Accounts Manager, Auditor, System Manager und die Rolle Bankbote (DocType der App); eine User Permission auf Company beschränkt das |
+
+**Im Modus `document`** fragt Bankbote je Ziel und Lauf vor dem ersten Auszug die App (`bankbote.api.ping`). Fehlt sie, hat sie eine andere Version der Schnittstelle als 1 oder antwortet sie unlesbar, bekommt das Ziel in diesem Lauf keine Auszüge, und die Zusammenfassung nennt den Grund, etwa `ERPNext unternehmen-a has no Bankbote app: its ping answered HTTP 417; install the app there or use the statement mode attachment`. Die Umsätze sind dann schon geliefert. Bankbote hängt in diesem Fall nie ersatzweise Dateien an. Dann liest es die Bank Statements des Bankkontos (Name und `content_sha256`) und übergibt jeden fehlenden Auszug mit `bankbote.api.deliver_statement`: Bankkonto, Datei mit ihrem Namen an der Quelle (etwa `2026-010.pdf`), Pfad unter dem Ordner des Kontos (`source_path`, etwa `2026/2026-010.pdf`) und Jahr und Nummer nur, wenn der Pfad der Vorgabe von Hibiscus folgt ([Hibiscus Server](hibiscus.md#elektronische-kontoauszüge)). Jede Antwort wird geprüft: richtiges Bankkonto, der gesendete SHA-256, eine private Datei unter `/private/files/`. Sonst bekommt das Ziel in diesem Lauf keine Auszüge mehr.
+
+| Antwort der App | Folge |
+|---|---|
+| HTTP 403 | die Auszüge dieses Kontos, mit dem Hinweis auf die Rolle Bankbote und das Leserecht auf das Bankkonto |
+| HTTP 404, Bankkonto unbekannt | die Auszüge dieses Kontos |
+| HTTP 417: kein Bankkonto des Unternehmens, keine oder leere Datei, keine lesbare PDF, Jahr außerhalb 1000 bis 9999, Endung, die die System Settings nicht erlauben, größer als „Max File Size“ der System Settings | nur diese Datei |
+| HTTP 413: die Anfrage ist größer als `max_file_size` der Site (`site_config.json`, ohne Eintrag 25 MB); Frappe bricht sie ab, bevor die App sie sieht | nur diese Datei, mit der Meldung `… refused a statement as larger than the site accepts (HTTP 413); raise max_file_size of the site or lower bankbote.statements.max-size` |
+| `created: false`, obwohl die Liste ihn nicht zeigte | zählt als vorhanden: ein anderer Lauf hat ihn inzwischen geliefert |
+| anderes Bankkonto, anderer SHA-256, nicht privat | keine Auszüge mehr an dieses Ziel in diesem Lauf |
+
+Ein gelöschtes Bank Statement kommt beim nächsten Lauf wieder, wie eine gelöschte Datei im Modus `attachment`. Im Log steht bei einem Konto eines solchen Ziels `statements as documents: found …` statt `statements: found …`, im Health-Endpunkt beim Ziel `"statementMode": "document"`.
+
+**Was die Suite `erpnextTest` (`ErpNextStatementDocumentsIT`) in einem echten ERPNext 16.61 mit der App aus diesem Repository belegt:**
+
+- Eine Site ohne die App beantwortet `bankbote.api.ping` mit HTTP 417 und `ValidationError` (Frappe 16, `frappe/handler.py`, `execute_cmd`, und `frappe/__init__.py`, `get_attr`) und die Liste `Bank Statement` mit 403, weil Frappe das Recht vor dem DocType prüft; Bankbote fragt sie nur nach einem erfolgreichen `ping` und liefert ohne App keine Auszüge.
+- Mit der App antwortet `ping` auf GET mit `app`, der Version der App und `api` 1, auf POST mit 403.
+- Die Rolle „Bankbote“ der App allein genügt: Bankbote liest die Bankkonten und Bank Statements und legt Auszüge an, ohne dass ein Bankkonto mit dem Dienstbenutzer geteilt ist und ohne Ordner im Dateimanager. Ein Bankkonto ändern kann der Schlüssel nicht (403).
+- Ein Bank Statement hat einen zufälligen Namen aus zehn Zeichen, das Unternehmen des Bankkontos, Jahr und Nummer aus dem Pfad oder 0, den Titel `<Bankkonto> <Jahr>/<Nummer>` oder `<Bankkonto> <Dateiname>`, und eine private Datei, die an ihm im Feld `file` hängt. Ein Dateiname mit Umlauten kommt über `filename*` unverändert an.
+- Ein Benutzer mit nur der Rolle Accounts User liest Liste, Dokument und Datei und bekommt 403 beim Anlegen, Ändern und Löschen.
+- Ein zweiter Lauf liefert nichts. Derselbe Auszug im Ordner zweier Konten wird zwei Bank Statements; wird eines gelöscht, bleibt die Datei des anderen abrufbar, und der nächste Lauf liefert genau das gelöschte neu.
+- Die Antworten: `created` als Wahrheitswert, `is_private` als Zahl 1, der SHA-256 in 64 Kleinbuchstaben, die Datei unter `/private/files/`; derselbe Inhalt noch einmal gibt `created: false` und dasselbe Dokument, zwei gleiche Lieferungen zugleich ergeben ein Dokument. 404 für ein unbekanntes Bankkonto, 417 für ein Bankkonto, das keines des Unternehmens ist, eine leere Datei, keine lesbare PDF, ein Jahr außerhalb des Bereichs und eine ausdrücklich gesendete 0, 413 für eine Anfrage über 25 MB.
+
+Nicht in dieser Suite belegt, sondern in den Tests der App ([App](app.md)): 403 für ein Bankkonto, das der Dienstbenutzer wegen einer User Permission nicht lesen darf, die Einschränkung durch User Permissions auf Company, die Endungen und „Max File Size“ der System Settings, PDF-Dateien mit JavaScript.
 
 **Nachholen.** Ein fehlgeschlagener Auszug macht den Lauf nicht erfolgreich (Health `DOWN`), hält aber ein [Nachholen](#nachholen) nicht offen: Das Nachholen betrifft das Fenster der Umsätze, und Auszüge werden in jedem Lauf alle betrachtet.
 
@@ -296,6 +338,8 @@ data:
           url: https://erp.unternehmen-b.example.com
           api-key-file: /run/secrets/unternehmen-b/api-key
           api-secret-file: /run/secrets/unternehmen-b/api-secret
+          # Nur mit Kontoauszügen und der App Bankbote in dieser Site, siehe "Anhang oder Dokument".
+          statement-mode: document
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -432,6 +476,16 @@ Nur eine Instanz je Hibiscus Server betreiben, siehe [Architektur](architektur.m
 ### Von 0.3.x auf 0.4.0: neuer Name des Images
 
 Das Image heißt jetzt `ghcr.io/encircle360-oss/bankbote-connector` statt `ghcr.io/encircle360-oss/bankbote`. Für das Update genügt es, den Namen des Images zu ändern, etwa in compose `image: ghcr.io/encircle360-oss/bankbote-connector:<version>` oder im Pod `image:` des Containers `bankbote`. Sonst ändert sich nichts: Konfiguration unter `bankbote.*`, Umgebungsvariablen `BANKBOTE_*`, Ports, Endpunkte, Health-Ausgabe, Log und das Programm `/bankbote` im Image bleiben, wie sie sind. Die Versionen bis einschließlich 0.3.0 bleiben unter dem alten Namen `ghcr.io/encircle360-oss/bankbote` erhältlich. Unter dem alten Namen erscheinen keine neuen Versionen.
+
+### Kontoauszüge von Anhängen auf Dokumente umstellen
+
+Eine Installation, die Auszüge als Anhänge liefert, stellt ein Ziel so um:
+
+1. In der Site die App Bankbote installieren, siehe [App](app.md). Sie bringt die Rolle „Bankbote“ mit; eine von Hand angelegte Rolle gleichen Namens übernimmt sie, wie der Workflow App belegt.
+2. Beim Ziel `statement-mode: document` setzen (oder `BANKBOTE_TARGETS_<n>_STATEMENT_MODE=document`) und Bankbote neu starten.
+3. Nach dem ersten Lauf die Freigaben der Bankkonten für den Dienstbenutzer zurücknehmen (*Teilen*, Dienstbenutzer entfernen); im Modus `document` braucht er sie nicht mehr.
+
+**Was mit den schon angehängten Auszügen geschieht:** nichts. Sie bleiben am Bankkonto hängen. Die beiden Modi wissen nichts voneinander: Im Modus `document` fragt Bankbote nur nach Bank Statements, nicht nach Anhängen. Der erste Lauf nach der Umstellung legt deshalb für **jeden** Auszug im Verzeichnis ein Bank Statement an, auch für die, die schon als Datei am Bankkonto hängen; jeder Auszug steht danach zweimal in ERPNext, einmal als Anhang und einmal als Dokument. Wer die alten Anhänge nicht mehr will, löscht sie in ERPNext von Hand: im Bankkonto unter den Anhängen oder im Dateimanager im Ordner `bankbote.statements.folder` (vorgegeben `Home/Kontoauszüge`). Die Dateien der Bank Statements liegen nicht in diesem Ordner. Zurück auf `attachment` geht ebenso; dann hängt der nächste Lauf jeden Auszug wieder an, der nicht schon als Datei am Bankkonto hängt.
 
 ### Von 0.1.x auf 0.2.0
 

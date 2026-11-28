@@ -35,7 +35,7 @@ public final class RunReportLog {
           account.failed(),
           account.withBankId(),
           account.error() == null ? "" : " (" + account.error() + ")",
-          statements(account.statements())
+          statements(account.statements(), target.statementMode())
         };
         if (!account.successful()) {
           LOG.warn(line, values);
@@ -76,11 +76,13 @@ public final class RunReportLog {
             : Duration.between(report.startedAt(), report.finishedAt()).toMillis());
   }
 
-  private static String statements(StatementReport statements) {
+  private static String statements(StatementReport statements, String mode) {
     if (statements == null) {
       return "";
     }
-    return "; statements: found "
+    return (StatementMode.DOCUMENT.value().equals(mode)
+            ? "; statements as documents: found "
+            : "; statements: found ")
         + statements.found()
         + ", delivered "
         + statements.delivered()

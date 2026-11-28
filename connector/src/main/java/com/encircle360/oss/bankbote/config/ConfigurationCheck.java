@@ -5,6 +5,7 @@ import com.encircle360.oss.bankbote.config.BankboteProperties.Account;
 import com.encircle360.oss.bankbote.config.BankboteProperties.Hibiscus;
 import com.encircle360.oss.bankbote.config.BankboteProperties.Statements;
 import com.encircle360.oss.bankbote.config.BankboteProperties.Target;
+import com.encircle360.oss.bankbote.delivery.StatementMode;
 import com.encircle360.oss.bankbote.secret.Secret;
 import com.encircle360.oss.bankbote.secret.SecretFileException;
 import com.encircle360.oss.bankbote.tls.TlsConfigurationException;
@@ -187,6 +188,12 @@ public final class ConfigurationCheck {
       }
       positive(prefix + ".connect-timeout", target.connectTimeout(), problems);
       positive(prefix + ".request-timeout", target.requestTimeout(), problems);
+      if (StatementMode.parse(target.statementMode()).isEmpty()) {
+        problems.add(
+            prefix
+                + ".statement-mode is neither attachment nor document: "
+                + target.statementMode());
+      }
     }
     Map<String, Long> counts =
         targets.stream()

@@ -196,4 +196,10 @@ registerIntegrationTests(
     "erpnext",
     "Runs Bankbote against a real ERPNext 16 with MariaDB and Redis in containers.",
     Duration.ofMinutes(20),
-)
+).configure {
+    // The Bankbote app of this checkout, which the suite installs on a site of its own.
+    val app = rootDir.parentFile
+    inputs.dir(app.resolve("bankbote"))
+    inputs.file(app.resolve("pyproject.toml"))
+    systemProperty("bankbote.app", app.absolutePath)
+}

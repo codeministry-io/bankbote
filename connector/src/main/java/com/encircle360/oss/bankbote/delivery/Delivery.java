@@ -3,16 +3,19 @@ package com.encircle360.oss.bankbote.delivery;
 import com.encircle360.oss.bankbote.account.Iban;
 import com.encircle360.oss.bankbote.erpnext.AttachedFile;
 import com.encircle360.oss.bankbote.erpnext.CompanyBankAccount;
+import com.encircle360.oss.bankbote.erpnext.DeliveredStatement;
 import com.encircle360.oss.bankbote.erpnext.ErpNextClient;
 import com.encircle360.oss.bankbote.erpnext.ErpNextException;
 import com.encircle360.oss.bankbote.erpnext.ExistingTransaction;
 import com.encircle360.oss.bankbote.erpnext.InsertedTransaction;
+import com.encircle360.oss.bankbote.erpnext.StatementDocument;
 import com.encircle360.oss.bankbote.source.SourceAccount;
 import com.encircle360.oss.bankbote.source.SourceEntries;
 import com.encircle360.oss.bankbote.source.SourceException;
 import com.encircle360.oss.bankbote.source.SourceTransaction;
 import com.encircle360.oss.bankbote.source.TransactionSource;
 import com.encircle360.oss.bankbote.statements.Statement;
+import com.encircle360.oss.bankbote.statements.StatementNumber;
 import com.encircle360.oss.bankbote.statements.StatementScan;
 import com.encircle360.oss.bankbote.statements.StatementSource;
 import com.encircle360.oss.bankbote.statements.UnmappedDirectory;
@@ -45,8 +48,9 @@ import org.slf4j.LoggerFactory;
  * is down, slow or refuses its key delays and fails only its own accounts. Within a target the
  * accounts run one after another.
  *
- * <p>With statements, each target attaches the statement files of its accounts to their Bank
- * Accounts after all its transactions, so a failing statement never keeps a transaction back.
+ * <p>With statements, each target delivers the statement files of its accounts after all its
+ * transactions, so a failing statement never keeps a transaction back: attached to their Bank
+ * Accounts, or as Bank Statements of the Bankbote app in the mode {@link StatementMode#DOCUMENT}.
  */
 public final class Delivery {
 
@@ -61,9 +65,25 @@ public final class Delivery {
   private static final String BANK_ACCOUNT = "Bank Account";
 
   /**
-   * Where the electronic statements come from and the folder of ERPNext's file manager they go to.
+   * Where the electronic statements come from, the folder of ERPNext's file manager attachments go
+   * to, and the mode of each target by its name; a target without one attaches them.
    */
-  public record Statements(StatementSource source, String folder) {}
+  public record Statements(
+      StatementSource source, String folder, Map<String, StatementMode> modes) {
+
+    public Statements {
+      modes = Map.copyOf(modes);
+    }
+
+    /** Statements attached to the Bank Accounts of every target. */
+    public Statements(StatementSource source, String folder) {
+      this(source, folder, Map.of());
+    }
+
+    StatementMode mode(String target) {
+      return modes.getOrDefault(target, StatementMode.ATTACHMENT);
+    }
+  }
 
   private final TransactionSource source;
   private final List<Route> routes;
@@ -184,6 +204,8 @@ public final class Delivery {
     private String stopped;
     private String statementsStopped;
     private boolean folderReady;
+    private boolean appReady;
+    private final StatementMode mode;
 
     TargetRun(
         ErpNextClient target,
@@ -194,6 +216,7 @@ public final class Delivery {
       this.routes = routes;
       this.sourceAccounts = sourceAccounts;
       this.from = from;
+      this.mode = statements == null ? null : statements.mode(target.target());
     }
 
     TargetReport run() {
@@ -206,7 +229,8 @@ public final class Delivery {
           accounts.set(i, accounts.get(i).withStatements(statements(routes.get(i).iban())));
         }
       }
-      return new TargetReport(target.target(), accounts, stopped);
+      return new TargetReport(
+          target.target(), accounts, stopped, mode == null ? null : mode.value());
     }
 
     /**
@@ -251,17 +275,13 @@ public final class Delivery {
         if (statementsStopped != null) {
           throw new Stop(statementsStopped);
         }
-        String bankAccount = bankAccount(iban);
-        if (!folderReady) {
-          if (target.ensureFolder(statements.folder())) {
-            LOG.info("created the folder {} in ERPNext {}", statements.folder(), target.target());
-          }
-          folderReady = true;
+        boolean documents = mode == StatementMode.DOCUMENT;
+        if (documents && !appReady) {
+          target.requireApp();
+          appReady = true;
         }
-        Set<String> held =
-            target.attachedFiles(bankAccount).stream()
-                .map(AttachedFile::contentHash)
-                .collect(Collectors.toCollection(HashSet::new));
+        String bankAccount = bankAccount(iban);
+        Set<String> held = documents ? heldDocuments(bankAccount) : heldAttachments(bankAccount);
         for (Statement statement : found) {
           try {
             deliver(iban, statement, bankAccount, held, tally);
@@ -269,7 +289,7 @@ public final class Delivery {
             if (e.kind() != ErpNextException.Kind.REJECTED) {
               throw e;
             }
-            if (e.status() == 403) {
+            if (e.status() == 403 || (documents && e.status() == 404)) {
               throw new Stop(e.getMessage());
             }
             LOG.warn("a statement of account {} was not delivered: {}", iban, e.getMessage());
@@ -294,6 +314,25 @@ public final class Delivery {
      * renames an upload whose name is taken and keeps one file on disk for equal content, but the
      * MD5 it stores as {@code content_hash} is always that of the content.
      */
+    private Set<String> heldAttachments(String bankAccount) throws ErpNextException {
+      if (!folderReady) {
+        if (target.ensureFolder(statements.folder())) {
+          LOG.info("created the folder {} in ERPNext {}", statements.folder(), target.target());
+        }
+        folderReady = true;
+      }
+      return target.attachedFiles(bankAccount).stream()
+          .map(AttachedFile::contentHash)
+          .collect(Collectors.toCollection(HashSet::new));
+    }
+
+    /** A statement is held when the Bank Account has a Bank Statement with the SHA-256 of it. */
+    private Set<String> heldDocuments(String bankAccount) throws ErpNextException {
+      return target.statementDocuments(bankAccount).stream()
+          .map(StatementDocument::contentSha256)
+          .collect(Collectors.toCollection(HashSet::new));
+    }
+
     private void deliver(
         Iban iban, Statement statement, String bankAccount, Set<String> held, StatementTally tally)
         throws ErpNextException {
@@ -306,6 +345,20 @@ public final class Delivery {
         LOG.warn("a statement of account {} cannot be read: {}", iban, tally.error);
         return;
       }
+      if (mode == StatementMode.DOCUMENT) {
+        deliverDocument(iban, statement, content, bankAccount, held, tally);
+      } else {
+        attach(statement, content, bankAccount, held, tally);
+      }
+    }
+
+    private void attach(
+        Statement statement,
+        byte[] content,
+        String bankAccount,
+        Set<String> held,
+        StatementTally tally)
+        throws ErpNextException {
       String hash = HexFormat.of().formatHex(TransactionIds.digest("MD5").digest(content));
       if (held.contains(hash)) {
         tally.existing++;
@@ -329,6 +382,55 @@ public final class Delivery {
       }
       held.add(hash);
       tally.delivered++;
+    }
+
+    /**
+     * Hands a statement to the Bankbote app, with its year and number only where its path follows
+     * the default layout of Hibiscus. An answer that it existed already, although the list of the
+     * Bank Account did not show it, means another run delivered it meanwhile: it counts as
+     * existing.
+     */
+    private void deliverDocument(
+        Iban iban,
+        Statement statement,
+        byte[] content,
+        String bankAccount,
+        Set<String> held,
+        StatementTally tally)
+        throws ErpNextException {
+      String hash = HexFormat.of().formatHex(TransactionIds.digest("SHA-256").digest(content));
+      if (held.contains(hash)) {
+        tally.existing++;
+        return;
+      }
+      DeliveredStatement kept =
+          target.deliverStatement(
+              bankAccount,
+              statement.sourceName(),
+              statement.sourcePath(),
+              StatementNumber.fromSourcePath(statement.sourcePath()).orElse(null),
+              content);
+      if (!kept.privateFile()
+          || !kept.fileUrl().startsWith(PRIVATE_FILES)
+          || !kept.bankAccount().equals(bankAccount)
+          || !kept.contentSha256().equals(hash)
+          || kept.name().isEmpty()) {
+        throw new ErpNextException(
+            ErpNextException.Kind.INCONSISTENT,
+            "ERPNext "
+                + target.target()
+                + " did not keep a statement private as a Bank Statement of its bank account");
+      }
+      held.add(hash);
+      if (kept.created()) {
+        tally.delivered++;
+      } else {
+        tally.existing++;
+        LOG.info(
+            "ERPNext {} held a statement of account {} already, delivered meanwhile",
+            target.target(),
+            iban);
+      }
     }
 
     private AccountReport account(Iban iban) {

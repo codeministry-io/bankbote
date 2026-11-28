@@ -33,13 +33,16 @@ public final class FakeStatements implements StatementSource {
     return ("%PDF-1.4\n% " + marker + "\n%%EOF\n").getBytes(StandardCharsets.UTF_8);
   }
 
-  /** A statement of the account with the given name of its file, as Bankbote names it. */
+  /**
+   * A statement of the account at the given path below the directory of the account, such as {@code
+   * 2026/2026-010.pdf}, and the name of its attachment, the account and the path.
+   */
   public FakeStatements statement(String iban, String name, byte[] content) {
     Iban account = Iban.parse(iban);
     Path path = Path.of(account.value(), name);
     statements
         .computeIfAbsent(account, key -> new CopyOnWriteArrayList<>())
-        .add(new Statement(path, account.value() + "_" + name));
+        .add(new Statement(path, account.value() + "_" + name, name));
     contents.put(path, content);
     return this;
   }

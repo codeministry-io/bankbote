@@ -69,6 +69,14 @@ Mit `bankbote.statements.directory` liefert jedes Ziel nach seinen Umsätzen die
 | ERPNext nicht erreichbar, Ordner nicht anlegbar, Datei nicht privat oder nicht am richtigen Bankkonto | die Auszüge dieses Ziels für den Rest des Laufs; die Umsätze sind dann schon geliefert |
 | ein unerwarteter Fehler | die Auszüge dieses Kontos |
 
+### Als Dokument der App
+
+Für ein Ziel mit `statement-mode: document` gehen die Auszüge nicht als Anhang, sondern als Dokumente des DocTypes „Bank Statement“ der App Bankbote aus diesem Repository ([App](app.md), [Betrieb](betrieb.md#anhang-oder-dokument)). Die Schritte 1 und 2 bleiben, ohne Ordner; dazu kommt vor dem ersten Auszug je Ziel und Lauf `bankbote.api.ping`, das die App und die Version 1 ihrer Schnittstelle verlangt. Schritt 3 wird:
+
+3. Je Auszug: Inhalt lesen, SHA-256 bilden; hat das Bankkonto ein Bank Statement mit diesem `content_sha256` (Liste über `GET /api/resource/Bank Statement`), ist er vorhanden. Sonst geht er als `multipart/form-data` an `bankbote.api.deliver_statement`, mit Bankkonto, Datei, `source_path` und, nur bei einem Pfad in der Vorgabe von Hibiscus, `statement_year` und `statement_number` (`statements/StatementNumber`, Belege unter [Hibiscus Server](hibiscus.md#elektronische-kontoauszüge)). Die Antwort muss das Bankkonto, den gesendeten SHA-256 und eine private Datei tragen.
+
+Die Kennung ist auch hier der Inhalt, je Bankkonto; die App hält `(bank_account, content_sha256)` eindeutig und legt für einen vorhandenen Inhalt nichts an (`created: false`). Diese Antwort zählt Bankbote als vorhanden: Sie kommt nur, wenn ein anderer Lauf den Auszug zwischen der Liste und der Übergabe geliefert hat. Den SHA-256 bildet Bankbote selbst mit dem JDK; Jahr und Nummer sind nur Angaben für Menschen, keine Kennung. Ohne App, mit einer anderen Version oder einer unlesbaren Antwort auf `ping` bekommt das Ziel in diesem Lauf keine Auszüge; einen Rückfall auf Anhänge gibt es nicht, weil ein Ziel sonst Auszüge an zwei Stellen hielte. Die Fehler folgen der Tabelle oben; dazu beendet eine Antwort 404 (Bankkonto unbekannt) wie 403 nur die Auszüge des Kontos.
+
 ## Idempotenz
 
 Die `transaction_id` folgt aus dem Umsatz selbst, nicht aus der Datenbank der Quelle, siehe [Die Kennung](#die-kennung-transaction_id). Sie ist für jeden Lauf gleich. Vor dem Anlegen fragt Bankbote ERPNext nach genau diesen Kennungen am Bankkonto:
@@ -181,7 +189,7 @@ Felder vom Typ Data werden auf die 140 Zeichen von Frappe gekürzt, `transaction
 - **Anlegen mit `docstatus` 1:** kein Entwurf zwischen Anlegen und Einreichen, und die Rechte Create und Submit genügen; Entwürfe, die es trotzdem gibt, meldet Bankbote, statt sie einzureichen.
 - **Ein Lauf für alle Konten statt je Konto:** Die Benachrichtigung des Hibiscus Servers nennt ein Konto, kommt aber vor dessen Umsätzen und nicht für jede Synchronisierung. Ein Lauf über alle Konten mit Verzögerung ist einfacher und verpasst nichts.
 - **Kein eigener Zustand:** Ohne Datenbank kann nichts zwischen Bankbote und ERPNext auseinanderlaufen. Der Preis sind wenige Anfragen je Konto und Lauf.
-- **Kontoauszüge aus Dateien:** Hibiscus Server hat für Kontoauszüge weder JSON-Bean noch XML-RPC-Dienst ([Hibiscus Server](hibiscus.md#elektronische-kontoauszüge)); die Dateien auf dem gemeinsamen Volume sind die einzige Schnittstelle. Sie kommen als Anhang an das Bankkonto, weil ERPNext 16 dafür keinen eigenen DocType hat und Bankbote keinen anlegt.
+- **Kontoauszüge aus Dateien:** Hibiscus Server hat für Kontoauszüge weder JSON-Bean noch XML-RPC-Dienst ([Hibiscus Server](hibiscus.md#elektronische-kontoauszüge)); die Dateien auf dem gemeinsamen Volume sind die einzige Schnittstelle. ERPNext 16 hat für Kontoauszüge keinen eigenen DocType; die App Bankbote dieses Repositories bringt einen mit, „Bank Statement“. Mit ihr bekommt ein Ziel die Auszüge als Dokumente (`statement-mode: document`); ohne sie kommen sie als Anhang an das Bankkonto (`attachment`, die Vorgabe), damit der Connector auch mit ERPNext allein auskommt.
 - **Virtuelle Threads je Ziel:** Ziele sind voneinander unabhängig; innerhalb eines Ziels bleibt die Reihenfolge der Umsätze erhalten.
 - **Keine Abhängigkeiten außer Spring Boot:** HTTP über `java.net.http`, JSON über das Baummodell von Jackson aus Spring Boot. Das hält das native Image frei von Reflexion auf eigene Klassen.
 

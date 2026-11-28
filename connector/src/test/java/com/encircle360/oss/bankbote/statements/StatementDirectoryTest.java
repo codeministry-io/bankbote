@@ -239,4 +239,22 @@ class StatementDirectoryTest {
     assertThat(new Statement(root.resolve(A1 + "/2026-001.pdf"), A1 + "_2026-001.pdf"))
         .hasToString("Statement");
   }
+
+  @Test
+  void givesEachStatementItsPathBelowTheDirectoryOfItsAccountAndItsNameThere() throws Exception {
+    file(A1 + "/2026/2026-010.pdf", "%PDF-1.4 A1 10");
+    file(A1 + "/2026-001.pdf", "%PDF-1.4 A1 1");
+    file(A1 + "/archiv/2025/12/2025-012.pdf", "%PDF-1.4 A1 12");
+
+    StatementScan scan = directory.scan(Iban.parse(A1));
+
+    assertThat(scan.statements())
+        .extracting(Statement::sourcePath, Statement::sourceName)
+        .containsExactly(
+            org.assertj.core.groups.Tuple.tuple("2026-001.pdf", "2026-001.pdf"),
+            org.assertj.core.groups.Tuple.tuple("2026/2026-010.pdf", "2026-010.pdf"),
+            org.assertj.core.groups.Tuple.tuple("archiv/2025/12/2025-012.pdf", "2025-012.pdf"));
+    assertThat(new Statement(root.resolve(A1 + "/2026-002.pdf"), A1 + "_2026-002.pdf").sourcePath())
+        .isEqualTo("2026-002.pdf");
+  }
 }

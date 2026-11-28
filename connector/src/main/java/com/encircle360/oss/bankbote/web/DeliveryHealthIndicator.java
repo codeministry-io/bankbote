@@ -71,6 +71,9 @@ public class DeliveryHealthIndicator implements HealthIndicator {
     details.put("name", target.name());
     details.put("successful", target.successful());
     details.put("error", target.error());
+    if (target.statementMode() != null) {
+      details.put("statementMode", target.statementMode());
+    }
     List<Map<String, Object>> accounts =
         target.accounts().stream().map(DeliveryHealthIndicator::account).toList();
     details.put("accounts", accounts);

@@ -22,8 +22,12 @@ import javax.net.ssl.SSLContext;
  */
 public final class FakeHttpServer implements AutoCloseable {
 
-  /** A recorded request. */
-  public record Request(String method, URI uri, Map<String, List<String>> headers, String body) {
+  /**
+   * A recorded request; {@code body} is the content read as UTF-8, {@code bytes} the content as it
+   * came, for a body with binary parts.
+   */
+  public record Request(
+      String method, URI uri, Map<String, List<String>> headers, String body, byte[] bytes) {
 
     public String header(String name) {
       return headers.entrySet().stream()
@@ -105,13 +109,14 @@ public final class FakeHttpServer implements AutoCloseable {
 
   private void exchange(HttpExchange exchange) throws IOException {
     try (exchange) {
-      String body = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
+      byte[] received = exchange.getRequestBody().readAllBytes();
       Request request =
           new Request(
               exchange.getRequestMethod(),
               exchange.getRequestURI(),
               Map.copyOf(exchange.getRequestHeaders()),
-              body);
+              new String(received, StandardCharsets.UTF_8),
+              received);
       requests.add(request);
       Response response;
       try {
