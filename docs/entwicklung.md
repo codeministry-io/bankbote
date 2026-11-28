@@ -2,7 +2,7 @@
 
 ## Aufbau des Repositories
 
-Der Dienst, Bankbote Connector, ist ein Gradle-Projekt im Verzeichnis `connector/`. Dort liegen Wrapper, Build, Quelltext, Tests und `Containerfile`; Dokumentation, CI und pre-commit liegen im Wurzelverzeichnis des Repositories.
+Der Dienst, Bankbote Connector, ist ein Gradle-Projekt im Verzeichnis `connector/`. Dort liegen Wrapper, Build, Quelltext, Tests und `Containerfile`; Dokumentation, CI und pre-commit liegen im Wurzelverzeichnis des Repositories. Die Frappe-App `bankbote` liegt ebenfalls im Wurzelverzeichnis, mit `pyproject.toml` und dem Paket `bankbote/`, siehe [Die App](#die-app).
 
 | Pfad | Inhalt |
 |---|---|
@@ -17,6 +17,7 @@ Der Dienst, Bankbote Connector, ist ein Gradle-Projekt im Verzeichnis `connector
 | `connector/Containerfile`, `connector/.dockerignore` | natives Image mit GraalVM, Laufzeit auf distroless; Kontext des Builds ist `connector/` |
 | `.github/workflows/` | CI, siehe unten |
 | `.github/scripts/smoke-test.sh` | Rauchtest des Images: gehärtet, mit eingehängter `application.yaml` ohne Argumente, Probe-Port von außerhalb des Containers, Start ohne und mit fehlerhafter Konfiguration |
+| `pyproject.toml`, `bankbote/` | die Frappe-App, siehe [Die App](#die-app) und [App](app.md) |
 | `docs/` | Dokumentation |
 
 ## Einrichtung
@@ -66,6 +67,42 @@ Die Tests laufen auf der JVM und nur gegen Server auf `127.0.0.1`, die sie selbs
 
 Was nur gegen einen echten Hibiscus Server und ein echtes ERPNext geprüft werden kann, steht im [README](../README.md#was-getestet-ist-und-was-nicht) und in [Betrieb](betrieb.md#der-dienstbenutzer-in-erpnext).
 
+## Die App
+
+Die App braucht Python 3.14 und für ihre Tests mit Frappe eine Bench mit Frappe und ERPNext 16 und einer Site mit ERPNext. Ohne Bench laufen die Module ohne Frappe-Import (`bankbote/rules.py`, `bankbote/about.py`) und die Tests, die nur Dateien lesen:
+
+```bash
+python3.14 -m venv .venv && .venv/bin/pip install -r requirements-dev.txt
+.venv/bin/pytest           # the tests without bench, testpaths in pyproject.toml
+.venv/bin/pytest --cov     # with coverage of the modules without Frappe; fails below 100 %
+```
+
+Mit einer Bench:
+
+```bash
+cd $PATH_TO_YOUR_BENCH
+bench get-app --soft-link ~/src/bankbote
+bench --site <site> install-app bankbote
+bench --site <site> set-config allow_tests true
+bench --site <site> run-tests --app bankbote --coverage
+```
+
+Die Tests mit Frappe legen erfundene Unternehmen, Bankkonten und Benutzer an und schreiben sie fest, weil ihre HTTP-Anfragen in eigenen Threads mit eigener Datenbankverbindung laufen (`bankbote/tests/helpers.py`); eine Site nur für Tests nehmen. Lokal ist eine Bench nicht nötig: Der Job `frappe` der CI baut eine.
+
+| Test | prüft |
+|---|---|
+| `test_rules.py` | Jahr, Nummer, Dateiname, Pfad an der Quelle, Inhalt, SHA-256 und Titel eines gelieferten Auszugs |
+| `test_doctype_files.py`, `test_app_files.py` | Definition des DocTypes nach dem Vertrag mit dem Connector, Paketdaten, Hooks, die Version gegen die des Connectors, keine weiteren Eingriffe in ERPNext |
+| `test_menu.py`, `test_about_files.py`, `test_translations.py` | Seitenleiste, Eintrag in der Leiste und Arbeitsbereich mit Symbolen, die der Desk hat (`tests/desk_symbols.txt`); Kasten „Über Bankbote“; jede deutsche Zeile |
+| `test_bank_statement.py` | was Accounts User, Accounts Manager und der Dienstbenutzer sehen und dürfen, User Permissions auf Company, Löschen mit der Datei, ein Auszug von Hand über die REST-API, der eindeutige Index |
+| `test_api.py` | `ping` und `deliver_statement` über HTTP mit jedem Status der [API](app.md#api), gleichzeitige Anfragen, Rücknahme der Datei |
+| `test_role.py` | Rechte der Rolle, Standardrechte der anderen Rollen, Rolle von Hand, zweiter Migrate |
+| `test_desk.py` | Arbeitsbereich, Seitenleiste, Leiste von ERPNext, Kasten und Verbindungen am Bankkonto in einer Site |
+
+Der Job `frappe` in `app.yml` legt vor der Installation die Rolle `Bankbote` von Hand an, wie die Anleitung des Connectors es bisher verlangte, installiert die App, führt zweimal `bench migrate` aus und vergleicht die Rechte auf Bank Transaction und Bank Account danach (`bankbote/tests/ci.py`), lässt die Tests mit Abdeckung laufen, entfernt die App und prüft die Site ohne sie.
+
+**Symbole:** `bankbote/tests/desk_symbols.txt` listet die Symbole der Sprites von Frappe 16.61.0 und ERPNext 16.61.0. Für eine neue Version die `<symbol>`-Elemente mit `id` `icon-…` oder `es-…` aus den Dateien unter `app_include_icons` ihrer `hooks.py` neu auflisten.
+
 ## Integrationstests
 
 Die Integrationstests unter `connector/src/integrationTest` lassen Bankbote gegen echte Server in Containern laufen. Sie haben ein eigenes Source-Set und eigene Gradle-Tasks, liegen außerhalb der Abdeckungsgrenze der Unit-Tests und laufen nicht mit `./gradlew check`. Sie nutzen die nachgebauten Server der Unit-Tests mit, wo ein echter fehlt.
@@ -91,6 +128,7 @@ BANKBOTE_IMAGE_HIBISCUS_SERVER=hibiscus-server:local ./gradlew hibiscusTest
 ## Stil
 
 - Java 25, Spring Boot 4, google-java-format über Spotless; `javac` mit `-Xlint:all -Werror`.
+- Die App: Python 3.14, `ruff` mit der Konfiguration in `pyproject.toml`, Tabs wie im Frappe-Ökosystem; Englisch als Quellsprache der Oberfläche, Deutsch in `bankbote/translations/de.csv`.
 - Code, Kommentare und Commits englisch, Dokumentation, Issues und Pull Requests deutsch.
 - Geld ist `BigDecimal`, nie `double`; Beträge werden nie gerundet, sondern genau gelesen oder abgelehnt.
 - Was Geheimnisse oder persönliche Daten trägt, hat ein `toString()`, das sie nicht zeigt.
@@ -101,18 +139,21 @@ BANKBOTE_IMAGE_HIBISCUS_SERVER=hibiscus-server:local ./gradlew hibiscusTest
 
 | Workflow | Jobs |
 |---|---|
-| `tests.yml` | `./gradlew check` in `connector/`: Tests, Format, Abdeckung |
+| `tests.yml` | `./gradlew check` in `connector/`: Tests, Format, Abdeckung; in Pull Requests nur, wenn sie `connector/` berühren |
+| `app.yml` | die App: Tests ohne Bench mit Abdeckung, die Regeln von Frappe für semgrep, und in einer Site mit Frappe und ERPNext `version-16` Installation über eine Rolle von Hand, zwei Migrates, die Tests mit Abdeckung und das Entfernen; nur, wenn eine Änderung die App, `pyproject.toml`, `requirements-dev.txt`, das README, `docs/app.md` oder `connector/build.gradle.kts` (die Version) berührt |
 | `integration-erpnext.yml` | `./gradlew erpnextTest` in Pull Requests, die ERPNext-Client, Lieferung, Konfiguration, die Suite oder den Build berühren, auf `main` und wöchentlich, mit 35 min Zeitlimit; ein fehlgeschlagener wöchentlicher Lauf öffnet oder ergänzt ein Issue. Das Image ist groß und eine neue Site braucht Minuten, deshalb nicht in jedem Pull Request |
-| `integration.yml` | `./gradlew hibiscusTest` in jedem Pull Request, auf `main` und wöchentlich: die Suite braucht etwa eine Minute, und der wöchentliche Lauf bemerkt Änderungen an Images oder Runner zwischen den Pull Requests |
-| `linters.yml` | pre-commit: Dateihygiene, `shellcheck`, `hadolint`, `zizmor`, Spotless |
-| `security.yml` | `gitleaks` über die ganze Historie, `zizmor`, Trivy über die Bibliotheken des ausführbaren Jars, CodeQL |
+| `integration.yml` | `./gradlew hibiscusTest` in jedem Pull Request, der `connector/` berührt, auf `main` und wöchentlich: die Suite braucht etwa eine Minute, und der wöchentliche Lauf bemerkt Änderungen an Images oder Runner zwischen den Pull Requests |
+| `linters.yml` | pre-commit: Dateihygiene, `shellcheck`, `hadolint`, `zizmor`, Spotless, `ruff` |
+| `security.yml` | `gitleaks` über die ganze Historie, `zizmor`, Trivy über die Bibliotheken des ausführbaren Jars, CodeQL für Java und Python |
 | `image.yml` | natives Image und Container aus `connector/` für `linux/amd64` und `linux/arm64` auf eigenen Runnern, Rauchtest mit erfundenen Zugangsdaten, gehärtet und mit Probe-Port; veröffentlicht nur, wenn `release.yml` es aufruft |
-| `release.yml` | bei einem Tag `vX.Y.Z`: prüft Tag gegen `version` in `connector/build.gradle.kts` und `CHANGELOG.md`, veröffentlicht `ghcr.io/encircle360-oss/bankbote-connector:X.Y.Z` und `:X.Y` mit SBOM und Provenienz und legt das GitHub-Release mit dem Abschnitt aus dem Changelog an |
+| `release.yml` | bei einem Tag `vX.Y.Z`: prüft Tag gegen `version` in `connector/build.gradle.kts`, `__version__` in `bankbote/__init__.py` und `CHANGELOG.md`, veröffentlicht `ghcr.io/encircle360-oss/bankbote-connector:X.Y.Z` und `:X.Y` mit SBOM und Provenienz und legt das GitHub-Release mit dem Abschnitt aus dem Changelog an |
 
 Alle Actions sind per Commit-SHA mit der Version als Kommentar gepinnt, die Basis-Images und die Images der Integrationstests per Digest, Gradle per SHA-256 der Verteilung, die Plugins und Bibliotheken exakt (die Bibliotheken über die BOM von Spring Boot). Dependabot schlägt wöchentlich Updates vor, mit sieben Tagen Wartezeit.
 
 ## Ein Release
 
-1. `version` in `connector/build.gradle.kts` auf `X.Y.Z` setzen und in `CHANGELOG.md` den Abschnitt `## [X.Y.Z] - JJJJ-MM-TT` anlegen, per Pull Request.
-2. Nach dem Merge den Tag `vX.Y.Z` auf den Merge-Commit setzen. `release.yml` baut, prüft und veröffentlicht.
-3. Danach `version` auf die nächste `-SNAPSHOT` setzen.
+Connector und App haben eine Version und einen Tag. Die App schreibt sie in der Form von PEP 440: `X.Y.Z` im Connector ist `X.Y.Z` in der App, `X.Y.Z-SNAPSHOT` ist `X.Y.Z.dev0`. `bankbote/tests/test_app_files.py` vergleicht beide in jedem Lauf von `app.yml`, `release.yml` den Tag mit beiden.
+
+1. `version` in `connector/build.gradle.kts` und `__version__` in `bankbote/__init__.py` auf `X.Y.Z` setzen und in `CHANGELOG.md` den Abschnitt `## [X.Y.Z] - JJJJ-MM-TT` anlegen, per Pull Request.
+2. Nach dem Merge den Tag `vX.Y.Z` auf den Merge-Commit setzen. `release.yml` baut, prüft und veröffentlicht das Image; die App installiert eine Site mit `bench get-app … --branch vX.Y.Z`.
+3. Danach `version` auf die nächste `-SNAPSHOT` und `__version__` auf die passende `.dev0` setzen.

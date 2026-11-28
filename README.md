@@ -181,6 +181,13 @@ Gegen ein **laufendes ERPNext 16.61** mit MariaDB und Redis in Containern, mit z
 - **Kontoauszüge brauchen Write auf das Bankkonto.** Frappe hängt eine Datei nur an ein Dokument, das der Benutzer schreiben darf. Wer Kontoauszüge einschaltet, teilt die Bankkonten mit dem Dienstbenutzer zum Schreiben; damit kann der Schlüssel diese Bankkonten auch ändern. Siehe [Betrieb](docs/betrieb.md#rechte-für-kontoauszüge).
 - **Kontoauszüge nur aus Dateien.** Hibiscus Server hat für sie keine Schnittstelle; Bankbote braucht den Ordner, in den Hibiscus sie ablegt, und dessen vorgegebene Ordner-Vorlage `${iban}/${jahr}`. Das Intervall des Abrufs lässt sich in der Web-Konsole des Servers nicht einstellen.
 
+## Zwei Teile
+
+Das Repository hält zwei Teile mit einer Version und einem Tag:
+
+- **Bankbote Connector** unter `connector/`: der Dienst, wie oben beschrieben, als Image `ghcr.io/encircle360-oss/bankbote-connector`. Für Umsätze braucht ERPNext nichts weiter.
+- **Die Frappe-App `bankbote`** im Wurzelverzeichnis, optional: Sie gibt ERPNext 16 einen eigenen Beleg für elektronische Kontoauszüge (`Bank Statement`), die Rolle `Bankbote` für den Dienstbenutzer und eine API, über die der Connector Kontoauszüge liefert. Installation mit `bench get-app` und `bench install-app`, siehe [App](docs/app.md). Der Connector nutzt die App noch nicht; bis dahin hängt er Kontoauszüge an das Bankkonto.
+
 ## Dokumentation
 
 - [Architektur](docs/architektur.md): Bausteine, Ablauf eines Laufs, Entscheidungen
@@ -188,6 +195,7 @@ Gegen ein **laufendes ERPNext 16.61** mit MariaDB und Redis in Containern, mit z
 - [Betrieb](docs/betrieb.md): Container, Netzwerk-Namespace, Dienstbenutzer in ERPNext, Zertifikat, Nachholen, Health und Log
 - [Konfiguration](docs/konfiguration.md): alle Schlüssel und ihre Prüfung
 - [Sicherheit](docs/sicherheit.md): Sicherheitsmodell, Annahmen, Grenzen
+- [App](docs/app.md): die Frappe-App für ERPNext: Kontoauszüge als eigener Beleg, Rolle des Dienstbenutzers, API, Installation und Entfernen
 - [Entwicklung](docs/entwicklung.md): Aufbau, Tests, Stil, CI
 - [Mitwirken](CONTRIBUTING.md), [Hinweise für Coding-Agenten](AGENTS.md), [Sicherheitslücken melden](SECURITY.md), [Änderungen](CHANGELOG.md)
 

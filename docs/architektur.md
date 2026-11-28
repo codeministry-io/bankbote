@@ -184,3 +184,16 @@ Felder vom Typ Data werden auf die 140 Zeichen von Frappe gekürzt, `transaction
 - **Kontoauszüge aus Dateien:** Hibiscus Server hat für Kontoauszüge weder JSON-Bean noch XML-RPC-Dienst ([Hibiscus Server](hibiscus.md#elektronische-kontoauszüge)); die Dateien auf dem gemeinsamen Volume sind die einzige Schnittstelle. Sie kommen als Anhang an das Bankkonto, weil ERPNext 16 dafür keinen eigenen DocType hat und Bankbote keinen anlegt.
 - **Virtuelle Threads je Ziel:** Ziele sind voneinander unabhängig; innerhalb eines Ziels bleibt die Reihenfolge der Umsätze erhalten.
 - **Keine Abhängigkeiten außer Spring Boot:** HTTP über `java.net.http`, JSON über das Baummodell von Jackson aus Spring Boot. Das hält das native Image frei von Reflexion auf eigene Klassen.
+
+## Die App in ERPNext
+
+Neben dem Connector hält das Repository die Frappe-App `bankbote` ([App](app.md)). Sie läuft in ERPNext, nicht neben dem Hibiscus Server, und kennt den Connector nur über ihre API: `bankbote.api.ping` sagt, ob die App da ist und welche Version der API sie spricht, `bankbote.api.deliver_statement` legt einen Kontoauszug als private Datei an einem neuen `Bank Statement` an, in einer Transaktion und je Bankkonto und SHA-256 des Inhalts nur einmal. Was ein Bankkonto schon hält, liest der Connector über die REST-API von Frappe.
+
+| Modul | Aufgabe |
+|---|---|
+| `bankbote/rules.py` | Jahr, Nummer, Dateiname, Pfad an der Quelle, Inhalt, SHA-256 und Titel eines Auszugs, ohne Frappe |
+| `bankbote/api.py` | die beiden Methoden der API |
+| `bankbote/bankbote/doctype/bank_statement/` | der DocType mit Controller und eindeutigem Index |
+| `bankbote/install.py` | die Rechte der Rolle `Bankbote` bei Installation und Migrate; beim Entfernen der Kasten „Über Bankbote“ |
+| `bankbote/dashboard.py` | die Kontoauszüge in den Verbindungen eines Bankkontos |
+| `bankbote/about.py`, `bankbote/about_block.py` | der Kasten „Über Bankbote“ im Arbeitsbereich |

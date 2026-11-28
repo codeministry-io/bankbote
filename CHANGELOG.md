@@ -4,6 +4,10 @@ Alle nennenswerten Änderungen an Bankbote stehen in dieser Datei. Das Format fo
 
 ## [Unreleased]
 
+### Hinzugefügt
+
+- **Die Frappe-App `bankbote` für ERPNext 16**, im selben Repository und mit derselben Version wie der Connector: der DocType Bank Statement (Kontoauszug) für elektronische Kontoauszüge als private PDF-Datei an einem Bankkonto des Unternehmens, eindeutig je Bankkonto und SHA-256 des Inhalts; die Rolle `Bankbote`, der die App bei Installation und Migrate die Rechte auf Bank Transaction und Bank Account gibt, ohne die Rechte anderer Rollen zu ändern; die API `bankbote.api.ping` und `bankbote.api.deliver_statement`; die Kontoauszüge in den Verbindungen eines Bankkontos; ein Arbeitsbereich „Bankbote“ mit Seitenleiste und Eintrag in der Leiste von ERPNext. Der Connector liefert noch nicht an die App. Siehe [App](docs/app.md).
+
 ### Geändert
 
 - **Das Image heißt jetzt `ghcr.io/encircle360-oss/bankbote-connector`** statt `ghcr.io/encircle360-oss/bankbote`; der Dienst heißt Bankbote Connector. Für das Update genügt der neue Name des Images. Konfiguration (`bankbote.*`), Umgebungsvariablen (`BANKBOTE_*`), Ports, Endpunkte, Health-Ausgabe, Log und das Programm `/bankbote` im Image bleiben gleich, siehe [Betrieb](docs/betrieb.md#von-03x-auf-040-neuer-name-des-images). Die Versionen bis einschließlich 0.3.0 bleiben unter `ghcr.io/encircle360-oss/bankbote` erhältlich; dort erscheinen keine neuen Versionen. Die SBOMs am GitHub-Release heißen entsprechend `bankbote-connector-vX.Y.Z-<arch>.spdx.json`.
