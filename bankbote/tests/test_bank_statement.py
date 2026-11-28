@@ -101,6 +101,51 @@ class BankStatementTest(IntegrationTestCase):
 		self.assertFalse(frappe.db.exists("File", {"file_url": statement["file_url"]}))
 		self.assertFalse(os.path.exists(path))
 
+	def test_the_same_content_for_two_accounts_survives_deleting_one_of_them(self):
+		"""Frappe keeps equal content once on disk: the second File reuses the file of the first
+		(File.save_file, frappe/core/doctype/file/file.py). Deleting a File removes the file on disk only when no
+		other File has the same content_hash (File._delete_file_on_disk, frappe/core/doctype/file/file.py line 696
+		in Frappe version-16 at 8b19f8c), so the statement of the other account keeps its file."""
+		content = make_pdf()
+		north = deliver(self.service, self.accounts.north, content).message
+		south = deliver(self.service, self.accounts.south, content).message
+		self.assertIs(north["created"], True)
+		self.assertIs(south["created"], True)
+		self.assertNotEqual(north["name"], south["name"])
+		files = {
+			row.attached_to_name: row
+			for row in frappe.get_all(
+				"File",
+				filters={
+					"attached_to_doctype": "Bank Statement",
+					"attached_to_name": ["in", [north["name"], south["name"]]],
+				},
+				fields=["name", "attached_to_name", "file_url"],
+			)
+		}
+		self.assertEqual(sorted(files), sorted([north["name"], south["name"]]))
+		self.assertNotEqual(files[north["name"]].name, files[south["name"]].name)
+		self.assertEqual(
+			get_file_path(files[north["name"]].file_url), get_file_path(files[south["name"]].file_url)
+		)
+
+		self.assertIn(request("DELETE", resource(south["name"]), self.manager).status, (200, 202))
+		self.assertFalse(frappe.db.exists("Bank Statement", south["name"]))
+		self.assertFalse(frappe.db.exists("File", files[south["name"]].name))
+		self.assertTrue(frappe.db.exists("File", files[north["name"]].name))
+		with open(get_file_path(north["file_url"]), "rb") as stored:
+			self.assertEqual(stored.read(), content)
+		download = request("GET", north["file_url"], self.reader)
+		self.assertEqual(download.status, 200)
+		self.assertEqual(download.text.encode(), content)
+
+		again = deliver(self.service, self.accounts.south, content)
+		self.assertEqual(again.status, 200, again.text)
+		self.assertIs(again.message["created"], True)
+		self.assertNotEqual(again.message["name"], south["name"])
+		self.assertEqual(again.message["content_sha256"], north["content_sha256"])
+		self.assertEqual(request("GET", again.message["file_url"], self.reader).text.encode(), content)
+
 	def test_a_statement_made_by_hand_gets_the_hash_of_its_file_and_the_file_attached(self):
 		"""Through the REST API, as a person with the right to create one would: the file first, then the
 		document that names it; the hash in the request does not count."""
