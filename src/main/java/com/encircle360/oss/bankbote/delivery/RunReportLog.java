@@ -1,5 +1,6 @@
 package com.encircle360.oss.bankbote.delivery;
 
+import com.encircle360.oss.bankbote.statements.UnmappedDirectory;
 import java.time.Duration;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -23,7 +24,7 @@ public final class RunReportLog {
       for (AccountReport account : target.accounts()) {
         String line =
             "target {} account {}: found {}, delivered {}, existing {}, pending {}, failed {},"
-                + " with bank id {}{}";
+                + " with bank id {}{}{}";
         Object[] values = {
           target.name(),
           account.iban(),
@@ -33,9 +34,10 @@ public final class RunReportLog {
           account.pending(),
           account.failed(),
           account.withBankId(),
-          account.error() == null ? "" : " (" + account.error() + ")"
+          account.error() == null ? "" : " (" + account.error() + ")",
+          statements(account.statements())
         };
-        if (account.failed() > 0 || account.error() != null) {
+        if (!account.successful()) {
           LOG.warn(line, values);
         } else {
           LOG.info(line, values);
@@ -50,6 +52,21 @@ public final class RunReportLog {
           account.sourceId(),
           account.found() < 0 ? "unknown number of" : account.found());
     }
+    if (report.unmappedStatements() != null) {
+      for (UnmappedDirectory directory : report.unmappedStatements()) {
+        if (directory.iban().equals("none")) {
+          LOG.warn(
+              "{} file(s) of the statements directory are not below a directory named by a valid"
+                  + " IBAN; they go nowhere",
+              directory.files());
+        } else {
+          LOG.warn(
+              "the statements of account {} are mapped to no target; its {} file(s) go nowhere",
+              directory.iban(),
+              directory.files());
+        }
+      }
+    }
     LOG.info(
         "run from {} {} in {} ms",
         report.from(),
@@ -57,5 +74,22 @@ public final class RunReportLog {
         report.startedAt() == null || report.finishedAt() == null
             ? 0
             : Duration.between(report.startedAt(), report.finishedAt()).toMillis());
+  }
+
+  private static String statements(StatementReport statements) {
+    if (statements == null) {
+      return "";
+    }
+    return "; statements: found "
+        + statements.found()
+        + ", delivered "
+        + statements.delivered()
+        + ", existing "
+        + statements.existing()
+        + ", skipped "
+        + statements.skipped()
+        + ", failed "
+        + statements.failed()
+        + (statements.error() == null ? "" : " (" + statements.error() + ")");
   }
 }

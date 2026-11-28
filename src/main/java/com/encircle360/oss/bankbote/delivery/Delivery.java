@@ -1,6 +1,7 @@
 package com.encircle360.oss.bankbote.delivery;
 
 import com.encircle360.oss.bankbote.account.Iban;
+import com.encircle360.oss.bankbote.erpnext.AttachedFile;
 import com.encircle360.oss.bankbote.erpnext.CompanyBankAccount;
 import com.encircle360.oss.bankbote.erpnext.ErpNextClient;
 import com.encircle360.oss.bankbote.erpnext.ErpNextException;
@@ -11,15 +12,23 @@ import com.encircle360.oss.bankbote.source.SourceEntries;
 import com.encircle360.oss.bankbote.source.SourceException;
 import com.encircle360.oss.bankbote.source.SourceTransaction;
 import com.encircle360.oss.bankbote.source.TransactionSource;
+import com.encircle360.oss.bankbote.statements.Statement;
+import com.encircle360.oss.bankbote.statements.StatementScan;
+import com.encircle360.oss.bankbote.statements.StatementSource;
+import com.encircle360.oss.bankbote.statements.UnmappedDirectory;
+import java.io.IOException;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashSet;
+import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -35,6 +44,9 @@ import org.slf4j.LoggerFactory;
  * <p>Targets run side by side, each in its own virtual thread with its own client, so a target that
  * is down, slow or refuses its key delays and fails only its own accounts. Within a target the
  * accounts run one after another.
+ *
+ * <p>With statements, each target attaches the statement files of its accounts to their Bank
+ * Accounts after all its transactions, so a failing statement never keeps a transaction back.
  */
 public final class Delivery {
 
@@ -45,17 +57,39 @@ public final class Delivery {
       Comparator.comparing(SourceTransaction::bookingDate)
           .thenComparing(SourceTransaction::id, TransactionIds.SOURCE_ID_ORDER);
 
+  private static final String PRIVATE_FILES = "/private/files/";
+  private static final String BANK_ACCOUNT = "Bank Account";
+
+  /**
+   * Where the electronic statements come from and the folder of ERPNext's file manager they go to.
+   */
+  public record Statements(StatementSource source, String folder) {}
+
   private final TransactionSource source;
   private final List<Route> routes;
   private final List<ErpNextClient> targets;
   private final Clock clock;
+  private final Statements statements;
 
   public Delivery(
       TransactionSource source, List<Route> routes, List<ErpNextClient> targets, Clock clock) {
+    this(source, routes, targets, clock, null);
+  }
+
+  /**
+   * @param statements where statements come from and go to, or null when they are not delivered
+   */
+  public Delivery(
+      TransactionSource source,
+      List<Route> routes,
+      List<ErpNextClient> targets,
+      Clock clock,
+      Statements statements) {
     this.source = source;
     this.routes = List.copyOf(routes);
     this.targets = List.copyOf(targets);
     this.clock = clock;
+    this.statements = statements;
   }
 
   /** Delivers what is missing of the transactions booked on {@code from} or later. */
@@ -93,8 +127,28 @@ public final class Delivery {
     } catch (ExecutionException e) {
       throw new IllegalStateException("a target run failed unexpectedly", e.getCause());
     }
+    List<UnmappedAccount> unmapped = unmapped(byIban, withoutIban, from);
     return new RunReport(
-        startedAt, clock.instant(), from, null, reports, unmapped(byIban, withoutIban, from));
+        startedAt,
+        clock.instant(),
+        from,
+        null,
+        reports,
+        unmapped,
+        statements == null ? null : unmappedStatements());
+  }
+
+  private List<UnmappedDirectory> unmappedStatements() {
+    try {
+      return statements
+          .source()
+          .unmapped(routes.stream().map(Route::iban).collect(Collectors.toSet()));
+    } catch (IOException | RuntimeException e) {
+      LOG.warn(
+          "the statements directory cannot be read for unmapped accounts: {}",
+          e.getClass().getSimpleName());
+      return List.of();
+    }
   }
 
   private List<UnmappedAccount> unmapped(
@@ -128,6 +182,8 @@ public final class Delivery {
     private final LocalDate from;
     private List<CompanyBankAccount> companyAccounts;
     private String stopped;
+    private String statementsStopped;
+    private boolean folderReady;
 
     TargetRun(
         ErpNextClient target,
@@ -145,7 +201,134 @@ public final class Delivery {
       for (Route route : routes) {
         accounts.add(account(route.iban()));
       }
+      if (statements != null) {
+        for (int i = 0; i < routes.size(); i++) {
+          accounts.set(i, accounts.get(i).withStatements(statements(routes.get(i).iban())));
+        }
+      }
       return new TargetReport(target.target(), accounts, stopped);
+    }
+
+    /**
+     * Delivers the statements of one account after all transactions of the target; nothing that
+     * happens here can undo or hold up a transaction.
+     */
+    private StatementReport statements(Iban iban) {
+      StatementTally tally = new StatementTally();
+      try {
+        deliverStatements(iban, tally);
+      } catch (RuntimeException e) {
+        tally.error = "the statements failed unexpectedly: " + e.getClass().getSimpleName();
+        LOG.error("the statements of account {} failed unexpectedly: {}", iban, tally.error);
+      }
+      return tally.report();
+    }
+
+    private void deliverStatements(Iban iban, StatementTally tally) {
+      StatementScan scan;
+      try {
+        scan = statements.source().scan(iban);
+      } catch (IOException e) {
+        tally.error = "the statements directory cannot be read: " + e.getClass().getSimpleName();
+        LOG.warn("the statements of account {} cannot be read: {}", iban, tally.error);
+        return;
+      }
+      List<Statement> found = scan.statements();
+      tally.found = found.size() + scan.failed();
+      tally.skipped = scan.skipped();
+      tally.failed = scan.failed();
+      if (scan.failed() > 0) {
+        tally.error = scan.failed() + " statement(s) are larger than the limit";
+      }
+      if (found.isEmpty()) {
+        return;
+      }
+      int done = 0;
+      try {
+        if (stopped != null) {
+          throw new Stop(stopped);
+        }
+        if (statementsStopped != null) {
+          throw new Stop(statementsStopped);
+        }
+        String bankAccount = bankAccount(iban);
+        if (!folderReady) {
+          if (target.ensureFolder(statements.folder())) {
+            LOG.info("created the folder {} in ERPNext {}", statements.folder(), target.target());
+          }
+          folderReady = true;
+        }
+        Set<String> held =
+            target.attachedFiles(bankAccount).stream()
+                .map(AttachedFile::contentHash)
+                .collect(Collectors.toCollection(HashSet::new));
+        for (Statement statement : found) {
+          try {
+            deliver(iban, statement, bankAccount, held, tally);
+          } catch (ErpNextException e) {
+            if (e.kind() != ErpNextException.Kind.REJECTED) {
+              throw e;
+            }
+            if (e.status() == 403) {
+              throw new Stop(e.getMessage());
+            }
+            LOG.warn("a statement of account {} was not delivered: {}", iban, e.getMessage());
+            tally.failed++;
+            tally.error = e.getMessage();
+          }
+          done++;
+        }
+      } catch (ErpNextException e) {
+        statementsStopped = e.getMessage();
+        tally.failed += found.size() - done;
+        tally.error = e.getMessage();
+        LOG.warn("statements to target {} stop for this run: {}", target.target(), e.getMessage());
+      } catch (Stop e) {
+        tally.failed += found.size() - done;
+        tally.error = e.getMessage();
+      }
+    }
+
+    /**
+     * A statement is held when a file with its content is attached to the Bank Account: Frappe
+     * renames an upload whose name is taken and keeps one file on disk for equal content, but the
+     * MD5 it stores as {@code content_hash} is always that of the content.
+     */
+    private void deliver(
+        Iban iban, Statement statement, String bankAccount, Set<String> held, StatementTally tally)
+        throws ErpNextException {
+      byte[] content;
+      try {
+        content = statements.source().read(statement);
+      } catch (IOException e) {
+        tally.failed++;
+        tally.error = "a statement cannot be read: " + e.getClass().getSimpleName();
+        LOG.warn("a statement of account {} cannot be read: {}", iban, tally.error);
+        return;
+      }
+      String hash = HexFormat.of().formatHex(TransactionIds.digest("MD5").digest(content));
+      if (held.contains(hash)) {
+        tally.existing++;
+        return;
+      }
+      AttachedFile kept =
+          target.attachPrivate(bankAccount, statements.folder(), statement.fileName(), content);
+      if (!kept.privateFile()
+          || !kept.fileUrl().startsWith(PRIVATE_FILES)
+          || !kept.attachedToDoctype().equals(BANK_ACCOUNT)
+          || !kept.attachedToName().equals(bankAccount)
+          || !kept.contentHash().equals(hash)
+          || !kept.folder().equals(statements.folder())) {
+        throw new ErpNextException(
+            ErpNextException.Kind.INCONSISTENT,
+            "ERPNext "
+                + target.target()
+                + " did not keep a statement private, attached to its bank account and in the"
+                + " folder "
+                + statements.folder());
+      }
+      held.add(hash);
+      tally.delivered++;
     }
 
     private AccountReport account(Iban iban) {
@@ -325,6 +508,19 @@ public final class Delivery {
   private static final class Stop extends Exception {
     Stop(String message) {
       super(message, null, false, false);
+    }
+  }
+
+  private static final class StatementTally {
+    private int found;
+    private int delivered;
+    private int existing;
+    private int skipped;
+    private int failed;
+    private String error;
+
+    StatementReport report() {
+      return new StatementReport(found, delivered, existing, skipped, failed, error);
     }
   }
 

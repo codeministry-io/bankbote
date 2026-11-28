@@ -17,7 +17,11 @@ public record TargetReport(String name, List<AccountReport> accounts, String err
 
   /** Whether every account of the target went through without a failure. */
   public boolean successful() {
-    return error == null
-        && accounts.stream().allMatch(account -> account.failed() == 0 && account.error() == null);
+    return error == null && accounts.stream().allMatch(AccountReport::successful);
+  }
+
+  /** Whether the transactions of every account went through, whatever the statements did. */
+  public boolean transactionsSuccessful() {
+    return error == null && accounts.stream().allMatch(AccountReport::transactionsSuccessful);
   }
 }

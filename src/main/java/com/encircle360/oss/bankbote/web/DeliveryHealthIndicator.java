@@ -3,6 +3,7 @@ package com.encircle360.oss.bankbote.web;
 import com.encircle360.oss.bankbote.delivery.AccountReport;
 import com.encircle360.oss.bankbote.delivery.RunCoordinator;
 import com.encircle360.oss.bankbote.delivery.RunReport;
+import com.encircle360.oss.bankbote.delivery.StatementReport;
 import com.encircle360.oss.bankbote.delivery.TargetReport;
 import com.encircle360.oss.bankbote.delivery.UnmappedAccount;
 import java.util.LinkedHashMap;
@@ -50,6 +51,18 @@ public class DeliveryHealthIndicator implements HealthIndicator {
     run.put("sourceError", report.sourceError());
     run.put("targets", report.targets().stream().map(DeliveryHealthIndicator::target).toList());
     run.put("unmapped", report.unmapped().stream().map(DeliveryHealthIndicator::unmapped).toList());
+    if (report.unmappedStatements() != null) {
+      run.put(
+          "unmappedStatements",
+          report.unmappedStatements().stream()
+              .map(directory -> {
+                Map<String, Object> details = new LinkedHashMap<>();
+                details.put("iban", directory.iban());
+                details.put("files", directory.files());
+                return details;
+              })
+              .toList());
+    }
     return run;
   }
 
@@ -74,6 +87,17 @@ public class DeliveryHealthIndicator implements HealthIndicator {
     details.put("failed", account.failed());
     details.put("withBankId", account.withBankId());
     details.put("error", account.error());
+    StatementReport statements = account.statements();
+    if (statements != null) {
+      Map<String, Object> counts = new LinkedHashMap<>();
+      counts.put("found", statements.found());
+      counts.put("delivered", statements.delivered());
+      counts.put("existing", statements.existing());
+      counts.put("skipped", statements.skipped());
+      counts.put("failed", statements.failed());
+      counts.put("error", statements.error());
+      details.put("statements", counts);
+    }
     return details;
   }
 

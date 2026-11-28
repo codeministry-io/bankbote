@@ -21,14 +21,25 @@ public class ErpNextException extends Exception {
   }
 
   private final Kind kind;
+  private final int status;
 
   public ErpNextException(Kind kind, String message) {
+    this(kind, message, 0);
+  }
+
+  public ErpNextException(Kind kind, String message, int status) {
     super(message);
     this.kind = kind;
+    this.status = status;
   }
 
   public Kind kind() {
     return kind;
+  }
+
+  /** The HTTP status ERPNext answered with, or 0 when there was no answer to name. */
+  public int status() {
+    return status;
   }
 
   /** Whether nothing more should go to the target in this run. */
