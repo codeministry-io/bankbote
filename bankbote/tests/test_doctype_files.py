@@ -96,7 +96,8 @@ class BankStatementDefinitionTest(TestCase):
 			(self.definition["title_field"], self.definition["show_title_field_in_link"]), ("title", 1)
 		)
 		self.assertEqual((self.definition["sort_field"], self.definition["sort_order"]), ("creation", "DESC"))
-		self.assertEqual(self.definition["autoname"], "format:BST-{#####}")
+		# A random name needs no counter that two deliveries at the same time would contend for.
+		self.assertEqual((self.definition["autoname"], self.definition["naming_rule"]), ("hash", "Random"))
 
 	def test_grants_the_rights_of_the_contract_and_write_to_nobody(self):
 		granted = {

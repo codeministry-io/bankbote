@@ -47,14 +47,14 @@ class BankStatementTest(IntegrationTestCase):
 			},
 		)
 		self.assertEqual(response.status, 200, response.text)
-		return {row["name"] for row in response.message}
+		return {row["name"] for row in response.json["data"]}
 
 	def test_an_accounts_user_reads_the_statement_and_its_file(self):
 		statement = self.delivered(self.accounts.north)
 		self.assertIn(statement["name"], self.listed(self.reader, self.accounts.north))
 		document = request("GET", resource(statement["name"]), self.reader)
 		self.assertEqual(document.status, 200, document.text)
-		self.assertEqual(document.message["content_sha256"], statement["content_sha256"])
+		self.assertEqual(document.json["data"]["content_sha256"], statement["content_sha256"])
 		download = request("GET", statement["file_url"], self.reader)
 		self.assertEqual(download.status, 200)
 		self.assertTrue(download.text.startswith("%PDF"))
@@ -120,15 +120,15 @@ class BankStatementTest(IntegrationTestCase):
 			json={"bank_account": self.accounts.north, "file": file_url, "content_sha256": "0" * 64},
 		)
 		self.assertEqual(created.status, 200, created.text)
-		self.assertEqual(created.message["content_sha256"], rules.sha256(content))
-		self.assertEqual(created.message["file_name"], "by-hand.pdf")
+		self.assertEqual(created.json["data"]["content_sha256"], rules.sha256(content))
+		self.assertEqual(created.json["data"]["file_name"], "by-hand.pdf")
 		self.assertEqual(
 			frappe.db.get_value(
 				"File",
 				{"file_url": file_url},
 				["attached_to_doctype", "attached_to_name", "attached_to_field", "is_private"],
 			),
-			("Bank Statement", created.message["name"], "file", 1),
+			("Bank Statement", created.json["data"]["name"], "file", 1),
 		)
 
 	def test_a_statement_by_hand_refuses_a_public_file_and_a_file_of_someone_else(self):

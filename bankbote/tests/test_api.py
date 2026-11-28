@@ -10,7 +10,7 @@ from frappe.utils.file_manager import get_file_path
 
 from bankbote import __version__, rules
 from bankbote.tests import helpers
-from bankbote.tests.helpers import DELIVER, deliver, delivery, make_pdf, parallel, request
+from bankbote.tests.helpers import DELIVER, deliver, delivery, make_pdf, parallel, raw_delivery, request
 
 PING = "/api/method/bankbote.api.ping"
 PDF_HEADER = b"%PDF-1.4"
@@ -60,17 +60,29 @@ class ApiTest(IntegrationTestCase):
 			],
 		)
 
+	def assert_types(self, answer: dict):
+		"""The JSON types the connector checks strictly."""
+		self.assertIsInstance(answer["name"], str)
+		self.assertTrue(answer["name"])
+		self.assertIs(type(answer["created"]), bool)
+		self.assertIsInstance(answer["bank_account"], str)
+		self.assertRegex(answer["content_sha256"], r"\A[0-9a-f]{64}\Z")
+		self.assertTrue(answer["file_url"].startswith("/private/files/"))
+		self.assertIs(type(answer["is_private"]), int)
+		self.assertEqual(answer["is_private"], 1)
+
 	# ping
 
 	def test_ping_names_the_app_its_version_and_the_api(self):
 		response = request("GET", PING, self.service)
 		self.assertEqual(response.status, 200, response.text)
 		self.assertEqual(response.message, {"app": "bankbote", "version": __version__, "api": 1})
+		self.assertIs(type(response.message["api"]), int)
 
 	def test_ping_answers_any_user_but_no_guest_and_only_get(self):
 		self.assertEqual(request("GET", PING, self.reader).status, 200)
 		self.assertEqual(request("GET", PING).status, 403)
-		self.assertEqual(request("POST", PING, self.service).status, 405)
+		self.assertEqual(request("POST", PING, self.service).status, 403)
 
 	# delivering
 
@@ -99,6 +111,7 @@ class ApiTest(IntegrationTestCase):
 			},
 		)
 		self.assertTrue(statement.file.startswith("/private/files/"))
+		self.assert_types(answer)
 		self.assertEqual(statement.company, helpers.NORTH)
 		self.assertEqual((statement.file_name, statement.source_path), ("2026-010.pdf", "2026/2026-010.pdf"))
 		self.assertEqual(statement.title, f"{self.accounts.north} 2026/10")
@@ -130,8 +143,51 @@ class ApiTest(IntegrationTestCase):
 		again = deliver(self.service, self.accounts.north, content, file_name="renamed.pdf")
 		self.assertEqual(again.status, 200, again.text)
 		self.assertEqual(again.message, {**first, "created": False})
+		self.assert_types(again.message)
+		self.assertIs(again.message["created"], False)
 		self.assertEqual(len(self.statements(content)), 1)
 		self.assertEqual(len(self.files(content)), 1)
+
+	def test_year_and_number_may_repeat_for_other_contents(self):
+		"""Year and number are information only: two statements of one account may carry the same."""
+		first = deliver(
+			self.service, self.accounts.north, make_pdf(), statement_year="2026", statement_number="5"
+		)
+		second = deliver(
+			self.service, self.accounts.north, make_pdf(), statement_year="2026", statement_number="5"
+		)
+		self.assertEqual((first.status, second.status), (200, 200), first.text + second.text)
+		self.assertNotEqual(first.message["name"], second.message["name"])
+		self.assertTrue(first.message["created"] and second.message["created"])
+
+	def test_takes_a_name_that_is_not_plain_ascii_from_filename_star(self):
+		"""The connector sends such a name in filename* (RFC 5987) and an ASCII fallback in filename."""
+		content = make_pdf()
+		disposition = (
+			'form-data; name="file"; filename="Kontoauszug Marz.pdf"; '
+			"filename*=UTF-8''Kontoauszug%20M%C3%A4rz.pdf"
+		)
+		response = request(
+			"POST", DELIVER, self.service, **raw_delivery(self.accounts.north, content, disposition)
+		)
+		self.assertEqual(response.status, 200, response.text)
+		self.assert_types(response.message)
+		self.assertEqual(
+			frappe.db.get_value("Bank Statement", response.message["name"], "file_name"),
+			"Kontoauszug März.pdf",
+		)
+
+	def test_takes_a_plain_utf8_name_from_filename(self):
+		content = make_pdf()
+		disposition = 'form-data; name="file"; filename="Kontoauszug März.pdf"'
+		response = request(
+			"POST", DELIVER, self.service, **raw_delivery(self.accounts.north, content, disposition)
+		)
+		self.assertEqual(response.status, 200, response.text)
+		self.assertEqual(
+			frappe.db.get_value("Bank Statement", response.message["name"], "file_name"),
+			"Kontoauszug März.pdf",
+		)
 
 	def test_the_same_content_for_another_account_is_a_statement_of_its_own(self):
 		content = make_pdf()
@@ -196,7 +252,7 @@ class ApiTest(IntegrationTestCase):
 		self.assert_refused(deliver(None, self.accounts.north, make_pdf()), 403)
 
 	def test_only_post_delivers(self):
-		self.assertEqual(request("GET", DELIVER, self.service).status, 405)
+		self.assertEqual(request("GET", DELIVER, self.service).status, 403)
 
 	def test_a_user_who_may_read_the_account_but_lacks_the_role_may_not_deliver(self):
 		content = make_pdf()
@@ -229,18 +285,36 @@ class ApiTest(IntegrationTestCase):
 		self.assert_refused(deliver(self.service, self.accounts.north, b""), 417, "The file is empty")
 
 	def test_an_invalid_year_or_number_is_417(self):
-		for parts in ({"statement_year": "26"}, {"statement_year": "abc"}, {"statement_number": "-1"}):
+		for parts in (
+			{"statement_year": "26"},
+			{"statement_year": "abc"},
+			{"statement_year": "0"},
+			{"statement_number": "-1"},
+			{"statement_number": "0"},
+			{"statement_number": "1000000000"},
+		):
 			with self.subTest(parts=parts):
 				self.assert_refused(deliver(self.service, self.accounts.north, make_pdf(), **parts), 417)
 
 	def test_a_file_name_with_a_path_is_417(self):
-		for name in ("2026/2026-010.pdf", "..\\..\\2026-010.pdf"):
+		for name in ("2026/2026-010.pdf", "../2026-010.pdf"):
 			with self.subTest(name=name):
 				content = make_pdf()
 				self.assert_refused(
 					deliver(self.service, self.accounts.north, content, file_name=name), 417, "plain name"
 				)
 				self.assertEqual(self.files(content), [])
+
+	def test_a_file_name_with_backslashes_is_417(self):
+		"""In a quoted filename the parser reads a backslash as an escape; in filename* it arrives as it is."""
+		content = make_pdf()
+		disposition = 'form-data; name="file"; filename="x.pdf"; filename*=UTF-8\'\'..%5C..%5C2026-010.pdf'
+		self.assert_refused(
+			request("POST", DELIVER, self.service, **raw_delivery(self.accounts.north, content, disposition)),
+			417,
+			"plain name",
+		)
+		self.assertEqual(self.files(content), [])
 
 	def test_a_source_path_outside_the_folder_is_417(self):
 		self.assert_refused(

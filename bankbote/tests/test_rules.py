@@ -8,7 +8,7 @@ from bankbote.rules import Refused
 
 class YearAndNumberTest(TestCase):
 	def test_an_empty_year_or_number_is_unknown(self):
-		for value in (None, "", "  ", 0, "0"):
+		for value in (None, "", "  ", 0):
 			with self.subTest(value=value):
 				self.assertEqual(rules.statement_year(value), 0)
 				self.assertEqual(rules.statement_number(value), 0)
@@ -18,11 +18,14 @@ class YearAndNumberTest(TestCase):
 		self.assertEqual(rules.statement_year(2026), 2026)
 		self.assertEqual(rules.statement_number("010"), 10)
 		self.assertEqual(rules.statement_number(" 7 "), 7)
-		self.assertEqual(rules.statement_number(999999), 999999)
+		self.assertEqual(rules.statement_number(999999999), 999999999)
+		self.assertEqual(rules.statement_number("1"), 1)
 
 	def test_refuses_what_is_no_year(self):
 		for value in (
 			"999",
+			"0",
+			"0000",
 			"10000",
 			"-2026",
 			"+2026",
@@ -39,7 +42,7 @@ class YearAndNumberTest(TestCase):
 			self.assertEqual(refused.exception.message, rules.YEAR_INVALID)
 
 	def test_refuses_what_is_no_number(self):
-		for value in ("1000000", "-1", "1e3", "x", 1.5, False, 1_000_000):
+		for value in ("0", "1000000000", "-1", "1e3", "x", 1.5, False, 1_000_000_000):
 			with self.subTest(value=value), self.assertRaises(Refused) as refused:
 				rules.statement_number(value)
 			self.assertEqual(refused.exception.message, rules.NUMBER_INVALID)
@@ -128,6 +131,12 @@ class TitleTest(TestCase):
 		self.assertEqual(
 			rules.title("Girokonto - Testbank", 2026, 10, "2026-010.pdf"), "Girokonto - Testbank 2026/10"
 		)
+
+	def test_year_and_number_may_repeat_and_follow_no_sequence(self):
+		"""They are what the source says; the identity of a statement is its account and its content."""
+		self.assertEqual(rules.statement_number("7"), rules.statement_number("007"))
+		self.assertEqual(rules.statement_number("3"), 3)
+		self.assertEqual(rules.statement_number("1"), 1)
 
 	def test_names_the_file_when_year_or_number_is_unknown(self):
 		self.assertEqual(rules.title("Girokonto - Testbank", 2026, 0, "a.pdf"), "Girokonto - Testbank a.pdf")

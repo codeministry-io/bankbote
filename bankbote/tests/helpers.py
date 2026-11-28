@@ -216,8 +216,23 @@ def delivery(
 	if bank_account is not None:
 		data["bank_account"] = bank_account
 	if content is not None:
-		data["file"] = (io.BytesIO(content), file_name)
+		# As the connector sends it: the content type of the part tells the app nothing.
+		data["file"] = (io.BytesIO(content), file_name, "application/octet-stream")
 	return {"data": data}
+
+
+def raw_delivery(bank_account: str, content: bytes, disposition: str) -> dict:
+	"""A body of multipart/form-data written by hand, for a part file with this Content-Disposition."""
+	boundary = "bankbote-" + uuid.uuid4().hex
+	body = (
+		(
+			f'--{boundary}\r\nContent-Disposition: form-data; name="bank_account"\r\n\r\n{bank_account}\r\n'
+			f"--{boundary}\r\nContent-Disposition: {disposition}\r\nContent-Type: application/octet-stream\r\n\r\n"
+		).encode()
+		+ content
+		+ f"\r\n--{boundary}--\r\n".encode()
+	)
+	return {"data": body, "content_type": f"multipart/form-data; boundary={boundary}"}
 
 
 def deliver(
