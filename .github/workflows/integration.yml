@@ -1,7 +1,7 @@
 name: Integration
 
-# The suites of src/integrationTest run Bankbote against real servers in containers, with the images
-# of src/integrationTest/images/Dockerfile. The Hibiscus suite starts Hibiscus Server with MariaDB in
+# The suites of connector/src/integrationTest run Bankbote against real servers in containers, with
+# the images of connector/src/integrationTest/images/Dockerfile. The Hibiscus suite starts Hibiscus Server with MariaDB in
 # about a minute and runs on every pull request; the weekly run notices a change of the pinned images
 # or of the runner between pull requests.
 on:
@@ -24,6 +24,9 @@ jobs:
     name: Hibiscus Server (real server, MariaDB)
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: connector
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -46,6 +49,6 @@ jobs:
         if: always()
         with:
           name: hibiscus-test-reports
-          path: build/reports/tests/hibiscusTest
+          path: connector/build/reports/tests/hibiscusTest
           if-no-files-found: ignore
           retention-days: 14

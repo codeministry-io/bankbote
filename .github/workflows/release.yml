@@ -25,11 +25,11 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Check that the tag names the version of build.gradle.kts and of CHANGELOG.md
+      - name: Check that the tag names the version of connector/build.gradle.kts and of CHANGELOG.md
         run: |
-          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' build.gradle.kts)
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' connector/build.gradle.kts)
           if [[ "v$version" != "$GITHUB_REF_NAME" ]]; then
-            echo "::error::The tag $GITHUB_REF_NAME does not match the version $version of build.gradle.kts."
+            echo "::error::The tag $GITHUB_REF_NAME does not match the version $version of connector/build.gradle.kts."
             exit 1
           fi
           if ! grep -q "^## \[$version\] - " CHANGELOG.md; then

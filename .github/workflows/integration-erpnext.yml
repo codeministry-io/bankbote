@@ -1,21 +1,21 @@
 name: Integration ERPNext
 
-# The ERPNext suite of src/integrationTest runs Bankbote against a real ERPNext 16 and the whole
-# chain from a real Hibiscus Server into it. Its image is large and a new site takes minutes, so pull
-# requests run it only when they touch what talks to ERPNext or the suite itself. Every push to main
-# and a weekly run keep it from rotting; a failed weekly run opens or updates an issue.
+# The ERPNext suite of connector/src/integrationTest runs Bankbote against a real ERPNext 16 and the
+# whole chain from a real Hibiscus Server into it. Its image is large and a new site takes minutes, so
+# pull requests run it only when they touch what talks to ERPNext or the suite itself. Every push to
+# main and a weekly run keep it from rotting; a failed weekly run opens or updates an issue.
 on:
   push:
     branches: [main]
   pull_request:
     paths:
-      - src/main/java/com/encircle360/oss/bankbote/erpnext/**
-      - src/main/java/com/encircle360/oss/bankbote/delivery/**
-      - src/main/java/com/encircle360/oss/bankbote/config/**
-      - src/integrationTest/**
-      - build.gradle.kts
-      - settings.gradle.kts
-      - gradle/**
+      - connector/src/main/java/com/encircle360/oss/bankbote/erpnext/**
+      - connector/src/main/java/com/encircle360/oss/bankbote/delivery/**
+      - connector/src/main/java/com/encircle360/oss/bankbote/config/**
+      - connector/src/integrationTest/**
+      - connector/build.gradle.kts
+      - connector/settings.gradle.kts
+      - connector/gradle/**
       - .github/workflows/integration-erpnext.yml
   schedule:
     - cron: '23 4 * * 3'
@@ -33,6 +33,9 @@ jobs:
     name: ERPNext 16 (real site) and the whole chain
     runs-on: ubuntu-latest
     timeout-minutes: 35
+    defaults:
+      run:
+        working-directory: connector
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -55,7 +58,7 @@ jobs:
         if: always()
         with:
           name: erpnext-test-reports
-          path: build/reports/tests/erpnextTest
+          path: connector/build/reports/tests/erpnextTest
           if-no-files-found: ignore
           retention-days: 14
 

@@ -1,4 +1,4 @@
-exclude: '^(build|\.gradle|\.git)/'
+exclude: '^(connector/build|connector/\.gradle|\.git)/'
 default_stages: [pre-commit]
 fail_fast: false
 
@@ -31,7 +31,7 @@ repos:
     rev: v2.15.1
     hooks:
       - id: hadolint
-        files: '^Containerfile$'
+        files: '^connector/Containerfile$'
         types: [file]
 
   - repo: https://github.com/zizmorcore/zizmor-pre-commit
@@ -40,12 +40,12 @@ repos:
       - id: zizmor
 
   # The Java sources and the build scripts are formatted by Spotless with google-java-format, the
-  # same check the tests run with ./gradlew check.
+  # same check the tests run with ./gradlew check in connector.
   - repo: local
     hooks:
       - id: spotless
         name: spotless (google-java-format)
-        entry: ./gradlew --quiet spotlessCheck
+        entry: connector/gradlew --project-dir connector --quiet spotlessCheck
         language: system
         pass_filenames: false
-        files: '\.(java|kts)$'
+        files: '^connector/.*\.(java|kts)$'
