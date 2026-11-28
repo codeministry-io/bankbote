@@ -141,7 +141,7 @@ Unternehmen A bekommt die Umsätze der ersten beiden Konten, Unternehmen B die d
 
 ## Server und Health
 
-Die ersten drei Schlüssel sind die von Spring Boot; die Vorgaben stehen in `src/main/resources/application.yaml`.
+Die ersten drei Schlüssel sind die von Spring Boot; die Vorgaben stehen in `connector/src/main/resources/application.yaml`.
 
 | Schlüssel | Vorgabe | Bedeutung und Prüfung |
 |---|---|---|

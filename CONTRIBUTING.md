@@ -14,7 +14,7 @@ Bitte ein [Issue über die Vorlagen](https://github.com/encircle360-oss/bankbote
 2. **Test zuerst.** Jede Änderung beginnt mit einem Test, der ohne sie fehlschlägt, als eigener Commit vor dem Code. Kein bestehender Test wird abgeschwächt oder gelöscht, um grün zu werden. Die Abdeckung von Zeilen und Zweigen bleibt bei 100 %.
 3. **Quelle nennen.** Jedes Verhalten von Hibiscus Server oder ERPNext, auf das sich Bankbote verlässt, braucht einen Beleg: die Stelle im Quelltext mit Commit oder die Dokumentation. Der Beleg steht in `docs/`, nicht nur im Pull Request.
 4. **Ein Thema pro Pull Request**, Dokumentation im selben Pull Request.
-5. **Lokal prüfen:** `./gradlew check` und `pre-commit run --all-files`, siehe [Entwicklung](docs/entwicklung.md).
+5. **Lokal prüfen:** `./gradlew check` im Verzeichnis `connector/` und `pre-commit run --all-files` im Wurzelverzeichnis, siehe [Entwicklung](docs/entwicklung.md).
 6. **Pull Request stellen.** Die Vorlage fragt nach Änderung, Quelle und Checkliste. Die CI muss grün sein.
 7. **Review.** Änderungen an Zuordnung, Idempotenz, vorgemerkten Umsätzen, TLS und Geheimnissen merged erst, wenn ein Maintainer sie geprüft hat.
 

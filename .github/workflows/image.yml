@@ -4,24 +4,24 @@ on:
   push:
     branches: [main]
     paths:
-      - Containerfile
-      - .dockerignore
-      - build.gradle.kts
-      - settings.gradle.kts
-      - gradle.properties
-      - gradle/**
-      - src/main/**
+      - connector/Containerfile
+      - connector/.dockerignore
+      - connector/build.gradle.kts
+      - connector/settings.gradle.kts
+      - connector/gradle.properties
+      - connector/gradle/**
+      - connector/src/main/**
       - .github/scripts/smoke-test.sh
       - .github/workflows/image.yml
   pull_request:
     paths:
-      - Containerfile
-      - .dockerignore
-      - build.gradle.kts
-      - settings.gradle.kts
-      - gradle.properties
-      - gradle/**
-      - src/main/**
+      - connector/Containerfile
+      - connector/.dockerignore
+      - connector/build.gradle.kts
+      - connector/settings.gradle.kts
+      - connector/gradle.properties
+      - connector/gradle/**
+      - connector/src/main/**
       - .github/scripts/smoke-test.sh
       - .github/workflows/image.yml
   workflow_dispatch:
@@ -45,8 +45,8 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
-  IMAGE: ghcr.io/encircle360-oss/bankbote
-  LOCAL_TAG: bankbote:ci
+  IMAGE: ghcr.io/encircle360-oss/bankbote-connector
+  LOCAL_TAG: bankbote-connector:ci
 
 jobs:
   build:
@@ -100,8 +100,8 @@ jobs:
         id: build
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
-          context: .
-          file: Containerfile
+          context: connector
+          file: connector/Containerfile
           platforms: ${{ matrix.platform }}
           build-args: |
             VERSION=${{ steps.plan.outputs.version }}
@@ -140,7 +140,7 @@ jobs:
         with:
           image: ${{ env.LOCAL_TAG }}
           format: spdx-json
-          artifact-name: bankbote-${{ matrix.arch }}.spdx.json
+          artifact-name: bankbote-connector-${{ matrix.arch }}.spdx.json
           upload-release-assets: false
 
   publish:

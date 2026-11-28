@@ -23,7 +23,7 @@ updates:
   # The plugins of build.gradle.kts, the libraries outside the Spring Boot BOM and the Gradle
   # wrapper; the BOM pins everything else.
   - package-ecosystem: gradle
-    directory: /
+    directory: /connector
     schedule:
       interval: weekly
     cooldown:
@@ -32,7 +32,7 @@ updates:
 
   # Both FROM of the Containerfile, by tag and digest.
   - package-ecosystem: docker
-    directory: /
+    directory: /connector
     schedule:
       interval: weekly
     cooldown:
@@ -45,7 +45,7 @@ updates:
 
   # The images of the integration tests, by tag and digest.
   - package-ecosystem: docker
-    directory: /src/integrationTest/images
+    directory: /connector/src/integrationTest/images
     schedule:
       interval: weekly
     cooldown:

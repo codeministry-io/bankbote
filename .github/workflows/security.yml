@@ -74,13 +74,14 @@ jobs:
       # The executable jar holds every library the native image is built from, each with its
       # pom.properties, which Trivy reads.
       - name: Build the executable jar
+        working-directory: connector
         run: ./gradlew --no-daemon bootJar
 
       - name: Scan the libraries for known vulnerabilities with a fix
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           scan-type: rootfs
-          scan-ref: build/libs
+          scan-ref: connector/build/libs
           scanners: vuln
           ignore-unfixed: true
           severity: HIGH,CRITICAL
