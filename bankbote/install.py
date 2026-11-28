@@ -14,6 +14,7 @@ from frappe.permissions import add_permission
 from bankbote.about import BLOCK
 
 ROLE = "Bankbote"
+SIDEBAR = "Bankbote"
 # The rights a rule of Custom DocPerm carries at permission level 0.
 FLAGS = (
 	"select",
@@ -46,7 +47,13 @@ def after_migrate():
 
 
 def after_uninstall():
-	"""The workspace that shows the block goes with the module; the block itself has no module."""
+	"""Frappe removes the module with its workspace and sidebar, but deletes the sidebar without its on_trash, which
+	would drop the rows of the rail that lead to it; the dock and the block have no module at all."""
+	from frappe.desk.doctype.dock.dock import remove_sidebar_rows
+
+	remove_sidebar_rows(SIDEBAR)
+	for dock in frappe.get_all("Dock", filters={"app": "bankbote"}, pluck="name"):
+		frappe.delete_doc("Dock", dock, ignore_permissions=True, force=True)
 	if frappe.db.exists("Custom HTML Block", BLOCK):
 		frappe.delete_doc("Custom HTML Block", BLOCK, ignore_permissions=True, force=True)
 
