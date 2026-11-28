@@ -1,0 +1,167 @@
+{
+ "actions": [],
+ "allow_rename": 0,
+ "autoname": "format:BST-{#####}",
+ "creation": "2026-11-28 12:00:00.000000",
+ "description": "An electronic bank statement of a company's bank account as a private PDF file, delivered by the Bankbote Connector.",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "bank_account",
+  "company",
+  "column_break_statement",
+  "statement_year",
+  "statement_number",
+  "file_section",
+  "file",
+  "file_name",
+  "column_break_file",
+  "source_path",
+  "content_sha256",
+  "title"
+ ],
+ "fields": [
+  {
+   "fieldname": "bank_account",
+   "fieldtype": "Link",
+   "options": "Bank Account",
+   "label": "Bank Account",
+   "reqd": 1,
+   "set_only_once": 1,
+   "read_only": 1,
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "company",
+   "fieldtype": "Link",
+   "options": "Company",
+   "label": "Company",
+   "fetch_from": "bank_account.company",
+   "read_only": 1,
+   "in_standard_filter": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "column_break_statement",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "statement_year",
+   "fieldtype": "Int",
+   "label": "Year",
+   "read_only": 1,
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "description": "0 when the year is not known."
+  },
+  {
+   "fieldname": "statement_number",
+   "fieldtype": "Int",
+   "label": "Number",
+   "read_only": 1,
+   "in_list_view": 1,
+   "description": "The number of the statement within its year, 0 when it is not known."
+  },
+  {
+   "fieldname": "file_section",
+   "fieldtype": "Section Break",
+   "label": "File"
+  },
+  {
+   "fieldname": "file",
+   "fieldtype": "Attach",
+   "label": "File",
+   "read_only": 1,
+   "reqd": 1
+  },
+  {
+   "fieldname": "file_name",
+   "fieldtype": "Data",
+   "label": "File Name",
+   "read_only": 1,
+   "description": "The name the file had at the source."
+  },
+  {
+   "fieldname": "column_break_file",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "source_path",
+   "fieldtype": "Data",
+   "label": "Source Path",
+   "read_only": 1,
+   "description": "The path of the file below the folder of the account at the source."
+  },
+  {
+   "fieldname": "content_sha256",
+   "fieldtype": "Data",
+   "label": "Content SHA-256",
+   "read_only": 1,
+   "length": 64,
+   "search_index": 1,
+   "description": "The SHA-256 of the content of the file, computed by ERPNext."
+  },
+  {
+   "fieldname": "title",
+   "fieldtype": "Data",
+   "label": "Title",
+   "read_only": 1,
+   "hidden": 1
+  }
+ ],
+ "in_create": 1,
+ "index_web_pages_for_search": 0,
+ "links": [],
+ "modified": "2026-11-28 12:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Bankbote",
+ "name": "Bank Statement",
+ "naming_rule": "Expression",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "role": "Bankbote",
+   "permlevel": 0,
+   "read": 1,
+   "create": 1
+  },
+  {
+   "role": "Accounts User",
+   "permlevel": 0,
+   "read": 1
+  },
+  {
+   "role": "Accounts Manager",
+   "permlevel": 0,
+   "read": 1,
+   "delete": 1,
+   "export": 1,
+   "report": 1
+  },
+  {
+   "role": "Auditor",
+   "permlevel": 0,
+   "read": 1,
+   "export": 1,
+   "report": 1
+  },
+  {
+   "role": "System Manager",
+   "permlevel": 0,
+   "read": 1,
+   "delete": 1,
+   "export": 1,
+   "report": 1
+  }
+ ],
+ "row_format": "Dynamic",
+ "search_fields": "bank_account,statement_year,statement_number",
+ "show_title_field_in_link": 1,
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "states": [],
+ "title_field": "title",
+ "track_changes": 1
+}
