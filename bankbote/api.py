@@ -68,7 +68,7 @@ def deliver_statement(
 	)
 	try:
 		statement.insert()
-	except frappe.UniqueValidationError:
+	except frappe.UniqueValidationError, frappe.QueryDeadlockError:
 		# Another request stored the same content for this account first; its document is the answer.
 		frappe.db.rollback()
 		frappe.clear_messages()

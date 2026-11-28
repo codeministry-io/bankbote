@@ -8,13 +8,14 @@ import re
 
 # A Data field of Frappe holds 140 characters.
 DATA_LENGTH = 140
-# An Int field of Frappe is a signed 32-bit column; a year has four digits.
+# Year and number are information as the source has it, never part of the identity of a statement: a number
+# may repeat within a year. An Int field of Frappe is a signed 32-bit column.
 YEARS = range(1000, 10000)
-NUMBERS = range(1, 1_000_000)
+NUMBERS = range(1, 1_000_000_000)
 UNKNOWN = 0
 
-YEAR_INVALID = "The year of a bank statement must be empty, 0 or a whole number from 1000 to 9999."
-NUMBER_INVALID = "The number of a bank statement must be empty, 0 or a whole number from 1 to 999999."
+YEAR_INVALID = "The year of a bank statement must be empty or a whole number from 1000 to 9999."
+NUMBER_INVALID = "The number of a bank statement must be empty or a whole number from 1 to 999999999."
 FILE_NAME_MISSING = "The file has no name."
 FILE_NAME_INVALID = (
 	"The file name must be a plain name without a path or control characters; send the path as source_path."
@@ -49,17 +50,21 @@ class Refused(ValueError):
 
 
 def _optional_int(value: object, allowed: range, message: str) -> int:
+	"""Nothing given is unknown, and so is the 0 an Int field of Frappe holds when it was never set; a value that
+	was given must lie in its range, so a request that sends "0" is refused."""
 	if value is None or (isinstance(value, str) and not value.strip()):
 		return UNKNOWN
 	if isinstance(value, bool):
 		raise Refused(message)
 	if isinstance(value, int):
+		if value == UNKNOWN:
+			return UNKNOWN
 		number = value
 	elif isinstance(value, str) and _DIGITS.fullmatch(value.strip()):
 		number = int(value.strip())
 	else:
 		raise Refused(message)
-	if number != UNKNOWN and number not in allowed:
+	if number not in allowed:
 		raise Refused(message)
 	return number
 

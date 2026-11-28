@@ -1,7 +1,7 @@
 {
  "actions": [],
  "allow_rename": 0,
- "autoname": "format:BST-{#####}",
+ "autoname": "hash",
  "creation": "2026-11-28 12:00:00.000000",
  "description": "An electronic bank statement of a company's bank account as a private PDF file, delivered by the Bankbote Connector.",
  "doctype": "DocType",
@@ -118,7 +118,7 @@
  "modified_by": "Administrator",
  "module": "Bankbote",
  "name": "Bank Statement",
- "naming_rule": "Expression",
+ "naming_rule": "Random",
  "owner": "Administrator",
  "permissions": [
   {

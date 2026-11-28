@@ -14,6 +14,23 @@ from frappe.permissions import add_permission
 from bankbote.about import BLOCK
 
 ROLE = "Bankbote"
+# The rights a rule of Custom DocPerm carries at permission level 0.
+FLAGS = (
+	"select",
+	"read",
+	"write",
+	"create",
+	"delete",
+	"submit",
+	"cancel",
+	"amend",
+	"report",
+	"export",
+	"import",
+	"share",
+	"print",
+	"email",
+)
 RIGHTS = {
 	"Bank Transaction": ("read", "create", "submit"),
 	"Bank Account": ("read",),
@@ -59,6 +76,10 @@ def _grant(doctype: str, rights: tuple[str, ...]) -> None:
 	if not row:
 		add_permission(doctype, ROLE, permlevel=0, ptype=rights[0])
 		row = _row(doctype)
+		# A new rule starts with the defaults of Custom DocPerm, which include Export; the app's own rule holds
+		# exactly the rights the service needs.
+		extra = frappe.db.get_value("Custom DocPerm", row, list(FLAGS), as_dict=True)
+		update_custom_docperm(row, {flag: 0 for flag, value in extra.items() if value and flag not in rights})
 	held = frappe.db.get_value("Custom DocPerm", row, list(rights), as_dict=True)
 	missing = {right: 1 for right in rights if not held[right]}
 	if missing:

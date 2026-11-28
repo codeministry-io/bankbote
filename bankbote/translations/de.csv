@@ -18,8 +18,8 @@ The name the file had at the source.,"Der Name, den die Datei an der Quelle hatt
 The path of the file below the folder of the account at the source.,Der Pfad der Datei unter dem Ordner des Kontos an der Quelle.
 "The SHA-256 of the content of the file, computed by ERPNext.","Der SHA-256 des Inhalts der Datei, von ERPNext berechnet."
 "An electronic bank statement of a company's bank account as a private PDF file, delivered by the Bankbote Connector.","Ein elektronischer Kontoauszug eines Bankkontos des Unternehmens als private PDF-Datei, geliefert vom Bankbote Connector."
-"The year of a bank statement must be empty, 0 or a whole number from 1000 to 9999.","Das Jahr eines Kontoauszugs muss leer, 0 oder eine ganze Zahl von 1000 bis 9999 sein."
-"The number of a bank statement must be empty, 0 or a whole number from 1 to 999999.","Die Nummer eines Kontoauszugs muss leer, 0 oder eine ganze Zahl von 1 bis 999999 sein."
+The year of a bank statement must be empty or a whole number from 1000 to 9999.,Das Jahr eines Kontoauszugs muss leer oder eine ganze Zahl von 1000 bis 9999 sein.
+The number of a bank statement must be empty or a whole number from 1 to 999999999.,Die Nummer eines Kontoauszugs muss leer oder eine ganze Zahl von 1 bis 999999999 sein.
 The file has no name.,Die Datei hat keinen Namen.
 The file name must be a plain name without a path or control characters; send the path as source_path.,Der Dateiname muss ein einfacher Name ohne Pfad und Steuerzeichen sein; den Pfad als source_path senden.
 The file name is longer than 140 characters.,Der Dateiname ist länger als 140 Zeichen.
