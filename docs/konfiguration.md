@@ -50,8 +50,6 @@ Die Meldungen nennen Schlüssel, Pfade und maskierte IBANs, nie den Inhalt einer
 | `bankbote.schedule` | `0 0 * * * *` | Zeitplan als Cron-Ausdruck von Spring (Sekunde, Minute, Stunde, Tag, Monat, Wochentag), `-` für keinen |
 | `bankbote.notify-delay` | `60s` | Wartezeit nach einer Benachrichtigung des Hibiscus Servers und vor der einmaligen Wiederholung eines Laufs, der die Quelle nicht lesen konnte; nicht negativ |
 
-`bankbote.source-key` (Umgebungsvariable `BANKBOTE_SOURCE_KEY`) gibt es seit 0.2.0 nicht mehr: Die `transaction_id` hängt nicht mehr von der Quelle ab, siehe [Architektur](architektur.md#die-kennung-transaction_id). Eine Konfiguration, die den Schlüssel noch setzt, startet weiter; Bankbote ignoriert ihn und schreibt beim Start eine Warnung `bankbote.source-key has no effect since 0.2.0 …` ins Log. Der Schlüssel kann entfernt werden.
-
 ## Hibiscus Server
 
 | Schlüssel | Vorgabe | Bedeutung und Prüfung |

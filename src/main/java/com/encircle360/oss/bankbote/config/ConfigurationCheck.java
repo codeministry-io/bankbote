@@ -26,8 +26,6 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
-import org.springframework.boot.context.properties.bind.Binder;
-import org.springframework.core.env.Environment;
 import org.springframework.core.env.PropertyResolver;
 import org.springframework.scheduling.support.CronExpression;
 
@@ -66,20 +64,6 @@ public final class ConfigurationCheck {
     if (!problems.isEmpty()) {
       throw new InvalidConfigurationException(problems);
     }
-  }
-
-  /**
-   * Keys that are still accepted but have no effect, each with a note for the log. They never stop
-   * the start, so a configuration of an earlier version keeps working.
-   */
-  public static List<String> obsoleteKeys(Environment environment) {
-    List<String> notes = new ArrayList<>();
-    if (Binder.get(environment).bind("bankbote.source-key", String.class).isBound()) {
-      notes.add(
-          "bankbote.source-key has no effect since 0.2.0, as the transaction ids no longer depend"
-              + " on the source; it can be removed");
-    }
-    return notes;
   }
 
   /**

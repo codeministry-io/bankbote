@@ -464,19 +464,4 @@ class ConfigurationCheckTest {
             "management.server.address is not supported: the native image has no separate"
                 + " management server; probes from outside use bankbote.probes.port");
   }
-
-  @Test
-  void namesTheSourceKeyAsObsoleteWithoutRefusingIt() {
-    assertThat(ConfigurationCheck.obsoleteKeys(new MockEnvironment())).isEmpty();
-    assertThat(
-            ConfigurationCheck.obsoleteKeys(
-                new MockEnvironment().withProperty("bankbote.source-key", "hibiscus")))
-        .containsExactly(
-            "bankbote.source-key has no effect since 0.2.0, as the transaction ids no longer"
-                + " depend on the source; it can be removed");
-    assertThat(
-            ConfigurationCheck.obsoleteKeys(
-                new MockEnvironment().withProperty("bankbote.sourceKey", "hibiscus")))
-        .hasSize(1);
-  }
 }
