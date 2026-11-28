@@ -1,0 +1,47 @@
+Bank Statement,Kontoauszug
+Bank Statements,Kontoauszüge
+Bank Transactions,Banktransaktionen
+Bank Accounts,Bankkonten
+Bank Account,Bankkonto
+Company,Unternehmen
+Year,Jahr
+Number,Nummer
+File,Datei
+File Name,Dateiname
+Source Path,Pfad an der Quelle
+Content SHA-256,SHA-256 des Inhalts
+Title,Titel
+Statements,Kontoauszüge
+0 when the year is not known.,"0, wenn das Jahr nicht bekannt ist."
+"The number of the statement within its year, 0 when it is not known.","Die Nummer des Auszugs in seinem Jahr, 0, wenn sie nicht bekannt ist."
+The name the file had at the source.,"Der Name, den die Datei an der Quelle hatte."
+The path of the file below the folder of the account at the source.,Der Pfad der Datei unter dem Ordner des Kontos an der Quelle.
+"The SHA-256 of the content of the file, computed by ERPNext.","Der SHA-256 des Inhalts der Datei, von ERPNext berechnet."
+"An electronic bank statement of a company's bank account as a private PDF file, delivered by the Bankbote Connector.","Ein elektronischer Kontoauszug eines Bankkontos des Unternehmens als private PDF-Datei, geliefert vom Bankbote Connector."
+"The year of a bank statement must be empty, 0 or a whole number from 1000 to 9999.","Das Jahr eines Kontoauszugs muss leer, 0 oder eine ganze Zahl von 1000 bis 9999 sein."
+"The number of a bank statement must be empty, 0 or a whole number from 1 to 999999.","Die Nummer eines Kontoauszugs muss leer, 0 oder eine ganze Zahl von 1 bis 999999 sein."
+The file has no name.,Die Datei hat keinen Namen.
+The file name must be a plain name without a path or control characters; send the path as source_path.,Der Dateiname muss ein einfacher Name ohne Pfad und Steuerzeichen sein; den Pfad als source_path senden.
+The file name is longer than 140 characters.,Der Dateiname ist länger als 140 Zeichen.
+"source_path must be a relative path below the folder of the account, without '..' and control characters.","source_path muss ein relativer Pfad unter dem Ordner des Kontos sein, ohne '..' und Steuerzeichen."
+source_path is longer than 140 characters.,source_path ist länger als 140 Zeichen.
+No file was sent in the part file.,Im Teil file wurde keine Datei gesendet.
+The file is empty.,Die Datei ist leer.
+The Bank Account does not exist.,Das Bankkonto gibt es nicht.
+The Bank Account is not a company account.,Das Bankkonto ist kein Konto des Unternehmens.
+A bank statement needs its file.,Ein Kontoauszug braucht seine Datei.
+The file of a bank statement must be private.,Die Datei eines Kontoauszugs muss privat sein.
+The file of the bank statement cannot be read.,Die Datei des Kontoauszugs lässt sich nicht lesen.
+This Bank Account already holds a bank statement with the same content.,An diesem Bankkonto gibt es schon einen Kontoauszug mit demselben Inhalt.
+You may not deliver bank statements.,Sie dürfen keine Kontoauszüge liefern.
+Name the Bank Account in the part bank_account.,Das Bankkonto im Teil bank_account nennen.
+You may not read this Bank Account.,Sie dürfen dieses Bankkonto nicht lesen.
+The file is not a readable PDF.,Die Datei ist kein lesbares PDF.
+About Bankbote,Über Bankbote
+Bankbote is free software (AGPL-3.0) by encircle360 GmbH and all contributors.,Bankbote ist freie Software (AGPL-3.0) der encircle360 GmbH und aller Mitwirkenden.
+No warranty. Check what Bankbote delivers against the statements of your bank.,"Ohne Gewähr. Was Bankbote liefert, mit den Auszügen der Bank abgleichen."
+"Introduction, Operation and Support: {0}","Einführung, Betrieb und Unterstützung: {0}"
+Source Code,Quelltext
+Documentation,Dokumentation
+Report a Problem,Fehler melden
+Disclaimer,Haftungsausschluss
