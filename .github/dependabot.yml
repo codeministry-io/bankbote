@@ -55,6 +55,10 @@ updates:
       # a decision.
       - dependency-name: mariadb
         update-types: ['version-update:semver-major']
+      # Redis follows what the site test of the ERPNext image runs with; a new major version is a
+      # decision there first.
+      - dependency-name: redis
+        update-types: ['version-update:semver-major']
     labels: []
 
   # requirements-dev.txt: pre-commit, zizmor and the test tools of the Frappe app. The app itself
