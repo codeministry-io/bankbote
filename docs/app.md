@@ -42,7 +42,7 @@ Die App legt die Rolle an, wenn es sie noch nicht gibt, mit Zugang zum Desk. Bei
 
 Die Rechte auf den DocTypes von ERPNext setzt die App über dieselbe Schnittstelle von Frappe, die der Role Permissions Manager benutzt (`frappe.permissions.add_permission`, `frappe.core.doctype.custom_docperm.custom_docperm.update_custom_docperm`). Die erste Regel an einem DocType kopiert dessen Standardrechte nach *Custom DocPerm* (`frappe.permissions.setup_custom_perms`), so dass alle anderen Rollen behalten, was sie hatten. Das ist dieselbe Folge wie bei einer Änderung von Hand: Ändert ERPNext später die Standardrechte dieser beiden DocTypes, gilt auf der Site weiter die Kopie, bis jemand im Role Permissions Manager *Zurücksetzen* wählt (danach setzt der nächste `bench migrate` die Regel der Rolle wieder).
 
-- **Eine Rolle von Hand:** Gibt es die Rolle `Bankbote` schon mit genau diesen Rechten, wie die Anleitung des Connectors sie bisher anlegen ließ, ändert die Installation nichts daran. Fehlt ihr ein Recht, kommt es dazu. Rechte darüber hinaus, etwa Write auf geteilte Bankkonten, bleiben; die App nimmt nie ein Recht weg.
+- **Eine Rolle von Hand:** Gibt es die Rolle `Bankbote` schon mit genau diesen Rechten, wie die Anleitung des Connectors sie bisher anlegen ließ, ändert die Installation nichts daran. Der Role Permissions Manager gibt einer neuen Regel zusätzlich Export; eine so angelegte Rolle behält es. Legt die App die Regel selbst an, hat sie genau die Rechte der Tabelle. Fehlt ihr ein Recht, kommt es dazu. Rechte darüber hinaus, etwa Write auf geteilte Bankkonten, bleiben; die App nimmt nie ein Recht weg.
 - **Ein zweiter `bench migrate`** schreibt nichts, wenn nichts fehlt.
 
 ## Der Kontoauszug
@@ -53,13 +53,13 @@ Ein Kontoauszug (`Bank Statement`) gehört zu genau einem Bankkonto mit „Is Co
 |---|---|
 | Bankkonto (`bank_account`) | das Bankkonto; nur beim Anlegen gesetzt |
 | Unternehmen (`company`) | aus dem Bankkonto übernommen |
-| Jahr (`statement_year`), Nummer (`statement_number`) | aus dem Pfad der Datei bei Hibiscus, 0, wenn unbekannt |
+| Jahr (`statement_year`), Nummer (`statement_number`) | aus dem Pfad der Datei bei Hibiscus, 0, wenn unbekannt; nie eindeutig |
 | Datei (`file`) | die private PDF-Datei, am Dokument und an diesem Feld angehängt |
 | Dateiname (`file_name`), Pfad an der Quelle (`source_path`) | wie die Datei bei Hibiscus hieß und wo sie unter dem Ordner des Kontos lag |
 | SHA-256 des Inhalts (`content_sha256`) | von ERPNext aus dem Inhalt der Datei berechnet, nie aus der Anfrage übernommen |
 | Titel (`title`) | Bankkonto mit Jahr und Nummer, etwa `Giro Nord - Testbank 2026/10`, sonst Bankkonto mit Dateiname |
 
-Die Namen vergibt die App fortlaufend als `BST-00001`, `BST-00002`, …; der Connector behandelt sie als undurchsichtig. Ein Bankkonto hält jeden Inhalt nur einmal: `(bank_account, content_sha256)` ist eindeutig, im Controller und als eindeutiger Index der Datenbank (`unique_bank_account_content`). Derselbe Auszug an zwei Bankkonten ist zweimal ein Kontoauszug.
+Die Namen sind zufällig, zehn Zeichen wie `a1b2c3d4e5`; ein fortlaufender Zähler würde zwei gleichzeitige Lieferungen um eine Zeile der Datenbank streiten lassen, und MariaDB 11.8 bricht eine davon dann ab. Der Connector behandelt die Namen als undurchsichtig. Jahr und Nummer sind Angaben, wie die Quelle sie hat: Sie dürfen sich wiederholen, die App prüft keine Folge und leitet aus ihnen nichts ab. Ein Bankkonto hält jeden Inhalt nur einmal: `(bank_account, content_sha256)` ist eindeutig, im Controller und als eindeutiger Index der Datenbank (`unique_bank_account_content`). Derselbe Auszug an zwei Bankkonten ist zweimal ein Kontoauszug.
 
 Im Desk bietet die Liste keinen Knopf „Neu“; Kontoauszüge kommen vom Connector. Wer das Recht Create hat, kann einen über die REST-API anlegen: erst die Datei privat hochladen, dann das Dokument mit `bank_account` und `file`. Der Controller berechnet dann den SHA-256 aus der Datei und hängt sie an. Eine öffentliche Datei lehnt er ab, ebenso eine, die der Benutzer nicht lesen darf.
 
@@ -94,10 +94,10 @@ Beide Methoden brauchen einen angemeldeten Benutzer, für den Connector API-Schl
 | Teil | Inhalt |
 |---|---|
 | `bank_account` | der Name (docname) des Bankkontos |
-| `file` | die Datei mit ihrem Namen, ohne Pfad |
+| `file` | die Datei mit ihrem Namen, ohne Pfad; Content-Type des Teils beliebig. Ein Name, der nicht reines ASCII ist, steht zusätzlich in `filename*=UTF-8''…` (RFC 5987); die App nimmt den Namen, den der Parser von Frappe daraus liest, und der bevorzugt `filename*` |
 | `source_path` | optional, relativ, ohne `..` |
-| `statement_year` | optional, leer, 0 oder 1000 bis 9999 |
-| `statement_number` | optional, leer, 0 oder 1 bis 999999 |
+| `statement_year` | optional; fehlt oder leer: unbekannt, sonst 1000 bis 9999 |
+| `statement_number` | optional; fehlt oder leer: unbekannt, sonst 1 bis 999999999 |
 
 Alles geschieht in der Transaktion der Anfrage:
 
@@ -106,9 +106,11 @@ Alles geschieht in der Transaktion der Anfrage:
 3. Sonst legt ERPNext die Datei privat an und den Kontoauszug, an dessen Feld `file` sie hängt. Es gelten die Prüfungen von Frappe für Dateien: Größe, erlaubte Endungen, und eine PDF-Datei muss sich lesen lassen und darf kein JavaScript enthalten.
 
 ```json
-{"message": {"name": "BST-00001", "created": true, "bank_account": "Giro Nord - Testbank",
+{"message": {"name": "a1b2c3d4e5", "created": true, "bank_account": "Giro Nord - Testbank",
              "content_sha256": "…", "file_url": "/private/files/2026-010.pdf", "is_private": 1}}
 ```
+
+Die Typen der Antworten sind fest: `created` ist ein JSON-Boolean, `is_private` die Zahl 1, `api` eine Zahl, `content_sha256` 64 kleine Hexadezimalziffern, `file_url` beginnt mit `/private/files/`.
 
 Liefern zwei Anfragen denselben Inhalt für dasselbe Bankkonto gleichzeitig, entscheidet der eindeutige Index: Die zweite Anfrage rollt ihre Transaktion zurück, mit ihrer Datei, und antwortet mit dem Kontoauszug der ersten und `"created": false`.
 
@@ -127,13 +129,13 @@ Scheitert eine Anfrage, nachdem Frappe die Datei schon geschrieben hat, rollt Fr
 | keine Datei, leere Datei | 417 |
 | Dateiname mit Pfad (`/` oder `\`) oder Steuerzeichen | 417 |
 | `source_path` absolut, mit `..` oder Steuerzeichen | 417 |
-| ungültiges Jahr oder ungültige Nummer | 417 |
+| ungültiges Jahr oder ungültige Nummer, auch `0` | 417 |
 | keine lesbare PDF-Datei | 417, „The file is not a readable PDF.“ (ohne die App antwortet Frappe hier mit 500) |
 | PDF mit JavaScript | 417 |
 | Endung, die die System Settings nicht erlauben | 417 |
 | Datei über „Max File Size“ der System Settings | 417 |
 | Anfrage über `max_file_size` der Site-Konfiguration, ohne Eintrag 25 MB | 413, bevor die App die Anfrage sieht |
-| `GET` statt `POST` | 405 |
+| `GET` statt `POST`, bei `ping` `POST` statt `GET` | 403 (Frappe prüft die Methode mit `frappe.throw_permission_error`, `frappe/handler.py`, `is_valid_http_method`) |
 
 Frappe liest den Körper jeder Anfrage außer `upload_file` nur bis `max_file_size` der Site-Konfiguration, ohne Eintrag 25 MB (`frappe/app.py`, `init_request`), und nicht bis zur Grenze der System Settings. Steht „Max File Size“ in den System Settings höher als 25 MB, gilt für Kontoauszüge trotzdem die Grenze der Site-Konfiguration.
 
