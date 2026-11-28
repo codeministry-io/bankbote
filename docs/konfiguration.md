@@ -44,7 +44,7 @@ Die Meldungen nennen Schlüssel, Pfade und maskierte IBANs, nie den Inhalt einer
 
 | Schlüssel | Vorgabe | Bedeutung und Prüfung |
 |---|---|---|
-| `bankbote.lookback-days` | `14` | wie viele Tage ein Lauf zurückschaut, 1 bis 9999. Ein Fenster, das länger ist als die längste Pause des Hibiscus Servers, verpasst nichts |
+| `bankbote.lookback-days` | `14` | wie viele Tage ein Lauf zurückschaut, 1 bis 9996. Ein Fenster, das länger ist als die längste Pause des Hibiscus Servers, verpasst nichts |
 | `bankbote.backfill-from` | – | erster Buchungstag des ersten Laufs nach dem Start, `JJJJ-MM-TT`, nicht in der Zukunft. Danach gilt wieder `lookback-days`. Siehe [Nachholen](betrieb.md#nachholen) |
 | `bankbote.time-zone` | `Europe/Berlin` | Zeitzone, die bestimmt, welcher Tag heute ist, für Fenster und Zeitplan |
 | `bankbote.schedule` | `0 0 * * * *` | Zeitplan als Cron-Ausdruck von Spring (Sekunde, Minute, Stunde, Tag, Monat, Wochentag), `-` für keinen |

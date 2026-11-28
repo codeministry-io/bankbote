@@ -173,7 +173,7 @@ class ConfigurationCheckTest {
 
     assertThat(problems(properties))
         .containsExactly(
-            "bankbote.lookback-days must be between 1 and 9999",
+            "bankbote.lookback-days must be between 1 and 9996",
             "bankbote.backfill-from must not lie in the future",
             "bankbote.time-zone is not a time zone: Mars/Olympus",
             "bankbote.schedule is neither a cron expression nor -",
@@ -184,7 +184,7 @@ class ConfigurationCheckTest {
   void acceptsAScheduleOfNone() {
     BankboteProperties properties =
         new BankboteProperties(
-            9999,
+            9996,
             LocalDate.of(2026, 11, 27),
             "UTC",
             "-",
@@ -311,7 +311,7 @@ class ConfigurationCheckTest {
   void refusesMissingGeneralSettings() {
     BankboteProperties properties =
         new BankboteProperties(
-            10000,
+            9997,
             null,
             null,
             null,
@@ -322,7 +322,7 @@ class ConfigurationCheckTest {
 
     assertThat(problems(properties))
         .containsExactly(
-            "bankbote.lookback-days must be between 1 and 9999",
+            "bankbote.lookback-days must be between 1 and 9996",
             "bankbote.time-zone is not a time zone: null",
             "bankbote.schedule is neither a cron expression nor -",
             "bankbote.notify-delay must not be negative");
