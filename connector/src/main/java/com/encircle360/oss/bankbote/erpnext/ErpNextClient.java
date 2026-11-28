@@ -408,6 +408,15 @@ public final class ErpNextClient {
             "ERPNext " + target + " does not find the bank account of a statement (HTTP 404)",
             404);
       }
+      if (e.status() == 413) {
+        throw new ErpNextException(
+            Kind.REJECTED,
+            "ERPNext "
+                + target
+                + " refused a statement as larger than the site accepts (HTTP 413); raise"
+                + " max_file_size of the site or lower bankbote.statements.max-size",
+            413);
+      }
       throw e;
     }
     JsonNode created = message.path("created");
