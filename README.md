@@ -189,7 +189,7 @@ Gegen ein **laufendes ERPNext 16.61** mit MariaDB und Redis in Containern, mit z
 Das Repository hält zwei Teile mit einer Version und einem Tag:
 
 - **Bankbote Connector** unter `connector/`: der Dienst, wie oben beschrieben, als Image `ghcr.io/encircle360-oss/bankbote-connector` und, für den Betrieb ohne Container, als ausführbares Jar und natives Programm für Linux am GitHub-Release, siehe [Ohne Container betreiben](docs/ohne-container.md). Für Umsätze braucht ERPNext nichts weiter.
-- **Die Frappe-App `bankbote`** im Wurzelverzeichnis, optional: Sie gibt ERPNext 16 einen eigenen Beleg für elektronische Kontoauszüge (`Bank Statement`), die Rolle `Bankbote` für den Dienstbenutzer und eine API, über die der Connector Kontoauszüge liefert. Installation mit `bench get-app` und `bench install-app`, siehe [App](docs/app.md). Der Connector nutzt die App noch nicht; bis dahin hängt er Kontoauszüge an das Bankkonto.
+- **Die Frappe-App `bankbote`** im Wurzelverzeichnis, optional: Sie gibt ERPNext 16 einen eigenen Beleg für elektronische Kontoauszüge (`Bank Statement`), die Rolle `Bankbote` für den Dienstbenutzer und eine API, über die der Connector Kontoauszüge liefert. Installation mit `bench get-app` und `bench install-app`, siehe [App](docs/app.md). Mit `statement-mode: document` liefert der Connector Kontoauszüge an die App; ohne sie hängt er sie wie bisher an das Bankkonto, siehe [Betrieb](docs/betrieb.md#anhang-oder-dokument).
 
 ## Dokumentation
 

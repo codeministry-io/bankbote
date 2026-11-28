@@ -17,7 +17,7 @@ Alle nennenswerten Änderungen an Bankbote stehen in dieser Datei. Das Format fo
 
 ### Geändert
 
-- **Das Image heißt jetzt `ghcr.io/encircle360-oss/bankbote-connector`** statt `ghcr.io/encircle360-oss/bankbote`; der Dienst heißt Bankbote Connector. Für das Update genügt der neue Name des Images. Konfiguration (`bankbote.*`), Umgebungsvariablen (`BANKBOTE_*`), Ports, Endpunkte, Health-Ausgabe, Log und das Programm `/bankbote` im Image bleiben gleich, siehe [Betrieb](docs/betrieb.md#von-03x-auf-040-neuer-name-des-images). Die Versionen bis einschließlich 0.3.0 bleiben unter `ghcr.io/encircle360-oss/bankbote` erhältlich; dort erscheinen keine neuen Versionen. Die SBOMs am GitHub-Release heißen entsprechend `bankbote-connector-vX.Y.Z-<arch>.spdx.json`.
+- **Das Image heißt jetzt `ghcr.io/encircle360-oss/bankbote-connector`** statt `ghcr.io/encircle360-oss/bankbote`; der Dienst heißt Bankbote Connector. Für das Update genügt der neue Name des Images. Konfiguration (`bankbote.*`), Umgebungsvariablen (`BANKBOTE_*`), Ports, Endpunkte, Health-Ausgabe, Log und das Programm `/bankbote` im Image bleiben gleich, siehe [Betrieb](docs/betrieb.md#von-03x-auf-040-neuer-name-des-images). Unter `ghcr.io/encircle360-oss/bankbote` erscheinen keine neuen Versionen, und die Versionen bis einschließlich 0.3.0 werden dort nicht dauerhaft vorgehalten. Die SBOMs am GitHub-Release heißen entsprechend `bankbote-connector-vX.Y.Z-<arch>.spdx.json`.
 - Der Dienst liegt im Repository jetzt im Verzeichnis `connector/`: Gradle-Wrapper, Build, Quelltext, Tests und `Containerfile`. Gradle-Befehle wie `./gradlew check` laufen dort; Dokumentation, CI und pre-commit bleiben im Wurzelverzeichnis, siehe [Entwicklung](docs/entwicklung.md#aufbau-des-repositories).
 
 ## [0.3.0] - 2026-11-28
