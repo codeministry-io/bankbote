@@ -1,0 +1,83 @@
+"""Every text of the app a user reads has its German row in translations/de.csv: the labels and descriptions of the
+DocType, the labels of the menu and of the connections, and every message of the API and the controller."""
+
+import ast
+import csv
+import json
+from pathlib import Path
+from unittest import TestCase
+
+from bankbote import about, rules
+
+APP = Path(__file__).resolve().parents[1]
+TRANSLATIONS = APP / "translations" / "de.csv"
+DOCTYPES = APP / "bankbote" / "doctype"
+SOURCES_WITH_MESSAGES = (
+	APP / "api.py",
+	DOCTYPES / "bank_statement" / "bank_statement.py",
+	APP / "dashboard.py",
+)
+
+
+def translations() -> dict[str, str]:
+	with TRANSLATIONS.open(encoding="utf-8", newline="") as file:
+		return dict(csv.reader(file))
+
+
+def messages(path: Path) -> set[str]:
+	"""The string constants of a module that the code passes to _(), each named in upper case."""
+	tree = ast.parse(path.read_text(encoding="utf-8"))
+	found = set()
+	for node in tree.body:
+		if (
+			isinstance(node, ast.Assign)
+			and isinstance(node.value, ast.Constant)
+			and isinstance(node.value.value, str)
+		):
+			(target,) = node.targets
+			if isinstance(target, ast.Name) and target.id.isupper() and " " in node.value.value:
+				found.add(node.value.value)
+	return found
+
+
+def doctype_texts() -> set[str]:
+	texts = set()
+	for path in DOCTYPES.glob("*/*.json"):
+		definition = json.loads(path.read_text(encoding="utf-8"))
+		texts |= {definition["name"], definition.get("description") or ""}
+		for field in definition["fields"]:
+			texts |= {field.get("label") or "", field.get("description") or ""}
+	return texts - {""}
+
+
+class TranslationsTest(TestCase):
+	def setUp(self):
+		self.german = translations()
+
+	def test_every_label_and_description_of_the_doctype(self):
+		self.assertEqual(sorted(doctype_texts() - self.german.keys()), [])
+
+	def test_every_message(self):
+		texts = set(rules.MESSAGES) | set(about.TEXTS)
+		for path in SOURCES_WITH_MESSAGES:
+			texts |= messages(path)
+		self.assertEqual(sorted(texts - self.german.keys()), [])
+
+	def test_the_connections_group_of_the_bank_account(self):
+		self.assertIn("Statements", self.german)
+
+	def test_the_name_of_the_doctype_and_its_plural(self):
+		self.assertEqual(
+			(self.german["Bank Statement"], self.german["Bank Statements"]), ("Kontoauszug", "Kontoauszüge")
+		)
+
+	def test_no_row_is_empty_or_twice(self):
+		with TRANSLATIONS.open(encoding="utf-8", newline="") as file:
+			rows = list(csv.reader(file))
+		self.assertEqual([row for row in rows if len(row) != 2 or not all(part.strip() for part in row)], [])
+		self.assertEqual(len(rows), len({row[0] for row in rows}))
+
+	def test_a_placeholder_survives_the_translation(self):
+		for english, german in self.german.items():
+			with self.subTest(text=english):
+				self.assertEqual(english.count("{0}"), german.count("{0}"))
