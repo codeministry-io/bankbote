@@ -79,11 +79,11 @@ def check_the_site_without_the_app():
 	)
 	assert files, "the tests delivered statements"
 	assert all(file.is_private for file in files)
-	reader = frappe.get_all(
-		"Has Role", filters={"role": "Accounts User", "parenttype": "User"}, pluck="parent"
-	)
-	for user in reader[:3]:
-		assert not has_permission(frappe.get_doc("File", files[0].name), "read", user=user), user
+	# The Accounts User of the tests read these files while the app was installed.
+	reader = "bankbote-reader@example.com"
+	assert frappe.db.exists("User", reader)
+	for file in files[:3]:
+		assert not has_permission(frappe.get_doc("File", file.name), "read", user=reader), file.name
 
 	from frappe.desk.doctype.dock.dock import resolve_app_dock
 

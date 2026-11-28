@@ -155,7 +155,7 @@ Das Recht Read der Rolle genügt.
 bench --site <site> uninstall-app bankbote
 ```
 
-Frappe löscht das Modul mit dem DocType Bank Statement, seiner Tabelle, dem Arbeitsbereich und der Seitenleiste; die App löscht danach den Kasten „Über Bankbote“. Der Eintrag in der Leiste von ERPNext verschwindet mit der Seitenleiste.
+Frappe löscht das Modul mit dem DocType Bank Statement, seiner Tabelle, dem Arbeitsbereich und der Seitenleiste. Die App löscht danach, was kein Modul hat: ihren Eintrag in der Leiste von ERPNext (Dock) mit allen Zeilen, die auf die Seitenleiste zeigen, und den Kasten „Über Bankbote“. Frappe löscht die Seitenleiste beim Entfernen ohne deren `on_trash` (`frappe/installer.py`, `_delete_linked_documents`), das sonst die Zeilen der Leiste mitnähme.
 
 **Was bleibt:**
 
