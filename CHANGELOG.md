@@ -2,6 +2,12 @@
 
 Alle nennenswerten Änderungen an Bankbote stehen in dieser Datei. Das Format folgt [Keep a Changelog](https://keepachangelog.com/de/1.1.0/), die Versionen [Semantic Versioning](https://semver.org/lang/de/). Ein Release bekommt einen Abschnitt `## [X.Y.Z] - JJJJ-MM-TT`; der Workflow Release übernimmt ihn in die Release-Notes.
 
+## Unveröffentlicht
+
+### Entfernt
+
+- Die Warnung beim Start für ein noch gesetztes `bankbote.source-key`. Den Schlüssel gibt es seit 0.2.0 nicht mehr; Bankbote kennt ihn jetzt gar nicht mehr und erwähnt ihn nicht.
+
 ## [0.2.1] - 2026-11-28
 
 ### Behoben

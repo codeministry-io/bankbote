@@ -92,7 +92,6 @@ class BankboteServiceTest {
     registry.add(
         "bankbote.hibiscus.password-file", () -> write("master-password", MASTER_PASSWORD));
     registry.add("bankbote.lookback-days", () -> "14");
-    registry.add("bankbote.source-key", () -> "hibiscus");
     registry.add("bankbote.schedule", () -> "-");
     registry.add("bankbote.notify-delay", () -> "100ms");
     List<FakeErpNext> erps = List.of(erpA, erpB, erpC);
