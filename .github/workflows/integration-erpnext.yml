@@ -17,6 +17,9 @@ on:
       - connector/settings.gradle.kts
       - connector/gradle/**
       - .github/workflows/integration-erpnext.yml
+      # The suite installs the Bankbote app of this checkout on a site of its own.
+      - bankbote/**
+      - pyproject.toml
   schedule:
     - cron: '23 4 * * 3'
   workflow_dispatch:

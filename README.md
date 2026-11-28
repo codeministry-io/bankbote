@@ -160,6 +160,7 @@ Gegen ein **laufendes ERPNext 16.61** mit MariaDB und Redis in Containern, mit z
 - Filter und Seiten beim Lesen der Bankkonten und vorhandener Umsätze, ein zweiter Lauf liefert nichts doppelt, ein stornierter Umsatz zählt als vorhanden, Beträge von 0, die Längen der Felder, lange mehrzeilige Zwecke mit Umlauten;
 - was die Rolle darf und was nicht, auch dass sie keinen Entwurf einreichen kann;
 - Kontoauszüge als private Dateien an Bankkonten: welches Recht das Anhängen braucht (Write auf das Bankkonto, am kleinsten durch Teilen einzelner Bankkonten) und was es sonst erlaubt, wer die Dateien sieht, `content_hash` als MD5, Umbenennen bei gleichem Namen, gleiche Inhalte für zwei Konten, ein zweiter Lauf ohne Hochladen, eine gelöschte Datei, die wiederkommt, und Dateien, die keine gültige PDF sind;
+- Kontoauszüge als Dokumente „Bank Statement“ der App Bankbote aus diesem Repository, auf einer eigenen Site mit der App: dass die Rolle der App allein genügt, ohne geteiltes Bankkonto, wer die Dokumente und ihre Dateien sieht, die Antworten und Statuscodes der App, ein zweiter Lauf ohne Lieferung, gelöschte Dokumente, die wiederkommen, und derselbe Auszug für zwei Konten;
 - die ganze Kette: laufender Hibiscus Server mit Fixtures → Bankbote → laufendes ERPNext.
 
 **Nicht getestet**, weil es nur mit echten Systemen geht:
