@@ -45,8 +45,8 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
-  IMAGE: ghcr.io/encircle360-oss/bankbote
-  LOCAL_TAG: bankbote:ci
+  IMAGE: ghcr.io/encircle360-oss/bankbote-connector
+  LOCAL_TAG: bankbote-connector:ci
 
 jobs:
   build:
@@ -140,7 +140,7 @@ jobs:
         with:
           image: ${{ env.LOCAL_TAG }}
           format: spdx-json
-          artifact-name: bankbote-${{ matrix.arch }}.spdx.json
+          artifact-name: bankbote-connector-${{ matrix.arch }}.spdx.json
           upload-release-assets: false
 
   publish:

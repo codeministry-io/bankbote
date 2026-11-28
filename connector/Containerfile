@@ -16,7 +16,7 @@ FROM gcr.io/distroless/base-nossl-debian13:nonroot@sha256:4006ac92504be607b70de0
 
 ARG VERSION=dev
 ARG REVISION=unknown
-LABEL org.opencontainers.image.title="Bankbote" \
+LABEL org.opencontainers.image.title="Bankbote Connector" \
       org.opencontainers.image.description="Delivers booked bank transactions from a Hibiscus Server to the ERPNext of each company" \
       org.opencontainers.image.source="https://github.com/encircle360-oss/bankbote" \
       org.opencontainers.image.licenses="AGPL-3.0-or-later" \

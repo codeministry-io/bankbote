@@ -1,7 +1,7 @@
 name: Release
 
-# A tag vX.Y.Z publishes ghcr.io/encircle360-oss/bankbote:X.Y.Z and :X.Y for linux/amd64 and
-# linux/arm64 with SBOM and provenance, and a GitHub release with the section of the version from
+# A tag vX.Y.Z publishes ghcr.io/encircle360-oss/bankbote-connector:X.Y.Z and :X.Y for linux/amd64
+# and linux/arm64 with SBOM and provenance, and a GitHub release with the section of the version from
 # CHANGELOG.md. Nothing else publishes.
 on:
   push:
@@ -64,7 +64,7 @@ jobs:
       - name: Download the SBOMs
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          pattern: bankbote-*.spdx.json
+          pattern: bankbote-connector-*.spdx.json
           path: ${{ runner.temp }}/sbom
           merge-multiple: true
 
@@ -93,8 +93,8 @@ jobs:
         run: |
           sboms=()
           for arch in amd64 arm64; do
-            sboms+=("$RUNNER_TEMP/bankbote-$GITHUB_REF_NAME-$arch.spdx.json")
-            mv "$RUNNER_TEMP/sbom/bankbote-$arch.spdx.json" "${sboms[-1]}"
+            sboms+=("$RUNNER_TEMP/bankbote-connector-$GITHUB_REF_NAME-$arch.spdx.json")
+            mv "$RUNNER_TEMP/sbom/bankbote-connector-$arch.spdx.json" "${sboms[-1]}"
           done
           gh release create "$GITHUB_REF_NAME" "${sboms[@]}" --repo "$GITHUB_REPOSITORY" --verify-tag \
             --title "$GITHUB_REF_NAME" --notes-file "$RUNNER_TEMP/notes.md"

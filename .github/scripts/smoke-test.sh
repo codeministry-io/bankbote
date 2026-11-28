@@ -12,7 +12,7 @@ image=$1
 port=18089
 probe_port=18090
 work=$(mktemp -d)
-container=bankbote-smoke-$$
+container=bankbote-connector-smoke-$$
 trap 'docker rm -f "$container" > /dev/null 2>&1 || true; rm -rf "$work"' EXIT
 
 hardened=(--read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges)
