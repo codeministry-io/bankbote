@@ -39,6 +39,11 @@ public final class ConfigurationCheck {
 
   private static final Pattern TARGET_NAME = Pattern.compile("[a-z0-9][a-z0-9-]{0,62}");
 
+  /**
+   * Hibiscus Server gives at most 9999 days, and the source asks for three days beyond the window.
+   */
+  private static final int MAX_LOOKBACK_DAYS = 9996;
+
   private ConfigurationCheck() {}
 
   /** Every problem of the configuration, empty when there is none. */
@@ -115,8 +120,8 @@ public final class ConfigurationCheck {
   }
 
   private static void general(BankboteProperties properties, Clock clock, List<String> problems) {
-    if (properties.lookbackDays() < 1 || properties.lookbackDays() > 9999) {
-      problems.add("bankbote.lookback-days must be between 1 and 9999");
+    if (properties.lookbackDays() < 1 || properties.lookbackDays() > MAX_LOOKBACK_DAYS) {
+      problems.add("bankbote.lookback-days must be between 1 and " + MAX_LOOKBACK_DAYS);
     }
     ZoneId zone = null;
     try {

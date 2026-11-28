@@ -2,7 +2,7 @@
 
 Alle nennenswerten Änderungen an Bankbote stehen in dieser Datei. Das Format folgt [Keep a Changelog](https://keepachangelog.com/de/1.1.0/), die Versionen [Semantic Versioning](https://semver.org/lang/de/). Ein Release bekommt einen Abschnitt `## [X.Y.Z] - JJJJ-MM-TT`; der Workflow Release übernimmt ihn in die Release-Notes.
 
-## Unveröffentlicht
+## [0.2.0] - 2026-11-28
 
 ### Geändert
 
@@ -10,6 +10,7 @@ Alle nennenswerten Änderungen an Bankbote stehen in dieser Datei. Das Format fo
 - **Update von 0.1.x:** 0.2.0 erkennt die Kennungen von 0.1.x nicht wieder. Der erste Lauf nach dem Update liefert die Umsätze im Fenster ein zweites Mal. Wer das nicht will, löscht vor dem Update in ERPNext die Bankumsätze von Bankbote aus dem Fenster oder löscht danach die Dubletten, siehe [Betrieb](docs/betrieb.md#von-01x-auf-020).
 - `bankbote.source-key` hat keine Wirkung mehr. Eine Konfiguration, die ihn setzt, startet weiter, mit einer Warnung im Log; der Schlüssel kann entfernt werden.
 - Bankbote fragt den Hibiscus Server nach drei Tagen mehr als dem Fenster statt einem: Der Server schneidet nach `n` mal 24 Stunden in seiner eigenen Zeitzone, und nur so ist der erste Tag des Fensters vollständig, was die laufenden Nummern brauchen. Belege unter [Hibiscus Server](docs/hibiscus.md#welche-schnittstelle-bankbote-liest).
+- `bankbote.lookback-days` reicht bis 9996 statt 9999, weil der Hibiscus Server höchstens 9999 Tage gibt und Bankbote drei Tage mehr abfragt als das Fenster. Größere Werte lehnt Bankbote jetzt beim Start ab statt erst im Lauf.
 
 ### Hinzugefügt
 
