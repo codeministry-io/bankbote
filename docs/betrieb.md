@@ -6,6 +6,8 @@
 
 `ghcr.io/encircle360-oss/bankbote-connector:<version>`, das Image des Dienstes Bankbote Connector, enthält nur das native Image `/bankbote` auf einer Basis ohne Shell, die nichts außer glibc, CA-Zertifikaten und Zeitzonen hat. Es läuft als Benutzer `nonroot` (UID 65532), für `linux/amd64` und `linux/arm64`. Ein Release bringt dazu je Plattform eine SBOM (SPDX) und eine Provenienz-Attestierung, prüfbar mit `gh attestation verify oci://ghcr.io/encircle360-oss/bankbote-connector:<version> --owner encircle360-oss`. Bis 0.3.0 hieß das Image `ghcr.io/encircle360-oss/bankbote`, siehe [Von 0.3.x auf 0.4.0](#von-03x-auf-040-neuer-name-des-images). Selbst bauen lässt sich das Image im Wurzelverzeichnis des Repositories mit `docker build -f connector/Containerfile -t bankbote-connector connector`; das native Image braucht beim Bauen mehrere GB Arbeitsspeicher.
 
+Ohne Container läuft Bankbote als ausführbares Jar mit Java 25 oder als dasselbe native Programm, das im Image liegt; beide trägt jedes Release ab 0.4.1, siehe [Ohne Container betreiben](ohne-container.md).
+
 Das native Image startet in Sekundenbruchteilen und braucht wenig Speicher; eine JVM gibt es im Image nicht.
 
 Das Arbeitsverzeichnis des Images ist `/`. Spring liest deshalb `/config/application.yaml` ohne weiteres Argument, siehe [Konfiguration](konfiguration.md).
@@ -472,6 +474,8 @@ spec:
 Ein neues Image ersetzt das alte; Bankbote hat keinen Zustand außer dem Bericht des letzten Laufs. Nach dem Start holt der erste Lauf nach, was in der Zwischenzeit gebucht wurde, soweit es im Fenster liegt. War Bankbote länger aus als `lookback-days`, einmal mit `backfill-from` starten.
 
 Nur eine Instanz je Hibiscus Server betreiben, siehe [Architektur](architektur.md#idempotenz).
+
+Ohne Container ersetzt die neue Datei die alte, siehe [Ohne Container betreiben](ohne-container.md#updates).
 
 ### Von 0.3.x auf 0.4.0: neuer Name des Images
 

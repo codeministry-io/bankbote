@@ -143,7 +143,8 @@ Bankbote wird testgetrieben entwickelt; die CI verlangt 100 % Abdeckung von Zeil
 - die Idempotenz: zweimal laufen, überlappende Zeiträume, Entwürfe, stornierte Umsätze;
 - der ganze Dienst als Spring-Anwendung gegen einen nachgebauten Hibiscus Server und drei nachgebaute ERPNext, mit Benachrichtigung, Health-Ausgabe und Log, das keine Geheimnisse, IBANs, Zwecke oder Namen enthält;
 - der Start mit falscher Zuordnung;
-- in der CI das native Image im Container für `linux/amd64` und `linux/arm64`, gestartet mit erfundenen Zugangsdaten aus einer eingehängten `application.yaml` ohne Argumente, mit schreibgeschütztem Root-Dateisystem, ohne Capabilities und ohne neue Rechte; von außerhalb des Containers beantwortet der Probe-Port nur Liveness und Readiness, und der Port 8089 ist dort nicht erreichbar.
+- in der CI das native Image im Container für `linux/amd64` und `linux/arm64`, gestartet mit erfundenen Zugangsdaten aus einer eingehängten `application.yaml` ohne Argumente, mit schreibgeschütztem Root-Dateisystem, ohne Capabilities und ohne neue Rechte; von außerhalb des Containers beantwortet der Probe-Port nur Liveness und Readiness, und der Port 8089 ist dort nicht erreichbar;
+- in der CI dasselbe native Programm außerhalb eines Containers auf beiden Plattformen und das ausführbare Jar mit Java 25 unter Linux `amd64`, je als gehärteter systemd-Dienst mit denselben Prüfungen, siehe [Ohne Container betreiben](docs/ohne-container.md#was-getestet-ist-und-was-nicht).
 
 Gegen einen **laufenden Hibiscus Server 2.12.4** mit MariaDB in Containern, mit erfundenen Konten und Umsätzen in seiner Datenbank, in jedem Pull Request:
 
@@ -187,7 +188,7 @@ Gegen ein **laufendes ERPNext 16.61** mit MariaDB und Redis in Containern, mit z
 
 Das Repository hält zwei Teile mit einer Version und einem Tag:
 
-- **Bankbote Connector** unter `connector/`: der Dienst, wie oben beschrieben, als Image `ghcr.io/encircle360-oss/bankbote-connector`. Für Umsätze braucht ERPNext nichts weiter.
+- **Bankbote Connector** unter `connector/`: der Dienst, wie oben beschrieben, als Image `ghcr.io/encircle360-oss/bankbote-connector` und, für den Betrieb ohne Container, als ausführbares Jar und natives Programm für Linux am GitHub-Release, siehe [Ohne Container betreiben](docs/ohne-container.md). Für Umsätze braucht ERPNext nichts weiter.
 - **Die Frappe-App `bankbote`** im Wurzelverzeichnis, optional: Sie gibt ERPNext 16 einen eigenen Beleg für elektronische Kontoauszüge (`Bank Statement`), die Rolle `Bankbote` für den Dienstbenutzer und eine API, über die der Connector Kontoauszüge liefert. Installation mit `bench get-app` und `bench install-app`, siehe [App](docs/app.md). Der Connector nutzt die App noch nicht; bis dahin hängt er Kontoauszüge an das Bankkonto.
 
 ## Dokumentation
@@ -195,6 +196,7 @@ Das Repository hält zwei Teile mit einer Version und einem Tag:
 - [Architektur](docs/architektur.md): Bausteine, Ablauf eines Laufs, Entscheidungen
 - [Hibiscus Server](docs/hibiscus.md): welche Schnittstelle Bankbote liest und warum, vorgemerkte Umsätze, Benachrichtigung, mit Belegen im Quelltext
 - [Betrieb](docs/betrieb.md): Container, Netzwerk-Namespace, Dienstbenutzer in ERPNext, Zertifikat, Nachholen, Health und Log
+- [Ohne Container betreiben](docs/ohne-container.md): das ausführbare Jar und das native Programm am Release, Prüfen des Downloads, systemd-Dienst
 - [Konfiguration](docs/konfiguration.md): alle Schlüssel und ihre Prüfung
 - [Sicherheit](docs/sicherheit.md): Sicherheitsmodell, Annahmen, Grenzen
 - [App](docs/app.md): die Frappe-App für ERPNext: Kontoauszüge als eigener Beleg, Rolle des Dienstbenutzers, API, Installation und Entfernen
