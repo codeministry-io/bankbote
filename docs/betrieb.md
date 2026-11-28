@@ -479,7 +479,7 @@ Ohne Container ersetzt die neue Datei die alte, siehe [Ohne Container betreiben]
 
 ### Von 0.3.x auf 0.4.0: neuer Name des Images
 
-Das Image heißt jetzt `ghcr.io/encircle360-oss/bankbote-connector` statt `ghcr.io/encircle360-oss/bankbote`. Für das Update genügt es, den Namen des Images zu ändern, etwa in compose `image: ghcr.io/encircle360-oss/bankbote-connector:<version>` oder im Pod `image:` des Containers `bankbote`. Sonst ändert sich nichts: Konfiguration unter `bankbote.*`, Umgebungsvariablen `BANKBOTE_*`, Ports, Endpunkte, Health-Ausgabe, Log und das Programm `/bankbote` im Image bleiben, wie sie sind. Die Versionen bis einschließlich 0.3.0 bleiben unter dem alten Namen `ghcr.io/encircle360-oss/bankbote` erhältlich. Unter dem alten Namen erscheinen keine neuen Versionen.
+Das Image heißt jetzt `ghcr.io/encircle360-oss/bankbote-connector` statt `ghcr.io/encircle360-oss/bankbote`. Für das Update genügt es, den Namen des Images zu ändern, etwa in compose `image: ghcr.io/encircle360-oss/bankbote-connector:<version>` oder im Pod `image:` des Containers `bankbote`. Sonst ändert sich nichts: Konfiguration unter `bankbote.*`, Umgebungsvariablen `BANKBOTE_*`, Ports, Endpunkte, Health-Ausgabe, Log und das Programm `/bankbote` im Image bleiben, wie sie sind. Unter dem alten Namen `ghcr.io/encircle360-oss/bankbote` erscheinen keine neuen Versionen, und die Versionen bis einschließlich 0.3.0 werden dort nicht dauerhaft vorgehalten.
 
 ### Kontoauszüge von Anhängen auf Dokumente umstellen
 
