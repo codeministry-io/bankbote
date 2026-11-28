@@ -2,6 +2,12 @@
 
 Alle nennenswerten Änderungen an Bankbote stehen in dieser Datei. Das Format folgt [Keep a Changelog](https://keepachangelog.com/de/1.1.0/), die Versionen [Semantic Versioning](https://semver.org/lang/de/). Ein Release bekommt einen Abschnitt `## [X.Y.Z] - JJJJ-MM-TT`; der Workflow Release übernimmt ihn in die Release-Notes.
 
+## [Unreleased]
+
+### Hinzugefügt
+
+- **Bankbote Connector ohne Container.** Das GitHub-Release trägt neben Image und SBOMs das ausführbare Jar `bankbote-connector-X.Y.Z.jar` für jedes System mit Java 25 und das native Programm für Linux, `bankbote-connector-X.Y.Z-linux-amd64` und `bankbote-connector-X.Y.Z-linux-arm64`, mit `SHA256SUMS`, je einer Provenienz-Attestierung (`gh attestation verify <datei> -R encircle360-oss/bankbote`) und einer SBOM des Jars (`bankbote-connector-vX.Y.Z-jar.spdx.json`). Das native Programm ist genau `/bankbote` aus dem Image derselben Version; die CI prüft das am SHA-256, auch gegen das veröffentlichte Image. Beide Dateien laufen in der CI vor jeder Veröffentlichung als gehärteter systemd-Dienst durch den Rauchtest des Images, das native Programm auf `amd64` und `arm64`, das Jar mit Java 25 unter Linux `amd64`; eine Prüfung hält die genannte Mindestversion von glibc wahr. Konfiguration, Umgebungsvariablen, Ports und Endpunkte sind dieselben wie im Image; Spring Boot liest `config/application.yaml` des Arbeitsverzeichnisses. Anleitung mit Unit für systemd: [Ohne Container betreiben](docs/ohne-container.md). Image, Dienst und App ändern sich nicht.
+
 ## [0.4.0] - 2026-11-29
 
 ### Hinzugefügt

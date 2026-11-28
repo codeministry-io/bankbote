@@ -2,7 +2,9 @@ name: Release
 
 # A tag vX.Y.Z publishes ghcr.io/encircle360-oss/bankbote-connector:X.Y.Z and :X.Y for linux/amd64
 # and linux/arm64 with SBOM and provenance, and a GitHub release with the section of the version from
-# CHANGELOG.md. Nothing else publishes.
+# CHANGELOG.md, the executable jar and the native programs out of the images with SHA256SUMS,
+# provenance and SBOMs. Nothing else publishes. image.yml builds, tests and names every file in
+# pull requests as well and attests them for a tag; the job release only attaches them.
 on:
   push:
     tags: ['v*']
@@ -66,6 +68,12 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Download the jar, the native programs and SHA256SUMS
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-files
+          path: ${{ runner.temp }}/files
+
       - name: Download the SBOMs
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -79,6 +87,8 @@ jobs:
         run: |
           {
             echo "Image: \`${TAGS//,/\`, \`}\`"
+            echo
+            echo "Ohne Container: [docs/ohne-container.md](https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_REF_NAME/docs/ohne-container.md)"
             echo
             awk -v version="${GITHUB_REF_NAME#v}" '
               /^## / {
@@ -96,10 +106,17 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          sboms=()
-          for arch in amd64 arm64; do
-            sboms+=("$RUNNER_TEMP/bankbote-connector-$GITHUB_REF_NAME-$arch.spdx.json")
-            mv "$RUNNER_TEMP/sbom/bankbote-connector-$arch.spdx.json" "${sboms[-1]}"
+          version=${GITHUB_REF_NAME#v}
+          files=()
+          for name in "bankbote-connector-$version.jar" "bankbote-connector-$version-linux-amd64" \
+            "bankbote-connector-$version-linux-arm64" SHA256SUMS; do
+            files+=("$RUNNER_TEMP/files/$name")
           done
-          gh release create "$GITHUB_REF_NAME" "${sboms[@]}" --repo "$GITHUB_REPOSITORY" --verify-tag \
-            --title "$GITHUB_REF_NAME" --notes-file "$RUNNER_TEMP/notes.md"
+          (cd "$RUNNER_TEMP/files" && sha256sum --check SHA256SUMS)
+          sboms=()
+          for part in amd64 arm64 jar; do
+            sboms+=("$RUNNER_TEMP/bankbote-connector-$GITHUB_REF_NAME-$part.spdx.json")
+            mv "$RUNNER_TEMP/sbom/bankbote-connector-$part.spdx.json" "${sboms[-1]}"
+          done
+          gh release create "$GITHUB_REF_NAME" "${files[@]}" "${sboms[@]}" --repo "$GITHUB_REPOSITORY" \
+            --verify-tag --title "$GITHUB_REF_NAME" --notes-file "$RUNNER_TEMP/notes.md"

@@ -12,7 +12,9 @@ on:
       - connector/gradle/**
       - connector/src/main/**
       - .github/scripts/smoke-test.sh
+      - .github/scripts/check-glibc.sh
       - .github/workflows/image.yml
+      - docs/ohne-container.md
   pull_request:
     paths:
       - connector/Containerfile
@@ -23,7 +25,9 @@ on:
       - connector/gradle/**
       - connector/src/main/**
       - .github/scripts/smoke-test.sh
+      - .github/scripts/check-glibc.sh
       - .github/workflows/image.yml
+      - docs/ohne-container.md
   workflow_dispatch:
   # release.yml builds, tests and publishes a release with this workflow.
   workflow_call:
@@ -117,6 +121,42 @@ jobs:
       - name: Start the hardened image from a mounted configuration and check health, probe port and start check
         run: .github/scripts/smoke-test.sh "$LOCAL_TAG"
 
+      - name: Take the native program out of the tested image
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/program"
+          container=$(docker create "$LOCAL_TAG")
+          docker cp "$container:/bankbote" "$RUNNER_TEMP/program/bankbote-connector-linux-$ARCH"
+          docker rm "$container" > /dev/null
+          cd "$RUNNER_TEMP/program"
+          sha256sum "bankbote-connector-linux-$ARCH" | tee "bankbote-connector-linux-$ARCH.sha256"
+
+      - name: Check that the pushed image holds the same native program
+        if: inputs.publish == true
+        env:
+          ARCH: ${{ matrix.arch }}
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          docker pull --quiet "$IMAGE@$DIGEST" > /dev/null
+          container=$(docker create "$IMAGE@$DIGEST")
+          docker cp "$container:/bankbote" "$RUNNER_TEMP/pushed-bankbote"
+          docker rm "$container" > /dev/null
+          expected=$(cut -d ' ' -f 1 "$RUNNER_TEMP/program/bankbote-connector-linux-$ARCH.sha256")
+          actual=$(sha256sum "$RUNNER_TEMP/pushed-bankbote" | cut -d ' ' -f 1)
+          if [[ $actual != "$expected" ]]; then
+            echo "::error::/bankbote in $IMAGE@$DIGEST has the SHA-256 $actual, the tested one $expected."
+            exit 1
+          fi
+          echo "/bankbote in $IMAGE@$DIGEST is the tested program, SHA-256 $actual"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: program-linux-${{ matrix.arch }}
+          path: ${{ runner.temp }}/program/*
+          if-no-files-found: error
+          retention-days: 7
+
       - name: Keep the digest for the job publish
         if: inputs.publish == true
         env:
@@ -143,9 +183,188 @@ jobs:
           artifact-name: bankbote-connector-${{ matrix.arch }}.spdx.json
           upload-release-assets: false
 
-  publish:
-    name: Publish the image
+  program:
+    name: Native program outside a container (${{ matrix.arch }})
     needs: build
+    # The program runs on a runner of its own platform, like the build of the image.
+    strategy:
+      fail-fast: ${{ inputs.publish == true }}
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-latest
+          - arch: arm64
+            runner: ubuntu-26.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: program-linux-${{ matrix.arch }}
+          path: ${{ runner.temp }}/program
+
+      - name: Check the program against the checksum it had in the image
+        working-directory: ${{ runner.temp }}/program
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: |
+          sha256sum --check "bankbote-connector-linux-$ARCH.sha256"
+          # An artifact keeps no file modes, nor does a download from a release.
+          chmod 0755 "bankbote-connector-linux-$ARCH"
+          ls -l "bankbote-connector-linux-$ARCH"
+          ldd --version | head -n 1
+
+      - name: Check that the glibc check fails for a documented version below the required one
+        env:
+          PROGRAM: ${{ runner.temp }}/program/bankbote-connector-linux-${{ matrix.arch }}
+        run: |
+          printf 'glibc in Version **2.0** oder neuer\n' > "$RUNNER_TEMP/too-old.md"
+          if .github/scripts/check-glibc.sh "$PROGRAM" "$RUNNER_TEMP/too-old.md"; then
+            echo "::error::The glibc check passed although the program needs a newer glibc than 2.0."
+            exit 1
+          fi
+
+      - name: Check that the program needs no library but glibc and no newer glibc than documented
+        env:
+          PROGRAM: ${{ runner.temp }}/program/bankbote-connector-linux-${{ matrix.arch }}
+        run: .github/scripts/check-glibc.sh "$PROGRAM" docs/ohne-container.md
+
+      - name: Start the program as a hardened systemd service and check health, probe port and start check
+        env:
+          PROGRAM: ${{ runner.temp }}/program/bankbote-connector-linux-${{ matrix.arch }}
+        run: .github/scripts/smoke-test.sh --program "$PROGRAM"
+
+  jar:
+    name: Executable jar outside a container
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '25'
+
+      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+        with:
+          cache-provider: basic
+          cache-read-only: true
+
+      - name: Build the executable jar
+        working-directory: connector
+        run: |
+          ./gradlew --no-daemon bootJar
+          jars=(build/libs/*.jar)
+          if [[ ${#jars[@]} != 1 ]]; then
+            echo "::error::build/libs holds ${#jars[@]} jars instead of the one executable jar."
+            exit 1
+          fi
+          mkdir -p "$RUNNER_TEMP/jar"
+          cp "${jars[0]}" "$RUNNER_TEMP/jar/bankbote-connector.jar"
+          cd "$RUNNER_TEMP/jar"
+          sha256sum bankbote-connector.jar | tee bankbote-connector.jar.sha256
+
+      # The jar runs on the runtime alone, as an operator would start it; the JDK only builds it.
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '25'
+          java-package: jre
+
+      - name: Start the jar with the Java 25 runtime as a hardened systemd service and check health, probe port and start check
+        run: |
+          java -version
+          .github/scripts/smoke-test.sh --program "$RUNNER_TEMP/jar/bankbote-connector.jar"
+
+      - name: Create the SBOM of the jar
+        uses: anchore/sbom-action@66cbf4bc1f1c0d2edc94016e65bc221b6bb0ad6c # v0.24.3
+        with:
+          file: ${{ runner.temp }}/jar/bankbote-connector.jar
+          format: spdx-json
+          artifact-name: bankbote-connector-jar.spdx.json
+          upload-release-assets: false
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: jar
+          path: ${{ runner.temp }}/jar/*
+          if-no-files-found: error
+          retention-days: 7
+
+  files:
+    name: Name the release files and write their checksums
+    needs: [program, jar]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # git describe needs the tags for the version of a build outside a release.
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: program-linux-*
+          path: ${{ runner.temp }}/built
+          merge-multiple: true
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: jar
+          path: ${{ runner.temp }}/built
+
+      - name: Name the files after the version and write SHA256SUMS
+        env:
+          PUBLISH: ${{ inputs.publish == true }}
+        run: |
+          if [[ $PUBLISH == true ]]; then
+            if [[ ! $GITHUB_REF_NAME =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+              echo "::error::$GITHUB_REF_NAME is not a release tag vX.Y.Z."
+              exit 1
+            fi
+            version=${GITHUB_REF_NAME#v}
+          else
+            version=$(git describe --tags --always --dirty)
+            version=${version#v}
+          fi
+          (cd "$RUNNER_TEMP/built" && sha256sum --check ./*.sha256)
+          mkdir -p "$RUNNER_TEMP/files"
+          cd "$RUNNER_TEMP/files"
+          names=("bankbote-connector-$version.jar")
+          cp "$RUNNER_TEMP/built/bankbote-connector.jar" "${names[0]}"
+          for arch in amd64 arm64; do
+            names+=("bankbote-connector-$version-linux-$arch")
+            install -m 0755 "$RUNNER_TEMP/built/bankbote-connector-linux-$arch" "${names[-1]}"
+          done
+          sha256sum "${names[@]}" > SHA256SUMS
+          sha256sum --check SHA256SUMS
+          cat SHA256SUMS
+          {
+            echo "| File | Bytes |"
+            echo "|---|---|"
+            for name in "${names[@]}" SHA256SUMS; do
+              echo "| \`$name\` | $(stat --format %s "$name") |"
+            done
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-files
+          path: ${{ runner.temp }}/files/*
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    name: Publish the image and attest the files
+    needs: [build, files]
     if: inputs.publish == true
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -166,6 +385,22 @@ jobs:
           fi
           version=${GITHUB_REF_NAME#v}
           echo "tags=$IMAGE:$version,$IMAGE:${BASH_REMATCH[1]}.${BASH_REMATCH[2]}" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-files
+          path: ${{ runner.temp }}/files
+
+      - name: Check the release files against SHA256SUMS
+        working-directory: ${{ runner.temp }}/files
+        run: sha256sum --check SHA256SUMS
+
+      # The files are attested before the image gets its tags, so that a failure here leaves no
+      # tagged image without a release.
+      - name: Attest the build provenance of the jar and both native programs
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-checksums: ${{ runner.temp }}/files/SHA256SUMS
 
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
