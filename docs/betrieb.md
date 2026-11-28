@@ -96,7 +96,7 @@ Erzeugt Jameica ein neues Zertifikat, etwa auf einem neuen Volume, verweigert Ba
 
 - Das Web-Admin von Jameica muss laufen, mit HTTPS und Anmeldung, wie vorgegeben (`listener.http.ssl=true`, `listener.http.auth=true`). Bankbote liest die JSON-Beans unter `/webadmin/rest/hibiscus/…`.
 - `json.indent` größer als 0 lassen (Vorgabe 2), damit der Server `application/json` sendet; er sendet ihn ohne `charset`, schreibt aber UTF-8, und so liest Bankbote ihn. Ohne Inhaltstyp liest Bankbote die Antwort als ISO-8859-1.
-- Direkt nach dem Start lehnt der Server für einen Moment Verbindungen ab, schließt den TLS-Handshake oder antwortet mit HTTP 500, weil er die JSON-Beans erst nach dem Webserver registriert. Startet Bankbote zusammen mit ihm, kann der erste Lauf daran scheitern; Bankbote wiederholt einen Lauf, der die Quelle nicht lesen konnte, einmal nach `bankbote.notify-delay`.
+- Direkt nach dem Start lehnt der Server für einen Moment Verbindungen ab, schließt den TLS-Handshake oder antwortet mit HTTP 500, weil er die JSON-Beans erst nach dem Webserver registriert. Startet Bankbote zusammen mit ihm, kann der erste Lauf daran scheitern; Bankbote wiederholt einen Lauf, der die Quelle nicht lesen konnte, einmal nach `bankbote.notify-delay`. Ein gesetztes `bankbote.backfill-from` geht dabei nicht verloren, siehe [Nachholen](#nachholen).
 - Der Benutzername ist beliebig, darf aber nicht leer sein; mit leerem Namen antwortet der Server 401, und Bankbote startet mit leerem `bankbote.hibiscus.username` gar nicht.
 - **Benachrichtigung:** In den Einstellungen des Payment-Servers die Benachrichtigungs-URL (`notify.url`) auf `http://127.0.0.1:8089/notify` setzen. Sie kommt je Konto nach dem Saldenabruf; ist „Saldo synchronisieren“ für ein Konto aus, kommt sie nicht, und der Zeitplan holt dessen Umsätze. Einzelheiten unter [Hibiscus Server](hibiscus.md#die-benachrichtigung-notifyurl).
 - Vorgemerkte Umsätze darf der Server abrufen oder nicht (`umsatz.fetchnotbooked`, beim Payment-Server vorgegeben `false`); Bankbote liefert sie nie.
@@ -136,7 +136,13 @@ Bankbote schaut je Lauf `lookback-days` Tage zurück. Für ältere Umsätze, etw
 docker run … ghcr.io/encircle360-oss/bankbote:<version> --bankbote.backfill-from=2026-01-01
 ```
 
-Nur der erste Lauf nach dem Start geht bis dorthin zurück, danach gilt wieder `lookback-days`. Was schon in ERPNext ist, wird übersprungen; das Nachholen lässt sich also gefahrlos wiederholen. Danach den Schlüssel wieder entfernen, damit nicht jeder Neustart den langen Zeitraum liest. Der Hibiscus Server gibt höchstens 9999 Tage zurück.
+Jeder Lauf nach dem Start geht bis dorthin zurück, bis einer davon ganz durchgegangen ist: Die Quelle ließ sich lesen, und jedes Ziel und jedes Konto lief ohne Fehler. Erst danach gilt wieder `lookback-days`, und das Log meldet einmal `the backfill from 2026-01-01 is complete; runs go back 14 days from now on`. Bis dahin nennt die Zeile am Ende jedes Laufs den Tag (`run from 2026-01-01 …`), und der Health-Endpunkt zeigt `backfillFrom`, siehe [Health und Log](#health-und-log).
+
+Neben einem Hibiscus Server, der noch startet, scheitert der erste Lauf oft, weil der Server noch nicht antwortet (siehe [Der Hibiscus Server](#der-hibiscus-server)). Das Nachholen übernimmt dann der wiederholte Lauf oder der nächste Lauf nach einer Benachrichtigung oder dem Zeitplan. Ebenso bekommt ein Ziel, das beim ersten Lauf nicht erreichbar war, die älteren Umsätze, sobald es wieder antwortet.
+
+Was schon in ERPNext ist, wird übersprungen; das Nachholen lässt sich also gefahrlos wiederholen. Ein bleibender Fehler, etwa ein Umsatz, der sich nicht lesen lässt, oder ein Ziel, das dauerhaft ausfällt, lässt deshalb jeden Lauf den ganzen Zeitraum ab `backfill-from` erneut lesen. Das schadet nicht, dauert aber; dann die Ursache beheben oder `backfill-from` entfernen.
+
+Ist das Nachholen fertig, den Schlüssel aus der Konfiguration entfernen. Sonst holt jeder Neustart den ganzen Zeitraum noch einmal nach, harmlos, aber langsam. Der Hibiscus Server gibt höchstens 9999 Tage zurück.
 
 ## Health und Log
 
@@ -169,7 +175,7 @@ Nur der erste Lauf nach dem Start geht bis dorthin zurück, danach gilt wieder `
 }
 ```
 
-`delivery` ist `DOWN`, wenn der letzte Lauf einen Fehler hatte, sonst `UP`; der Gesamtstatus folgt ihm. Dieser Endpunkt mit allen Einzelheiten ist nur auf `127.0.0.1:8089` erreichbar, also aus dem Namespace, in Kubernetes etwa mit `kubectl port-forward`.
+`delivery` ist `DOWN`, wenn der letzte Lauf einen Fehler hatte, sonst `UP`; der Gesamtstatus folgt ihm. Solange ein [Nachholen](#nachholen) aussteht, steht neben `running` noch `"backfillFrom": "2026-01-01"` mit dem Tag aus `bankbote.backfill-from`; ohne Nachholen und sobald es fertig ist, fehlt der Eintrag. Dieser Endpunkt mit allen Einzelheiten ist nur auf `127.0.0.1:8089` erreichbar, also aus dem Namespace, in Kubernetes etwa mit `kubectl port-forward`.
 
 ### Proben
 

@@ -40,6 +40,16 @@ class StartBesideHibiscusTest {
   private RunCoordinator coordinator(
       FakeHibiscus hibiscus, java.net.URI url, FakeErpNext erp, BlockingQueue<RunReport> reports)
       throws Exception {
+    return coordinator(hibiscus, url, erp, reports, null);
+  }
+
+  private RunCoordinator coordinator(
+      FakeHibiscus hibiscus,
+      java.net.URI url,
+      FakeErpNext erp,
+      BlockingQueue<RunReport> reports,
+      LocalDate backfillFrom)
+      throws Exception {
     Path password = Files.writeString(dir.resolve("master-password"), "master-of-test");
     HibiscusSource source =
         new HibiscusSource(
@@ -62,7 +72,8 @@ class StartBesideHibiscusTest {
             Duration.ofSeconds(5));
     Delivery delivery =
         new Delivery(source, List.of(new Route(Iban.parse(A1), "a")), List.of(client), CLOCK);
-    return new RunCoordinator(delivery::run, CLOCK, 14, null, Duration.ofMillis(200), reports::add);
+    return new RunCoordinator(
+        delivery::run, CLOCK, 14, backfillFrom, Duration.ofMillis(200), reports::add);
   }
 
   @Test
@@ -110,6 +121,39 @@ class StartBesideHibiscusTest {
         assertThat(first.sourceError()).isEqualTo("Hibiscus Server answered HTTP 500");
         assertThat(second.successful()).isTrue();
         assertThat(erp.transactions()).hasSize(1);
+      }
+    }
+  }
+
+  @Test
+  void aBackfillFromAStartBesideAServerThatIsNotReadyYetIsDeliveredByTheRepeatedRun()
+      throws Exception {
+    LocalDate today = LocalDate.now(CLOCK);
+    LocalDate backfillFrom = today.minusDays(60);
+    try (FakeHibiscus hibiscus =
+            new FakeHibiscus(dir, "master-of-test")
+                .account("1", A1)
+                .booked("1", "11", today.minusDays(45).toString(), "1.0")
+                .booked("1", "12", today.toString(), "2.0");
+        FakeErpNext erp = new FakeErpNext("key-a", "secret-a").bankAccount("Main - A", A1, true)) {
+      AtomicInteger calls = new AtomicInteger();
+      FakeHibiscusHandler.wrap(hibiscus, calls);
+      BlockingQueue<RunReport> reports = new LinkedBlockingQueue<>();
+      try (RunCoordinator coordinator =
+          coordinator(hibiscus, hibiscus.server().uri(), erp, reports, backfillFrom)) {
+        coordinator.requestRun();
+        RunReport first = reports.poll(10, TimeUnit.SECONDS);
+        RunReport second = reports.poll(10, TimeUnit.SECONDS);
+        coordinator.requestRun();
+        RunReport third = reports.poll(10, TimeUnit.SECONDS);
+
+        assertThat(first.sourceError()).isEqualTo("Hibiscus Server answered HTTP 500");
+        assertThat(second.from()).isEqualTo(backfillFrom);
+        assertThat(second.successful()).isTrue();
+        assertThat(second.targets().getFirst().accounts().getFirst().delivered()).isEqualTo(2);
+        assertThat(erp.transactions()).hasSize(2);
+        assertThat(third.from()).isEqualTo(today.minusDays(14));
+        assertThat(coordinator.pendingBackfill()).isEmpty();
       }
     }
   }

@@ -21,6 +21,10 @@ import org.slf4j.LoggerFactory;
  *
  * <p>A run that cannot read the source is repeated once after the notification delay.
  *
+ * <p>With a backfill, every run starts from its date until one of them has succeeded, meaning the
+ * source was read and every target and account went through without a failure; only then do runs
+ * look back the configured days.
+ *
  * <p>Hibiscus Server notifies once per account and before it has stored the transactions of that
  * synchronisation, so a notification starts a run only after a delay, and all notifications within
  * the delay start the same run.
@@ -43,17 +47,18 @@ public final class RunCoordinator implements AutoCloseable {
           Thread.ofPlatform().name("bankbote-notify").daemon().factory());
   private final AtomicBoolean queued = new AtomicBoolean();
   private final AtomicBoolean notifyPending = new AtomicBoolean();
-  private final AtomicBoolean backfillDone = new AtomicBoolean();
   private final AtomicBoolean closed = new AtomicBoolean();
   private final AtomicBoolean retried = new AtomicBoolean();
   private volatile boolean running;
+  private volatile boolean backfillPending;
   private volatile RunReport last;
 
   /**
    * @param run delivers what is missing from the given first booking date on
    * @param clock the clock whose zone decides which day today is
    * @param lookbackDays how many days back a regular run looks
-   * @param backfillFrom the first booking date of the first run, or null
+   * @param backfillFrom the first booking date of every run until one from it has succeeded, or
+   *     null
    * @param notifyDelay how long after a notification the run starts
    * @param listener receives every report, on the thread of the run
    */
@@ -68,6 +73,7 @@ public final class RunCoordinator implements AutoCloseable {
     this.clock = clock;
     this.lookbackDays = lookbackDays;
     this.backfillFrom = backfillFrom;
+    this.backfillPending = backfillFrom != null;
     this.notifyDelay = notifyDelay;
     this.listener = listener;
   }
@@ -104,6 +110,11 @@ public final class RunCoordinator implements AutoCloseable {
     return Optional.ofNullable(last);
   }
 
+  /** The first booking date of a backfill that no run has completed yet. */
+  public Optional<LocalDate> pendingBackfill() {
+    return backfillPending ? Optional.of(backfillFrom) : Optional.empty();
+  }
+
   /** Whether a run is in progress. */
   public boolean running() {
     return running;
@@ -112,10 +123,8 @@ public final class RunCoordinator implements AutoCloseable {
   private void runOnce() {
     queued.set(false);
     running = true;
-    LocalDate from =
-        backfillFrom != null && backfillDone.compareAndSet(false, true)
-            ? backfillFrom
-            : LocalDate.now(clock).minusDays(lookbackDays);
+    boolean backfill = backfillPending;
+    LocalDate from = backfill ? backfillFrom : LocalDate.now(clock).minusDays(lookbackDays);
     RunReport report;
     try {
       report = run.apply(from);
@@ -130,11 +139,21 @@ public final class RunCoordinator implements AutoCloseable {
               List.of(),
               List.of());
     }
+    boolean backfillCompleted = backfill && report.successful();
+    if (backfillCompleted) {
+      backfillPending = false;
+    }
     last = report;
     try {
       listener.accept(report);
     } finally {
       running = false;
+    }
+    if (backfillCompleted) {
+      LOG.info(
+          "the backfill from {} is complete; runs go back {} days from now on",
+          backfillFrom,
+          lookbackDays);
     }
     if (report.sourceError() == null) {
       retried.set(false);

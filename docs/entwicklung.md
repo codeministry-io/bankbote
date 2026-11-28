@@ -51,7 +51,7 @@ Die Tests laufen auf der JVM und nur gegen Server auf `127.0.0.1`, die sie selbs
 | `BankTransactionMapperTest` | die Felder des Bankumsatzes |
 | `TransactionIdsTest` | die `transaction_id`: die Beispiele aus [Architektur](architektur.md#beispiele), Normalisierung, Platzhalter, laufende Nummern, eine neu aufgebaute Quelle |
 | `DeliveryTest` | Mandantentrennung mit zwei und drei Zielen, ausgefallene, langsame und den Schlüssel ablehnende Ziele, Idempotenz auch nach einer neu aufgebauten Quelle, gleiche Umsätze eines Tages, Entwürfe, Zuordnung der Bankkonten, vorgemerkte und unlesbare Umsätze |
-| `RunCoordinatorTest` | ein Lauf zur Zeit, Zusammenfassen von Anfragen, Nachholen, Wartezeit der Benachrichtigung |
+| `RunCoordinatorTest` | ein Lauf zur Zeit, Zusammenfassen von Anfragen, Nachholen bis zu einem Lauf ohne Fehler, Wartezeit der Benachrichtigung |
 | `ConfigurationCheckTest`, `StartupFailureTest`, `BankboteConfigurationTest` | jede Regel der Konfiguration und der Start mit falscher Zuordnung |
 | `BankboteServiceTest` | der ganze Dienst gegen `FakeHibiscus` und drei `FakeErpNext`, mit Benachrichtigung, Health und Log ohne Geheimnisse und persönliche Daten |
 | `ReportsTest`, `DeliveryHealthIndicatorTest`, `TriggerControllerTest` | Zusammenfassung, Log, Health, Endpunkte nur von Loopback |

@@ -15,8 +15,9 @@ import org.springframework.stereotype.Component;
 
 /**
  * The health component {@code delivery}: the last run per target and account, with counts, masked
- * IBANs and error messages, which never carry a secret or personal data. Down after a run with a
- * failure, up otherwise; liveness and readiness do not depend on it.
+ * IBANs and error messages, which never carry a secret or personal data, and the date of a backfill
+ * that no run has completed yet. Down after a run with a failure, up otherwise; liveness and
+ * readiness do not depend on it.
  */
 @Component("delivery")
 public class DeliveryHealthIndicator implements HealthIndicator {
@@ -33,6 +34,9 @@ public class DeliveryHealthIndicator implements HealthIndicator {
     Health.Builder health =
         last.map(report -> report.successful() ? Health.up() : Health.down()).orElseGet(Health::up);
     health.withDetail("running", coordinator.running());
+    coordinator
+        .pendingBackfill()
+        .ifPresent(from -> health.withDetail("backfillFrom", from.toString()));
     last.ifPresent(report -> health.withDetail("lastRun", details(report)));
     return health.build();
   }
