@@ -256,7 +256,8 @@ if [[ $mode == program ]]; then
   grep -Eq '^NoNewPrivs:\s+1$' <<< "$process" || fail "the service may gain new privileges"
   resident=$(awk '/^VmRSS:/ { print $2 }' <<< "$process")
   started=$(grep -o 'Started [A-Za-z]* in [0-9.]* seconds (process running for [0-9.]*)' <<< "$logs" || true)
-  echo "::notice::$name: ${started:-no start line}; resident memory after the first run $((resident / 1024)) MiB ($resident KiB)"
+  memory=$(awk '/^MemTotal:/ { print int($2 / 1024) }' /proc/meminfo)
+  echo "::notice::$name: ${started:-no start line}; resident memory after the first run $((resident / 1024)) MiB ($resident KiB); on $(nproc) CPUs with $memory MiB"
 fi
 stop
 

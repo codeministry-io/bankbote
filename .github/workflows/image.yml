@@ -216,6 +216,7 @@ jobs:
           # An artifact keeps no file modes, nor does a download from a release.
           chmod 0755 "bankbote-connector-linux-$ARCH"
           ls -l "bankbote-connector-linux-$ARCH"
+          ldd --version | head -n 1
 
       - name: Check that the glibc check fails for a documented version below the required one
         env:
@@ -270,8 +271,17 @@ jobs:
           cd "$RUNNER_TEMP/jar"
           sha256sum bankbote-connector.jar | tee bankbote-connector.jar.sha256
 
-      - name: Start the jar with Java 25 as a hardened systemd service and check health, probe port and start check
-        run: .github/scripts/smoke-test.sh --program "$RUNNER_TEMP/jar/bankbote-connector.jar"
+      # The jar runs on the runtime alone, as an operator would start it; the JDK only builds it.
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '25'
+          java-package: jre
+
+      - name: Start the jar with the Java 25 runtime as a hardened systemd service and check health, probe port and start check
+        run: |
+          java -version
+          .github/scripts/smoke-test.sh --program "$RUNNER_TEMP/jar/bankbote-connector.jar"
 
       - name: Create the SBOM of the jar
         uses: anchore/sbom-action@66cbf4bc1f1c0d2edc94016e65bc221b6bb0ad6c # v0.24.3
