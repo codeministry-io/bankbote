@@ -120,7 +120,7 @@ Bankbote wird über Spring-Konfiguration unter `bankbote.*` eingerichtet, aus `/
 | `bankbote.targets[n].api-key-file`, `api-secret-file` | – | Dateien mit API-Schlüssel und -Geheimnis des Dienstbenutzers |
 | `bankbote.accounts[n].iban`, `target` | – | IBAN eines Kontos und Name seines Ziels |
 | `bankbote.lookback-days` | `14` | wie viele Tage ein Lauf zurückschaut |
-| `bankbote.backfill-from` | – | erster Buchungstag des ersten Laufs nach dem Start, zum Nachholen |
+| `bankbote.backfill-from` | – | erster Buchungstag der Läufe nach dem Start, bis einer davon ganz durchgegangen ist, zum Nachholen; danach wieder entfernen |
 | `bankbote.schedule` | `0 0 * * * *` | Zeitplan als Cron-Ausdruck, `-` für keinen |
 | `bankbote.notify-delay` | `60s` | Wartezeit nach einer Benachrichtigung |
 | `bankbote.probes.port` | – | Probe-Port für Liveness und Readiness von außerhalb des Namespaces, etwa für das kubelet |
