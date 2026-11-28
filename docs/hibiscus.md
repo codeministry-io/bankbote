@@ -116,7 +116,7 @@ Ein Sonderfall aus dem Quelltext: Gibt die Bank einem vorgemerkten und dem gebuc
 
 Was gesendet wird:
 
-- **ein POST je Konto**, nach dessen Saldenabruf, nicht nach dem Umsatzabruf und gar nicht, wenn für das Konto „Saldo synchronisieren“ aus ist;
+- **ein POST je Konto**, nach dessen Saldenabruf, nicht nach dem Umsatzabruf und gar nicht, wenn für das Konto „Saldo abrufen“ aus ist;
 - `Content-Type: application/x-www-form-urlencoded`, Rumpf `context=` und das Konto als JSON mit allen Spalten, nicht URL-kodiert;
 - ohne Anmeldung, ohne Wiederholung, ohne Zeitlimit; Weiterleitungen werden befolgt, eine andere Antwort als 200 nur protokolliert;
 - bei `https` wird jedes Zertifikat angenommen (`TrustMessageConsumer`).

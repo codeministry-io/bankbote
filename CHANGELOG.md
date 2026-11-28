@@ -2,11 +2,15 @@
 
 Alle nennenswerten Änderungen an Bankbote stehen in dieser Datei. Das Format folgt [Keep a Changelog](https://keepachangelog.com/de/1.1.0/), die Versionen [Semantic Versioning](https://semver.org/lang/de/). Ein Release bekommt einen Abschnitt `## [X.Y.Z] - JJJJ-MM-TT`; der Workflow Release übernimmt ihn in die Release-Notes.
 
-## Unveröffentlicht
+## [0.3.0] - 2026-11-28
 
 ### Hinzugefügt
 
 - **Elektronische Kontoauszüge**, als Vorgabe aus. Mit `bankbote.statements.directory` liest Bankbote die PDF-Dateien, die Hibiscus unter `<IBAN>/<Jahr>/` ablegt, und hängt jede nach den Umsätzen eines Laufs als private Datei an das Bankkonto (Bank Account) ihres Kontos im ERPNext des Kontos, im Ordner `bankbote.statements.folder` (vorgegeben `Home/Kontoauszüge`, wird angelegt, wenn er fehlt). Erkannt wird ein vorhandener Auszug an seinem Inhalt (`content_hash`, MD5), ohne eigenen Zustand. Symbolischen Links folgt Bankbote nie, Dateien der letzten Minute warten auf den nächsten Lauf, `bankbote.statements.max-size` (vorgegeben 20 MB) und `bankbote.statements.extensions` (vorgegeben `pdf`) begrenzen, was geliefert wird. Ordner ohne zugeordnetes Konto gehen nirgendwohin und stehen in der Zusammenfassung. Log und Health-Endpunkt zählen je Konto gefundene, gelieferte, vorhandene, übersprungene und fehlgeschlagene Auszüge; ohne den Schlüssel bleiben sie, wie sie waren. Ein fehlgeschlagener Auszug macht den Lauf nicht erfolgreich, hält aber kein Nachholen offen. Das Anhängen braucht Write auf das Bankkonto; am kleinsten ist, die Bankkonten mit dem Dienstbenutzer zum Schreiben zu teilen, siehe [Betrieb](docs/betrieb.md#rechte-für-kontoauszüge). Belegt gegen ein laufendes ERPNext 16.61.
+
+### Behoben
+
+- Dokumentation: [Betrieb](docs/betrieb.md#der-hibiscus-server) und README sagten, die Benachrichtigungs-URL werde in den Einstellungen des Hibiscus Servers gesetzt. Das Image hibiscus-server-image schreibt sie bei jedem Start aus `HIBISCUS_NOTIFY_URL` neu; die Seiten nennen jetzt diesen Weg. Das Häkchen des Kontos heißt „Saldo abrufen“, nicht „Saldo synchronisieren“.
 
 ### Entfernt
 
