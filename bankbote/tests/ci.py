@@ -51,6 +51,7 @@ def check_the_site_without_the_app():
 	assert not frappe.db.exists("Sidebar", "Bankbote")
 	assert not frappe.db.exists("Custom HTML Block", "Über Bankbote")
 	assert not frappe.db.exists("Dock Item", {"link_type": "Sidebar", "link_to": "Bankbote"})
+	assert not frappe.db.exists("Dock", {"app": "bankbote"})
 
 	# The role and its rights on the stock DocTypes stay, so a connector that delivers transactions keeps working.
 	assert frappe.db.exists("Role", ROLE)
