@@ -102,7 +102,7 @@ Zwei Ziele mit demselben Namen, zwei Ziele mit derselben Adresse, ein Konto mit 
    ```
 
    Bankbote liest `/config/application.yaml` ohne weiteres Argument. Das Root-Dateisystem darf schreibgeschützt sein; nur `/tmp` muss beschreibbar sein. Für Kubernetes steht ein Beispiel als Container neben dem Hibiscus Server, mit Proben, unter [Betrieb](docs/betrieb.md#kubernetes-neben-dem-hibiscus-server).
-4. Im Hibiscus Server die Benachrichtigungs-URL auf `http://127.0.0.1:8089/notify` setzen.
+4. Im Hibiscus Server die Benachrichtigungs-URL auf `http://127.0.0.1:8089/notify` setzen, mit dem Image hibiscus-server-image über dessen Umgebungsvariable `HIBISCUS_NOTIFY_URL`, siehe [Betrieb](docs/betrieb.md#der-hibiscus-server).
 5. Den Lauf prüfen: `curl -s http://127.0.0.1:8089/actuator/health` im selben Namespace, oder das Log.
 
 Alles Weitere: [Betrieb](docs/betrieb.md) und [Konfiguration](docs/konfiguration.md).
