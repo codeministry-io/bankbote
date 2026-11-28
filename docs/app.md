@@ -73,7 +73,7 @@ Im Desk bietet die Liste keinen Knopf „Neu“; Kontoauszüge kommen vom Connec
 | Auditor | Read, Export, Report |
 | System Manager | Read, Delete, Export, Report |
 
-Die Datei sieht, wer den Kontoauszug lesen darf, denn sie hängt an ihm; sonst nur der Administrator. Eine User Permission auf *Company* beschränkt die Liste, das Dokument und die Datei wie bei jedem Beleg von ERPNext auf die Unternehmen des Benutzers. Löscht jemand einen Kontoauszug, löscht Frappe die Datei mit; der Connector liefert den Auszug dann beim nächsten Lauf neu.
+Die Datei sieht, wer den Kontoauszug lesen darf, denn sie hängt an ihm; sonst nur der Administrator. Eine User Permission auf *Company* beschränkt die Liste, das Dokument und die Datei wie bei jedem Beleg von ERPNext auf die Unternehmen des Benutzers. Löscht jemand einen Kontoauszug, löscht Frappe die Datei mit; der Connector liefert den Auszug dann beim nächsten Lauf neu. Hat ein anderes Bankkonto einen Kontoauszug mit demselben Inhalt, bleibt dessen Datei: Frappe legt gleiche Inhalte nur einmal auf der Platte ab und löscht die Datei erst, wenn kein anderer File-Eintrag denselben `content_hash` hat (`File._delete_file_on_disk` in `frappe/core/doctype/file/file.py`); `test_bank_statement.py` belegt das.
 
 ## API
 

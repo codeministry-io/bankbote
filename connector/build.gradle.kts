@@ -6,7 +6,7 @@ plugins {
     jacoco
     id("org.springframework.boot") version "4.2.0"
     id("org.graalvm.buildtools.native") version "1.1.19"
-    id("com.diffplug.spotless") version "8.11.0"
+    id("com.diffplug.spotless") version "8.12.0"
 }
 
 group = "com.encircle360.oss"
