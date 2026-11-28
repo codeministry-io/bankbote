@@ -75,6 +75,7 @@ Ein Ziel ist eine ERPNext-Installation eines Unternehmens, ein Mandant.
 | `bankbote.targets[n].allow-plain-http` | `false` | `http` statt `https` zulassen, für eine Site im selben vertrauenswürdigen Netz. Schlüssel und Umsätze gehen dann unverschlüsselt |
 | `bankbote.targets[n].connect-timeout` | `10s` | Zeitlimit für den Verbindungsaufbau, positiv |
 | `bankbote.targets[n].request-timeout` | `60s` | Zeitlimit für eine Antwort, positiv. Ein langsames Ziel hält nur sich selbst auf |
+| `bankbote.targets[n].statement-mode` | `attachment` | wie [Kontoauszüge](#kontoauszüge) zu diesem Ziel kommen: `attachment` als private Datei am Bankkonto, `document` als Dokument „Bank Statement“ der App Bankbote, siehe [Betrieb](betrieb.md#anhang-oder-dokument). Groß- und Kleinschreibung zählen nicht, ebenso wenig wie bei Spring, das nur Buchstaben und Ziffern vergleicht. Ein anderer Wert verhindert den Start (`bankbote.targets[0].statement-mode is neither attachment nor document: …`). Ohne `bankbote.statements.directory` ohne Wirkung und ohne Meldung. Als Umgebungsvariable `BANKBOTE_TARGETS_0_STATEMENT_MODE=document`; die Liste der Ziele kommt dann ganz aus Umgebungsvariablen, siehe oben |
 
 Mindestens ein Ziel ist nötig.
 
@@ -94,7 +95,7 @@ Ohne `bankbote.statements.directory` liefert Bankbote keine Kontoauszüge, und L
 | Schlüssel | Umgebungsvariable | Vorgabe | Bedeutung und Prüfung |
 |---|---|---|---|
 | `bankbote.statements.directory` | `BANKBOTE_STATEMENTS_DIRECTORY` | – | das Verzeichnis, unter dem Hibiscus die Kontoauszüge ablegt, je Konto ein Ordner mit der IBAN als Name, etwa der eingehängte Ordner `/data/hibiscus/kontoauszuege` des Servers. Muss ein lesbares Verzeichnis sein. Schaltet die Kontoauszüge ein |
-| `bankbote.statements.folder` | `BANKBOTE_STATEMENTS_FOLDER` | `Home/Kontoauszüge` | der Ordner im Dateimanager von ERPNext, in den die Dateien kommen. `Home` oder ein Ordner darunter, ohne leere Ebenen, `.` oder `..`. Fehlt er, legt Bankbote ihn an |
+| `bankbote.statements.folder` | `BANKBOTE_STATEMENTS_FOLDER` | `Home/Kontoauszüge` | der Ordner im Dateimanager von ERPNext, in den die Dateien kommen. `Home` oder ein Ordner darunter, ohne leere Ebenen, `.` oder `..`. Fehlt er, legt Bankbote ihn an. Gilt nur für Ziele mit `statement-mode: attachment`; zu einem Ziel mit `document` legt Bankbote keinen Ordner an und fragt nach keinem |
 | `bankbote.statements.max-size` | `BANKBOTE_STATEMENTS_MAX_SIZE` | `20MB` | die größte Datei, die Bankbote liefert, etwa `20MB` oder `500KB`; 1 B bis 100 MB. Größere zählen als fehlgeschlagen. Die Grenze von ERPNext selbst liegt ohne eigene Einstellung bei 25 MB |
 | `bankbote.statements.extensions` | `BANKBOTE_STATEMENTS_EXTENSIONS` | `pdf` | die Endungen der Dateien, die Bankbote liefert, ohne Punkt, als Liste oder durch Komma getrennt, etwa `pdf,xml`; Buchstaben und Ziffern, ohne Rücksicht auf Groß- und Kleinschreibung. Andere zählen als übersprungen |
 
