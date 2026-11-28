@@ -2,6 +2,13 @@
 
 Alle nennenswerten Änderungen an Bankbote stehen in dieser Datei. Das Format folgt [Keep a Changelog](https://keepachangelog.com/de/1.1.0/), die Versionen [Semantic Versioning](https://semver.org/lang/de/). Ein Release bekommt einen Abschnitt `## [X.Y.Z] - JJJJ-MM-TT`; der Workflow Release übernimmt ihn in die Release-Notes.
 
+## [0.2.1] - 2026-11-28
+
+### Behoben
+
+- **`bankbote.backfill-from` wirkte neben einem startenden Hibiscus Server nicht.** Seit 0.1.0 (also auch in 0.1.1 und 0.2.0) ging nur der erste Lauf nach dem Start bis `backfill-from` zurück, ob er etwas liefern konnte oder nicht. Läuft Bankbote neben dem Hibiscus Server im selben Pod, wie [Betrieb](docs/betrieb.md#kubernetes-neben-dem-hibiscus-server) es beschreibt, scheitert dieser erste Lauf meist, weil der Server noch startet (`Hibiscus Server cannot be reached` oder HTTP 500 der JSON-Beans); schon der wiederholte Lauf schaute nur noch `lookback-days` zurück. Das Nachholen fand so ohne Hinweis nicht statt. Ebenso bekam ein Ziel, das beim ersten Lauf nicht erreichbar war, die älteren Umsätze nie.
+- Jetzt beginnt jeder Lauf bei `backfill-from`, bis einer davon ganz durchgegangen ist: Quelle gelesen, jedes Ziel und jedes Konto ohne Fehler. Ein unerwarteter Fehler im Lauf zählt als nicht durchgegangen. Danach gilt `lookback-days`, und das Log meldet einmal `the backfill from <Tag> is complete; runs go back <n> days from now on`. Solange das Nachholen aussteht, zeigt der Health-Endpunkt `backfillFrom`. Ein bleibender Fehler lässt jeden Lauf den ganzen Zeitraum erneut lesen; das schadet nicht, weil vorhandene Umsätze übersprungen werden. Nach dem Nachholen `backfill-from` aus der Konfiguration entfernen, siehe [Nachholen](docs/betrieb.md#nachholen).
+
 ## [0.2.0] - 2026-11-28
 
 ### Geändert
