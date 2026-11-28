@@ -207,7 +207,9 @@ class BankboteStatementDocumentsServiceTest {
         .contains("install the app there or use the statement mode attachment");
     assertThat(response.body())
         .doesNotContain(
-            A1, B1, C1, "2026-010", "2026/", "Kontoauszug", "kontoauszuege", "Girokonto", "BST-");
+            A1, B1, C1, "2026-010", "2026/", "Kontoauszug", "kontoauszuege", "Girokonto");
+    assertThat(a.bankStatements())
+        .allSatisfy(doc -> assertThat(response.body()).doesNotContain(doc.get("name").asString()));
   }
 
   @Test
@@ -234,8 +236,9 @@ class BankboteStatementDocumentsServiceTest {
             "Kontoauszug",
             "kontoauszuege",
             "Girokonto",
-            "BST-",
             "secret-a",
             MASTER_PASSWORD);
+    assertThat(a.bankStatements())
+        .allSatisfy(doc -> assertThat(output.getAll()).doesNotContain(doc.get("name").asString()));
   }
 }

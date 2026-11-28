@@ -455,7 +455,7 @@ class StatementDocumentDeliveryTest {
     assertThat(statements)
         .isEqualTo(
             new StatementReport(
-                3, 1, 0, 0, 2, "ERPNext a cannot read the file as a PDF (HTTP 500, PdfReadError)"));
+                3, 1, 0, 0, 2, "ERPNext a rejected the request (HTTP 417, ValidationError)"));
     assertThat(a.bankStatements())
         .extracting(doc -> doc.get("file_name").asString())
         .containsExactly("2026-003.pdf");
@@ -651,5 +651,32 @@ class StatementDocumentDeliveryTest {
         .isEqualTo(
             new StatementReport(
                 2, 1, 0, 0, 1, "ERPNext a rejected the request (HTTP 404, DoesNotExistError)"));
+  }
+
+  @Test
+  void aStatementTheSiteCutsOffAsTooLargeFailsAloneAndTheNextIsDelivered() {
+    FakeErpNext a = erp("a").withApp().bankAccount("Main - A", A1, true).maxRequestSize(2000);
+    source.account("1", A1);
+    byte[] large = new byte[3000];
+    System.arraycopy(pdf("large"), 0, large, 0, pdf("large").length);
+    statements
+        .statement(A1, "2026/2026-001.pdf", large)
+        .statement(A1, "2026/2026-002.pdf", pdf("A1 2"));
+
+    RunReport report = delivery(List.of(route(A1, "a")), client("a", a)).run(FROM);
+
+    assertThat(account(report, "a", A1).statements())
+        .isEqualTo(
+            new StatementReport(
+                2,
+                1,
+                0,
+                0,
+                1,
+                "ERPNext a refused a statement as larger than the site accepts (HTTP 413); raise"
+                    + " max_file_size of the site or lower bankbote.statements.max-size"));
+    assertThat(a.bankStatements())
+        .extracting(doc -> doc.get("file_name").asString())
+        .containsExactly("2026-002.pdf");
   }
 }

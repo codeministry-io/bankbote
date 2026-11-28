@@ -35,6 +35,8 @@ import tools.jackson.databind.node.ObjectNode;
 public final class FakeErpNext implements AutoCloseable {
 
   private static final JsonMapper JSON = JsonMapper.builder().build();
+  private static final java.util.regex.Pattern CONTROL =
+      java.util.regex.Pattern.compile("[\\x00-\\x1f\\x7f]");
 
   /** A bank account of the fake. */
   public record BankAccount(String name, String iban, boolean companyAccount) {}
@@ -80,6 +82,7 @@ public final class FakeErpNext implements AutoCloseable {
   private volatile boolean refusesFolders;
   private volatile UnaryOperator<ObjectNode> keepFileAs = UnaryOperator.identity();
   private volatile Integer appApi;
+  private volatile long maxRequestSize = 25L * 1024 * 1024;
   private final List<ObjectNode> bankStatements = new CopyOnWriteArrayList<>();
   private final Map<String, byte[]> statementContents = new ConcurrentHashMap<>();
   private final Set<String> refusedStatementAccounts = ConcurrentHashMap.newKeySet();
@@ -163,6 +166,16 @@ public final class FakeErpNext implements AutoCloseable {
   /** Installs the Bankbote app with the given version of its API. */
   public FakeErpNext withApp(int api) {
     this.appApi = api;
+    return this;
+  }
+
+  /**
+   * Cuts off a request to {@code deliver_statement} above this many bytes with HTTP 413, as Frappe
+   * does with {@code max_file_size} of the site configuration (25 MB unless set) before the app
+   * sees it.
+   */
+  public FakeErpNext maxRequestSize(long bytes) {
+    this.maxRequestSize = bytes;
     return this;
   }
 
@@ -273,14 +286,18 @@ public final class FakeErpNext implements AutoCloseable {
       transactions.add(doc);
       return Response.json(200, JSON.writeValueAsString(Map.of("data", doc)));
     }
-    if (request.method().equals("GET") && path.equals("/api/method/bankbote.api.ping")) {
+    if (path.equals("/api/method/bankbote.api.ping")) {
       if (appApi == null) {
         return Response.json(417, APP_NOT_INSTALLED);
+      }
+      if (!request.method().equals("GET")) {
+        return Response.json(403, "{\"exc_type\":\"PermissionError\"}");
       }
       return Response.json(
           200,
           JSON.writeValueAsString(
-              Map.of("message", Map.of("app", "bankbote", "version", "0.4.0", "api", appApi))));
+              Map.of(
+                  "message", Map.of("app", "bankbote", "version", "0.4.0.dev0", "api", appApi))));
     }
     if (request.method().equals("GET") && path.equals("/api/resource/Bank%20Statement")) {
       if (appApi == null) {
@@ -288,9 +305,17 @@ public final class FakeErpNext implements AutoCloseable {
       }
       return list(bankStatements.stream().filter(doc -> matches(doc, query)).toList(), query);
     }
-    if (request.method().equals("POST")
-        && path.equals("/api/method/bankbote.api.deliver_statement")) {
-      return appApi == null ? Response.json(417, APP_NOT_INSTALLED) : deliverStatement(request);
+    if (path.equals("/api/method/bankbote.api.deliver_statement")) {
+      if (appApi == null) {
+        return Response.json(417, APP_NOT_INSTALLED);
+      }
+      if (!request.method().equals("POST")) {
+        return Response.json(403, "{\"exc_type\":\"PermissionError\"}");
+      }
+      if (request.bytes().length > maxRequestSize) {
+        return new Response(413, "text/html", "<h1>Request Entity Too Large</h1>", Map.of());
+      }
+      return deliverStatement(request);
     }
     if (request.method().equals("GET") && path.equals("/api/resource/File")) {
       return list(files.stream().filter(doc -> matches(doc, query)).toList(), query);
@@ -371,24 +396,27 @@ public final class FakeErpNext implements AutoCloseable {
             .filter(candidate -> candidate.name().equals(bankAccount))
             .findFirst()
             .orElse(null);
-    if (refusedStatementAccounts.contains(bankAccount)) {
-      return Response.json(403, "{\"exc_type\":\"PermissionError\"}");
-    }
     if (account == null) {
       return Response.json(404, "{\"exc_type\":\"DoesNotExistError\"}");
     }
+    if (refusedStatementAccounts.contains(bankAccount)) {
+      return Response.json(403, "{\"exc_type\":\"PermissionError\"}");
+    }
     Part file = form.get("file");
+    Part sourcePath = form.get("source_path");
     if (!account.companyAccount()
+        || !inRange(form.get("statement_year"), 1000, 9999)
+        || !inRange(form.get("statement_number"), 1, 999_999_999)
+        || (sourcePath != null && !validSourcePath(sourcePath.text()))
         || file == null
-        || file.fileName() == null
         || file.content().length == 0
-        || !integerOrAbsent(form.get("statement_year"))
-        || !integerOrAbsent(form.get("statement_number"))) {
+        || !validFileName(file.fileName())) {
       return validationError();
     }
+    // The app catches the error of the PDF check of Frappe and refuses the file itself.
     if (file.fileName().toLowerCase(java.util.Locale.ROOT).endsWith(".pdf")
         && !new String(file.content(), StandardCharsets.ISO_8859_1).startsWith("%PDF-")) {
-      return Response.json(500, "{\"exc_type\":\"PdfReadError\"}");
+      return validationError();
     }
     String hash = sha256(file.content());
     for (ObjectNode doc : bankStatements) {
@@ -398,13 +426,12 @@ public final class FakeErpNext implements AutoCloseable {
       }
     }
     ObjectNode doc = JSON.createObjectNode();
-    doc.put("name", String.format("BST-%05d", sequence.incrementAndGet()));
+    doc.put("name", documentName());
     doc.put("bank_account", bankAccount);
     doc.put("content_sha256", hash);
     doc.put("file_name", file.fileName());
     doc.put("file_url", "/private/files/" + file.fileName());
     doc.put("is_private", 1);
-    Part sourcePath = form.get("source_path");
     doc.put("source_path", sourcePath == null ? "" : sourcePath.text());
     doc.put("statement_year", number(form.get("statement_year")));
     doc.put("statement_number", number(form.get("statement_number")));
@@ -429,12 +456,55 @@ public final class FakeErpNext implements AutoCloseable {
     return Response.json(417, "{\"exc_type\":\"ValidationError\"}");
   }
 
-  private static boolean integerOrAbsent(Part part) {
-    return part == null || part.text().matches("[0-9]{1,9}");
+  /** Absent or empty is unknown; a value that is given must lie in its range, 0 included. */
+  private static boolean inRange(Part part, int from, int to) {
+    if (part == null || part.text().isBlank()) {
+      return true;
+    }
+    String text = part.text().strip();
+    if (!text.matches("[0-9]{1,10}")) {
+      return false;
+    }
+    long value = Long.parseLong(text);
+    return value >= from && value <= to;
+  }
+
+  private static boolean validFileName(String name) {
+    return name != null
+        && !name.isBlank()
+        && !name.contains("/")
+        && !name.contains("\\")
+        && !name.equals(".")
+        && !name.equals("..")
+        && !CONTROL.matcher(name).find()
+        && name.length() <= 140;
+  }
+
+  private static boolean validSourcePath(String path) {
+    if (path.isBlank()) {
+      return true;
+    }
+    List<String> parts = List.of(path.replace('\\', '/').split("/", -1));
+    return !path.startsWith("/")
+        && !path.startsWith("\\")
+        && !parts.contains("..")
+        && !parts.contains("")
+        && !CONTROL.matcher(path).find()
+        && path.length() <= 140;
+  }
+
+  /** Like the app, a random name of ten characters. */
+  private static String documentName() {
+    String letters = "abcdefghijklmnopqrstuvwxyz0123456789";
+    StringBuilder name = new StringBuilder();
+    for (int i = 0; i < 10; i++) {
+      name.append(letters.charAt(java.util.concurrent.ThreadLocalRandom.current().nextInt(36)));
+    }
+    return name.toString();
   }
 
   private static int number(Part part) {
-    return part == null ? 0 : Integer.parseInt(part.text());
+    return part == null || part.text().isBlank() ? 0 : Integer.parseInt(part.text().strip());
   }
 
   /**

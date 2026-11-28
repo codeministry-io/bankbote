@@ -579,7 +579,7 @@ class ErpNextClientTest {
             FakeErpNext.sha256(pdf("main 0")),
             FakeErpNext.sha256(pdf("main 1")),
             FakeErpNext.sha256(pdf("main 2")));
-    assertThat(documents).allSatisfy(doc -> assertThat(doc.name()).startsWith("BST-"));
+    assertThat(documents).allSatisfy(doc -> assertThat(doc.name()).matches("[a-z0-9]{10}"));
     List<FakeHttpServer.Request> lists =
         erp.requests().stream().filter(r -> r.method().equals("GET")).toList();
     assertThat(lists).hasSize(2);
@@ -621,7 +621,7 @@ class ErpNextClientTest {
             PDF);
 
     assertThat(delivered.created()).isTrue();
-    assertThat(delivered.name()).startsWith("BST-");
+    assertThat(delivered.name()).matches("[a-z0-9]{10}");
     assertThat(delivered.bankAccount()).isEqualTo("Main - A");
     assertThat(delivered.contentSha256()).isEqualTo(FakeErpNext.sha256(PDF));
     assertThat(delivered.fileUrl()).isEqualTo("/private/files/2026-010.pdf");
@@ -663,17 +663,29 @@ class ErpNextClientTest {
   @Test
   void aFileNameBeyondPlainAsciiGoesInFullAsFilenameStarAndPlainAsFilename() throws Exception {
     erp.withApp().bankAccount("Main - A", "DE17123456780000000001", true);
-    String name = "Auszüge \"2026\"\\\t: Nr. 1 ~|^_`!#$&+-.z€Z9=.pdf";
+    String name = "Kontoauszug März 2026 ~|^_`!#$&+-.z€Z9=.pdf";
 
     client.deliverStatement("Main - A", name, name, null, PDF);
 
     FakeHttpServer.Request request = erp.requests().getFirst();
     assertThat(request.body())
         .contains(
-            "filename=\"Ausz_ge _2026___: Nr. 1 ~|^_`!#$&+-.z_Z9=.pdf\"; filename*=UTF-8''"
-                + "Ausz%C3%BCge%20%222026%22%5C%09%3A%20Nr.%201%20~|^_`!#$&+-.z%E2%82%ACZ9%3D.pdf");
+            "filename=\"Kontoauszug M_rz 2026 ~|^_`!#$&+-.z_Z9=.pdf\"; filename*=UTF-8''"
+                + "Kontoauszug%20M%C3%A4rz%202026%20~|^_`!#$&+-.z%E2%82%ACZ9%3D.pdf");
     assertThat(FakeErpNext.multipart(request).get("file").fileName()).isEqualTo(name);
     assertThat(erp.bankStatements().getFirst().get("file_name").asString()).isEqualTo(name);
+  }
+
+  @Test
+  void quotesBackslashesAndControlCharactersNeverReachTheQuotedFileName() {
+    erp.withApp().bankAccount("Main - A", "DE17123456780000000001", true);
+    String name = "Auszug \"1\"\\\t:.pdf";
+
+    assertThatThrownBy(() -> client.deliverStatement("Main - A", name, "a.pdf", null, PDF))
+        .hasMessage("ERPNext company-a rejected the request (HTTP 417, ValidationError)");
+
+    assertThat(erp.requests().getFirst().body())
+        .contains("filename=\"Auszug _1___:.pdf\"; filename*=UTF-8''Auszug%20%221%22%5C%09%3A.pdf");
   }
 
   @Test
@@ -681,6 +693,7 @@ class ErpNextClientTest {
     erp.withApp()
         .bankAccount("Main - A", "DE17123456780000000001", true)
         .bankAccount("Supplier - A", "DE87123456780000000002", false)
+        .bankAccount("Refused - A", "DE60123456780000000003", true)
         .refuseStatementsFor("Refused - A");
 
     assertThatThrownBy(() -> client.deliverStatement("Refused - A", "a.pdf", "a.pdf", null, PDF))
@@ -710,8 +723,33 @@ class ErpNextClientTest {
     assertThatThrownBy(() ->
             client.deliverStatement("Main - A", "a.pdf", "a.pdf", null, "kein PDF".getBytes(UTF_8)))
         .isInstanceOfSatisfying(
-            ErpNextException.class, e -> assertThat(e.kind()).isEqualTo(Kind.REJECTED))
-        .hasMessage("ERPNext company-a cannot read the file as a PDF (HTTP 500, PdfReadError)");
+            ErpNextException.class,
+            e -> {
+              assertThat(e.kind()).isEqualTo(Kind.REJECTED);
+              assertThat(e.status()).isEqualTo(417);
+            })
+        .hasMessage("ERPNext company-a rejected the request (HTTP 417, ValidationError)");
+    assertThatThrownBy(() ->
+            client.deliverStatement(
+                "Main - A",
+                "2026-001.pdf",
+                "2026/2026-001.pdf",
+                new com.encircle360.oss.bankbote.statements.StatementNumber(2026, 0),
+                PDF))
+        .hasMessage("ERPNext company-a rejected the request (HTTP 417, ValidationError)");
+
+    erp.maxRequestSize(100);
+    assertThatThrownBy(
+            () -> client.deliverStatement("Main - A", "a.pdf", "a.pdf", null, new byte[200]))
+        .isInstanceOfSatisfying(
+            ErpNextException.class,
+            e -> {
+              assertThat(e.kind()).isEqualTo(Kind.REJECTED);
+              assertThat(e.status()).isEqualTo(413);
+            })
+        .hasMessage(
+            "ERPNext company-a refused a statement as larger than the site accepts (HTTP 413);"
+                + " raise max_file_size of the site or lower bankbote.statements.max-size");
 
     erp.override(request -> Response.json(503, "{}"));
     assertThatThrownBy(() -> client.deliverStatement("Main - A", "a.pdf", "a.pdf", null, PDF))
