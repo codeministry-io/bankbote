@@ -68,16 +68,108 @@ class RunCoordinatorTest {
     assertThat(coordinator.lastReport()).map(RunReport::from).contains(LocalDate.of(2026, 11, 13));
   }
 
+  private static final LocalDate BACKFILL = LocalDate.of(2026, 1, 1);
+  private static final LocalDate LOOKBACK = LocalDate.of(2026, 11, 13);
+
   @Test
-  void backfillsOnlyInTheFirstRun() throws InterruptedException {
-    coordinator(RunCoordinatorTest::report, LocalDate.of(2026, 1, 1), Duration.ZERO);
+  void backfillsUntilARunFromThatDateSucceedsAndThenLooksBack() throws InterruptedException {
+    coordinator(RunCoordinatorTest::report, BACKFILL, Duration.ZERO);
+    assertThat(coordinator.pendingBackfill()).contains(BACKFILL);
 
     coordinator.requestRun();
+    next();
+    assertThat(coordinator.pendingBackfill()).isEmpty();
+    coordinator.requestRun();
+    next();
+
+    assertThat(windows).containsExactly(BACKFILL, LOOKBACK);
+  }
+
+  @Test
+  void aFirstRunThatCannotReadTheSourceLeavesTheBackfillToItsRepeat() throws InterruptedException {
+    AtomicInteger calls = new AtomicInteger();
+    coordinator(
+        from -> calls.incrementAndGet() == 1 ? sourceFailed(from) : report(from),
+        BACKFILL,
+        Duration.ofMillis(100));
+
+    coordinator.requestRun();
+    assertThat(next().successful()).isFalse();
+    assertThat(coordinator.pendingBackfill()).contains(BACKFILL);
+    assertThat(next().successful()).isTrue();
+    assertThat(coordinator.pendingBackfill()).isEmpty();
+    coordinator.requestRun();
+    next();
+
+    assertThat(windows).containsExactly(BACKFILL, BACKFILL, LOOKBACK);
+  }
+
+  @Test
+  void aFailedTargetKeepsTheBackfillUntilARunSucceedsEverywhere() throws InterruptedException {
+    AtomicInteger calls = new AtomicInteger();
+    coordinator(
+        from -> calls.incrementAndGet() <= 2 ? targetFailed(from) : report(from),
+        BACKFILL,
+        Duration.ZERO);
+
+    coordinator.requestRun();
+    assertThat(next().successful()).isFalse();
+    coordinator.requestRun();
+    assertThat(next().successful()).isFalse();
+    assertThat(coordinator.pendingBackfill()).contains(BACKFILL);
+    coordinator.requestRun();
+    assertThat(next().successful()).isTrue();
+    coordinator.requestRun();
+    next();
+
+    assertThat(windows).containsExactly(BACKFILL, BACKFILL, BACKFILL, LOOKBACK);
+    assertThat(coordinator.pendingBackfill()).isEmpty();
+  }
+
+  @Test
+  void anUnexpectedErrorInTheFirstRunKeepsTheBackfill() throws InterruptedException {
+    AtomicInteger calls = new AtomicInteger();
+    coordinator(
+        from -> {
+          if (calls.incrementAndGet() == 1) {
+            throw new IllegalStateException("contains no secret");
+          }
+          return report(from);
+        },
+        BACKFILL,
+        Duration.ZERO);
+
+    coordinator.requestRun();
+    assertThat(next().successful()).isFalse();
+    assertThat(next().successful()).isTrue();
+    coordinator.requestRun();
+    next();
+
+    assertThat(windows).containsExactly(BACKFILL, BACKFILL, LOOKBACK);
+  }
+
+  @Test
+  void withoutABackfillEveryRunLooksBackWhateverItsOutcome() throws InterruptedException {
+    AtomicInteger calls = new AtomicInteger();
+    coordinator(
+        from ->
+            switch (calls.incrementAndGet()) {
+              case 1 -> sourceFailed(from);
+              case 2 -> targetFailed(from);
+              default -> report(from);
+            },
+        null,
+        Duration.ZERO);
+    assertThat(coordinator.pendingBackfill()).isEmpty();
+
+    coordinator.requestRun();
+    next();
     next();
     coordinator.requestRun();
     next();
 
-    assertThat(windows).containsExactly(LocalDate.of(2026, 1, 1), LocalDate.of(2026, 11, 13));
+    assertThat(windows).containsExactly(LOOKBACK, LOOKBACK, LOOKBACK);
+    assertThat(coordinator.pendingBackfill()).isEmpty();
   }
 
   @Test
@@ -176,6 +268,18 @@ class RunCoordinatorTest {
         from,
         "Hibiscus Server answered HTTP 500",
         List.of(),
+        List.of());
+  }
+
+  private static RunReport targetFailed(LocalDate from) {
+    return new RunReport(
+        CLOCK.instant(),
+        CLOCK.instant(),
+        from,
+        null,
+        List.of(
+            new TargetReport(
+                "company-b", List.of(), "ERPNext company-b is unavailable (HTTP 503)")),
         List.of());
   }
 

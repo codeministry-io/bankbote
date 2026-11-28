@@ -19,10 +19,20 @@ import org.springframework.boot.health.contributor.Status;
 class DeliveryHealthIndicatorTest {
 
   private static Health healthAfter(RunReport report) throws InterruptedException {
+    return healthAfter(report, null);
+  }
+
+  private static Health healthAfter(RunReport report, LocalDate backfillFrom)
+      throws InterruptedException {
     CountDownLatch done = new CountDownLatch(1);
     try (RunCoordinator coordinator =
         new RunCoordinator(
-            from -> report, Clock.systemUTC(), 14, null, Duration.ZERO, r -> done.countDown())) {
+            from -> report,
+            Clock.systemUTC(),
+            14,
+            backfillFrom,
+            Duration.ZERO,
+            r -> done.countDown())) {
       DeliveryHealthIndicator indicator = new DeliveryHealthIndicator(coordinator);
       if (report == null) {
         return indicator.health();
@@ -79,5 +89,21 @@ class DeliveryHealthIndicatorTest {
             "withBankId=2",
             "successful=false",
             "from=2026-11-13");
+  }
+
+  private static RunReport run(String sourceError) {
+    return new RunReport(null, null, LocalDate.of(2026, 1, 1), sourceError, List.of(), List.of());
+  }
+
+  @Test
+  void showsAPendingBackfillUntilARunFromItSucceeds() throws InterruptedException {
+    LocalDate backfill = LocalDate.of(2026, 1, 1);
+
+    assertThat(healthAfter(null, backfill).getDetails())
+        .containsEntry("backfillFrom", "2026-01-01");
+    assertThat(healthAfter(run("Hibiscus Server answered HTTP 500"), backfill).getDetails())
+        .containsEntry("backfillFrom", "2026-01-01");
+    assertThat(healthAfter(run(null), backfill).getDetails()).doesNotContainKey("backfillFrom");
+    assertThat(healthAfter(run(null)).getDetails()).doesNotContainKey("backfillFrom");
   }
 }
