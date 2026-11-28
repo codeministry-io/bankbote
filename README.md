@@ -98,7 +98,7 @@ Zwei Ziele mit demselben Namen, zwei Ziele mit derselben Adresse, ein Konto mit 
    docker run --network container:hibiscus \
      --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges \
      -v ./config:/config:ro -v ./secrets:/run/secrets:ro \
-     ghcr.io/encircle360-oss/bankbote:<version>
+     ghcr.io/encircle360-oss/bankbote-connector:<version>
    ```
 
    Bankbote liest `/config/application.yaml` ohne weiteres Argument. Das Root-Dateisystem darf schreibgeschützt sein; nur `/tmp` muss beschreibbar sein. Für Kubernetes steht ein Beispiel als Container neben dem Hibiscus Server, mit Proben, unter [Betrieb](docs/betrieb.md#kubernetes-neben-dem-hibiscus-server).

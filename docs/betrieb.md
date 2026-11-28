@@ -4,7 +4,7 @@
 
 ## Das Image
 
-`ghcr.io/encircle360-oss/bankbote:<version>` enthält nur das native Image `/bankbote` auf einer Basis ohne Shell, die nichts außer glibc, CA-Zertifikaten und Zeitzonen hat. Es läuft als Benutzer `nonroot` (UID 65532), für `linux/amd64` und `linux/arm64`. Ein Release bringt dazu je Plattform eine SBOM (SPDX) und eine Provenienz-Attestierung, prüfbar mit `gh attestation verify oci://ghcr.io/encircle360-oss/bankbote:<version> --owner encircle360-oss`. Selbst bauen lässt sich das Image mit `docker build -f Containerfile -t bankbote .`; das native Image braucht beim Bauen mehrere GB Arbeitsspeicher.
+`ghcr.io/encircle360-oss/bankbote-connector:<version>`, das Image des Dienstes Bankbote Connector, enthält nur das native Image `/bankbote` auf einer Basis ohne Shell, die nichts außer glibc, CA-Zertifikaten und Zeitzonen hat. Es läuft als Benutzer `nonroot` (UID 65532), für `linux/amd64` und `linux/arm64`. Ein Release bringt dazu je Plattform eine SBOM (SPDX) und eine Provenienz-Attestierung, prüfbar mit `gh attestation verify oci://ghcr.io/encircle360-oss/bankbote-connector:<version> --owner encircle360-oss`. Bis 0.3.0 hieß das Image `ghcr.io/encircle360-oss/bankbote`, siehe [Von 0.3.x auf 0.4.0](#von-03x-auf-040-neuer-name-des-images). Selbst bauen lässt sich das Image im Wurzelverzeichnis des Repositories mit `docker build -f connector/Containerfile -t bankbote-connector connector`; das native Image braucht beim Bauen mehrere GB Arbeitsspeicher.
 
 Das native Image startet in Sekundenbruchteilen und braucht wenig Speicher; eine JVM gibt es im Image nicht.
 
@@ -16,7 +16,7 @@ Das Arbeitsverzeichnis des Images ist `/`. Spring liest deshalb `/config/applica
 docker run --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges \
   --network container:hibiscus \
   -v ./config:/config:ro -v ./secrets:/run/secrets:ro \
-  ghcr.io/encircle360-oss/bankbote:<version>
+  ghcr.io/encircle360-oss/bankbote-connector:<version>
 ```
 
 So startet der Rauchtest der CI das Image auf beiden Plattformen. In Kubernetes ist das ein `emptyDir` auf `/tmp`, siehe [Kubernetes](#kubernetes-neben-dem-hibiscus-server).
@@ -36,7 +36,7 @@ services:
     image: ghcr.io/encircle360-oss/hibiscus-server:<version>
     # Datenbank, Volumes und Master-Passwort wie in der Dokumentation dieses Images
   bankbote:
-    image: ghcr.io/encircle360-oss/bankbote:<version>
+    image: ghcr.io/encircle360-oss/bankbote-connector:<version>
     network_mode: "service:hibiscus"
     read_only: true
     tmpfs:
@@ -189,7 +189,7 @@ Hibiscus kann die elektronischen Kontoauszüge (PDF) eines Kontos abrufen und le
 Bankbote schaut je Lauf `lookback-days` Tage zurück. Für ältere Umsätze, etwa beim ersten Einrichten, `bankbote.backfill-from` setzen und Bankbote neu starten:
 
 ```bash
-docker run … ghcr.io/encircle360-oss/bankbote:<version> --bankbote.backfill-from=2026-01-01
+docker run … ghcr.io/encircle360-oss/bankbote-connector:<version> --bankbote.backfill-from=2026-01-01
 ```
 
 Jeder Lauf nach dem Start geht bis dorthin zurück, bis einer davon ganz durchgegangen ist: Die Quelle ließ sich lesen, und jedes Ziel und jedes Konto lief ohne Fehler bei den Umsätzen; [Kontoauszüge](#elektronische-kontoauszüge) zählen dafür nicht. Erst danach gilt wieder `lookback-days`, und das Log meldet einmal `the backfill from 2026-01-01 is complete; runs go back 14 days from now on`. Bis dahin nennt die Zeile am Ende jedes Laufs den Tag (`run from 2026-01-01 …`), und der Health-Endpunkt zeigt `backfillFrom`, siehe [Health und Log](#health-und-log).
@@ -336,7 +336,7 @@ spec:
           # Datenbank, Volumes und Master-Passwort wie in der Dokumentation dieses Images;
           # das Volume hibiscus-data ist sein /data.
         - name: bankbote
-          image: ghcr.io/encircle360-oss/bankbote:<version>
+          image: ghcr.io/encircle360-oss/bankbote-connector:<version>
           env:
             - name: BANKBOTE_PROBES_PORT
               value: "8090"
@@ -428,6 +428,10 @@ spec:
 Ein neues Image ersetzt das alte; Bankbote hat keinen Zustand außer dem Bericht des letzten Laufs. Nach dem Start holt der erste Lauf nach, was in der Zwischenzeit gebucht wurde, soweit es im Fenster liegt. War Bankbote länger aus als `lookback-days`, einmal mit `backfill-from` starten.
 
 Nur eine Instanz je Hibiscus Server betreiben, siehe [Architektur](architektur.md#idempotenz).
+
+### Von 0.3.x auf 0.4.0: neuer Name des Images
+
+Das Image heißt jetzt `ghcr.io/encircle360-oss/bankbote-connector` statt `ghcr.io/encircle360-oss/bankbote`. Für das Update genügt es, den Namen des Images zu ändern, etwa in compose `image: ghcr.io/encircle360-oss/bankbote-connector:<version>` oder im Pod `image:` des Containers `bankbote`. Sonst ändert sich nichts: Konfiguration unter `bankbote.*`, Umgebungsvariablen `BANKBOTE_*`, Ports, Endpunkte, Health-Ausgabe, Log und das Programm `/bankbote` im Image bleiben, wie sie sind. Die Versionen bis einschließlich 0.3.0 bleiben unter dem alten Namen `ghcr.io/encircle360-oss/bankbote` erhältlich. Unter dem alten Namen erscheinen keine neuen Versionen.
 
 ### Von 0.1.x auf 0.2.0
 

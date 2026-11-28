@@ -2,33 +2,37 @@
 
 ## Aufbau des Repositories
 
+Der Dienst, Bankbote Connector, ist ein Gradle-Projekt im Verzeichnis `connector/`. Dort liegen Wrapper, Build, Quelltext, Tests und `Containerfile`; Dokumentation, CI und pre-commit liegen im Wurzelverzeichnis des Repositories.
+
 | Pfad | Inhalt |
 |---|---|
-| `src/main/java/com/encircle360/oss/bankbote/` | der Dienst, Pakete wie in [Architektur](architektur.md#bausteine) |
-| `src/main/resources/application.yaml` | Vorgaben von Server, Actuator und `bankbote.*` |
-| `src/main/resources/META-INF/spring.factories` | meldet die Analyse für eine fehlerhafte Konfiguration an |
-| `src/test/java/com/encircle360/oss/bankbote/` | die Tests, je Klasse neben ihrem Paket |
-| `src/integrationTest/java/` | Integrationstests gegen echte Server in Containern, siehe [Integrationstests](#integrationstests) |
-| `src/integrationTest/images/Dockerfile` | die Images der Integrationstests, je mit Tag und Digest; wird nie gebaut |
-| `src/test/java/com/encircle360/oss/bankbote/testing/` | nachgebaute Server: `FakeHttpServer` (HTTP und HTTPS des JDK), `FakeHibiscus` (JSON-Beans mit eigenem Zertifikat und Master-Passwort), `FakeErpNext` (Bankkonten, Bankumsätze, Dateien und Ordner der REST-API mit Token), `FakeSource` (Quelle im Speicher), `FakeStatements` (Kontoauszüge im Speicher), `TestCertificate` (selbst signierte Zertifikate mit `keytool`, nur im temporären Verzeichnis) |
-| `Containerfile`, `.dockerignore` | natives Image mit GraalVM, Laufzeit auf distroless |
+| `connector/build.gradle.kts`, `connector/settings.gradle.kts`, `connector/gradle.properties`, `connector/gradlew` | Build mit dem Gradle-Wrapper; Version des Dienstes in `connector/build.gradle.kts` |
+| `connector/src/main/java/com/encircle360/oss/bankbote/` | der Dienst, Pakete wie in [Architektur](architektur.md#bausteine) |
+| `connector/src/main/resources/application.yaml` | Vorgaben von Server, Actuator und `bankbote.*` |
+| `connector/src/main/resources/META-INF/spring.factories` | meldet die Analyse für eine fehlerhafte Konfiguration an |
+| `connector/src/test/java/com/encircle360/oss/bankbote/` | die Tests, je Klasse neben ihrem Paket |
+| `connector/src/integrationTest/java/` | Integrationstests gegen echte Server in Containern, siehe [Integrationstests](#integrationstests) |
+| `connector/src/integrationTest/images/Dockerfile` | die Images der Integrationstests, je mit Tag und Digest; wird nie gebaut |
+| `connector/src/test/java/com/encircle360/oss/bankbote/testing/` | nachgebaute Server: `FakeHttpServer` (HTTP und HTTPS des JDK), `FakeHibiscus` (JSON-Beans mit eigenem Zertifikat und Master-Passwort), `FakeErpNext` (Bankkonten, Bankumsätze, Dateien und Ordner der REST-API mit Token), `FakeSource` (Quelle im Speicher), `FakeStatements` (Kontoauszüge im Speicher), `TestCertificate` (selbst signierte Zertifikate mit `keytool`, nur im temporären Verzeichnis) |
+| `connector/Containerfile`, `connector/.dockerignore` | natives Image mit GraalVM, Laufzeit auf distroless; Kontext des Builds ist `connector/` |
 | `.github/workflows/` | CI, siehe unten |
 | `.github/scripts/smoke-test.sh` | Rauchtest des Images: gehärtet, mit eingehängter `application.yaml` ohne Argumente, Probe-Port von außerhalb des Containers, Start ohne und mit fehlerhafter Konfiguration |
 | `docs/` | Dokumentation |
 
 ## Einrichtung
 
-Nötig ist ein JDK 25. Gradle kommt über den Wrapper (`./gradlew`), dessen Verteilung mit SHA-256 gepinnt ist. Eine Toolchain lädt der Build nicht selbst; `JAVA_HOME` oder der `PATH` muss auf ein JDK 25 zeigen. Auf NixOS etwa ein JDK 25 aus nixpkgs in einer `nix shell`.
+Nötig ist ein JDK 25. Gradle kommt über den Wrapper (`connector/gradlew`), dessen Verteilung mit SHA-256 gepinnt ist. Eine Toolchain lädt der Build nicht selbst; `JAVA_HOME` oder der `PATH` muss auf ein JDK 25 zeigen. Auf NixOS etwa ein JDK 25 aus nixpkgs in einer `nix shell`. Alle Befehle mit `./gradlew` auf dieser Seite laufen im Verzeichnis `connector/`.
 
 ```bash
+cd connector
 ./gradlew check            # tests, format check and the coverage gate
 ./gradlew spotlessApply    # formats the sources with google-java-format
 ./gradlew bootRun --args='--spring.config.additional-location=file:./local/'   # runs against a local configuration
 ```
 
-Das native Image baut nur die CI, im Container. Lokal geht es mit `docker build -f Containerfile -t bankbote .`, braucht aber mehrere GB Arbeitsspeicher und einige Minuten; danach prüft `.github/scripts/smoke-test.sh bankbote` es wie die CI (braucht `docker`, `curl` und `openssl`).
+Das native Image baut nur die CI, im Container. Lokal geht es im Wurzelverzeichnis mit `docker build -f connector/Containerfile -t bankbote-connector connector`, braucht aber mehrere GB Arbeitsspeicher und einige Minuten; danach prüft `.github/scripts/smoke-test.sh bankbote-connector` es wie die CI (braucht `docker`, `curl` und `openssl`).
 
-pre-commit läuft wie in den anderen Projekten:
+pre-commit läuft wie in den anderen Projekten, im Wurzelverzeichnis; der Hook für Spotless ruft `connector/gradlew` auf:
 
 ```bash
 python -m venv .venv && .venv/bin/pip install -r requirements-dev.txt
@@ -64,7 +68,7 @@ Was nur gegen einen echten Hibiscus Server und ein echtes ERPNext geprüft werde
 
 ## Integrationstests
 
-Die Integrationstests unter `src/integrationTest` lassen Bankbote gegen echte Server in Containern laufen. Sie haben ein eigenes Source-Set und eigene Gradle-Tasks, liegen außerhalb der Abdeckungsgrenze der Unit-Tests und laufen nicht mit `./gradlew check`. Sie nutzen die nachgebauten Server der Unit-Tests mit, wo ein echter fehlt.
+Die Integrationstests unter `connector/src/integrationTest` lassen Bankbote gegen echte Server in Containern laufen. Sie haben ein eigenes Source-Set und eigene Gradle-Tasks, liegen außerhalb der Abdeckungsgrenze der Unit-Tests und laufen nicht mit `./gradlew check`. Sie nutzen die nachgebauten Server der Unit-Tests mit, wo ein echter fehlt.
 
 | Task | Tag | Server | Dauer, Speicher |
 |---|---|---|---|
@@ -77,10 +81,10 @@ Nötig ist ein Docker, das Testcontainers erreicht, und ein JDK 25. Jeder Task h
 
 **ERPNext:** Die Site heißt `localhost`, weil Frappe die Site nach dem Host der Anfrage wählt und die Tests sie unter `http://localhost:<Port>` erreichen. Ein Skript im Container schreibt die gemeinsame Konfiguration, legt die Site nur mit ERPNext an, erzeugt ihren Schlüssel zum Verschlüsseln, bevor gunicorn mit mehreren Workern startet (sonst können Worker verschiedene Schlüssel erzeugen, und ein API-Geheimnis lässt sich nicht mehr entschlüsseln), und startet dann gunicorn wie das Image. `ErpNextFixtures` richtet über die REST-API als Administrator den Einrichtungsassistenten, ein zweites Unternehmen, Bank, Sach- und Bankkonten und den Dienstbenutzer ein; seine Rechte setzt sie über den Permission Manager, wie es eine Administratorin täte, und teilt Bankkonten wie mit dem Teilen-Knopf des Desk. `ErpNextStatementsIT` prüft die Kontoauszüge: welche Rechte das Anhängen braucht und was sie sonst erlauben, wer die Dateien sieht, wie Frappe Dateien benennt, gleiche Inhalte ablegt und `content_hash` bildet, und dass eine Lieferung über Konten, Läufe und gelöschte Dateien hinweg nichts doppelt hochlädt. Frappe liest jede hochgeladene PDF; die Tests schicken deshalb kleine, gültige PDF-Dateien (`Pdfs`). Die Ergebnisse stehen unter [Betrieb](betrieb.md#der-dienstbenutzer-in-erpnext).
 
-**Images:** Jedes Image, auch `testcontainers/ryuk`, steht mit Tag und Digest in `src/integrationTest/images/Dockerfile`, das Dependabot aktuell hält. Die Tests lesen es; `build.gradle.kts` gibt Testcontainers das Image von `ryuk` über `TESTCONTAINERS_RYUK_CONTAINER_IMAGE`. Eine Variable `BANKBOTE_IMAGE_<STAGE>` ersetzt ein Image, etwa ein selbst gebautes:
+**Images:** Jedes Image, auch `testcontainers/ryuk`, steht mit Tag und Digest in `connector/src/integrationTest/images/Dockerfile`, das Dependabot aktuell hält. Die Tests lesen es; `connector/build.gradle.kts` gibt Testcontainers das Image von `ryuk` über `TESTCONTAINERS_RYUK_CONTAINER_IMAGE`. Eine Variable `BANKBOTE_IMAGE_<STAGE>` ersetzt ein Image, etwa ein selbst gebautes:
 
 ```bash
-(cd ../hibiscus-server-image && ./build.sh)          # builds hibiscus-server:local
+(cd ../../hibiscus-server-image && ./build.sh)       # builds hibiscus-server:local
 BANKBOTE_IMAGE_HIBISCUS_SERVER=hibiscus-server:local ./gradlew hibiscusTest
 ```
 
@@ -97,18 +101,18 @@ BANKBOTE_IMAGE_HIBISCUS_SERVER=hibiscus-server:local ./gradlew hibiscusTest
 
 | Workflow | Jobs |
 |---|---|
-| `tests.yml` | `./gradlew check`: Tests, Format, Abdeckung |
+| `tests.yml` | `./gradlew check` in `connector/`: Tests, Format, Abdeckung |
 | `integration-erpnext.yml` | `./gradlew erpnextTest` in Pull Requests, die ERPNext-Client, Lieferung, Konfiguration, die Suite oder den Build berühren, auf `main` und wöchentlich, mit 35 min Zeitlimit; ein fehlgeschlagener wöchentlicher Lauf öffnet oder ergänzt ein Issue. Das Image ist groß und eine neue Site braucht Minuten, deshalb nicht in jedem Pull Request |
 | `integration.yml` | `./gradlew hibiscusTest` in jedem Pull Request, auf `main` und wöchentlich: die Suite braucht etwa eine Minute, und der wöchentliche Lauf bemerkt Änderungen an Images oder Runner zwischen den Pull Requests |
 | `linters.yml` | pre-commit: Dateihygiene, `shellcheck`, `hadolint`, `zizmor`, Spotless |
 | `security.yml` | `gitleaks` über die ganze Historie, `zizmor`, Trivy über die Bibliotheken des ausführbaren Jars, CodeQL |
-| `image.yml` | natives Image und Container für `linux/amd64` und `linux/arm64` auf eigenen Runnern, Rauchtest mit erfundenen Zugangsdaten, gehärtet und mit Probe-Port; veröffentlicht nur, wenn `release.yml` es aufruft |
-| `release.yml` | bei einem Tag `vX.Y.Z`: prüft Tag gegen `version` in `build.gradle.kts` und `CHANGELOG.md`, veröffentlicht `ghcr.io/encircle360-oss/bankbote:X.Y.Z` und `:X.Y` mit SBOM und Provenienz und legt das GitHub-Release mit dem Abschnitt aus dem Changelog an |
+| `image.yml` | natives Image und Container aus `connector/` für `linux/amd64` und `linux/arm64` auf eigenen Runnern, Rauchtest mit erfundenen Zugangsdaten, gehärtet und mit Probe-Port; veröffentlicht nur, wenn `release.yml` es aufruft |
+| `release.yml` | bei einem Tag `vX.Y.Z`: prüft Tag gegen `version` in `connector/build.gradle.kts` und `CHANGELOG.md`, veröffentlicht `ghcr.io/encircle360-oss/bankbote-connector:X.Y.Z` und `:X.Y` mit SBOM und Provenienz und legt das GitHub-Release mit dem Abschnitt aus dem Changelog an |
 
 Alle Actions sind per Commit-SHA mit der Version als Kommentar gepinnt, die Basis-Images und die Images der Integrationstests per Digest, Gradle per SHA-256 der Verteilung, die Plugins und Bibliotheken exakt (die Bibliotheken über die BOM von Spring Boot). Dependabot schlägt wöchentlich Updates vor, mit sieben Tagen Wartezeit.
 
 ## Ein Release
 
-1. `version` in `build.gradle.kts` auf `X.Y.Z` setzen und in `CHANGELOG.md` den Abschnitt `## [X.Y.Z] - JJJJ-MM-TT` anlegen, per Pull Request.
+1. `version` in `connector/build.gradle.kts` auf `X.Y.Z` setzen und in `CHANGELOG.md` den Abschnitt `## [X.Y.Z] - JJJJ-MM-TT` anlegen, per Pull Request.
 2. Nach dem Merge den Tag `vX.Y.Z` auf den Merge-Commit setzen. `release.yml` baut, prüft und veröffentlicht.
 3. Danach `version` auf die nächste `-SNAPSHOT` setzen.
