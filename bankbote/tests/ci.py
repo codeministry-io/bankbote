@@ -1,0 +1,107 @@
+"""Steps of the CI job around the Frappe tests: a role made by hand before the app is installed, the rights before
+and after a migrate, and the site after the app is removed.
+
+bench execute runs only methods of installed apps, so the steps run from the directory sites of the bench as
+`../env/bin/python -m bankbote.tests.ci <site> <step> [argument]`. A step fails with an AssertionError."""
+
+import json
+import sys
+from pathlib import Path
+
+import frappe
+
+ROLE = "Bankbote"
+# The rights the documentation of the connector asks an administrator to give the role by hand.
+BY_HAND = {"Bank Transaction": ("read", "create", "submit"), "Bank Account": ("read",)}
+STOCK = tuple(BY_HAND)
+
+
+def make_the_role_by_hand():
+	"""What an administrator did before the app existed: the role and its rights in the Role Permissions Manager."""
+	from frappe.permissions import add_permission, update_permission_property
+
+	assert "bankbote" not in frappe.get_installed_apps()
+	if not frappe.db.exists("Role", ROLE):
+		frappe.get_doc({"doctype": "Role", "role_name": ROLE, "desk_access": 1}).insert()
+	for doctype, rights in BY_HAND.items():
+		add_permission(doctype, ROLE, 0, "read")
+		for right in rights:
+			update_permission_property(doctype, ROLE, 0, right, 1)
+	frappe.db.commit()  # nosemgrep: frappe-manual-commit -- a step of its own between two bench commands
+
+
+def write_rights(path: str):
+	"""Every rule of every role on the stock DocTypes, with the time it was last changed."""
+	rows = frappe.get_all(
+		"Custom DocPerm",
+		filters={"parent": ["in", STOCK]},
+		fields=["*"],
+		order_by="parent, role, permlevel, if_owner, name",
+	)
+	Path(path).write_text(json.dumps(rows, indent=1, sort_keys=True, default=str), encoding="utf-8")
+
+
+def check_the_site_without_the_app():
+	"""After bench uninstall-app bankbote: the module and what hangs on it are gone, the rest works."""
+	assert "bankbote" not in frappe.get_installed_apps()
+	assert not frappe.db.exists("DocType", "Bank Statement")
+	assert not frappe.db.table_exists("Bank Statement")
+	assert not frappe.db.exists("Module Def", "Bankbote")
+	assert not frappe.db.exists("Workspace", "Bankbote")
+	assert not frappe.db.exists("Sidebar", "Bankbote")
+	assert not frappe.db.exists("Custom HTML Block", "Über Bankbote")
+	assert not frappe.db.exists("Dock Item", {"link_type": "Sidebar", "link_to": "Bankbote"})
+
+	# The role and its rights on the stock DocTypes stay, so a connector that delivers transactions keeps working.
+	assert frappe.db.exists("Role", ROLE)
+	for doctype, rights in BY_HAND.items():
+		row = frappe.db.get_value(
+			"Custom DocPerm", {"parent": doctype, "role": ROLE, "permlevel": 0}, list(rights), as_dict=True
+		)
+		assert row and all(row.values()), doctype
+
+	# The Bank Account and its connections work as ERPNext ships them.
+	from frappe.desk.notifications import get_open_count
+
+	frappe.clear_cache()
+	data = frappe.get_meta("Bank Account").get_dashboard_data()
+	assert all("Bank Statement" not in group["items"] for group in data.transactions)
+	for name in frappe.get_all("Bank Account", pluck="name", limit=3):
+		frappe.get_doc("Bank Account", name).run_method("onload")
+		get_open_count("Bank Account", name)
+
+	# The files of the statements stay, private, readable by the Administrator and by nobody else.
+	from frappe.core.doctype.file.file import has_permission
+
+	files = frappe.get_all(
+		"File", filters={"attached_to_doctype": "Bank Statement"}, fields=["name", "is_private"]
+	)
+	assert files, "the tests delivered statements"
+	assert all(file.is_private for file in files)
+	reader = frappe.get_all(
+		"Has Role", filters={"role": "Accounts User", "parenttype": "User"}, pluck="parent"
+	)
+	for user in reader[:3]:
+		assert not has_permission(frappe.get_doc("File", files[0].name), "read", user=user), user
+
+	from frappe.desk.doctype.dock.dock import resolve_app_dock
+
+	rail = resolve_app_dock("erpnext")
+	assert ("Sidebar", "Bankbote") not in [(item.get("link_type"), item.get("link_to")) for item in rail]
+
+
+def main(site: str, step: str, *arguments: str):
+	frappe.init(site)
+	frappe.connect()
+	try:
+		{
+			"make_the_role_by_hand": make_the_role_by_hand,
+			"write_rights": write_rights,
+			"check_the_site_without_the_app": check_the_site_without_the_app,
+		}[step](*arguments)
+	finally:
+		frappe.destroy()
+
+
+if __name__ == "__main__":
+	main(*sys.argv[1:])
