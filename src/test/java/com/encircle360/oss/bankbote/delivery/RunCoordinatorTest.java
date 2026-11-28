@@ -127,6 +127,43 @@ class RunCoordinatorTest {
   }
 
   @Test
+  void failedStatementsDoNotKeepTheBackfillOwed() throws InterruptedException {
+    coordinator(
+        from ->
+            new RunReport(
+                CLOCK.instant(),
+                CLOCK.instant(),
+                from,
+                null,
+                List.of(
+                    new TargetReport(
+                        "a",
+                        List.of(
+                            new AccountReport(
+                                "DE17…0001",
+                                1,
+                                1,
+                                0,
+                                0,
+                                0,
+                                0,
+                                null,
+                                new StatementReport(1, 0, 0, 0, 1, "x"))),
+                        null)),
+                List.of()),
+        BACKFILL,
+        Duration.ZERO);
+
+    coordinator.requestRun();
+    assertThat(next().successful()).isFalse();
+    coordinator.requestRun();
+    next();
+
+    assertThat(windows).containsExactly(BACKFILL, LOOKBACK);
+    assertThat(coordinator.pendingBackfill()).isEmpty();
+  }
+
+  @Test
   void anUnexpectedErrorInTheFirstRunKeepsTheBackfill() throws InterruptedException {
     AtomicInteger calls = new AtomicInteger();
     coordinator(

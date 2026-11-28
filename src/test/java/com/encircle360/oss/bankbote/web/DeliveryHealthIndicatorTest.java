@@ -5,7 +5,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 import com.encircle360.oss.bankbote.delivery.AccountReport;
 import com.encircle360.oss.bankbote.delivery.RunCoordinator;
 import com.encircle360.oss.bankbote.delivery.RunReport;
+import com.encircle360.oss.bankbote.delivery.StatementReport;
 import com.encircle360.oss.bankbote.delivery.TargetReport;
+import com.encircle360.oss.bankbote.statements.UnmappedDirectory;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.LocalDate;
@@ -88,7 +90,45 @@ class DeliveryHealthIndicatorTest {
             "failed=1",
             "withBankId=2",
             "successful=false",
-            "from=2026-11-13");
+            "from=2026-11-13")
+        .doesNotContain("statements");
+  }
+
+  @Test
+  void showsTheStatementsOfEachAccountAndTheFilesThatGoNowhere() throws InterruptedException {
+    RunReport report =
+        new RunReport(
+            null,
+            null,
+            LocalDate.of(2026, 11, 13),
+            null,
+            List.of(
+                new TargetReport(
+                    "company-a",
+                    List.of(
+                        new AccountReport(
+                            "DE17…0001",
+                            1,
+                            1,
+                            0,
+                            0,
+                            0,
+                            0,
+                            null,
+                            new StatementReport(
+                                3, 1, 1, 1, 1, "a statement cannot be read: IOException"))),
+                    null)),
+            List.of(),
+            List.of(new UnmappedDirectory("DE06…0005", 2)));
+
+    Health health = healthAfter(report);
+
+    assertThat(health.getStatus()).isEqualTo(Status.DOWN);
+    assertThat(health.getDetails().get("lastRun").toString())
+        .contains(
+            "statements={found=3, delivered=1, existing=1, skipped=1, failed=1,"
+                + " error=a statement cannot be read: IOException}",
+            "unmappedStatements=[{iban=DE06…0005, files=2}]");
   }
 
   private static RunReport run(String sourceError) {
