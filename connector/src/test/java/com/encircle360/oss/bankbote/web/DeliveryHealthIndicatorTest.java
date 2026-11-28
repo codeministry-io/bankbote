@@ -146,4 +146,29 @@ class DeliveryHealthIndicatorTest {
     assertThat(healthAfter(run(null), backfill).getDetails()).doesNotContainKey("backfillFrom");
     assertThat(healthAfter(run(null)).getDetails()).doesNotContainKey("backfillFrom");
   }
+
+  @Test
+  void showsPerTargetInWhichModeStatementsGo() throws InterruptedException {
+    AccountReport account =
+        new AccountReport(
+            "DE17…0001", 0, 0, 0, 0, 0, 0, null, new StatementReport(1, 1, 0, 0, 0, null));
+    RunReport report =
+        new RunReport(
+            null,
+            null,
+            LocalDate.of(2026, 11, 13),
+            null,
+            List.of(
+                new TargetReport("company-a", List.of(account), null, "attachment"),
+                new TargetReport("company-b", List.of(account), null, "document")),
+            List.of(),
+            List.of());
+
+    Health health = healthAfter(report);
+
+    assertThat(health.getDetails().get("lastRun").toString())
+        .contains(
+            "name=company-a, successful=true, error=null, statementMode=attachment",
+            "name=company-b, successful=true, error=null, statementMode=document");
+  }
 }

@@ -598,4 +598,39 @@ class ConfigurationCheckTest {
           statements, java.nio.file.attribute.PosixFilePermissions.fromString("rwx------"));
     }
   }
+
+  private Target target(String name, String url, String statementMode) {
+    return new Target(name, URI.create(url), key, secret, null, false, TEN, TEN, statementMode);
+  }
+
+  @Test
+  void acceptsBothStatementModesWithoutCaseAndRefusesAnyOtherValue() {
+    for (String mode : List.of("attachment", "document", "DOCUMENT", "Document", " document ")) {
+      assertThat(
+              problems(
+                  properties(
+                      List.of(target("company-a", "https://erp-a.example.com", mode)),
+                      List.of(new Account(A1, "company-a")))))
+          .as(mode)
+          .isEmpty();
+    }
+    assertThat(
+            problems(
+                properties(
+                    List.of(
+                        target("company-a", "https://erp-a.example.com", "documents"),
+                        target("company-b", "https://erp-b.example.com", ""),
+                        target("company-c", "https://erp-c.example.com", null)),
+                    List.of(new Account(A1, "company-a")))))
+        .containsExactly(
+            "bankbote.targets[0].statement-mode is neither attachment nor document: documents",
+            "bankbote.targets[1].statement-mode is neither attachment nor document: ",
+            "bankbote.targets[2].statement-mode is neither attachment nor document: null");
+  }
+
+  @Test
+  void aTargetWithoutAStatementModeAttachesItsStatements() {
+    assertThat(target("company-a", "https://erp-a.example.com").statementMode())
+        .isEqualTo("attachment");
+  }
 }

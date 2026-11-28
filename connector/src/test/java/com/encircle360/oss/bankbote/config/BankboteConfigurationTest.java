@@ -148,4 +148,63 @@ class BankboteConfigurationTest {
     assertThatThrownBy(() -> new BankboteConfiguration().runCoordinator(properties))
         .isInstanceOf(InvalidConfigurationException.class);
   }
+
+  @Test
+  void bindsTheStatementModeOfEachTargetFromEnvironmentVariablesWithAttachmentAsDefault() {
+    BankboteProperties properties =
+        bind(
+            Map.of(
+                "BANKBOTE_TARGETS_0_NAME", "company-a",
+                "BANKBOTE_TARGETS_0_STATEMENT_MODE", "document",
+                "BANKBOTE_TARGETS_1_NAME", "company-b",
+                "BANKBOTE_TARGETS_2_NAME", "company-c",
+                "BANKBOTE_TARGETS_2_STATEMENT_MODE", "Attachment"));
+
+    assertThat(properties.targets())
+        .extracting(Target::statementMode)
+        .containsExactly("document", "attachment", "Attachment");
+  }
+
+  @Test
+  void buildsTheCoordinatorWithTargetsInBothStatementModes() throws Exception {
+    Path pem = TestCertificate.create(dir, "hibiscus").pem();
+    Path file = Files.writeString(dir.resolve("secret"), "x");
+    Path statements = Files.createDirectory(dir.resolve("statements"));
+    Duration ten = Duration.ofSeconds(10);
+    BankboteProperties properties =
+        new BankboteProperties(
+            14,
+            null,
+            "Europe/Berlin",
+            "-",
+            Duration.ZERO,
+            new Hibiscus(URI.create("https://127.0.0.1:1"), pem, "admin", file, ten, ten),
+            List.of(
+                new Target(
+                    "company-a",
+                    URI.create("https://erp-a.example.com"),
+                    file,
+                    file,
+                    null,
+                    false,
+                    ten,
+                    ten,
+                    "DOCUMENT"),
+                new Target(
+                    "company-b",
+                    URI.create("https://erp-b.example.com"),
+                    file,
+                    file,
+                    null,
+                    false,
+                    ten,
+                    ten)),
+            List.of(new Account("DE17123456780000000001", "company-a")),
+            new Statements(
+                statements, "Home/Kontoauszüge", DataSize.ofMegabytes(20), List.of("pdf")));
+
+    try (RunCoordinator coordinator = new BankboteConfiguration().runCoordinator(properties)) {
+      assertThat(coordinator.running()).isFalse();
+    }
+  }
 }

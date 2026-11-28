@@ -1,5 +1,7 @@
 package com.encircle360.oss.bankbote.erpnext;
 
+import static com.encircle360.oss.bankbote.testing.FakeStatements.pdf;
+import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
@@ -487,5 +489,275 @@ class ErpNextClientTest {
     erp.override(request -> Response.json(302, "{}"));
     assertThatThrownBy(() -> client.companyBankAccounts())
         .isInstanceOfSatisfying(ErpNextException.class, e -> assertThat(e.status()).isEqualTo(302));
+  }
+
+  private static final byte[] PDF = {
+    '%', 'P', 'D', 'F', '-', '1', '.', '4', 0, (byte) 0xff, '\r', '\n'
+  };
+
+  @Test
+  void checksThePingOfTheBankboteAppWithTheToken() throws Exception {
+    erp.withApp();
+
+    client.requireApp();
+
+    assertThat(erp.requests())
+        .singleElement()
+        .satisfies(request -> {
+          assertThat(request.method()).isEqualTo("GET");
+          assertThat(request.uri().getRawPath()).isEqualTo("/api/method/bankbote.api.ping");
+          assertThat(request.header("Authorization")).isEqualTo("token key-a:secret-a");
+        });
+  }
+
+  @Test
+  void anErpNextWithoutTheAppAnswersThePingAsFrappeDoesAndIsNamedSo() {
+    assertThatThrownBy(client::requireApp)
+        .isInstanceOfSatisfying(
+            ErpNextException.class,
+            e -> {
+              assertThat(e.kind()).isEqualTo(Kind.REJECTED);
+              assertThat(e.status()).isEqualTo(417);
+            })
+        .hasMessage(
+            "ERPNext company-a has no Bankbote app: its ping answered HTTP 417; install the app"
+                + " there or use the statement mode attachment");
+  }
+
+  @Test
+  void anotherApiOfTheAppOrAnUnreadablePingIsRefused() {
+    erp.withApp(2);
+    assertThatThrownBy(client::requireApp)
+        .isInstanceOfSatisfying(
+            ErpNextException.class, e -> assertThat(e.kind()).isEqualTo(Kind.INCONSISTENT))
+        .hasMessage(
+            "ERPNext company-a has the Bankbote app with API 2, but this connector speaks API 1;"
+                + " bring both to the same release");
+
+    for (String answer :
+        List.of(
+            "{\"message\":\"pong\"}",
+            "{\"message\":{\"app\":\"other\",\"api\":1}}",
+            "{\"message\":{\"app\":\"bankbote\",\"api\":\"1\"}}",
+            "{\"message\":{\"app\":\"bankbote\",\"api\":1.0}}",
+            "{\"message\":{\"app\":\"bankbote\"}}")) {
+      erp.override(request -> Response.json(200, answer));
+      assertThatThrownBy(client::requireApp)
+          .as(answer)
+          .isInstanceOfSatisfying(
+              ErpNextException.class, e -> assertThat(e.kind()).isEqualTo(Kind.INCONSISTENT))
+          .hasMessage(
+              "ERPNext company-a answered the ping of the Bankbote app with something Bankbote"
+                  + " cannot read");
+    }
+
+    erp.override(request -> Response.json(403, "{}"));
+    assertThatThrownBy(client::requireApp)
+        .hasMessage("ERPNext company-a rejected the API key (HTTP 403)");
+    erp.override(request -> Response.json(503, "{}"));
+    assertThatThrownBy(client::requireApp)
+        .isInstanceOfSatisfying(
+            ErpNextException.class, e -> assertThat(e.kind()).isEqualTo(Kind.UNAVAILABLE))
+        .hasMessage("ERPNext company-a is unavailable (HTTP 503)");
+  }
+
+  @Test
+  void listsTheBankStatementsOfABankAccountPageByPageWithoutTheirFiles() throws Exception {
+    client = client(erp.server().uri(), Duration.ofSeconds(5), 2);
+    erp.withApp().bankAccount("Main - A", "DE17123456780000000001", true);
+    erp.bankAccount("Savings - A", "DE87123456780000000002", true);
+    for (int i = 0; i < 3; i++) {
+      client.deliverStatement("Main - A", "2026-00" + i + ".pdf", null, null, pdf("main " + i));
+    }
+    client.deliverStatement("Savings - A", "2026-001.pdf", null, null, pdf("s"));
+
+    List<StatementDocument> documents = client.statementDocuments("Main - A");
+
+    assertThat(documents)
+        .extracting(StatementDocument::contentSha256)
+        .containsExactly(
+            FakeErpNext.sha256(pdf("main 0")),
+            FakeErpNext.sha256(pdf("main 1")),
+            FakeErpNext.sha256(pdf("main 2")));
+    assertThat(documents).allSatisfy(doc -> assertThat(doc.name()).startsWith("BST-"));
+    List<FakeHttpServer.Request> lists =
+        erp.requests().stream().filter(r -> r.method().equals("GET")).toList();
+    assertThat(lists).hasSize(2);
+    assertThat(lists.getFirst().uri().getRawPath()).isEqualTo("/api/resource/Bank%20Statement");
+    assertThat(lists.getFirst().uri().getQuery())
+        .contains("filters=[[\"bank_account\",\"=\",\"Main+-+A\"]]")
+        .contains("fields=[\"name\",\"content_sha256\"]");
+  }
+
+  @Test
+  void aListOfBankStatementsWithoutReadRightsNamesTheRoleAndOtherFailuresStay() {
+    erp.override(request -> Response.json(403, "{\"exc_type\":\"PermissionError\"}"));
+    assertThatThrownBy(() -> client.statementDocuments("Main - A"))
+        .isInstanceOfSatisfying(
+            ErpNextException.class,
+            e -> {
+              assertThat(e.kind()).isEqualTo(Kind.REJECTED);
+              assertThat(e.status()).isEqualTo(403);
+            })
+        .hasMessage(
+            "ERPNext company-a does not let the service user read Bank Statement (HTTP 403); give"
+                + " it the role Bankbote of the app");
+
+    erp.override(request -> Response.json(502, "{}"));
+    assertThatThrownBy(() -> client.statementDocuments("Main - A"))
+        .hasMessage("ERPNext company-a is unavailable (HTTP 502)");
+  }
+
+  @Test
+  void deliversAStatementAsMultipartFormWithYearAndNumberAndReadsTheAnswer() throws Exception {
+    erp.withApp().bankAccount("Main - A", "DE17123456780000000001", true);
+
+    DeliveredStatement delivered =
+        client.deliverStatement(
+            "Main - A",
+            "2026-010.pdf",
+            "2026/2026-010.pdf",
+            new com.encircle360.oss.bankbote.statements.StatementNumber(2026, 10),
+            PDF);
+
+    assertThat(delivered.created()).isTrue();
+    assertThat(delivered.name()).startsWith("BST-");
+    assertThat(delivered.bankAccount()).isEqualTo("Main - A");
+    assertThat(delivered.contentSha256()).isEqualTo(FakeErpNext.sha256(PDF));
+    assertThat(delivered.fileUrl()).isEqualTo("/private/files/2026-010.pdf");
+    assertThat(delivered.privateFile()).isTrue();
+    assertThat(delivered.toString()).isEqualTo("DeliveredStatement[name=" + delivered.name() + "]");
+    FakeHttpServer.Request request = erp.requests().getFirst();
+    assertThat(request.method()).isEqualTo("POST");
+    assertThat(request.uri().getRawPath()).isEqualTo("/api/method/bankbote.api.deliver_statement");
+    assertThat(request.header("Authorization")).isEqualTo("token key-a:secret-a");
+    assertThat(request.header("Content-Type"))
+        .matches("multipart/form-data; boundary=bankbote-[0-9a-f]{32}");
+    Map<String, FakeErpNext.Part> form = FakeErpNext.multipart(request);
+    assertThat(form.keySet())
+        .containsExactly(
+            "bank_account", "source_path", "statement_year", "statement_number", "file");
+    assertThat(form.get("bank_account").text()).isEqualTo("Main - A");
+    assertThat(form.get("source_path").text()).isEqualTo("2026/2026-010.pdf");
+    assertThat(form.get("statement_year").text()).isEqualTo("2026");
+    assertThat(form.get("statement_number").text()).isEqualTo("10");
+    assertThat(form.get("file").fileName()).isEqualTo("2026-010.pdf");
+    assertThat(form.get("file").content()).isEqualTo(PDF);
+    assertThat(request.body())
+        .contains(
+            "Content-Disposition: form-data; name=\"file\"; filename=\"2026-010.pdf\"\r\n"
+                + "Content-Type: application/octet-stream\r\n\r\n")
+        .doesNotContain("filename*");
+    assertThat(erp.statementContent(delivered.name())).isEqualTo(PDF);
+
+    DeliveredStatement again =
+        client.deliverStatement("Main - A", "copy.pdf", "copy.pdf", null, PDF);
+
+    assertThat(again.created()).isFalse();
+    assertThat(again.name()).isEqualTo(delivered.name());
+    assertThat(FakeErpNext.multipart(erp.requests().getLast()).keySet())
+        .containsExactly("bank_account", "source_path", "file");
+    assertThat(erp.bankStatements()).hasSize(1);
+  }
+
+  @Test
+  void aFileNameBeyondPlainAsciiGoesInFullAsFilenameStarAndPlainAsFilename() throws Exception {
+    erp.withApp().bankAccount("Main - A", "DE17123456780000000001", true);
+    String name = "Auszüge \"2026\"\\\t: Nr. 1 ~|^_`!#$&+-.z€Z9=.pdf";
+
+    client.deliverStatement("Main - A", name, name, null, PDF);
+
+    FakeHttpServer.Request request = erp.requests().getFirst();
+    assertThat(request.body())
+        .contains(
+            "filename=\"Ausz_ge _2026___: Nr. 1 ~|^_`!#$&+-.z_Z9=.pdf\"; filename*=UTF-8''"
+                + "Ausz%C3%BCge%20%222026%22%5C%09%3A%20Nr.%201%20~|^_`!#$&+-.z%E2%82%ACZ9%3D.pdf");
+    assertThat(FakeErpNext.multipart(request).get("file").fileName()).isEqualTo(name);
+    assertThat(erp.bankStatements().getFirst().get("file_name").asString()).isEqualTo(name);
+  }
+
+  @Test
+  void aStatementTheAppRefusesNamesTheCauseAndOtherFailuresStayAsTheyAre() {
+    erp.withApp()
+        .bankAccount("Main - A", "DE17123456780000000001", true)
+        .bankAccount("Supplier - A", "DE87123456780000000002", false)
+        .refuseStatementsFor("Refused - A");
+
+    assertThatThrownBy(() -> client.deliverStatement("Refused - A", "a.pdf", "a.pdf", null, PDF))
+        .isInstanceOfSatisfying(
+            ErpNextException.class,
+            e -> {
+              assertThat(e.kind()).isEqualTo(Kind.REJECTED);
+              assertThat(e.status()).isEqualTo(403);
+            })
+        .hasMessage(
+            "ERPNext company-a refused a statement of the bank account (HTTP 403); the service user"
+                + " needs the role Bankbote of the app and read access to this Bank Account");
+    assertThatThrownBy(() -> client.deliverStatement("Gone - A", "a.pdf", "a.pdf", null, PDF))
+        .isInstanceOfSatisfying(
+            ErpNextException.class,
+            e -> {
+              assertThat(e.kind()).isEqualTo(Kind.REJECTED);
+              assertThat(e.status()).isEqualTo(404);
+            })
+        .hasMessage("ERPNext company-a does not find the bank account of a statement (HTTP 404)");
+    assertThatThrownBy(() -> client.deliverStatement("Supplier - A", "a.pdf", "a.pdf", null, PDF))
+        .isInstanceOfSatisfying(ErpNextException.class, e -> assertThat(e.status()).isEqualTo(417))
+        .hasMessage("ERPNext company-a rejected the request (HTTP 417, ValidationError)");
+    assertThatThrownBy(
+            () -> client.deliverStatement("Main - A", "a.pdf", "a.pdf", null, new byte[0]))
+        .hasMessage("ERPNext company-a rejected the request (HTTP 417, ValidationError)");
+    assertThatThrownBy(() ->
+            client.deliverStatement("Main - A", "a.pdf", "a.pdf", null, "kein PDF".getBytes(UTF_8)))
+        .isInstanceOfSatisfying(
+            ErpNextException.class, e -> assertThat(e.kind()).isEqualTo(Kind.REJECTED))
+        .hasMessage("ERPNext company-a cannot read the file as a PDF (HTTP 500, PdfReadError)");
+
+    erp.override(request -> Response.json(503, "{}"));
+    assertThatThrownBy(() -> client.deliverStatement("Main - A", "a.pdf", "a.pdf", null, PDF))
+        .isInstanceOfSatisfying(
+            ErpNextException.class, e -> assertThat(e.kind()).isEqualTo(Kind.UNAVAILABLE));
+    erp.override(request -> Response.json(401, "{}"));
+    assertThatThrownBy(() -> client.deliverStatement("Main - A", "a.pdf", "a.pdf", null, PDF))
+        .hasMessage("ERPNext company-a rejected the API key (HTTP 401)");
+  }
+
+  @Test
+  void anAnswerWithoutCreatedAsABooleanIsUnreadable() {
+    for (String answer :
+        List.of(
+            "{\"message\":{\"name\":\"BST-1\"}}",
+            "{\"message\":{\"name\":\"BST-1\",\"created\":1}}",
+            "{\"message\":\"ok\"}")) {
+      erp.override(request -> Response.json(200, answer));
+      assertThatThrownBy(() -> client.deliverStatement("Main - A", "a.pdf", "a.pdf", null, PDF))
+          .as(answer)
+          .hasMessage("ERPNext company-a answered with something Bankbote cannot read");
+    }
+    erp.override(request -> Response.json(200, "{\"message\":{\"created\":false}}"));
+    assertThat(
+            org.assertj.core.api.Assertions.catchThrowable(
+                () -> client.deliverStatement("Main - A", "a.pdf", "a.pdf", null, PDF)))
+        .isNull();
+  }
+
+  @Test
+  void aStatementNeverFollowsARedirectAndNeverSendsTheTokenElsewhere() {
+    try (FakeHttpServer elsewhere = FakeHttpServer.http()) {
+      erp.override(request ->
+          new Response(
+              308,
+              "text/plain",
+              "",
+              Map.of("Location", elsewhere.uri() + request.uri().toString())));
+
+      assertThatThrownBy(() -> client.deliverStatement("Main - A", "a.pdf", "a.pdf", null, PDF))
+          .hasMessage(
+              "ERPNext company-a answered with a redirect (HTTP 308), which Bankbote does not follow");
+      assertThatThrownBy(client::requireApp)
+          .hasMessage(
+              "ERPNext company-a answered with a redirect (HTTP 308), which Bankbote does not follow");
+      assertThat(elsewhere.requests()).isEmpty();
+    }
   }
 }
