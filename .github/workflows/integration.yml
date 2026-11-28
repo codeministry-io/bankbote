@@ -7,7 +7,11 @@ name: Integration
 on:
   push:
     branches: [main]
+  # A pull request that touches only the app or the documentation does not start the servers; app.yml tests the app.
   pull_request:
+    paths:
+      - connector/**
+      - .github/workflows/integration.yml
   schedule:
     - cron: '41 5 * * 2'
   workflow_dispatch:
