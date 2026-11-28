@@ -1,1 +1,1 @@
-rootProject.name = "bankbote"
+rootProject.name = "bankbote-connector"
