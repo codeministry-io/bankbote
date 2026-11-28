@@ -317,4 +317,175 @@ class ErpNextClientTest {
     assertThat(new ErpNextException(Kind.REJECTED, "x").stopsTheTarget()).isFalse();
     assertThat(new ErpNextException(Kind.UNAVAILABLE, "x").stopsTheTarget()).isFalse();
   }
+
+  @Test
+  void listsTheFilesAttachedToABankAccountPageByPageWithoutTheirContent() throws Exception {
+    client = client(erp.server().uri(), Duration.ofSeconds(5), 2);
+    for (int i = 1; i <= 3; i++) {
+      client.attachPrivate("Main - A", "Home", "f" + i + ".pdf", ("%PDF " + i).getBytes());
+    }
+    client.attachPrivate("Savings - A", "Home", "g.pdf", "%PDF g".getBytes());
+
+    List<AttachedFile> files = client.attachedFiles("Main - A");
+
+    assertThat(files)
+        .extracting(AttachedFile::fileName)
+        .containsExactly("f1.pdf", "f2.pdf", "f3.pdf");
+    assertThat(files.getFirst())
+        .isEqualTo(
+            new AttachedFile(
+                files.getFirst().name(),
+                "f1.pdf",
+                FakeErpNext.md5("%PDF 1".getBytes()),
+                true,
+                "/private/files/f1.pdf",
+                "Bank Account",
+                "Main - A",
+                "Home"));
+    assertThat(files.getFirst().toString())
+        .isEqualTo("AttachedFile[name=" + files.getFirst().name() + "]");
+    FakeHttpServer.Request list = erp.requests().getLast();
+    assertThat(list.uri().getQuery())
+        .contains(
+            "[[\"attached_to_doctype\",\"=\",\"Bank+Account\"],[\"attached_to_name\",\"=\",\"Main+-+A\"]]")
+        .contains("content_hash", "is_private", "file_url", "folder")
+        .doesNotContain("content\"");
+  }
+
+  @Test
+  void attachesAPrivateFileToTheBankAccountInTheFolderAsBase64() throws Exception {
+    byte[] content = {'%', 'P', 'D', 'F', 0, (byte) 0xff};
+
+    AttachedFile file = client.attachPrivate("Main - A", "Home/Kontoauszüge", "a.pdf", content);
+
+    JsonNode body = JsonMapper.builder().build().readTree(erp.requests().getLast().body());
+    assertThat(erp.requests().getLast().uri().getPath())
+        .isEqualTo("/api/method/frappe.client.attach_file");
+    assertThat(body.get("filedata").asString())
+        .isEqualTo(java.util.Base64.getEncoder().encodeToString(content));
+    assertThat(body.get("decode_base64").asInt()).isEqualTo(1);
+    assertThat(body.get("is_private").asInt()).isEqualTo(1);
+    assertThat(body.get("doctype").asString()).isEqualTo("Bank Account");
+    assertThat(body.get("docname").asString()).isEqualTo("Main - A");
+    assertThat(body.get("folder").asString()).isEqualTo("Home/Kontoauszüge");
+    assertThat(body.get("filename").asString()).isEqualTo("a.pdf");
+    assertThat(erp.content(file.name())).isEqualTo(content);
+    assertThat(file.contentHash()).isEqualTo(FakeErpNext.md5(content));
+  }
+
+  @Test
+  void anAttachmentWithoutWriteAccessIsRejectedWithItsCauseAndOtherFailuresStayAsTheyAre() {
+    erp.refuseAttachmentsTo("Main - A");
+
+    assertThatThrownBy(() -> client.attachPrivate("Main - A", "Home", "a.pdf", new byte[] {1}))
+        .isInstanceOfSatisfying(
+            ErpNextException.class,
+            e -> {
+              assertThat(e.kind()).isEqualTo(Kind.REJECTED);
+              assertThat(e.status()).isEqualTo(403);
+            })
+        .hasMessage(
+            "ERPNext company-a refused to attach a statement to the bank account (HTTP 403); the"
+                + " service user needs write access to this Bank Account");
+
+    erp.override(request -> Response.json(503, "{}"));
+    assertThatThrownBy(() -> client.attachPrivate("Main - A", "Home", "a.pdf", new byte[] {1}))
+        .isInstanceOfSatisfying(
+            ErpNextException.class,
+            e -> {
+              assertThat(e.kind()).isEqualTo(Kind.UNAVAILABLE);
+              assertThat(e.status()).isEqualTo(503);
+            });
+
+    erp.override(request -> Response.json(200, "{\"message\":\"ok\"}"));
+    assertThatThrownBy(() -> client.attachPrivate("Main - A", "Home", "a.pdf", new byte[] {1}))
+        .hasMessage("ERPNext company-a answered with something Bankbote cannot read");
+  }
+
+  @Test
+  void aPdfFrappeCannotReadIsRejectedAndOtherServerErrorsMakeTheTargetUnavailable() {
+    erp.override(request -> Response.json(500, "{\"exc_type\":\"PdfReadError\"}"));
+    assertThatThrownBy(() -> client.attachPrivate("Main - A", "Home", "a.pdf", new byte[] {1}))
+        .isInstanceOfSatisfying(
+            ErpNextException.class, e -> assertThat(e.kind()).isEqualTo(Kind.REJECTED))
+        .hasMessage("ERPNext company-a cannot read the file as a PDF (HTTP 500, PdfReadError)");
+
+    erp.override(request -> Response.json(500, "{\"exc_type\":\"ValidationError\"}"));
+    assertThatThrownBy(() -> client.attachPrivate("Main - A", "Home", "a.pdf", new byte[] {1}))
+        .isInstanceOfSatisfying(
+            ErpNextException.class, e -> assertThat(e.kind()).isEqualTo(Kind.UNAVAILABLE));
+
+    erp.override(request -> Response.json(500, "<html>"));
+    assertThatThrownBy(() -> client.attachPrivate("Main - A", "Home", "a.pdf", new byte[] {1}))
+        .hasMessage("ERPNext company-a is unavailable (HTTP 500)");
+  }
+
+  @Test
+  void findsAnExistingFolderAndCreatesMissingLevelsBelowHome() throws Exception {
+    erp.folder("Home/Bank");
+
+    assertThat(client.ensureFolder("Home")).isFalse();
+    assertThat(erp.requests()).isEmpty();
+    assertThat(client.ensureFolder("Home/Bank")).isFalse();
+    assertThat(client.ensureFolder("Home/Bank/Auszüge 2026")).isTrue();
+    assertThat(client.ensureFolder("Home/Neu/Auszüge")).isTrue();
+
+    assertThat(erp.files())
+        .extracting(doc -> doc.get("name").asString())
+        .containsExactly("Home/Bank", "Home/Bank/Auszüge 2026", "Home/Neu", "Home/Neu/Auszüge");
+    assertThat(erp.requests().getFirst().uri().getRawPath())
+        .isEqualTo("/api/resource/File/Home%2FBank");
+  }
+
+  @Test
+  void aFolderThatIsAFileOrCannotBeCreatedOrReadIsAnError() {
+    erp.plainFile("Home/Datei");
+    assertThatThrownBy(() -> client.ensureFolder("Home/Datei"))
+        .isInstanceOfSatisfying(
+            ErpNextException.class, e -> assertThat(e.kind()).isEqualTo(Kind.REJECTED))
+        .hasMessage("ERPNext company-a holds Home/Datei as a file, not as a folder");
+
+    erp.refuseFolders();
+    assertThatThrownBy(() -> client.ensureFolder("Home/Kontoauszüge"))
+        .isInstanceOfSatisfying(ErpNextException.class, e -> assertThat(e.status()).isEqualTo(403))
+        .hasMessage(
+            "ERPNext company-a does not let the service user create the folder Home/Kontoauszüge"
+                + " (HTTP 403); create it there");
+
+    erp.override(request -> request.method().equals("POST") ? Response.json(502, "{}") : null);
+    assertThatThrownBy(() -> client.ensureFolder("Home/Kontoauszüge"))
+        .isInstanceOfSatisfying(
+            ErpNextException.class, e -> assertThat(e.kind()).isEqualTo(Kind.UNAVAILABLE));
+
+    erp.override(request ->
+        request.method().equals("POST")
+            ? Response.json(200, "{\"message\":{\"name\":\"Home/Kontoauszüge\",\"is_folder\":0}}")
+            : null);
+    assertThatThrownBy(() -> client.ensureFolder("Home/Kontoauszüge"))
+        .isInstanceOfSatisfying(
+            ErpNextException.class, e -> assertThat(e.kind()).isEqualTo(Kind.INCONSISTENT))
+        .hasMessage("ERPNext company-a did not create the folder Home/Kontoauszüge");
+
+    erp.override(request ->
+        request.method().equals("POST")
+            ? Response.json(200, "{\"message\":{\"name\":\"Home/Andere\",\"is_folder\":1}}")
+            : null);
+    assertThatThrownBy(() -> client.ensureFolder("Home/Kontoauszüge"))
+        .hasMessage("ERPNext company-a did not create the folder Home/Kontoauszüge");
+
+    erp.override(request -> Response.json(503, "{}"));
+    assertThatThrownBy(() -> client.ensureFolder("Home/Kontoauszüge"))
+        .isInstanceOfSatisfying(ErpNextException.class, e -> assertThat(e.status()).isEqualTo(503));
+  }
+
+  @Test
+  void anErrorCarriesTheHttpStatusOrNone() {
+    assertThat(new ErpNextException(Kind.UNAVAILABLE, "x").status()).isZero();
+    erp.override(request -> Response.json(409, "{}"));
+    assertThatThrownBy(() -> client.companyBankAccounts())
+        .isInstanceOfSatisfying(ErpNextException.class, e -> assertThat(e.status()).isEqualTo(409));
+    erp.override(request -> Response.json(302, "{}"));
+    assertThatThrownBy(() -> client.companyBankAccounts())
+        .isInstanceOfSatisfying(ErpNextException.class, e -> assertThat(e.status()).isEqualTo(302));
+  }
 }

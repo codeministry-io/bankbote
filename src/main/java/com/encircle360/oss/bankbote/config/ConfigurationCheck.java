@@ -3,6 +3,7 @@ package com.encircle360.oss.bankbote.config;
 import com.encircle360.oss.bankbote.account.Iban;
 import com.encircle360.oss.bankbote.config.BankboteProperties.Account;
 import com.encircle360.oss.bankbote.config.BankboteProperties.Hibiscus;
+import com.encircle360.oss.bankbote.config.BankboteProperties.Statements;
 import com.encircle360.oss.bankbote.config.BankboteProperties.Target;
 import com.encircle360.oss.bankbote.secret.Secret;
 import com.encircle360.oss.bankbote.secret.SecretFileException;
@@ -10,6 +11,7 @@ import com.encircle360.oss.bankbote.tls.TlsConfigurationException;
 import com.encircle360.oss.bankbote.tls.TlsContexts;
 import java.net.InetAddress;
 import java.net.URI;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Clock;
 import java.time.DateTimeException;
@@ -18,6 +20,7 @@ import java.time.LocalDate;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -28,6 +31,7 @@ import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import org.springframework.core.env.PropertyResolver;
 import org.springframework.scheduling.support.CronExpression;
+import org.springframework.util.unit.DataSize;
 
 /**
  * Checks the whole configuration before Bankbote starts and names every problem at once. Secret
@@ -42,6 +46,11 @@ public final class ConfigurationCheck {
    */
   private static final int MAX_LOOKBACK_DAYS = 9996;
 
+  /** Bankbote holds a statement in memory, and Frappe's own limit is 25 MB unless raised. */
+  static final DataSize MAX_STATEMENT_SIZE = DataSize.ofMegabytes(100);
+
+  private static final Pattern EXTENSION = Pattern.compile("[A-Za-z0-9]{1,16}");
+
   private ConfigurationCheck() {}
 
   /** Every problem of the configuration, empty when there is none. */
@@ -55,6 +64,9 @@ public final class ConfigurationCheck {
     }
     Set<String> targetNames = targets(properties.targets(), problems);
     accounts(properties.accounts(), targetNames, problems);
+    if (properties.statements() != null) {
+      statements(properties.statements(), problems);
+    }
     return problems;
   }
 
@@ -254,6 +266,37 @@ public final class ConfigurationCheck {
             "bankbote.accounts: the account " + iban.masked() + " is mapped " + count + " times");
       }
     });
+  }
+
+  private static void statements(Statements statements, List<String> problems) {
+    String prefix = "bankbote.statements";
+    Path directory = statements.directory();
+    if (directory == null) {
+      problems.add(prefix + ".directory is missing");
+    } else if (!Files.isDirectory(directory) || !Files.isReadable(directory)) {
+      problems.add(prefix + ".directory is not a readable directory: " + directory);
+    }
+    String folder = statements.folder();
+    if (folder == null
+        || !(folder.equals("Home") || folder.startsWith("Home/"))
+        || Arrays.stream(folder.split("/", -1))
+            .anyMatch(
+                segment -> segment.isBlank() || segment.equals(".") || segment.equals(".."))) {
+      problems.add(prefix + ".folder must be Home or a folder below it, such as Home/Kontoauszüge");
+    }
+    DataSize maxSize = statements.maxSize();
+    if (maxSize == null
+        || maxSize.toBytes() < 1
+        || maxSize.toBytes() > MAX_STATEMENT_SIZE.toBytes()) {
+      problems.add(prefix + ".max-size must be between 1B and 100MB");
+    }
+    if (statements.extensions().isEmpty()
+        || statements.extensions().stream()
+            .anyMatch(extension -> extension == null || !EXTENSION.matcher(extension).matches())) {
+      problems.add(
+          prefix
+              + ".extensions must name one or more extensions of letters and digits, such as pdf");
+    }
   }
 
   private static void url(

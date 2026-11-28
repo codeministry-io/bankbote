@@ -30,7 +30,8 @@ Für Unternehmen und Unternehmensgruppen, die ihre Konten mit Hibiscus Server ü
 2. **Lesen.** Bankbote liest die Konten und je zugeordnetem Konto die Umsätze der letzten Tage (vorgegeben 14). Vorgemerkte Umsätze, die die Bank noch nicht gebucht hat, werden erkannt und nie geliefert.
 3. **Zuordnen.** Jedes Konto ist per IBAN genau einem Ziel zugeordnet. Bankbote sucht in diesem ERPNext das eine Bankkonto des Unternehmens mit dieser IBAN und liefert nicht, wenn es keines oder mehrere gibt. Konten ohne Zuordnung gehen nirgendwohin und stehen in der Zusammenfassung.
 4. **Liefern.** Jeder Umsatz bekommt eine feste `transaction_id`, etwa `b1-c-e2a692a01368e5b6c192945bb8bcc12c-1`, berechnet aus Konto, Buchungstag, Betrag und der Transaktions-ID der Bank oder, wenn die Bank keine liefert, Valuta, Gegenkonto und Verwendungszweck; gleiche Umsätze eines Tages werden durchnummeriert. Was ERPNext mit dieser Kennung schon hat, wird übersprungen; ein Entwurf mit dieser Kennung wird gemeldet, nicht doppelt angelegt. Zweimal laufen, überlappende Zeiträume, ein Absturz mitten im Lauf und eine neu aufgebaute Datenbank des Hibiscus Servers erzeugen keine Dubletten.
-5. **Berichten.** Jeder Lauf endet mit einer Zusammenfassung je Ziel und Konto (gefunden, geliefert, schon vorhanden, vorgemerkt, fehlgeschlagen, mit Transaktions-ID der Bank) im Log und im Health-Endpunkt, mit maskierten IBANs und ohne Verwendungszwecke oder Namen.
+5. **Kontoauszüge, wenn eingeschaltet.** Legt Hibiscus elektronische Kontoauszüge als PDF-Dateien ab und ist `bankbote.statements.directory` gesetzt, hängt Bankbote nach den Umsätzen jeden Auszug als private Datei an das Bankkonto in ERPNext. Was dort schon mit demselben Inhalt hängt, wird nicht noch einmal hochgeladen. Siehe [Betrieb](docs/betrieb.md#elektronische-kontoauszüge).
+6. **Berichten.** Jeder Lauf endet mit einer Zusammenfassung je Ziel und Konto (gefunden, geliefert, schon vorhanden, vorgemerkt, fehlgeschlagen, mit Transaktions-ID der Bank) im Log und im Health-Endpunkt, mit maskierten IBANs und ohne Verwendungszwecke oder Namen.
 
 Einzelheiten: [Architektur](docs/architektur.md).
 
@@ -124,6 +125,9 @@ Bankbote wird über Spring-Konfiguration unter `bankbote.*` eingerichtet, aus `/
 | `bankbote.schedule` | `0 0 * * * *` | Zeitplan als Cron-Ausdruck, `-` für keinen |
 | `bankbote.notify-delay` | `60s` | Wartezeit nach einer Benachrichtigung |
 | `bankbote.probes.port` | – | Probe-Port für Liveness und Readiness von außerhalb des Namespaces, etwa für das kubelet |
+| `bankbote.statements.directory` | – | Verzeichnis der Kontoauszüge, die Hibiscus ablegt; schaltet ihre Lieferung ein |
+| `bankbote.statements.folder` | `Home/Kontoauszüge` | Ordner im Dateimanager von ERPNext |
+| `bankbote.statements.max-size`, `extensions` | `20MB`, `pdf` | größte Datei und erlaubte Endungen |
 
 Alle Schlüssel mit Prüfregeln, Zeitüberschreitungen und eigenen Zertifizierungsstellen: [Konfiguration](docs/konfiguration.md).
 
@@ -154,13 +158,15 @@ Gegen ein **laufendes ERPNext 16.61** mit MariaDB und Redis in Containern, mit z
 - `transaction_id` wird beim Anlegen über die API übernommen und kommt in der Antwort zurück, ein Anlegen mit `docstatus` 1 reicht in derselben Anfrage ein, das Unternehmen folgt aus dem Bankkonto;
 - Filter und Seiten beim Lesen der Bankkonten und vorhandener Umsätze, ein zweiter Lauf liefert nichts doppelt, ein stornierter Umsatz zählt als vorhanden, Beträge von 0, die Längen der Felder, lange mehrzeilige Zwecke mit Umlauten;
 - was die Rolle darf und was nicht, auch dass sie keinen Entwurf einreichen kann;
+- Kontoauszüge als private Dateien an Bankkonten: welches Recht das Anhängen braucht (Write auf das Bankkonto, am kleinsten durch Teilen einzelner Bankkonten) und was es sonst erlaubt, wer die Dateien sieht, `content_hash` als MD5, Umbenennen bei gleichem Namen, gleiche Inhalte für zwei Konten, ein zweiter Lauf ohne Hochladen, eine gelöschte Datei, die wiederkommt, und Dateien, die keine gültige PDF sind;
 - die ganze Kette: laufender Hibiscus Server mit Fixtures → Bankbote → laufendes ERPNext.
 
 **Nicht getestet**, weil es nur mit echten Systemen geht:
 
 - gegen eine echte Bank: der FinTS-Dialog, TAN-Verfahren, echte Abrufe und wie vorgemerkte Umsätze, Referenzen, Gegenkonten und Arten bei einer bestimmten Bank aussehen;
 - die Benachrichtigung `notify.url` nach einer echten Synchronisierung;
-- ein ERPNext mit echten Daten, eigenen Rechten, User Permissions auf Unternehmen, weiteren Apps oder einem Reverse Proxy davor; ERPNext-Versionen außer 16.61.
+- ein ERPNext mit echten Daten, eigenen Rechten, User Permissions auf Unternehmen, weiteren Apps oder einem Reverse Proxy davor; ERPNext-Versionen außer 16.61;
+- Kontoauszüge, die ein Hibiscus Server wirklich von einer Bank abruft, und das Einhängen ihres Ordners als `subPath` in einem echten Cluster.
 
 ## Bekannte Grenzen
 
@@ -172,6 +178,8 @@ Gegen ein **laufendes ERPNext 16.61** mit MariaDB und Redis in Containern, mit z
 - **Die Benachrichtigung des Hibiscus Servers ist ein Hinweis.** Sie kommt je Konto nach dem Saldenabruf, nicht nach dem Umsatzabruf, und nur, wenn der Saldo mit synchronisiert wird. Der Zeitplan fängt auf, was sie verpasst.
 - **Verwendungszwecke, wie Hibiscus sie speichert.** Die Zeilen werden zusammengesetzt, SEPA-Kennzeichen wie `EREF+` bleiben stehen.
 - **Kein Abgleich.** Bankbote legt Bankumsätze an; den Abgleich mit Zahlungen und Rechnungen macht ERPNext.
+- **Kontoauszüge brauchen Write auf das Bankkonto.** Frappe hängt eine Datei nur an ein Dokument, das der Benutzer schreiben darf. Wer Kontoauszüge einschaltet, teilt die Bankkonten mit dem Dienstbenutzer zum Schreiben; damit kann der Schlüssel diese Bankkonten auch ändern. Siehe [Betrieb](docs/betrieb.md#rechte-für-kontoauszüge).
+- **Kontoauszüge nur aus Dateien.** Hibiscus Server hat für sie keine Schnittstelle; Bankbote braucht den Ordner, in den Hibiscus sie ablegt, und dessen vorgegebene Ordner-Vorlage `${iban}/${jahr}`. Das Intervall des Abrufs lässt sich in der Web-Konsole des Servers nicht einstellen.
 
 ## Dokumentation
 

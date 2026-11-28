@@ -117,32 +117,69 @@ public final class ErpNextFixtures {
       admin.call(
           "frappe.core.page.permission_manager.permission_manager.add",
           Map.of("parent", doctype, "role", ROLE, "permlevel", 0));
-      for (String right : ALL_RIGHTS) {
-        admin.call(
-            "frappe.core.page.permission_manager.permission_manager.update",
-            Map.of(
-                "doctype", doctype,
-                "role", ROLE,
-                "permlevel", 0,
-                "ptype", right,
-                "value", rights.contains(right) ? 1 : 0));
-      }
+      rights(doctype, rights);
     });
+    return user(email, "Bankbote", ROLE);
+  }
+
+  /**
+   * Sets the rights of the role {@link #ROLE} on a DocType it already has a rule for, exactly to
+   * the given ones, through the permission manager.
+   */
+  public void rights(String doctype, List<String> rights) {
+    for (String right : ALL_RIGHTS) {
+      admin.call(
+          "frappe.core.page.permission_manager.permission_manager.update",
+          Map.of(
+              "doctype", doctype,
+              "role", ROLE,
+              "permlevel", 0,
+              "ptype", right,
+              "value", rights.contains(right) ? 1 : 0));
+    }
+  }
+
+  /** A system user with one standard or own role and a generated API key. */
+  public ApiKey user(String email, String firstName, String role) {
     admin.insert(
         "User",
         Map.of(
             "email",
             email,
             "first_name",
-            "Bankbote",
+            firstName,
             "send_welcome_email",
             0,
             "user_type",
             "System User",
             "roles",
-            List.of(Map.of("role", ROLE))));
+            List.of(Map.of("role", role))));
     JsonNode keys =
         admin.call("frappe.core.doctype.user.user.generate_keys", Map.of("user", email));
     return new ApiKey(keys.path("api_key").asString(), keys.path("api_secret").asString());
+  }
+
+  /**
+   * Shares one document with a user, as the Share button of the desk does, with read and, if asked,
+   * write access.
+   */
+  public void share(String doctype, String name, String user, boolean write) {
+    admin.call(
+        "frappe.share.add",
+        Map.of(
+            "doctype",
+            doctype,
+            "name",
+            name,
+            "user",
+            user,
+            "read",
+            1,
+            "write",
+            write ? 1 : 0,
+            "share",
+            0,
+            "notify",
+            0));
   }
 }

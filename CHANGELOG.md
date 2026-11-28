@@ -4,6 +4,10 @@ Alle nennenswerten Änderungen an Bankbote stehen in dieser Datei. Das Format fo
 
 ## Unveröffentlicht
 
+### Hinzugefügt
+
+- **Elektronische Kontoauszüge**, als Vorgabe aus. Mit `bankbote.statements.directory` liest Bankbote die PDF-Dateien, die Hibiscus unter `<IBAN>/<Jahr>/` ablegt, und hängt jede nach den Umsätzen eines Laufs als private Datei an das Bankkonto (Bank Account) ihres Kontos im ERPNext des Kontos, im Ordner `bankbote.statements.folder` (vorgegeben `Home/Kontoauszüge`, wird angelegt, wenn er fehlt). Erkannt wird ein vorhandener Auszug an seinem Inhalt (`content_hash`, MD5), ohne eigenen Zustand. Symbolischen Links folgt Bankbote nie, Dateien der letzten Minute warten auf den nächsten Lauf, `bankbote.statements.max-size` (vorgegeben 20 MB) und `bankbote.statements.extensions` (vorgegeben `pdf`) begrenzen, was geliefert wird. Ordner ohne zugeordnetes Konto gehen nirgendwohin und stehen in der Zusammenfassung. Log und Health-Endpunkt zählen je Konto gefundene, gelieferte, vorhandene, übersprungene und fehlgeschlagene Auszüge; ohne den Schlüssel bleiben sie, wie sie waren. Ein fehlgeschlagener Auszug macht den Lauf nicht erfolgreich, hält aber kein Nachholen offen. Das Anhängen braucht Write auf das Bankkonto; am kleinsten ist, die Bankkonten mit dem Dienstbenutzer zum Schreiben zu teilen, siehe [Betrieb](docs/betrieb.md#rechte-für-kontoauszüge). Belegt gegen ein laufendes ERPNext 16.61.
+
 ### Entfernt
 
 - Die Warnung beim Start für ein noch gesetztes `bankbote.source-key`. Den Schlüssel gibt es seit 0.2.0 nicht mehr; Bankbote kennt ihn jetzt gar nicht mehr und erwähnt ihn nicht.

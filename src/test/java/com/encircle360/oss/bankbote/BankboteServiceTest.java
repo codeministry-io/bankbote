@@ -224,7 +224,9 @@ class BankboteServiceTest {
             C1,
             UNMAPPED,
             "Invoice",
-            "Example Customer");
+            "Example Customer",
+            "statements",
+            "unmappedStatements");
   }
 
   @Test
@@ -250,7 +252,10 @@ class BankboteServiceTest {
             B1,
             UNMAPPED,
             "Invoice",
-            "Example Customer");
+            "Example Customer",
+            "; statements:",
+            "statements directory");
+    assertThat(erpA.requests()).noneMatch(r -> r.uri().getPath().contains("File"));
   }
 
   @Test

@@ -1,5 +1,6 @@
 package com.encircle360.oss.bankbote.delivery;
 
+import com.encircle360.oss.bankbote.statements.UnmappedDirectory;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.List;
@@ -13,6 +14,8 @@ import java.util.List;
  * @param sourceError why the source could not be read at all, or null
  * @param targets the targets in their configured order
  * @param unmapped the accounts of the source without a target
+ * @param unmappedStatements the files of the statements directory that belong to no mapped account,
+ *     or null when statements are not delivered
  */
 public record RunReport(
     Instant startedAt,
@@ -20,15 +23,37 @@ public record RunReport(
     LocalDate from,
     String sourceError,
     List<TargetReport> targets,
-    List<UnmappedAccount> unmapped) {
+    List<UnmappedAccount> unmapped,
+    List<UnmappedDirectory> unmappedStatements) {
 
   public RunReport {
     targets = List.copyOf(targets);
     unmapped = List.copyOf(unmapped);
+    unmappedStatements = unmappedStatements == null ? null : List.copyOf(unmappedStatements);
+  }
+
+  /** The report of a run without statements. */
+  public RunReport(
+      Instant startedAt,
+      Instant finishedAt,
+      LocalDate from,
+      String sourceError,
+      List<TargetReport> targets,
+      List<UnmappedAccount> unmapped) {
+    this(startedAt, finishedAt, from, sourceError, targets, unmapped, null);
   }
 
   /** Whether the source was read and every target went through without a failure. */
   public boolean successful() {
     return sourceError == null && targets.stream().allMatch(TargetReport::successful);
+  }
+
+  /**
+   * Whether the source was read and every transaction went through, whatever the statements did.
+   * This decides whether a backfill is done: statements are not bound to the window of a run, every
+   * run looks at all of them.
+   */
+  public boolean transactionsSuccessful() {
+    return sourceError == null && targets.stream().allMatch(TargetReport::transactionsSuccessful);
   }
 }

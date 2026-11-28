@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.encircle360.oss.bankbote.config.BankboteProperties.Account;
 import com.encircle360.oss.bankbote.config.BankboteProperties.Hibiscus;
+import com.encircle360.oss.bankbote.config.BankboteProperties.Statements;
 import com.encircle360.oss.bankbote.config.BankboteProperties.Target;
 import com.encircle360.oss.bankbote.delivery.RunCoordinator;
 import com.encircle360.oss.bankbote.testing.TestCertificate;
@@ -13,8 +14,14 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.List;
+import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.springframework.boot.context.properties.bind.Binder;
+import org.springframework.boot.context.properties.source.ConfigurationPropertySources;
+import org.springframework.core.env.StandardEnvironment;
+import org.springframework.core.env.SystemEnvironmentPropertySource;
+import org.springframework.util.unit.DataSize;
 
 class BankboteConfigurationTest {
 
@@ -58,6 +65,79 @@ class BankboteConfigurationTest {
     try (RunCoordinator coordinator = new BankboteConfiguration().runCoordinator(properties)) {
       assertThat(coordinator.running()).isFalse();
     }
+  }
+
+  @Test
+  void buildsTheCoordinatorWithStatements() throws Exception {
+    Path pem = TestCertificate.create(dir, "hibiscus").pem();
+    Path file = Files.writeString(dir.resolve("secret"), "x");
+    Path statements = Files.createDirectory(dir.resolve("statements"));
+    Duration ten = Duration.ofSeconds(10);
+    BankboteProperties properties =
+        new BankboteProperties(
+            14,
+            null,
+            "Europe/Berlin",
+            "-",
+            Duration.ZERO,
+            new Hibiscus(URI.create("https://127.0.0.1:1"), pem, "admin", file, ten, ten),
+            List.of(
+                new Target(
+                    "company-a",
+                    URI.create("https://erp-a.example.com"),
+                    file,
+                    file,
+                    null,
+                    false,
+                    ten,
+                    ten)),
+            List.of(new Account("DE17123456780000000001", "company-a")),
+            new Statements(
+                statements, "Home/Kontoauszüge", DataSize.ofMegabytes(20), List.of("pdf")));
+
+    try (RunCoordinator coordinator = new BankboteConfiguration().runCoordinator(properties)) {
+      assertThat(coordinator.running()).isFalse();
+    }
+  }
+
+  private static BankboteProperties bind(Map<String, Object> environment) {
+    return new Binder(
+            ConfigurationPropertySources.from(
+                new SystemEnvironmentPropertySource(
+                    StandardEnvironment.SYSTEM_ENVIRONMENT_PROPERTY_SOURCE_NAME, environment)))
+        .bind("bankbote", BankboteProperties.class)
+        .get();
+  }
+
+  @Test
+  void bindsTheStatementsFromEnvironmentVariablesAndLeavesThemOffWithoutAny() {
+    BankboteProperties on =
+        bind(
+            Map.of(
+                "BANKBOTE_LOOKBACK_DAYS", "7",
+                "BANKBOTE_STATEMENTS_DIRECTORY", "/statements",
+                "BANKBOTE_STATEMENTS_MAX_SIZE", "500KB",
+                "BANKBOTE_STATEMENTS_EXTENSIONS", "pdf,xml"));
+    BankboteProperties defaults = bind(Map.of("BANKBOTE_STATEMENTS_DIRECTORY", "/statements"));
+    BankboteProperties folderOnly = bind(Map.of("BANKBOTE_STATEMENTS_FOLDER", "Home/Auszüge"));
+    BankboteProperties off = bind(Map.of("BANKBOTE_LOOKBACK_DAYS", "7"));
+
+    assertThat(on.statements())
+        .isEqualTo(
+            new Statements(
+                Path.of("/statements"),
+                "Home/Kontoauszüge",
+                DataSize.ofKilobytes(500),
+                List.of("pdf", "xml")));
+    assertThat(defaults.statements())
+        .isEqualTo(
+            new Statements(
+                Path.of("/statements"),
+                "Home/Kontoauszüge",
+                DataSize.ofMegabytes(20),
+                List.of("pdf")));
+    assertThat(folderOnly.statements().directory()).isNull();
+    assertThat(off.statements()).isNull();
   }
 
   @Test

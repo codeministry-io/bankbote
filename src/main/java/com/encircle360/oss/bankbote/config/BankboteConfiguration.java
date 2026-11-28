@@ -2,6 +2,7 @@ package com.encircle360.oss.bankbote.config;
 
 import com.encircle360.oss.bankbote.account.Iban;
 import com.encircle360.oss.bankbote.config.BankboteProperties.Hibiscus;
+import com.encircle360.oss.bankbote.config.BankboteProperties.Statements;
 import com.encircle360.oss.bankbote.config.BankboteProperties.Target;
 import com.encircle360.oss.bankbote.delivery.Delivery;
 import com.encircle360.oss.bankbote.delivery.Route;
@@ -11,6 +12,7 @@ import com.encircle360.oss.bankbote.erpnext.ErpNextClient;
 import com.encircle360.oss.bankbote.hibiscus.HibiscusClient;
 import com.encircle360.oss.bankbote.hibiscus.HibiscusSource;
 import com.encircle360.oss.bankbote.secret.Secret;
+import com.encircle360.oss.bankbote.statements.StatementDirectory;
 import com.encircle360.oss.bankbote.tls.TlsContexts;
 import java.time.Clock;
 import java.time.ZoneId;
@@ -45,7 +47,22 @@ public class BankboteConfiguration {
         properties.accounts().stream()
             .map(account -> new Route(Iban.parse(account.iban()), account.target()))
             .toList();
-    Delivery delivery = new Delivery(source, routes, targets, clock);
+    Statements statements = properties.statements();
+    Delivery delivery =
+        new Delivery(
+            source,
+            routes,
+            targets,
+            clock,
+            statements == null
+                ? null
+                : new Delivery.Statements(
+                    new StatementDirectory(
+                        statements.directory(),
+                        statements.maxSize().toBytes(),
+                        statements.extensions(),
+                        clock),
+                    statements.folder()));
     return new RunCoordinator(
         delivery::run,
         clock,

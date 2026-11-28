@@ -59,6 +59,7 @@ Ausgehend braucht Bankbote HTTPS zu jeder ERPNext-Site, sonst nichts. Eine Netzw
 | `/config/application.yaml` | die Konfiguration, siehe [Konfiguration](konfiguration.md); optional, wenn alles aus Umgebungsvariablen oder Argumenten kommt |
 | frei wählbar, etwa `/run/secrets/…` | Master-Passwort, Zertifikat des Hibiscus Servers, je Ziel API-Schlüssel und -Geheimnis, je eine Datei |
 | `/tmp` | beschreibbar, etwa als tmpfs: Arbeitsverzeichnis des eingebetteten Tomcat |
+| frei wählbar, etwa `/statements` | nur mit [Kontoauszügen](#elektronische-kontoauszüge): der Ordner `hibiscus/kontoauszuege` aus `/data` des Hibiscus Servers, nur lesend, etwa `-v ./hibiscus-data/hibiscus/kontoauszuege:/statements:ro`, wenn `/data` ein Verzeichnis `./hibiscus-data` des Hosts ist. Beide Images laufen als Benutzer 65532; was Hibiscus ablegt, kann Bankbote also lesen |
 
 Die Dateien muss der Benutzer 65532 lesen können; nur lesend einhängen. In Kubernetes passen Secrets als Volume; das Master-Passwort sollte ein eigenes Secret sein, das nur dieser Pod einhängt.
 
@@ -118,6 +119,37 @@ Die Suite `erpnextTest` legt genau diese Rolle in einem echten ERPNext 16.61 an 
 
 Für ein ERPNext mit mehreren Unternehmen kann eine User Permission auf *Company* den Benutzer zusätzlich auf die Unternehmen beschränken, deren Konten Bankbote liefert; das ist nicht getestet.
 
+### Rechte für Kontoauszüge
+
+Nur nötig, wenn Bankbote [Kontoauszüge](#elektronische-kontoauszüge) liefert. Ohne `bankbote.statements.directory` bleibt die Rolle, wie oben.
+
+Eine Datei an ein Dokument hängen erlaubt Frappe 16 nur, wer **dieses Dokument schreiben** darf: `upload_file` und `frappe.client.attach_file` prüfen es vorher (`frappe/handler.py`, `check_write_permission`), und jedes Anlegen eines File-Dokuments mit `attached_to_*` prüft es noch einmal (`frappe/core/doctype/file/file.py`, `validate_attachment_references`). Die Rolle oben mit Read auf Bank Account reicht dafür nicht. Am kleinsten ist:
+
+| Was | Wie | Belegt mit |
+|---|---|---|
+| Write auf genau die Bankkonten, die Bankbote beliefert | in ERPNext jedes dieser Bankkonten öffnen, *Teilen* (Share) mit dem Dienstbenutzer, „Kann schreiben“ (Can Write); die Rolle bleibt bei Read auf Bank Account | Anhängen an ein geteiltes Bankkonto 200, an ein nicht geteiltes 403 |
+
+Was es dazu nicht braucht, weil Frappe es jedem System User gibt (Rolle „All“ auf File mit Read, Create, Write und Delete):
+
+- **Anhänge eines Bankkontos lesen:** Liste von File mit `attached_to_doctype` und `attached_to_name` mit der Rolle wie oben: 200. Frappe zeigt die Anhänge der DocTypes, die der Benutzer lesen darf.
+- **Den Ordner anlegen:** `frappe.core.api.file.create_new_folder` mit der Rolle wie oben: 200. Der Ordner gehört dann dem Dienstbenutzer.
+
+Was die Suite `erpnextTest` (`ErpNextStatementsIT`) dazu in einem echten ERPNext 16.61 belegt hat:
+
+| Versuch | Ohne Write auf das Bankkonto | Folgen |
+|---|---|---|
+| `frappe.client.attach_file` an das Bankkonto | 403 | – |
+| `upload_file` mit `doctype` und `docname` | 403 | – |
+| `POST /api/resource/File` mit `attached_to_doctype` und `attached_to_name` | 403 | – |
+| Datei ohne Anhang hochladen, privat, im Ordner | 200 | nur der Dienstbenutzer und der Administrator sehen sie; ein Benutzer mit der Rolle Accounts User bekommt 403 auf Dokument und Datei und sieht sie in der Liste des Ordners nicht. Unbrauchbar für die Buchhaltung |
+| dieselbe Datei danach mit `attached_to_*` versehen | 403 | – |
+| Write auf Bank Account in der **Rolle** | Anhängen 200 | der Schlüssel darf **jedes** Bankkonto der Site ändern, auch die von Lieferanten und Kunden, etwa deren IBAN (`PUT` 200). Nicht empfohlen |
+| Write durch **Teilen** einzelner Bankkonten | Anhängen 200, an andere 403 | der Schlüssel darf genau diese Bankkonten ändern (`PUT` 200), andere nicht (403). ERPNext führt Änderungen an Bankkonten in der Versionshistorie mit dem Dienstbenutzer als Urheber |
+
+Ein angehängter privater Auszug ist für jeden lesbar, der das Bankkonto lesen darf (Accounts User: Dokument und Download 200), und für niemanden sonst. Dazu kann jeder System User, also auch der Dienstbenutzer, Dateien, die er selbst hochgeladen hat, öffentlich machen und löschen; Bankbote tut beides nie.
+
+Lehnt ERPNext das Anhängen mit 403 ab, zählt Bankbote die Auszüge dieses Kontos als fehlgeschlagen mit der Meldung `… refused to attach a statement to the bank account (HTTP 403); the service user needs write access to this Bank Account` und macht mit dem nächsten Konto weiter.
+
 Für jedes Konto braucht das ERPNext genau ein Bankkonto mit „Is Company Account“ und der IBAN des Kontos, mit oder ohne Leerzeichen. Gibt es keines oder mehrere, liefert Bankbote für dieses Konto nichts und nennt das in der Zusammenfassung.
 
 **Die Adresse muss die Site nennen.** Frappe wählt die Site nach dem Host der Anfrage. `bankbote.targets[n].url` ist deshalb die Adresse, unter der die Site heißt, etwa `https://erp.unternehmen-a.example.com`; die Adresse eines Containers oder eine IP-Adresse beantwortet ERPNext mit 404, solange kein Reverse Proxy davor den Host der Site setzt.
@@ -128,6 +160,30 @@ Zum ersten Prüfen gegen ein echtes ERPNext eignet sich eine Kopie der Site mit 
 2. In der Kopie die angelegten Bankumsätze ansehen: Unternehmen, Bankkonto, Beträge, Seite, Zweck, Referenz, Gegenkonto, eingereicht.
 3. `curl -X POST http://127.0.0.1:8089/run` und prüfen, dass der zweite Lauf alles als vorhanden zählt.
 
+## Elektronische Kontoauszüge
+
+Hibiscus kann die elektronischen Kontoauszüge (PDF) eines Kontos abrufen und legt sie als Dateien ab, als Vorgabe unter `/data/hibiscus/kontoauszuege/<IBAN>/<Jahr>/<Jahr>-<Nummer>.pdf`, siehe [Hibiscus Server](hibiscus.md#elektronische-kontoauszüge). Eine Schnittstelle dafür hat der Server nicht. Ist `bankbote.statements.directory` gesetzt, liest Bankbote dieses Verzeichnis und hängt jeden Auszug als **private Datei an das Bankkonto** (Bank Account) des Kontos in dessen ERPNext, im Ordner `bankbote.statements.folder` des Dateimanagers (vorgegeben `Home/Kontoauszüge`). Ohne den Schlüssel ändert sich nichts.
+
+**In Hibiscus einschalten.** Je Konto in der Web-Konsole „Elektr. Kontoauszüge abrufen“ ankreuzen **und** das Intervall setzen. Das Intervall (`kontoauszug.interval`) steht als Vorgabe auf „nie“, und die Web-Konsole hat kein Feld dafür. Es lässt sich im Desktop-Client von Hibiscus setzen oder in der Datenbank des Servers als Zeile der Tabelle `property` mit dem Namen `meta.konto.<ID des Kontos>.kontoauszug.interval` und einem der Werte `always`, `weekly`, `biweekly` oder `monthly`. Ablageort, Ordner-Vorlage `${iban}/${jahr}` und Namens-Vorlage nicht ändern; Bankbote erwartet als erste Ebene den Ordner mit der IBAN. Aus dem Quelltext von Hibiscus belegt, gegen eine echte Bank nicht geprüft.
+
+**Was Bankbote liest:**
+
+- Unter dem Verzeichnis je Konto den Ordner, dessen Name die IBAN ist, mit allem darunter. Ordner von Konten ohne Zuordnung, Ordner, die keine IBAN sind, und Dateien direkt im Verzeichnis gehen nirgendwohin und stehen in der Zusammenfassung.
+- Nur reguläre Dateien mit einer Endung aus `bankbote.statements.extensions` (vorgegeben `pdf`) und höchstens `bankbote.statements.max-size` (vorgegeben 20 MB). Größere zählen als fehlgeschlagen, andere Endungen als übersprungen.
+- Symbolische Links folgt Bankbote nie, weder beim Suchen noch beim Lesen; ein Link zählt als übersprungen. Versteckte Dateien und Ordner (Name mit `.` am Anfang) übergeht es. Eine Datei, die sich in der letzten Minute geändert hat, wartet auf den nächsten Lauf, weil Hibiscus sie noch schreiben könnte.
+- Das Verzeichnis ist für Bankbote nur lesbar; es schreibt, benennt und löscht dort nie etwas.
+
+**Wann und wie geliefert wird.** Nach den Umsätzen eines Ziels, je Konto, in jedem Lauf alle Auszüge des Kontos, nicht nur die des Fensters. Was ein Auszug kann, hält keinen Umsatz auf. Ein Ziel, das in diesem Lauf für Umsätze angehalten ist, bekommt auch keine Auszüge. Liest der Lauf die Quelle nicht, liefert er auch keine Auszüge.
+
+- **Schon vorhanden** ist ein Auszug, wenn am Bankkonto eine Datei mit demselben Inhalt hängt, verglichen über `content_hash`, den MD5 des Inhalts, den Frappe beim Hochladen selbst berechnet. Bankbote fragt ERPNext vor dem Hochladen danach und hat keinen eigenen Zustand. Ein zweiter Lauf lädt nichts hoch; derselbe Auszug für zwei Konten kommt an beide; ein Auszug, dessen File-Dokument in ERPNext gelöscht wurde, kommt wieder.
+- **Der Name** in ERPNext ist `<IBAN>_<Dateiname>`, etwa `DE17123456780000000001_2026-010.pdf`. Der Name dient nur dem Menschen: Frappe benennt eine Datei um, wenn der Name auf der Platte schon vergeben ist, und legt gleiche Inhalte nur einmal ab. Beides belegt `ErpNextStatementsIT`.
+- **Geprüft** wird jede Antwort: Die Datei muss privat sein (`is_private`, Adresse unter `/private/files/`), am richtigen Bankkonto hängen, den gesendeten Inhalt tragen und im Ordner liegen. Sonst liefert Bankbote an dieses Ziel in diesem Lauf keine Auszüge mehr.
+- **Der Ordner** wird angelegt, wenn er fehlt, auch mehrere Ebenen unter `Home`; das erlaubt Frappe jedem System User. Lässt ein ERPNext es nicht zu, meldet Bankbote `… does not let the service user create the folder … (HTTP 403); create it there`; dann den Ordner in ERPNext anlegen.
+- **Rechte:** Anhängen braucht Write auf das Bankkonto, siehe [Rechte für Kontoauszüge](#rechte-für-kontoauszüge).
+- Frappe liest jede PDF-Datei beim Hochladen; eine Datei, die keine gültige PDF ist, lehnt es ab (HTTP 500 mit `PdfReadError` oder `PdfStreamError`). Bankbote zählt sie als fehlgeschlagen und liefert die übrigen weiter. Laut Quelltext lehnt Frappe außerdem Dateien über seiner eigenen Grenze ab (System Settings, „Max File Size“, ohne Eintrag 25 MB; `frappe/core/api/file.py`, `get_max_file_size`); `bankbote.statements.max-size` sollte darunter bleiben.
+
+**Nachholen.** Ein fehlgeschlagener Auszug macht den Lauf nicht erfolgreich (Health `DOWN`), hält aber ein [Nachholen](#nachholen) nicht offen: Das Nachholen betrifft das Fenster der Umsätze, und Auszüge werden in jedem Lauf alle betrachtet.
+
 ## Nachholen
 
 Bankbote schaut je Lauf `lookback-days` Tage zurück. Für ältere Umsätze, etwa beim ersten Einrichten, `bankbote.backfill-from` setzen und Bankbote neu starten:
@@ -136,7 +192,7 @@ Bankbote schaut je Lauf `lookback-days` Tage zurück. Für ältere Umsätze, etw
 docker run … ghcr.io/encircle360-oss/bankbote:<version> --bankbote.backfill-from=2026-01-01
 ```
 
-Jeder Lauf nach dem Start geht bis dorthin zurück, bis einer davon ganz durchgegangen ist: Die Quelle ließ sich lesen, und jedes Ziel und jedes Konto lief ohne Fehler. Erst danach gilt wieder `lookback-days`, und das Log meldet einmal `the backfill from 2026-01-01 is complete; runs go back 14 days from now on`. Bis dahin nennt die Zeile am Ende jedes Laufs den Tag (`run from 2026-01-01 …`), und der Health-Endpunkt zeigt `backfillFrom`, siehe [Health und Log](#health-und-log).
+Jeder Lauf nach dem Start geht bis dorthin zurück, bis einer davon ganz durchgegangen ist: Die Quelle ließ sich lesen, und jedes Ziel und jedes Konto lief ohne Fehler bei den Umsätzen; [Kontoauszüge](#elektronische-kontoauszüge) zählen dafür nicht. Erst danach gilt wieder `lookback-days`, und das Log meldet einmal `the backfill from 2026-01-01 is complete; runs go back 14 days from now on`. Bis dahin nennt die Zeile am Ende jedes Laufs den Tag (`run from 2026-01-01 …`), und der Health-Endpunkt zeigt `backfillFrom`, siehe [Health und Log](#health-und-log).
 
 Neben einem Hibiscus Server, der noch startet, scheitert der erste Lauf oft, weil der Server noch nicht antwortet (siehe [Der Hibiscus Server](#der-hibiscus-server)). Das Nachholen übernimmt dann der wiederholte Lauf oder der nächste Lauf nach einer Benachrichtigung oder dem Zeitplan. Ebenso bekommt ein Ziel, das beim ersten Lauf nicht erreichbar war, die älteren Umsätze, sobald es wieder antwortet.
 
@@ -203,6 +259,16 @@ account DE06…0005 (id 5 at the source) is mapped to no target; its 4 transacti
 run from 2026-11-13 succeeded in 2104 ms
 ```
 
+Mit [Kontoauszügen](#elektronische-kontoauszüge) hängt an jeder Zeile eines Kontos deren Zusammenfassung, und Dateien ohne Konto bekommen eigene Zeilen:
+
+```text
+target unternehmen-a account DE17…0001: found 12, delivered 3, existing 8, pending 1, failed 0, with bank id 11; statements: found 4, delivered 1, existing 3, skipped 0, failed 0
+the statements of account DE06…0005 are mapped to no target; its 2 file(s) go nowhere
+1 file(s) of the statements directory are not below a directory named by a valid IBAN; they go nowhere
+```
+
+Im Health-Endpunkt steht dann je Konto `"statements": {"found": 4, "delivered": 1, "existing": 3, "skipped": 0, "failed": 0, "error": null}` und im Lauf `"unmappedStatements": [{"iban": "DE06…0005", "files": 2}]`, mit `none` für Dateien, die unter keinem Ordner mit gültiger IBAN liegen. `skipped` zählt Einträge, die kein Auszug sind (andere Endung, Link, keine reguläre Datei), und macht den Lauf nicht fehlerhaft; `failed` zählt Auszüge, die nicht geliefert wurden, und macht ihn fehlerhaft. Ohne Kontoauszüge fehlen diese Einträge ganz. Namen von Dateien, Pfade und Inhalte stehen nie im Log oder im Health-Endpunkt.
+
 `with bank id` (im Health-Endpunkt `withBankId`) zählt die gebuchten Umsätze, denen die Bank eine eigene Transaktions-ID gegeben hat; steht dort bei einem Konto immer 0, liefert die Bank keine, und die `transaction_id` folgt aus dem Inhalt, siehe [Architektur](architektur.md#die-kennung-transaction_id). Fehler stehen als `WARN` mit Grund, etwa `ERPNext unternehmen-b is unavailable (HTTP 503)`. Das Log enthält nie Geheimnisse, volle IBANs, Beträge, Verwendungszwecke oder Namen.
 
 ## Kubernetes: neben dem Hibiscus Server
@@ -247,15 +313,36 @@ spec:
       labels:
         app: hibiscus
     spec:
+      initContainers:
+        # Nur mit Kontoauszügen: legt deren Ordner als Benutzer des Hibiscus Servers an, bevor das
+        # kubelet ihn für den subPath von bankbote als root anlegen würde.
+        - name: kontoauszuege
+          image: busybox:<version>
+          command: ["mkdir", "-p", "/data/hibiscus/kontoauszuege"]
+          securityContext:
+            runAsUser: 65532
+            runAsGroup: 65532
+            runAsNonRoot: true
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: hibiscus-data
+              mountPath: /data
       containers:
         - name: hibiscus-server
           image: ghcr.io/encircle360-oss/hibiscus-server:<version>
-          # Datenbank, Volumes und Master-Passwort wie in der Dokumentation dieses Images
+          # Datenbank, Volumes und Master-Passwort wie in der Dokumentation dieses Images;
+          # das Volume hibiscus-data ist sein /data.
         - name: bankbote
           image: ghcr.io/encircle360-oss/bankbote:<version>
           env:
             - name: BANKBOTE_PROBES_PORT
               value: "8090"
+            # Nur mit Kontoauszügen: das Verzeichnis, unter dem Hibiscus sie ablegt.
+            - name: BANKBOTE_STATEMENTS_DIRECTORY
+              value: /statements
             # Die ganze Liste der Konten aus Umgebungsvariablen: IBAN und Ziel eines Kontos
             # müssen aus derselben Quelle kommen.
             - name: BANKBOTE_ACCOUNTS_0_IBAN
@@ -300,6 +387,11 @@ spec:
               readOnly: true
             - name: tmp
               mountPath: /tmp
+            # Nur der Ordner der Kontoauszüge, nur lesend, nicht das ganze /data des Servers.
+            - name: hibiscus-data
+              mountPath: /statements
+              subPath: hibiscus/kontoauszuege
+              readOnly: true
       volumes:
         - name: config
           configMap:
@@ -317,6 +409,9 @@ spec:
           emptyDir:
             medium: Memory
             sizeLimit: 16Mi
+        - name: hibiscus-data      # das Volume /data des Hibiscus Servers
+          persistentVolumeClaim:
+            claimName: hibiscus-data
 ```
 
 - **Konfigurationsdatei:** Die ConfigMap landet als `/config/application.yaml`, die Bankbote ohne Argument liest. Ein `workingDir` am Container darf nicht gesetzt sein, sonst sucht Spring `./config/` dort.
@@ -325,6 +420,8 @@ spec:
 - **`/tmp`:** das `emptyDir` ist das beschreibbare Verzeichnis, das Tomcat beim Start braucht.
 - **Proben:** nur über den Probe-Port, siehe [Proben](#proben). Den letzten Lauf zeigt `kubectl port-forward deploy/hibiscus 8089:8089` und dann `curl -s http://127.0.0.1:8089/actuator/health`; der Port-Forward kommt im Pod über Loopback an. Einen Lauf auslösen geht auf demselben Weg mit `curl -X POST http://127.0.0.1:8089/run`.
 - **Netzwerk:** Der Pod braucht ausgehend nur HTTPS zu den ERPNext-Sites; eingehend für Bankbote nur den Probe-Port vom kubelet.
+- **Kontoauszüge:** Ohne [Kontoauszüge](#elektronische-kontoauszüge) entfallen der Init-Container, die Variable `BANKBOTE_STATEMENTS_DIRECTORY` und das Volume `hibiscus-data` bei bankbote. Mit ihnen hängt bankbote **nur** den Ordner `hibiscus/kontoauszuege` des Volumes ein, als `subPath` und nur lesend. Das ganze `/data` hielte auch Konfiguration und Schlüsselspeicher des Servers, siehe [Sicherheit](sicherheit.md#kontoauszüge).
+- **Falle beim `subPath`:** Fehlt der Ordner eines `subPath` im Volume, legt das kubelet ihn beim Start des Containers an, als root und mit dem Modus der Wurzel des Volumes (`pkg/kubelet/kubelet_pods.go`, `makeMounts`, und `pkg/volume/util/subpath/subpath_linux.go`, `doSafeMakeDir`, ohne `chown`; gelesen in Kubernetes v1.37.3). Auf einem neuen Volume gibt es `hibiscus/kontoauszuege` erst, wenn Hibiscus den ersten Auszug ablegt; startet bankbote vorher, gehört der Ordner root, und Hibiscus, das als Benutzer 65532 läuft, kann dort keine Auszüge mehr ablegen („Erstellen des Ordners fehlgeschlagen“ oder „Kein Schreibzugriff“). Der Init-Container oben legt den Ordner deshalb vorher als 65532 an; das kubelet legt einen `subPath` erst beim Start jedes einzelnen Containers an und lässt einen vorhandenen, wie er ist. Ist es schon passiert, den Ordner einmal mit `chown 65532:65532` dem Benutzer des Servers geben. Das ist aus dem Quelltext des kubelet geschlossen und **nicht in einem Cluster geprüft**.
 
 ## Updates
 

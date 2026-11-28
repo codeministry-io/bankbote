@@ -45,7 +45,7 @@ Die Meldungen nennen Schlüssel, Pfade und maskierte IBANs, nie den Inhalt einer
 | Schlüssel | Vorgabe | Bedeutung und Prüfung |
 |---|---|---|
 | `bankbote.lookback-days` | `14` | wie viele Tage ein Lauf zurückschaut, 1 bis 9996. Ein Fenster, das länger ist als die längste Pause des Hibiscus Servers, verpasst nichts |
-| `bankbote.backfill-from` | – | erster Buchungstag jedes Laufs nach dem Start, bis einer davon ganz durchgegangen ist (Quelle gelesen, jedes Ziel und jedes Konto ohne Fehler), `JJJJ-MM-TT`, nicht in der Zukunft. Danach gilt wieder `lookback-days`. Nach dem Nachholen wieder entfernen, sonst wiederholt jeder Neustart es. Siehe [Nachholen](betrieb.md#nachholen) |
+| `bankbote.backfill-from` | – | erster Buchungstag jedes Laufs nach dem Start, bis einer davon ganz durchgegangen ist (Quelle gelesen, jedes Ziel und jedes Konto ohne Fehler bei den Umsätzen; Kontoauszüge zählen nicht), `JJJJ-MM-TT`, nicht in der Zukunft. Danach gilt wieder `lookback-days`. Nach dem Nachholen wieder entfernen, sonst wiederholt jeder Neustart es. Siehe [Nachholen](betrieb.md#nachholen) |
 | `bankbote.time-zone` | `Europe/Berlin` | Zeitzone, die bestimmt, welcher Tag heute ist, für Fenster und Zeitplan |
 | `bankbote.schedule` | `0 0 * * * *` | Zeitplan als Cron-Ausdruck von Spring (Sekunde, Minute, Stunde, Tag, Monat, Wochentag), `-` für keinen |
 | `bankbote.notify-delay` | `60s` | Wartezeit nach einer Benachrichtigung des Hibiscus Servers und vor der einmaligen Wiederholung eines Laufs, der die Quelle nicht lesen konnte; nicht negativ |
@@ -86,6 +86,28 @@ Mindestens ein Ziel ist nötig.
 | `bankbote.accounts[n].target` | Name eines konfigurierten Ziels |
 
 Jede IBAN darf nur einmal vorkommen, auch nicht einmal je Ziel. Mindestens ein Konto ist nötig. Konten des Hibiscus Servers, die hier fehlen, liefert Bankbote nirgendwohin.
+
+## Kontoauszüge
+
+Ohne `bankbote.statements.directory` liefert Bankbote keine Kontoauszüge, und Log und Health-Ausgabe bleiben, wie sie sind. Was geliefert wird und welche Rechte es in ERPNext braucht: [Betrieb](betrieb.md#elektronische-kontoauszüge).
+
+| Schlüssel | Umgebungsvariable | Vorgabe | Bedeutung und Prüfung |
+|---|---|---|---|
+| `bankbote.statements.directory` | `BANKBOTE_STATEMENTS_DIRECTORY` | – | das Verzeichnis, unter dem Hibiscus die Kontoauszüge ablegt, je Konto ein Ordner mit der IBAN als Name, etwa der eingehängte Ordner `/data/hibiscus/kontoauszuege` des Servers. Muss ein lesbares Verzeichnis sein. Schaltet die Kontoauszüge ein |
+| `bankbote.statements.folder` | `BANKBOTE_STATEMENTS_FOLDER` | `Home/Kontoauszüge` | der Ordner im Dateimanager von ERPNext, in den die Dateien kommen. `Home` oder ein Ordner darunter, ohne leere Ebenen, `.` oder `..`. Fehlt er, legt Bankbote ihn an |
+| `bankbote.statements.max-size` | `BANKBOTE_STATEMENTS_MAX_SIZE` | `20MB` | die größte Datei, die Bankbote liefert, etwa `20MB` oder `500KB`; 1 B bis 100 MB. Größere zählen als fehlgeschlagen. Die Grenze von ERPNext selbst liegt ohne eigene Einstellung bei 25 MB |
+| `bankbote.statements.extensions` | `BANKBOTE_STATEMENTS_EXTENSIONS` | `pdf` | die Endungen der Dateien, die Bankbote liefert, ohne Punkt, als Liste oder durch Komma getrennt, etwa `pdf,xml`; Buchstaben und Ziffern, ohne Rücksicht auf Groß- und Kleinschreibung. Andere zählen als übersprungen |
+
+```yaml
+bankbote:
+  statements:
+    directory: /statements
+    folder: Home/Kontoauszüge
+    max-size: 20MB
+    extensions: [pdf]
+```
+
+Sind nur `folder`, `max-size` oder `extensions` gesetzt, aber nicht `directory`, startet Bankbote nicht (`bankbote.statements.directory is missing`).
 
 ## Beispiel mit zwei Zielen
 

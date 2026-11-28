@@ -21,9 +21,10 @@ import org.slf4j.LoggerFactory;
  *
  * <p>A run that cannot read the source is repeated once after the notification delay.
  *
- * <p>With a backfill, every run starts from its date until one of them has succeeded, meaning the
- * source was read and every target and account went through without a failure; only then do runs
- * look back the configured days.
+ * <p>With a backfill, every run starts from its date until the transactions of one of them have
+ * gone through, meaning the source was read and every target and account delivered its transactions
+ * without a failure; only then do runs look back the configured days. Statements do not count for
+ * this: they are not bound to the window, every run looks at all of them.
  *
  * <p>Hibiscus Server notifies once per account and before it has stored the transactions of that
  * synchronisation, so a notification starts a run only after a delay, and all notifications within
@@ -139,7 +140,7 @@ public final class RunCoordinator implements AutoCloseable {
               List.of(),
               List.of());
     }
-    boolean backfillCompleted = backfill && report.successful();
+    boolean backfillCompleted = backfill && report.transactionsSuccessful();
     if (backfillCompleted) {
       backfillPending = false;
     }

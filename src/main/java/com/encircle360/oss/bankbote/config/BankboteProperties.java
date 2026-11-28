@@ -4,9 +4,13 @@ import java.net.URI;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import org.springframework.boot.context.properties.ConfigurationProperties;
+import org.springframework.boot.context.properties.bind.ConstructorBinding;
 import org.springframework.boot.context.properties.bind.DefaultValue;
+import org.springframework.util.unit.DataSize;
 
 /**
  * The configuration of Bankbote under {@code bankbote.*}. Secrets are never values here, only paths
@@ -20,6 +24,7 @@ import org.springframework.boot.context.properties.bind.DefaultValue;
  * @param hibiscus the Hibiscus Server
  * @param targets the ERPNext installations, one per company
  * @param accounts which account goes to which target
+ * @param statements the electronic statements, or null when none are delivered
  */
 @ConfigurationProperties("bankbote")
 public record BankboteProperties(
@@ -30,11 +35,35 @@ public record BankboteProperties(
     @DefaultValue("60s") Duration notifyDelay,
     Hibiscus hibiscus,
     List<Target> targets,
-    List<Account> accounts) {
+    List<Account> accounts,
+    Statements statements) {
 
+  @ConstructorBinding
   public BankboteProperties {
     targets = targets == null ? List.of() : List.copyOf(targets);
     accounts = accounts == null ? List.of() : List.copyOf(accounts);
+  }
+
+  /** The configuration without statements. */
+  public BankboteProperties(
+      int lookbackDays,
+      LocalDate backfillFrom,
+      String timeZone,
+      String schedule,
+      Duration notifyDelay,
+      Hibiscus hibiscus,
+      List<Target> targets,
+      List<Account> accounts) {
+    this(
+        lookbackDays,
+        backfillFrom,
+        timeZone,
+        schedule,
+        notifyDelay,
+        hibiscus,
+        targets,
+        accounts,
+        null);
   }
 
   /**
@@ -82,4 +111,26 @@ public record BankboteProperties(
    * @param target the name of the target
    */
   public record Account(String iban, String target) {}
+
+  /**
+   * The electronic statements that Hibiscus stores as files.
+   *
+   * @param directory the directory to read, one directory per account named by its IBAN
+   * @param folder the folder of ERPNext's file manager the files go to
+   * @param maxSize the largest file delivered
+   * @param extensions the extensions of the files delivered
+   */
+  public record Statements(
+      Path directory,
+      @DefaultValue("Home/Kontoauszüge") String folder,
+      @DefaultValue("20MB") DataSize maxSize,
+      @DefaultValue("pdf") List<String> extensions) {
+
+    public Statements {
+      extensions =
+          extensions == null
+              ? List.of()
+              : Collections.unmodifiableList(new ArrayList<>(extensions));
+    }
+  }
 }

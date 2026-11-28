@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import com.encircle360.oss.bankbote.config.BankboteProperties.Account;
 import com.encircle360.oss.bankbote.config.BankboteProperties.Hibiscus;
+import com.encircle360.oss.bankbote.config.BankboteProperties.Statements;
 import com.encircle360.oss.bankbote.config.BankboteProperties.Target;
 import com.encircle360.oss.bankbote.testing.TestCertificate;
 import java.io.IOException;
@@ -20,6 +21,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.mock.env.MockEnvironment;
+import org.springframework.util.unit.DataSize;
 
 class ConfigurationCheckTest {
 
@@ -463,5 +465,137 @@ class ConfigurationCheckTest {
                 + " management server; probes from outside use bankbote.probes.port",
             "management.server.address is not supported: the native image has no separate"
                 + " management server; probes from outside use bankbote.probes.port");
+  }
+
+  private List<String> statementProblems(Statements statements) {
+    return problems(
+        new BankboteProperties(
+            14,
+            null,
+            "Europe/Berlin",
+            "0 0 * * * *",
+            Duration.ofSeconds(60),
+            hibiscus(),
+            List.of(target("company-a", "https://erp-a.example.com")),
+            List.of(new Account(A1, "company-a")),
+            statements));
+  }
+
+  private Statements statements(Path directory, String folder, DataSize size, List<String> ext) {
+    return new Statements(directory, folder, size, ext);
+  }
+
+  @Test
+  void acceptsStatementsFromAReadableDirectoryIntoAFolderBelowHome() throws IOException {
+    Path statements = Files.createDirectory(dir.resolve("statements"));
+    DataSize twenty = DataSize.ofMegabytes(20);
+
+    assertThat(
+            statementProblems(statements(statements, "Home/Kontoauszüge", twenty, List.of("pdf"))))
+        .isEmpty();
+    assertThat(
+            statementProblems(
+                statements(
+                    statements, "Home", DataSize.ofMegabytes(100), List.of("pdf", "PDF", "xml"))))
+        .isEmpty();
+    assertThat(
+            statementProblems(
+                statements(
+                    statements, "Home/Bank/Auszüge 2026", DataSize.ofBytes(1), List.of("pdf"))))
+        .isEmpty();
+  }
+
+  @Test
+  void refusesStatementsWithoutADirectoryToReadOrWithAFolderOutsideHome() throws IOException {
+    Path file = Files.writeString(dir.resolve("not-a-directory"), "x");
+    DataSize twenty = DataSize.ofMegabytes(20);
+    Path statements = Files.createDirectory(dir.resolve("statements"));
+
+    assertThat(statementProblems(statements(null, "Home/Kontoauszüge", twenty, List.of("pdf"))))
+        .containsExactly("bankbote.statements.directory is missing");
+    assertThat(statementProblems(statements(file, "Home/Kontoauszüge", twenty, List.of("pdf"))))
+        .containsExactly("bankbote.statements.directory is not a readable directory: " + file);
+    assertThat(
+            statementProblems(
+                statements(dir.resolve("missing"), "Home/Kontoauszüge", twenty, List.of("pdf"))))
+        .containsExactly(
+            "bankbote.statements.directory is not a readable directory: " + dir.resolve("missing"));
+    for (String folder :
+        new String[] {
+          null,
+          "",
+          "Kontoauszüge",
+          "Homes/Kontoauszüge",
+          "Home/",
+          "Home//Auszüge",
+          "Home/ ",
+          "Home/../Attachments",
+          "Home/./Auszüge"
+        }) {
+      assertThat(statementProblems(statements(statements, folder, twenty, List.of("pdf"))))
+          .as(String.valueOf(folder))
+          .containsExactly(
+              "bankbote.statements.folder must be Home or a folder below it, such as"
+                  + " Home/Kontoauszüge");
+    }
+  }
+
+  @Test
+  void refusesASizeLimitOutsideOneByteToOneHundredMegabytesAndInvalidExtensions()
+      throws IOException {
+    Path statements = Files.createDirectory(dir.resolve("statements"));
+    String folder = "Home/Kontoauszüge";
+    String size = "bankbote.statements.max-size must be between 1B and 100MB";
+    String extensions =
+        "bankbote.statements.extensions must name one or more extensions of letters and digits,"
+            + " such as pdf";
+
+    assertThat(statementProblems(statements(statements, folder, null, List.of("pdf"))))
+        .containsExactly(size);
+    assertThat(
+            statementProblems(statements(statements, folder, DataSize.ofBytes(0), List.of("pdf"))))
+        .containsExactly(size);
+    assertThat(
+            statementProblems(
+                statements(
+                    statements, folder, DataSize.ofBytes(100 * 1024 * 1024 + 1), List.of("pdf"))))
+        .containsExactly(size);
+    assertThat(
+            statementProblems(statements(statements, folder, DataSize.ofMegabytes(20), List.of())))
+        .containsExactly(extensions);
+    assertThat(statementProblems(statements(statements, folder, DataSize.ofMegabytes(20), null)))
+        .containsExactly(extensions);
+    assertThat(
+            statementProblems(
+                statements(statements, folder, DataSize.ofMegabytes(20), List.of("pdf", ".pdf"))))
+        .containsExactly(extensions);
+    assertThat(
+            statementProblems(
+                statements(
+                    statements,
+                    folder,
+                    DataSize.ofMegabytes(20),
+                    java.util.Arrays.asList("pdf", null))))
+        .containsExactly(extensions);
+  }
+
+  @Test
+  void anUnreadableStatementsDirectoryIsRefused() throws IOException {
+    Path statements = Files.createDirectory(dir.resolve("statements"));
+    Files.setPosixFilePermissions(
+        statements, java.nio.file.attribute.PosixFilePermissions.fromString("-wx------"));
+    try {
+      org.junit.jupiter.api.Assumptions.assumeTrue(
+          !Files.isReadable(statements), "the tests run as a user who can read anything");
+      assertThat(
+              statementProblems(
+                  statements(
+                      statements, "Home/Kontoauszüge", DataSize.ofMegabytes(20), List.of("pdf"))))
+          .containsExactly(
+              "bankbote.statements.directory is not a readable directory: " + statements);
+    } finally {
+      Files.setPosixFilePermissions(
+          statements, java.nio.file.attribute.PosixFilePermissions.fromString("rwx------"));
+    }
   }
 }

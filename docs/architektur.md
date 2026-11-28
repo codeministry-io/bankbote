@@ -12,7 +12,8 @@ Bankbote ist ein kleiner Spring-Boot-Dienst in Java 25, gebaut als natives Image
 | `net` | `Failures`: beschreibt eine gescheiterte Verbindung mit Klasse und Meldung, ohne Inhalte |
 | `source` | die Schnittstelle `TransactionSource` mit `SourceAccount`, `SourceTransaction` und `SourceEntries`, unabhängig von Hibiscus |
 | `hibiscus` | `HibiscusClient` liest die JSON-Beans, `HibiscusSource` macht daraus Konten und Umsätze, `HibiscusValues` liest Beträge, Daten, Flags und Referenzen, siehe [Hibiscus Server](hibiscus.md) |
-| `erpnext` | `ErpNextClient`: ein Client je Ziel für die REST-API mit dem Schlüssel dieses Ziels, ohne Weiterleitungen; `BankTransactionDocument` und die Antworten |
+| `statements` | `StatementSource` mit `StatementDirectory`: liest die Kontoauszüge, die Hibiscus als Dateien ablegt, je Konto aus dem Ordner mit seiner IBAN, ohne symbolischen Links zu folgen; `Statement`, `StatementScan`, `UnmappedDirectory` |
+| `erpnext` | `ErpNextClient`: ein Client je Ziel für die REST-API mit dem Schlüssel dieses Ziels, ohne Weiterleitungen; `BankTransactionDocument`, `AttachedFile` und die Antworten |
 | `delivery` | `Delivery` führt einen Lauf aus, `BankTransactionMapper` bildet die Felder, `RunCoordinator` sorgt für einen Lauf zur Zeit, `ScheduledRuns` für Start und Zeitplan, `RunReportLog` und die Berichte für die Zusammenfassung |
 | `config` | `BankboteProperties`, `ConfigurationCheck` mit allen Regeln, `BankboteConfiguration` baut daraus den Dienst, `InvalidConfigurationFailureAnalyzer` zeigt die Fehler beim Start |
 | `web` | `TriggerController` mit `POST /notify` und `POST /run`, `DeliveryHealthIndicator` für den Health-Endpunkt, `ProbePort` für den optionalen Probe-Port, der nur Liveness und Readiness beantwortet |
@@ -21,7 +22,7 @@ Eine weitere Quelle implementiert `TransactionSource` und hält deren Regeln: Ko
 
 ## Ein Lauf
 
-1. `RunCoordinator` startet den Lauf auf seinem einzigen Thread. Der erste Tag des Fensters ist heute minus `lookback-days` in der Zeitzone `time-zone`, mit `backfill-from` dessen Tag, und zwar bei jedem Lauf nach dem Start, bis einer davon erfolgreich war (`RunReport.successful()`: Quelle gelesen, jedes Ziel und jedes Konto ohne Fehler). Ein Lauf, der daran scheitert, auch an einem unerwarteten Fehler, lässt das Nachholen für den nächsten stehen.
+1. `RunCoordinator` startet den Lauf auf seinem einzigen Thread. Der erste Tag des Fensters ist heute minus `lookback-days` in der Zeitzone `time-zone`, mit `backfill-from` dessen Tag, und zwar bei jedem Lauf nach dem Start, bis einer davon erfolgreich war (`RunReport.successful()`: Quelle gelesen, jedes Ziel und jedes Konto ohne Fehler). Ein Lauf, der daran scheitert, auch an einem unerwarteten Fehler, lässt das Nachholen für den nächsten stehen. Für das Nachholen zählen nur die Umsätze (`RunReport.transactionsSuccessful()`); ein fehlgeschlagener Kontoauszug macht den Lauf nicht erfolgreich, hält das Nachholen aber nicht offen, weil jeder Lauf ohnehin alle Auszüge ansieht.
 2. `Delivery` liest alle Konten der Quelle und ordnet sie nach gültiger IBAN. Konten ohne Zuordnung werden als `UnmappedAccount` gezählt; ihre Umsätze werden nur gezählt, nie geliefert.
 3. Für jedes Ziel startet `Delivery` einen virtuellen Thread. Ein Ziel bearbeitet seine Konten nacheinander:
    1. Hat die Quelle die IBAN nicht oder mehrmals, wird das Konto nicht geliefert.
@@ -29,7 +30,8 @@ Eine weitere Quelle implementiert `TransactionSource` und hält deren Regeln: Ko
    3. Gibt es etwas zu liefern, beim ersten Mal die Bankkonten des Unternehmens holen (`Bank Account` mit `is_company_account = 1`) und das eine mit der IBAN wählen, verglichen nach Normalisierung, also auch mit Leerzeichen oder Kleinbuchstaben in ERPNext.
    4. In ERPNext nachsehen, welche `transaction_id` dieser Umsätze das Bankkonto schon hat (je 50 in einer Anfrage).
    5. Je Umsatz, ältester zuerst: schon eingereicht oder storniert → übersprungen; nur als Entwurf vorhanden → fehlgeschlagen mit einer Meldung, weil der Dienstbenutzer keinen Entwurf einreichen darf; sonst angelegt und in derselben Anfrage eingereicht.
-4. Jeder Thread gibt einen `TargetReport` zurück; `Delivery` setzt den `RunReport` zusammen, `RunReportLog` schreibt ihn ins Log, `DeliveryHealthIndicator` zeigt ihn.
+4. Mit Kontoauszügen hängt das Ziel danach je Konto die Auszüge an das Bankkonto, siehe [Kontoauszüge](#kontoauszüge). Was dabei scheitert, ändert an den Umsätzen nichts mehr.
+5. Jeder Thread gibt einen `TargetReport` zurück; `Delivery` setzt den `RunReport` zusammen, `RunReportLog` schreibt ihn ins Log, `DeliveryHealthIndicator` zeigt ihn.
 
 ### Fehler
 
@@ -48,6 +50,24 @@ Ein Fehler betrifft so wenig wie möglich:
 | ein unerwarteter Fehler im Lauf | der Lauf endet mit Bericht, der nächste läuft normal |
 
 Die anderen Ziele laufen in eigenen Threads mit eigenen Clients und eigenen Zeitlimits weiter; ein Ziel kann sie weder aufhalten noch scheitern lassen.
+
+## Kontoauszüge
+
+Mit `bankbote.statements.directory` liefert jedes Ziel nach seinen Umsätzen die Kontoauszüge seiner Konten, die Hibiscus als Dateien ablegt ([Hibiscus Server](hibiscus.md#elektronische-kontoauszüge), [Betrieb](betrieb.md#elektronische-kontoauszüge)):
+
+1. `StatementDirectory` liest den Ordner mit der IBAN des Kontos und alles darunter: reguläre Dateien mit erlaubter Endung, die sich seit einer Minute nicht geändert haben und nicht zu groß sind. Links, versteckte Einträge und andere Endungen bleiben liegen.
+2. Gibt es etwas zu liefern, sucht das Ziel das Bankkonto wie für die Umsätze, legt einmal je Lauf den Ordner des Dateimanagers an, wenn er fehlt, und fragt ERPNext nach den Dateien am Bankkonto (`File` mit `attached_to_doctype` = `Bank Account`).
+3. Je Auszug: Inhalt lesen, MD5 bilden; hängt eine Datei mit diesem `content_hash` am Bankkonto, ist er vorhanden. Sonst lädt Bankbote ihn mit `frappe.client.attach_file` als private Datei an das Bankkonto in den Ordner und prüft die Antwort.
+
+**Die Kennung eines Auszugs ist sein Inhalt.** Frappe 16 berechnet `content_hash` beim Hochladen selbst als MD5 der Bytes (`frappe/core/doctype/file/utils.py`, `get_content_hash`), und die Suite `erpnextTest` bestätigt, dass er dem MD5 der Datei entspricht. Der Name taugt nicht: Frappe benennt eine Datei um, wenn auf der Platte schon eine gleichnamige liegt (aus `2026-020.pdf` wird `2026-020` mit den letzten sechs Zeichen des MD5), und für gleichen Inhalt verweist es auf die schon vorhandene Datei, deren Name von einem anderen Konto stammen kann. Frappe verhindert nicht, dass derselbe Inhalt zweimal am selben Dokument hängt; das verhindert die Frage vorher. So gilt ohne eigenen Zustand: Ein zweiter Lauf lädt nichts; derselbe Auszug für zwei Konten kommt an beide, weil die Frage je Bankkonto gestellt wird; ein Auszug, dessen File-Dokument gelöscht ist, kommt wieder. Liefert die Bank denselben Auszug später mit anderen Bytes, kommt er ein zweites Mal an.
+
+| Fehler | Folge |
+|---|---|
+| Ordner des Kontos nicht lesbar | nur die Auszüge dieses Kontos |
+| Datei zu groß oder nicht lesbar, ERPNext lehnt eine Datei ab (etwa keine gültige PDF) | nur diese Datei, als fehlgeschlagen gezählt |
+| ERPNext lehnt das Anhängen mit 403 ab | die Auszüge dieses Kontos |
+| ERPNext nicht erreichbar, Ordner nicht anlegbar, Datei nicht privat oder nicht am richtigen Bankkonto | die Auszüge dieses Ziels für den Rest des Laufs; die Umsätze sind dann schon geliefert |
+| ein unerwarteter Fehler | die Auszüge dieses Kontos |
 
 ## Idempotenz
 
@@ -161,5 +181,6 @@ Felder vom Typ Data werden auf die 140 Zeichen von Frappe gekürzt, `transaction
 - **Anlegen mit `docstatus` 1:** kein Entwurf zwischen Anlegen und Einreichen, und die Rechte Create und Submit genügen; Entwürfe, die es trotzdem gibt, meldet Bankbote, statt sie einzureichen.
 - **Ein Lauf für alle Konten statt je Konto:** Die Benachrichtigung des Hibiscus Servers nennt ein Konto, kommt aber vor dessen Umsätzen und nicht für jede Synchronisierung. Ein Lauf über alle Konten mit Verzögerung ist einfacher und verpasst nichts.
 - **Kein eigener Zustand:** Ohne Datenbank kann nichts zwischen Bankbote und ERPNext auseinanderlaufen. Der Preis sind wenige Anfragen je Konto und Lauf.
+- **Kontoauszüge aus Dateien:** Hibiscus Server hat für Kontoauszüge weder JSON-Bean noch XML-RPC-Dienst ([Hibiscus Server](hibiscus.md#elektronische-kontoauszüge)); die Dateien auf dem gemeinsamen Volume sind die einzige Schnittstelle. Sie kommen als Anhang an das Bankkonto, weil ERPNext 16 dafür keinen eigenen DocType hat und Bankbote keinen anlegt.
 - **Virtuelle Threads je Ziel:** Ziele sind voneinander unabhängig; innerhalb eines Ziels bleibt die Reihenfolge der Umsätze erhalten.
 - **Keine Abhängigkeiten außer Spring Boot:** HTTP über `java.net.http`, JSON über das Baummodell von Jackson aus Spring Boot. Das hält das native Image frei von Reflexion auf eigene Klassen.
