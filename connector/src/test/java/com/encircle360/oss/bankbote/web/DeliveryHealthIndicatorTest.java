@@ -10,6 +10,7 @@ import com.encircle360.oss.bankbote.delivery.SourceReport;
 import com.encircle360.oss.bankbote.delivery.StatementReport;
 import com.encircle360.oss.bankbote.delivery.TargetReport;
 import com.encircle360.oss.bankbote.delivery.UnmappedAccount;
+import com.encircle360.oss.bankbote.source.SourceDetails;
 import com.encircle360.oss.bankbote.statements.UnmappedDirectory;
 import java.time.Clock;
 import java.time.Duration;
@@ -227,5 +228,47 @@ class DeliveryHealthIndicatorTest {
         .contains("{account=WALLET:AB…MN:EUR, found=0")
         .contains("{iban=DE06…0005, source=hibiscus, sourceId=5, found=2}")
         .contains("{account=WALLET:AB…MN:USD, source=wallet, sourceId=m2, found=0}");
+  }
+
+  @Test
+  void showsWhatASourceSaysAboutAnAccountAndItsNotes() throws InterruptedException {
+    RunReport report =
+        new RunReport(
+            null,
+            null,
+            LocalDate.of(2026, 11, 13),
+            null,
+            List.of(
+                new SourceReport(
+                    "wallet", 1, null, List.of("read 3 of 3 pieces of the range"))),
+            List.of(
+                new TargetReport(
+                    "company-b",
+                    List.of(
+                        new AccountReport(
+                            "WALLET:AB…MN:EUR",
+                            AccountKey.Kind.ACCOUNT_NUMBER,
+                            3,
+                            1,
+                            1,
+                            1,
+                            0,
+                            0,
+                            null,
+                            null,
+                            new SourceDetails(
+                                2, 1, SourceDetails.Balance.DIFFERS, true))),
+                    null)),
+            List.of(),
+            null);
+
+    Health health = healthAfter(report);
+
+    assertThat(health.getStatus()).isEqualTo(Status.DOWN);
+    assertThat(health.getDetails().get("lastRun").toString())
+        .contains(
+            "{name=wallet, accounts=1, successful=true, error=null, notes=[read 3 of 3 pieces of"
+                + " the range]}")
+        .contains("withBankId=0, error=null, denied=2, outsideWindow=1, balance=differs}");
   }
 }
