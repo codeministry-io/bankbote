@@ -279,13 +279,17 @@ else
 fi
 
 await "http://$address:$probe_port/actuator/health/readiness"
+# The first run fails within milliseconds of the start and logs from its own thread, so its line
+# can reach the log before the line of the ports; both are awaited.
+ports='Tomcat started on ports 18088 (http), 18090 (http)'
 for _ in $(seq 1 30); do
-  if logs | grep -q 'failed: Hibiscus Server cannot be reached'; then
+  log=$(logs)
+  if grep -q 'failed: Hibiscus Server cannot be reached' <<< "$log" && grep -q "$ports" <<< "$log"; then
     break
   fi
   sleep 1
 done
-logs | grep -q 'Tomcat started on ports 18088 (http), 18090 (http)' ||
+grep -q "$ports" <<< "$log" ||
   fail "the main port of the environment and the probe port are not both started"
 # The run failed, so the health component delivery is down; the probes do not depend on it.
 for probe in liveness readiness; do
