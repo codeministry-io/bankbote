@@ -2,6 +2,7 @@ package com.encircle360.oss.bankbote.delivery;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.encircle360.oss.bankbote.account.AccountKey;
 import com.encircle360.oss.bankbote.statements.UnmappedDirectory;
 import java.time.Clock;
 import java.time.Duration;
@@ -217,5 +218,103 @@ class ReportsTest {
                 + " 0, with bank id 1; statements as documents: found 3, delivered 1, existing 2,"
                 + " skipped 1, failed 0");
     assertThat(new TargetReport("company-a", List.of(), null).statementMode()).isNull();
+  }
+
+  private static final AccountReport BY_NUMBER =
+      new AccountReport(
+          "WALLET:AB…MN:EUR",
+          AccountKey.Kind.ACCOUNT_NUMBER,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          "the source wallet could not be read in this run",
+          null);
+
+  @Test
+  void logsEverySourceOfARunWithSeveralAndNamesTheSourceOfAnUnmappedAccount(
+      CapturedOutput output) {
+    RunReport report =
+        new RunReport(
+            null,
+            null,
+            LocalDate.of(2026, 11, 13),
+            "wallet: the wallet cannot be reached: ConnectException",
+            List.of(
+                new SourceReport("hibiscus", 3, null),
+                new SourceReport("wallet", 0, "the wallet cannot be reached: ConnectException")),
+            List.of(new TargetReport("company-a", List.of(OK, BY_NUMBER), null)),
+            List.of(
+                new UnmappedAccount("DE06…0005", AccountKey.Kind.IBAN, "hibiscus", "5", 2),
+                new UnmappedAccount(
+                    "WALLET:AB…MN:USD", AccountKey.Kind.ACCOUNT_NUMBER, "wallet", "m2", -1)),
+            null);
+
+    RunReportLog.log(report);
+
+    assertThat(output.getAll())
+        .contains("source hibiscus: 3 account(s)")
+        .contains("source wallet cannot be read: the wallet cannot be reached: ConnectException")
+        .contains(
+            "target company-a account WALLET:AB…MN:EUR: found 0, delivered 0, existing 0, pending"
+                + " 0, failed 0, with bank id 0 (the source wallet could not be read in this run)")
+        .contains(
+            "account DE06…0005 (id 5 at the source hibiscus) is mapped to no target; its 2"
+                + " transaction(s)")
+        .contains(
+            "account WALLET:AB…MN:USD (id m2 at the source wallet) is mapped to no target; its"
+                + " unknown number of transaction(s)")
+        .contains("run from 2026-11-13 ended with failures in 0 ms");
+    assertThat(report.successful()).isFalse();
+    assertThat(report.transactionsSuccessful()).isFalse();
+    assertThat(BY_NUMBER.iban()).isNull();
+    assertThat(OK.iban()).isEqualTo("DE17…0001");
+    assertThat(OK.account()).isEqualTo("DE17…0001");
+    assertThat(OK.kind()).isEqualTo(AccountKey.Kind.IBAN);
+  }
+
+  @Test
+  void aRunWithoutAnySourceReadLogsItsErrorsAndEndsThere(CapturedOutput output) {
+    RunReportLog.log(
+        new RunReport(
+            null,
+            null,
+            LocalDate.of(2026, 11, 13),
+            "hibiscus: Hibiscus Server answered HTTP 500; wallet: cannot be reached",
+            List.of(
+                new SourceReport("hibiscus", 0, "Hibiscus Server answered HTTP 500"),
+                new SourceReport("wallet", 0, "cannot be reached")),
+            List.of(),
+            List.of(),
+            null));
+
+    assertThat(output.getAll())
+        .contains("source hibiscus cannot be read: Hibiscus Server answered HTTP 500")
+        .contains(
+            "run from 2026-11-13 failed: hibiscus: Hibiscus Server answered HTTP 500; wallet:"
+                + " cannot be reached")
+        .doesNotContain("ended with failures");
+  }
+
+  @Test
+  void aRunWithOneSourceLogsNoLineForIt(CapturedOutput output) {
+    RunReportLog.log(
+        new RunReport(
+            null,
+            null,
+            LocalDate.of(2026, 11, 13),
+            null,
+            List.of(new SourceReport("hibiscus", 3, null)),
+            List.of(new TargetReport("company-a", List.of(OK), null)),
+            List.of(new UnmappedAccount("DE06…0005", AccountKey.Kind.IBAN, "hibiscus", "5", 2)),
+            null));
+
+    assertThat(output.getAll())
+        .doesNotContain("source hibiscus")
+        .contains("account DE06…0005 (id 5 at the source) is mapped to no target");
+    assertThat(new SourceReport("hibiscus", 3, null).successful()).isTrue();
+    assertThat(new SourceReport("hibiscus", 0, "x").successful()).isFalse();
   }
 }

@@ -2,16 +2,20 @@ package com.encircle360.oss.bankbote.web;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.encircle360.oss.bankbote.account.AccountKey;
 import com.encircle360.oss.bankbote.delivery.AccountReport;
 import com.encircle360.oss.bankbote.delivery.RunCoordinator;
 import com.encircle360.oss.bankbote.delivery.RunReport;
+import com.encircle360.oss.bankbote.delivery.SourceReport;
 import com.encircle360.oss.bankbote.delivery.StatementReport;
 import com.encircle360.oss.bankbote.delivery.TargetReport;
+import com.encircle360.oss.bankbote.delivery.UnmappedAccount;
 import com.encircle360.oss.bankbote.statements.UnmappedDirectory;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.LocalDate;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
@@ -170,5 +174,58 @@ class DeliveryHealthIndicatorTest {
         .contains(
             "name=company-a, successful=true, error=null, statementMode=attachment",
             "name=company-b, successful=true, error=null, statementMode=document");
+  }
+
+  @Test
+  void showsEverySourceAndAnAccountWithoutIbanByItsMaskedAccountNumber()
+      throws InterruptedException {
+    RunReport report =
+        new RunReport(
+            null,
+            null,
+            LocalDate.of(2026, 11, 13),
+            "wallet: cannot be reached",
+            List.of(
+                new SourceReport("hibiscus", 3, null),
+                new SourceReport("wallet", 0, "cannot be reached")),
+            List.of(
+                new TargetReport(
+                    "company-a",
+                    List.of(
+                        new AccountReport("DE17…0001", 1, 1, 0, 0, 0, 0, null),
+                        new AccountReport(
+                            "WALLET:AB…MN:EUR",
+                            AccountKey.Kind.ACCOUNT_NUMBER,
+                            0,
+                            0,
+                            0,
+                            0,
+                            0,
+                            0,
+                            "the source wallet could not be read in this run",
+                            null)),
+                    null)),
+            List.of(
+                new UnmappedAccount("DE06…0005", AccountKey.Kind.IBAN, "hibiscus", "5", 2),
+                new UnmappedAccount(
+                    "WALLET:AB…MN:USD", AccountKey.Kind.ACCOUNT_NUMBER, "wallet", "m2", 0)),
+            null);
+
+    Health health = healthAfter(report);
+
+    assertThat(health.getStatus()).isEqualTo(Status.DOWN);
+    @SuppressWarnings("unchecked")
+    Map<String, Object> run = (Map<String, Object>) health.getDetails().get("lastRun");
+    assertThat(run.get("sourceError")).isEqualTo("wallet: cannot be reached");
+    assertThat(run.get("sources").toString())
+        .isEqualTo(
+            "[{name=hibiscus, accounts=3, successful=true, error=null},"
+                + " {name=wallet, accounts=0, successful=false, error=cannot be reached}]");
+    String text = run.toString();
+    assertThat(text)
+        .contains("{iban=DE17…0001, found=1")
+        .contains("{account=WALLET:AB…MN:EUR, found=0")
+        .contains("{iban=DE06…0005, source=hibiscus, sourceId=5, found=2}")
+        .contains("{account=WALLET:AB…MN:USD, source=wallet, sourceId=m2, found=0}");
   }
 }

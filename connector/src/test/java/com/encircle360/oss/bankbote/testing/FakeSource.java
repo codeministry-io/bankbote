@@ -1,8 +1,11 @@
 package com.encircle360.oss.bankbote.testing;
 
+import com.encircle360.oss.bankbote.account.AccountKey;
+import com.encircle360.oss.bankbote.account.AccountNumber;
 import com.encircle360.oss.bankbote.source.SourceAccount;
 import com.encircle360.oss.bankbote.source.SourceEntries;
 import com.encircle360.oss.bankbote.source.SourceException;
+import com.encircle360.oss.bankbote.source.SourceIdentity;
 import com.encircle360.oss.bankbote.source.SourceTransaction;
 import com.encircle360.oss.bankbote.source.TransactionSource;
 import java.math.BigDecimal;
@@ -12,6 +15,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.function.Predicate;
 
 /** A transaction source in memory, with invented accounts and transactions. */
 public final class FakeSource implements TransactionSource {
@@ -22,10 +26,47 @@ public final class FakeSource implements TransactionSource {
   private final Map<String, String> failures = new ConcurrentHashMap<>();
   private final List<LocalDate> windows = new CopyOnWriteArrayList<>();
   private volatile String accountsFailure;
+  private volatile Predicate<AccountKey> holds = key -> true;
 
   public FakeSource account(String id, String iban) {
     accounts.add(new SourceAccount(id, iban, "EUR"));
     return this;
+  }
+
+  /** An account without an IBAN, known by an account number. */
+  public FakeSource accountWithNumber(String id, String number, String currency) {
+    accounts.add(SourceAccount.withNumber(id, AccountNumber.parse(number), currency));
+    return this;
+  }
+
+  /** Says the source may hold only accounts with keys of the kind given. */
+  public FakeSource holdingOnly(AccountKey.Kind kind) {
+    holds = key -> key.kind() == kind;
+    return this;
+  }
+
+  /** A booked transaction that identifies itself by an invented id of the source and a part. */
+  public FakeSource identified(
+      String accountId, String id, String date, String amount, String sourceId, String part) {
+    return booked(accountId, identifiedTransaction(id, date, amount, sourceId, part));
+  }
+
+  /** An invented booked transaction that identifies itself, with the purpose {@code Invoice <id>}. */
+  public static SourceTransaction identifiedTransaction(
+      String id, String date, String amount, String sourceId, String part) {
+    return new SourceTransaction(
+        id,
+        LocalDate.parse(date),
+        null,
+        new BigDecimal(amount),
+        false,
+        "Invoice " + id,
+        "Example Customer",
+        "",
+        "T0006",
+        "",
+        "",
+        new SourceIdentity(LocalDate.parse(date), sourceId, part));
   }
 
   /** A booked transaction whose purpose {@code Invoice <id>} makes its content unique. */
@@ -84,6 +125,7 @@ public final class FakeSource implements TransactionSource {
     return this;
   }
 
+  /** Lets listing the accounts fail with the message, or succeed again with null. */
   public FakeSource failingAccounts(String message) {
     accountsFailure = message;
     return this;
@@ -104,6 +146,11 @@ public final class FakeSource implements TransactionSource {
       throw new SourceException(accountsFailure);
     }
     return List.copyOf(accounts);
+  }
+
+  @Override
+  public boolean mayHold(AccountKey key) {
+    return holds.test(key);
   }
 
   @Override
