@@ -4,6 +4,7 @@ import com.encircle360.oss.bankbote.account.AccountKey;
 import com.encircle360.oss.bankbote.account.AccountNumber;
 import com.encircle360.oss.bankbote.account.Iban;
 import com.encircle360.oss.bankbote.erpnext.AttachedFile;
+import com.encircle360.oss.bankbote.erpnext.BankboteApp;
 import com.encircle360.oss.bankbote.erpnext.CompanyBankAccount;
 import com.encircle360.oss.bankbote.erpnext.DeliveredStatement;
 import com.encircle360.oss.bankbote.erpnext.ErpNextClient;
@@ -11,6 +12,7 @@ import com.encircle360.oss.bankbote.erpnext.ErpNextException;
 import com.encircle360.oss.bankbote.erpnext.ExistingTransaction;
 import com.encircle360.oss.bankbote.erpnext.InsertedTransaction;
 import com.encircle360.oss.bankbote.erpnext.StatementDocument;
+import com.encircle360.oss.bankbote.erpnext.StructuredFields;
 import com.encircle360.oss.bankbote.source.SourceAccount;
 import com.encircle360.oss.bankbote.source.SourceDetails;
 import com.encircle360.oss.bankbote.source.SourceEntries;
@@ -59,6 +61,11 @@ import org.slf4j.LoggerFactory;
  * <p>With statements, each target delivers the statement files of its accounts after all its
  * transactions, so a failing statement never keeps a transaction back: attached to their Bank
  * Accounts, or as Bank Statements of the Bankbote app in the mode {@link StatementMode#DOCUMENT}.
+ *
+ * <p>A target is asked once per run, before its first new transaction or statement document, what
+ * its Bankbote app holds ({@link ErpNextClient#ping()}). Its transactions carry the structured bank
+ * data only in the fields the app names; without an app, with an older one or with an answer that
+ * cannot be read they go as they always did, and the report of the target says so.
  */
 public final class Delivery {
 
@@ -329,7 +336,7 @@ public final class Delivery {
     private String stopped;
     private String statementsStopped;
     private boolean folderReady;
-    private boolean appReady;
+    private BankboteApp app;
     private final StatementMode mode;
 
     TargetRun(
@@ -359,7 +366,37 @@ public final class Delivery {
         }
       }
       return new TargetReport(
-          target.target(), accounts, stopped, mode == null ? null : mode.value());
+          target.target(), accounts, stopped, mode == null ? null : mode.value(), fieldsNote());
+    }
+
+    /** The ping of the run, asked for the first time it is needed. */
+    private BankboteApp app() throws ErpNextException {
+      if (app == null) {
+        app = target.ping();
+      }
+      return app;
+    }
+
+    /**
+     * What the report says when the target holds not every field of structured bank data this
+     * connector fills; nothing when it was not asked, since nothing new went to it.
+     */
+    private String fieldsNote() {
+      if (app == null) {
+        return null;
+      }
+      if (app.withoutFields() != null) {
+        return "structured bank data is not stored there: " + app.withoutFields();
+      }
+      List<String> missing =
+          StructuredFields.FILLED.stream()
+              .filter(name -> !app.bankTransactionFields().contains(name))
+              .toList();
+      return missing.isEmpty()
+          ? null
+          : "structured bank data is not stored in "
+              + String.join(", ", missing)
+              + ": its Bankbote app does not name them";
     }
 
     /**
@@ -405,9 +442,8 @@ public final class Delivery {
           throw new Stop(statementsStopped);
         }
         boolean documents = mode == StatementMode.DOCUMENT;
-        if (documents && !appReady) {
-          target.requireApp();
-          appReady = true;
+        if (documents) {
+          app().require();
         }
         String bankAccount = bankAccount(iban);
         Set<String> held = documents ? heldDocuments(bankAccount) : heldAttachments(bankAccount);
@@ -738,7 +774,9 @@ public final class Delivery {
         throw draft("holds", id);
       }
       InsertedTransaction inserted =
-          target.insertSubmitted(BankTransactionMapper.map(transaction, id, bankAccount, currency));
+          target.insertSubmitted(
+              BankTransactionMapper.map(
+                  transaction, id, bankAccount, currency, app().bankTransactionFields()));
       if (inserted.docstatus() == 0) {
         throw draft("kept", id);
       }
