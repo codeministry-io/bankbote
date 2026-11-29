@@ -1133,7 +1133,7 @@ class PayPalSourceTest {
                 "Item: 2 x Example cable",
                 "Bank reference: 1234567890123",
                 "PayPal reference TXN 1AB34567CD890123E: Preapproved payment from a user for a"
-                    + " recurring bill, Example Shop GmbH",
+                    + " recurring bill",
                 "PayPal 2AB34567CD890123E"));
     assertThat(ofType(rows, "T0300").counterpartyName()).isEmpty();
     assertThat(ofType(rows, "T0200").purpose())
@@ -1209,7 +1209,8 @@ class PayPalSourceTest {
         .payer("payer_name", Map.of("full_name", "Erika Example"));
     bare("4AB34567CD890123E", "2026-11-22T10:00:00Z", "-40.00", "T1107")
         .info("paypal_reference_id", "3AB34567CD890123E")
-        .info("paypal_reference_id_type", "TXN");
+        .info("paypal_reference_id_type", "TXN")
+        .payer("payer_name", Map.of("full_name", "Erika Example"));
     bare("6AB34567CD890123E", "2026-11-23T10:00:00Z", "-5.00", "T1107")
         .info("paypal_reference_id", "7AB34567CD890123E")
         .info("paypal_reference_id_type", "TXN");

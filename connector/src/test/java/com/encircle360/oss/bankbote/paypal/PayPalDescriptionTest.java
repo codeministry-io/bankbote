@@ -565,7 +565,7 @@ class PayPalDescriptionTest {
         .isEqualTo(
             "Bank deposit to PayPal account\nBank reference: 1234567890123\n"
                 + "PayPal reference TXN 2CD34567EF890123G: Preapproved payment from a user for a"
-                + " recurring bill, Example Shop\nPayPal "
+                + " recurring bill\nPayPal "
                 + ID);
     assertThat(PayPalDescription.gross(toUnnamed, related))
         .isEqualTo(
@@ -575,6 +575,50 @@ class PayPalDescriptionTest {
         .isEqualTo(
             "Bank deposit to PayPal account\nPayPal reference TXN 2CD34567EF890123G\nPayPal fee "
                 + ID);
+  }
+
+  @Test
+  void aRowWithoutACounterpartyOfItsOwnDoesNotNameTheCounterpartyOfTheRecordItRefersTo() {
+    PayPalTransaction payment =
+        new Detail("2CD34567EF890123G", "T0006")
+            .part("payer_info", Map.of("payer_name", Map.of("alternate_full_name", "Example Shop")))
+            .record();
+    PayPalTransaction deposit =
+        detail("T0300")
+            .info("paypal_reference_id", "2CD34567EF890123G")
+            .info("paypal_reference_id_type", "TXN")
+            .items(List.of(Map.of("item_name", "Example cable")))
+            .record();
+    PayPalTransaction blankName =
+        new Detail("3CD34567EF890123G", "T0400")
+            .info("paypal_reference_id", "2CD34567EF890123G")
+            .part("payer_info", Map.of("payer_name", Map.of("alternate_full_name", " \n ")))
+            .record();
+    PayPalTransaction refundByName =
+        new Detail("4CD34567EF890123G", "T1107")
+            .info("paypal_reference_id", "2CD34567EF890123G")
+            .part("payer_info", Map.of("payer_name", Map.of("alternate_full_name", "Erika Example")))
+            .record();
+    PayPalTransaction refundById =
+        new Detail("5CD34567EF890123G", "T1107")
+            .info("paypal_reference_id", "2CD34567EF890123G")
+            .info("paypal_account_id", "PAYERID00001")
+            .record();
+    Map<String, PayPalTransaction> related =
+        PayPalDescription.related(List.of(payment, deposit, blankName, refundByName, refundById));
+
+    assertThat(PayPalDescription.gross(deposit, related))
+        .isEqualTo(
+            "Bank deposit to PayPal account\nItem: Example cable\n"
+                + "PayPal reference TXN 2CD34567EF890123G: Express Checkout payment\nPayPal "
+                + ID);
+    assertThat(PayPalDescription.gross(blankName, related))
+        .contains("\nPayPal reference 2CD34567EF890123G: Express Checkout payment\n")
+        .doesNotContain("Example Shop");
+    assertThat(PayPalDescription.gross(refundByName, related))
+        .contains("\nPayPal reference 2CD34567EF890123G: Express Checkout payment, Example Shop\n");
+    assertThat(PayPalDescription.gross(refundById, related))
+        .contains("\nPayPal reference 2CD34567EF890123G: Express Checkout payment, Example Shop\n");
   }
 
   @Test
