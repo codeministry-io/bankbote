@@ -2,6 +2,8 @@
 
 Bankbote liefert Kontoumsätze von einem [Hibiscus Server](https://github.com/willuhn/hibiscus.server) an ERPNext 16: Jeder gebuchte Umsatz eines Kontos wird ein eingereichter Bankumsatz (`Bank Transaction`) in der ERPNext-Installation des Unternehmens, dem das Konto gehört. Bankbote läuft dauerhaft neben dem Hibiscus Server, holt die neuen Umsätze nach jeder Synchronisierung und nach Zeitplan und schiebt sie über die REST-API von ERPNext an das richtige Unternehmen. ERPNext braucht dafür keine App und bekommt nie einen Zugang zum Hibiscus Server.
 
+Als zweite Quelle liest Bankbote auf Wunsch **PayPal-Geschäftskonten** über die Reporting-API von PayPal und liefert jede Währung eines Kontos an ein Bankkonto ohne IBAN im ERPNext des Unternehmens, mit einer Zeile je Zahlung und einer je Gebühr, siehe [PayPal](docs/paypal.md). **Die PayPal-Quelle ist nie gegen ein echtes PayPal-Konto gelaufen.**
+
 > **Status: in Entwicklung, noch nicht einsatzfähig.** Bankbote ist gegen nachgebaute Server getestet, gegen einen laufenden Hibiscus Server mit Konten und Umsätzen, die der Test selbst in dessen Datenbank schreibt, und gegen ein laufendes ERPNext 16 mit erfundenen Unternehmen, auch in der ganzen Kette. **Gegen eine echte Bank und ein produktives ERPNext ist Bankbote noch nie gelaufen.** Was davon abhängt, steht unter [Was getestet ist und was nicht](#was-getestet-ist-und-was-nicht). Bitte noch nicht mit echten Konten betreiben, außer zum Ausprobieren mit einer Kopie von ERPNext.
 
 ## Für wen
@@ -162,18 +164,23 @@ Gegen ein **laufendes ERPNext 16.61** mit MariaDB und Redis in Containern, mit z
 - was die Rolle darf und was nicht, auch dass sie keinen Entwurf einreichen kann;
 - Kontoauszüge als private Dateien an Bankkonten: welches Recht das Anhängen braucht (Write auf das Bankkonto, am kleinsten durch Teilen einzelner Bankkonten) und was es sonst erlaubt, wer die Dateien sieht, `content_hash` als MD5, Umbenennen bei gleichem Namen, gleiche Inhalte für zwei Konten, ein zweiter Lauf ohne Hochladen, eine gelöschte Datei, die wiederkommt, und Dateien, die keine gültige PDF sind;
 - Kontoauszüge als Dokumente „Bank Statement“ der App Bankbote aus diesem Repository, auf einer eigenen Site mit der App: dass die Rolle der App allein genügt, ohne geteiltes Bankkonto, wer die Dokumente und ihre Dateien sieht, die Antworten und Statuscodes der App, ein zweiter Lauf ohne Lieferung, gelöschte Dokumente, die wiederkommen, und derselbe Auszug für zwei Konten;
-- die ganze Kette: laufender Hibiscus Server mit Fixtures → Bankbote → laufendes ERPNext.
+- die ganze Kette: laufender Hibiscus Server mit Fixtures → Bankbote → laufendes ERPNext;
+- PayPal über den nachgebauten Server in Bankkonten ohne IBAN, gefunden über `bank_account_no`, mit Sachkonten in EUR und USD: Brutto- und Gebührenzeilen mit Vorzeichen, Datum, Referenz, Art und Gegenseite, eingereicht; eine Zeile in ein Sachkonto anderer Währung lehnt ERPNext ab, Bankbote zählt sie als fehlgeschlagen; ein zweiter Lauf liefert nichts.
+
+Gegen **PayPal** nur mit dem nachgebauten Server `FakePayPal`, der PayPals Unterlagen folgt; was PayPal wirklich liefert, ist ungeprüft, siehe [PayPal](docs/paypal.md#nicht-gegen-ein-echtes-paypal-konto-geprüft).
 
 **Nicht getestet**, weil es nur mit echten Systemen geht:
 
 - gegen eine echte Bank: der FinTS-Dialog, TAN-Verfahren, echte Abrufe und wie vorgemerkte Umsätze, Referenzen, Gegenkonten und Arten bei einer bestimmten Bank aussehen;
 - die Benachrichtigung `notify.url` nach einer echten Synchronisierung;
 - ein ERPNext mit echten Daten, eigenen Rechten, User Permissions auf Unternehmen, weiteren Apps oder einem Reverse Proxy davor; ERPNext-Versionen außer 16.61;
-- Kontoauszüge, die ein Hibiscus Server wirklich von einer Bank abruft, und das Einhängen ihres Ordners als `subPath` in einem echten Cluster.
+- Kontoauszüge, die ein Hibiscus Server wirklich von einer Bank abruft, und das Einhängen ihres Ordners als `subPath` in einem echten Cluster;
+- ein echtes PayPal-Konto, auch die Sandbox: Statuswechsel, Rückzahlungen, Einbehalte, Gebühren, `account_id` und der Abgleich des Saldos mit echten Daten; die automatische Zuordnung der Gegenseite in ERPNext über die PayPal-ID.
 
 ## Bekannte Grenzen
 
-- **Nur Hibiscus Server als Quelle.** Der Kern liest mehrere Quellen in einem Lauf, jede für sich: Fällt eine aus, gehen die Konten der anderen trotzdem durch, und ein Konto, das zwei Quellen anbieten, geht an keine. Konten ohne IBAN findet er in ERPNext über die Kontonummer (`bank_account_no`). Mitgeliefert wird aber nur der Hibiscus Server; eine zweite Quelle gibt es noch nicht, siehe [Architektur](docs/architektur.md#quellen).
+- **Zwei Arten von Quellen.** Hibiscus Server für Bankkonten und PayPal-Geschäftskonten, jede für sich: Fällt eine aus, gehen die Konten der anderen trotzdem durch, und ein Konto, das zwei Quellen anbieten, geht an keine, siehe [Architektur](docs/architektur.md#quellen).
+- **PayPal ungeprüft.** Die PayPal-Quelle ist nie gegen ein echtes Konto gelaufen. Sie liest das Fenster von `lookback-days` Tagen; PayPal zeigt Umsätze bis zu drei Stunden später und höchstens drei Jahre zurück, Grenzen der Rate veröffentlicht PayPal nicht. Ein Umsatz, der länger als das Fenster vorgemerkt bleibt, wird nicht mehr geliefert. Einzelheiten: [PayPal](docs/paypal.md#grenzen-und-fehler-der-quelle).
 - **Konten-IDs bis 9999 und Zeiträume bis 9996 Tage.** Mehr lassen die Pfade der JSON-Beans nicht zu: Sie nehmen höchstens 9999 Tage, und Bankbote fragt nach drei Tagen mehr als dem Fenster.
 - **Eine Instanz je Hibiscus Server.** Zwei Bankbote-Instanzen am selben Hibiscus Server und denselben Zielen könnten sich überholen und Dubletten anlegen; die Sperre gegen gleichzeitige Läufe gilt je Prozess.
 - **Die `transaction_id` folgt aus dem Umsatz.** Sie übersteht eine neu aufgebaute Datenbank des Hibiscus Servers, ein neu abgerufenes Konto und einen Wechsel der Quelle mit denselben Daten der Bank. Sie übersteht nicht, dass die Bank ihre Transaktions-ID neu oder nicht mehr liefert oder für Umsätze ohne ID andere Texte schickt: Dann wird das Fenster eines Laufs ein zweites Mal geliefert. Ändert eine Bank einen gebuchten Umsatz nachträglich, kommt er als neuer an. Kennungen von 0.1.x erkennt 0.2.0 nicht wieder, siehe [Updates](docs/betrieb.md#von-01x-auf-020). Einzelheiten: [Architektur](docs/architektur.md#die-kennung-transaction_id).
@@ -195,6 +202,7 @@ Das Repository hält zwei Teile mit einer Version und einem Tag:
 
 - [Architektur](docs/architektur.md): Bausteine, Ablauf eines Laufs, Entscheidungen
 - [Hibiscus Server](docs/hibiscus.md): welche Schnittstelle Bankbote liest und warum, vorgemerkte Umsätze, Benachrichtigung, mit Belegen im Quelltext
+- [PayPal](docs/paypal.md): PayPal-Geschäftskonten als Quelle, Einrichten in ERPNext, Felder, Abgleich des Saldos, was ungeprüft ist, mit Belegen in PayPals Unterlagen
 - [Betrieb](docs/betrieb.md): Container, Netzwerk-Namespace, Dienstbenutzer in ERPNext, Zertifikat, Nachholen, Health und Log
 - [Ohne Container betreiben](docs/ohne-container.md): das ausführbare Jar und das native Programm am Release, Prüfen des Downloads, systemd-Dienst
 - [Konfiguration](docs/konfiguration.md): alle Schlüssel und ihre Prüfung
@@ -222,9 +230,9 @@ Bankbote ist Software, keine Buchhaltung und keine Beratung. Mit der Nutzung erk
 
 - Du nutzt Bankbote auf eigenes Risiko. Für deine Bücher bleibst du selbst verantwortlich, für ihre Richtigkeit, Vollständigkeit und Ordnungsmäßigkeit.
 - Übertragungen können fehlen, doppelt sein, beim falschen Konto landen oder falsche Werte tragen, auch wenn alle Prüfungen grün sind. Gleiche die Bankumsätze in ERPNext regelmäßig mit den Kontoauszügen der Bank ab.
-- Hibiscus Server, die Banken und ERPNext ändern sich. Bankbote kann dem hinterherhinken.
+- Hibiscus Server, die Banken, PayPal und ERPNext ändern sich. Bankbote kann dem hinterherhinken.
 - Die Maintainer, die encircle360 GmbH und alle Mitwirkenden haften nicht für Schäden oder Verluste jeder Art, die aus der Nutzung oder der Unmöglichkeit der Nutzung entstehen, insbesondere nicht für falsche Buchungen, verpasste Fristen, Mahngebühren, Zinsen oder die Kosten einer Nachbearbeitung. Das gilt, soweit ein Haftungsausschluss gesetzlich zulässig ist.
-- Bankbote ist kein Angebot von Olaf Willuhn oder der Frappe Technologies Pvt. Ltd. Hibiscus und Hibiscus Server sind Software von Olaf Willuhn, Frappe und ERPNext Projekte der Frappe Technologies Pvt. Ltd. Bankbote steht mit keinem davon in Verbindung.
+- Bankbote ist kein Angebot von Olaf Willuhn, der Frappe Technologies Pvt. Ltd. oder von PayPal. Hibiscus und Hibiscus Server sind Software von Olaf Willuhn, Frappe und ERPNext Projekte der Frappe Technologies Pvt. Ltd., PayPal ist eine Marke von PayPal. Bankbote steht mit keinem davon in Verbindung.
 
 Für den Einsatz mit zugesichertem Support und Reaktionszeiten sprich uns an: **hello@encircle360.com**
 
