@@ -246,7 +246,7 @@ class PayPalDescriptionTest {
   }
 
   @Test
-  void anItemIsReadStrictlyAsSpecifiedAndOneThatCannotBeReadIsLeftOut() {
+  void anItemWhoseNameIsAStringIsShownAndOnlyWhatIsNoStringIsLeftOut() {
     Map<String, Object> noName = Map.of("item_code", "X-1");
     Map<String, Object> umlaut = item("Kaffeebecher groß");
     Map<String, Object> tooLong = item("a".repeat(201));
@@ -272,8 +272,9 @@ class PayPalDescriptionTest {
     assertThat(description.split("\n"))
         .containsExactly(
             "Express Checkout payment",
-            "Item: Example spoon",
+            "Item: Kaffeebecher groß",
             "Item: " + "a".repeat(193) + "…",
+            "Item: Example spoon (<b>) - " + "d".repeat(171) + "…",
             "PayPal " + ID);
     assertThat(detail("T0006").part("cart_info", Map.of("item_details", "none")).gross())
         .isEqualTo("Express Checkout payment\nPayPal " + ID);
@@ -281,6 +282,28 @@ class PayPalDescriptionTest {
         .isEqualTo("Express Checkout payment\nPayPal " + ID);
     assertThat(detail("T0006").part("cart_info", Map.of()).gross())
         .isEqualTo("Express Checkout payment\nPayPal " + ID);
+  }
+
+  @Test
+  void theQuantityIsShownOnlyWhenItIsANumberOtherThanOne() {
+    Detail record = detail("T0006");
+    record.items(
+        List.of(
+            Map.of("item_name", "Item a", "item_quantity", "3"),
+            Map.of("item_name", "Item b", "item_quantity", "1.00"),
+            Map.of("item_name", "Item c", "item_quantity", "2.5"),
+            Map.of("item_name", "Item d", "item_quantity", "two"),
+            Map.of("item_name", "Item e", "item_quantity", 4)));
+
+    assertThat(record.gross().split("\n"))
+        .containsExactly(
+            "Express Checkout payment",
+            "Item: 3 x Item a",
+            "Item: Item b",
+            "Item: 2.5 x Item c",
+            "Item: Item d",
+            "Item: Item e",
+            "PayPal " + ID);
   }
 
   @Test
@@ -414,29 +437,73 @@ class PayPalDescriptionTest {
   }
 
   @Test
-  void valuesOutsideTheirSpecificationAreLeftOut() {
+  void textsOutsideTheSpecificationsPatternAreShownAndOnlyStructuralValuesAreStrict() {
     String description =
         detail("T0006")
-            .info("bank_reference_id", "12 34")
+            .info("transaction_subject", "Bestellung (Größe L) *Eilt*")
+            .info("invoice_id", "RE/2026/0042")
+            .info("custom_field", "{\"shop\":7}")
+            .info("bank_reference_id", "12 34/5")
             .info("payment_method_type", "P U I")
             .info("instrument_type", "Credit Card")
             .info("instrument_sub_type", "x".repeat(65))
             .part(
                 "payer_info",
                 Map.of(
-                    "email_address", "no address",
-                    "country_code", "de",
-                    "address", "Examplestreet 1"))
+                    "email_address",
+                    "no address",
+                    "payer_name",
+                    Map.of("alternate_full_name", "Jürgen Ωmega"),
+                    "address",
+                    Map.of(
+                        "line1",
+                        "Hauptstraße 5 [Hinterhaus]",
+                        "city",
+                        "Köln",
+                        "country_code",
+                        "de")))
+            .part(
+                "shipping_info",
+                Map.of("name", "Jürgen Ωmega (Lager)", "method", "Paket (Standard)"))
+            .items(
+                List.of(
+                    Map.of(
+                        "item_name",
+                        "Tasse [groß] (rot)",
+                        "item_code",
+                        "T/1*",
+                        "item_description",
+                        "Ø 8 cm / 300 ml",
+                        "invoice_number",
+                        "RE/2026/0042-1")))
             .part("store_info", Map.of("store_id", "storeé", "terminal_id", 7))
             .part(
                 "auction_info",
-                Map.of("auction_site", "Example auctions", "auction_closing_date", "tomorrow"))
+                Map.of(
+                    "auction_site",
+                    "Auktion (Ω)",
+                    "auction_buyer_id",
+                    "käufer/1",
+                    "auction_closing_date",
+                    "tomorrow"))
             .gross();
 
-    assertThat(description)
-        .isEqualTo(
-            "Express Checkout payment\nInstrument: Credit Card\nAuction: Example auctions\nPayPal "
-                + ID);
+    assertThat(description.split("\n"))
+        .containsExactly(
+            "Express Checkout payment",
+            "Bestellung (Größe L) *Eilt*",
+            "Item: Tasse [groß] (rot) (T/1*) - Ø 8 cm / 300 ml, invoice RE/2026/0042-1",
+            "E-mail: no address",
+            "Invoice: RE/2026/0042",
+            "Custom: {\"shop\":7}",
+            "Payment method: P U I",
+            "Instrument: Credit Card / " + "x".repeat(65),
+            "Bank reference: 12 34/5",
+            "Address: Hauptstraße 5 [Hinterhaus], Köln",
+            "Ship to: Jürgen Ωmega (Lager), method Paket (Standard)",
+            "Store: storeé",
+            "Auction: Auktion (Ω), buyer käufer/1",
+            "PayPal " + ID);
     assertThat(
             detail("T0006")
                 .info("instrument_sub_type", "Debit Card")
@@ -450,7 +517,8 @@ class PayPalDescriptionTest {
   }
 
   @Test
-  void theReferenceNamesTheTypeAsPayPalGivesItAndOnlyAnotherRecord() {
+  void
+      theReferenceNamesTheTypeAsPayPalGivesItAndOnlyAnotherRecordAndAnImplausibleIdIsNotLookedUp() {
     assertThat(
             detail("T1105")
                 .info("paypal_reference_id", "2CD34567EF890123G")
@@ -470,7 +538,7 @@ class PayPalDescriptionTest {
     assertThat(detail("T0006").info("paypal_reference_id", ID).gross())
         .isEqualTo("Express Checkout payment\nPayPal " + ID);
     assertThat(detail("T0006").info("paypal_reference_id", "two words").gross())
-        .isEqualTo("Express Checkout payment\nPayPal " + ID);
+        .isEqualTo("Express Checkout payment\nPayPal reference two words\nPayPal " + ID);
   }
 
   @Test
