@@ -79,7 +79,8 @@ class PackageTest(TestCase):
 		)
 
 	def test_the_app_changes_nothing_else_a_user_sees(self):
-		"""No custom fields, no property setters, no scripts on stock forms, no scheduler, no apps screen entry."""
+		"""No property setters, no scripts on stock forms, no scheduler, no apps screen entry; the custom fields of
+		structured bank data come from bankbote.install, not from fixtures."""
 		names = {name for name in vars(hooks) if not name.startswith("_")}
 		self.assertEqual(
 			sorted(
