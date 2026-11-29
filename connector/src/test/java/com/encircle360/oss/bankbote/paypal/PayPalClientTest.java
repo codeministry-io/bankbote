@@ -301,13 +301,7 @@ class PayPalClientTest {
   private static final String LACKS_SEARCH =
       "the PayPal app of merchant AB…MN lacks the scope"
           + " https://uri.paypal.com/services/reporting/search/read, which reading the"
-          + " transactions needs (it has https://uri.paypal.com/services/reporting/balances/read)";
-
-  private static final String LACKS_BALANCES =
-      "the PayPal app of merchant AB…MN lacks the scope"
-          + " https://uri.paypal.com/services/reporting/balances/read, which reading the"
-          + " balances and checking the account id need (it has"
-          + " https://uri.paypal.com/services/reporting/search/read)";
+          + " transactions needs";
 
   /** The message must never carry the token, which the stand-in begins with {@code A21AA}. */
   private static void assertFailsWithoutToken(ThrowingCallable call, String message) {
@@ -329,54 +323,96 @@ class PayPalClientTest {
   }
 
   @Test
-  void failsWithAClearMessageWhenTheAppLacksTheBalancesScope() {
-    paypal.scopes(FakePayPal.SEARCH_SCOPE);
+  void theBalancesAreAskedForWhateverTheScopeOfTheTokenSaysAsObservedInOneRealAccount()
+      throws Exception {
+    paypal.scopes(FakePayPal.SEARCH_SCOPE).balancesWithoutScope();
 
-    assertFailsWithoutToken(client::verifiedBalances, LACKS_BALANCES);
-    assertThat(requests("/v1/reporting/balances")).isEmpty();
+    assertThat(client.verifiedBalances().accountId()).isEqualTo(MERCHANT);
+    assertThat(client.verifiedBalancesUnlessRefused()).isPresent();
+    assertThat(client.balances(at("2026-11-01T00:00:00Z")).asOfTime())
+        .isEqualTo(at("2026-11-01T00:00:00Z"));
+    assertThat(requests("/v1/reporting/balances")).hasSize(3);
+    assertThat(requests("/v1/oauth2/token")).hasSize(1);
   }
 
   @Test
-  void namesBothScopesWhenTheTokenHasNeitherAndNoOtherScopeOfTheToken() {
+  void namesOnlyTheSearchScopeAndNoOtherScopeOfTheToken() {
     paypal.scopes("https://uri.paypal.com/services/invoicing", "openid");
 
-    assertFailsWithoutToken(
-        client::verifiedBalances,
-        "the PayPal app of merchant AB…MN lacks the scopes"
-            + " https://uri.paypal.com/services/reporting/balances/read, which reading the"
-            + " balances and checking the account id need, and"
-            + " https://uri.paypal.com/services/reporting/search/read, which reading the"
-            + " transactions needs");
+    assertFailsWithoutToken(client::verifiedBalances, LACKS_SEARCH);
+    assertFailsWithoutToken(client::verifiedBalancesUnlessRefused, LACKS_SEARCH);
     assertFailsWithoutToken(
         () -> client.transactions(at("2026-11-20T00:00:00Z"), at("2026-11-21T00:00:00Z")),
-        "the PayPal app of merchant AB…MN lacks the scopes"
-            + " https://uri.paypal.com/services/reporting/search/read, which reading the"
-            + " transactions needs, and https://uri.paypal.com/services/reporting/balances/read,"
-            + " which reading the balances and checking the account id need");
-    assertThat(requests("/v1/oauth2/token")).hasSize(2);
+        LACKS_SEARCH);
+    assertThat(requests("/v1/oauth2/token")).hasSize(3);
     assertThat(requests("/v1/reporting/balances")).isEmpty();
     assertThat(searches()).isEmpty();
   }
 
   @Test
-  void aTokenWithoutTheBalancesScopeIsKeptBecauseTheScopeIsOptional() throws Exception {
+  void aRefusalOfTheBalancesIsRememberedForTheLifeOfTheToken() throws Exception {
     paypal.tokenLifetime(3600).scopes(FakePayPal.SEARCH_SCOPE);
-    assertFailsWithoutToken(client::verifiedBalances, LACKS_BALANCES);
-    paypal.scopes(FakePayPal.SEARCH_SCOPE, FakePayPal.BALANCES_SCOPE);
-    assertFailsWithoutToken(client::verifiedBalances, LACKS_BALANCES);
-    assertThat(client.balancesReadable()).isFalse();
+
+    assertThat(client.verifiedBalancesUnlessRefused()).isEmpty();
+    assertThat(client.verifiedBalancesUnlessRefused()).isEmpty();
+    assertThat(requests("/v1/reporting/balances")).hasSize(1);
+    paypal.balancesWithoutScope();
+    assertThat(client.verifiedBalancesUnlessRefused()).isEmpty();
+    assertThat(requests("/v1/reporting/balances")).hasSize(1);
     assertThat(requests("/v1/oauth2/token")).hasSize(1);
 
     clock.advance(Duration.ofSeconds(3600 - 300));
-    assertThat(client.balancesReadable()).isTrue();
-    assertThat(client.verifiedBalances().accountId()).isEqualTo(MERCHANT);
+    assertThat(client.verifiedBalancesUnlessRefused().orElseThrow().accountId())
+        .isEqualTo(MERCHANT);
+    assertThat(requests("/v1/reporting/balances")).hasSize(2);
     assertThat(requests("/v1/oauth2/token")).hasSize(2);
+  }
+
+  @Test
+  void onlyTheDocumentedRefusalCountsAsRefusedAndEveryOtherFailureOfTheBalancesStaysOne()
+      throws Exception {
+    paypal.balance("EUR", "1.00", "1.00", "0.00");
+    List<Failure> failures =
+        List.of(
+            new Failure(
+                Response.json(403, "{\"name\":\"PERMISSION_DENIED\",\"debug_id\":\"a1b2c3\"}"),
+                Kind.REFUSED,
+                "answered HTTP 403 PERMISSION_DENIED, debug id a1b2c3"),
+            new Failure(Response.json(403, "not json"), Kind.REFUSED, "answered HTTP 403"),
+            new Failure(
+                new Response(503, "text/plain", "down", Map.of()),
+                Kind.UNAVAILABLE,
+                "answered HTTP 503"),
+            new Failure(
+                Response.json(400, "{\"name\":\"INVALID_REQUEST\"}"),
+                Kind.REFUSED,
+                "answered HTTP 400 INVALID_REQUEST"),
+            new Failure(
+                Response.json(200, "[]"),
+                Kind.INVALID_ANSWER,
+                "answered with something other than a JSON object"));
+    for (Failure failure : failures) {
+      intercept("/v1/reporting/balances", request -> failure.answer());
+      assertFails(
+          client::verifiedBalancesUnlessRefused,
+          failure.kind(),
+          "PayPal for merchant AB…MN " + failure.message());
+    }
+    paypal.server().handler(paypal.handlerForTests());
+    paypal.accountId("ZZ9YXWVUTSRQP");
+    assertFails(
+        client::verifiedBalancesUnlessRefused,
+        Kind.WRONG_ACCOUNT,
+        "PayPal for merchant AB…MN answered for another account than the configured merchant;"
+            + " the client id and secret belong to another PayPal account");
+    paypal.accountId(MERCHANT);
+    assertThat(client.verifiedBalancesUnlessRefused()).isPresent();
+    assertThat(requests("/v1/oauth2/token")).hasSize(1);
   }
 
   @Test
   void aTokenWithoutTheSearchScopeIsNotKeptSoTheNextCallAsksPayPalAgain() throws Exception {
     paypal.scopes(FakePayPal.BALANCES_SCOPE);
-    client.verifiedBalances();
     assertFailsWithoutToken(
         () -> client.transactions(at("2026-11-20T00:00:00Z"), at("2026-11-21T00:00:00Z")),
         LACKS_SEARCH);
@@ -420,25 +456,19 @@ class PayPalClientTest {
   }
 
   @Test
-  void theBalancesAreReadableOnlyWithTheirScopeAndTheSearchScopeIsRequired() throws Exception {
+  void theSearchScopeIsRequiredBeforeTheBalancesAreAskedFor() throws Exception {
     paypal.scopes(FakePayPal.BALANCES_SCOPE);
-    assertFailsWithoutToken(client::balancesReadable, LACKS_SEARCH);
-    assertFailsWithoutToken(client::balancesReadable, LACKS_SEARCH);
+    assertFailsWithoutToken(client::verifiedBalancesUnlessRefused, LACKS_SEARCH);
+    assertFailsWithoutToken(() -> client.balances(null), LACKS_SEARCH);
     assertThat(requests("/v1/oauth2/token")).hasSize(2);
-
-    paypal.scopes(FakePayPal.SEARCH_SCOPE);
-    assertThat(client.balancesReadable()).isFalse();
-    assertThat(client.balancesReadable()).isFalse();
-    assertThat(requests("/v1/oauth2/token")).hasSize(3);
     assertThat(requests("/v1/reporting/balances")).isEmpty();
   }
 
-  // The account without the scope of the balances
+  // The account without the balances
 
   private static final String NO_ACCOUNT =
-      "PayPal for merchant AB…MN named no account_number in the transaction search, and the app"
-          + " lacks the scope https://uri.paypal.com/services/reporting/balances/read to check the"
-          + " account id through the balances";
+      "PayPal for merchant AB…MN named no account_number in the transaction search, and without"
+          + " the balances nothing else identifies the account";
 
   private static String another(String masked, int length) {
     return "PayPal for merchant AB…MN answered the transaction search for another account than"
@@ -1416,6 +1446,33 @@ class PayPalClientTest {
     }
   }
 
+  private String issuedToken(String basic) throws Exception {
+    return tools.jackson.databind.json.JsonMapper.builder()
+        .build()
+        .readTree(
+            java.net.http.HttpClient.newBuilder()
+                .sslContext(TlsContexts.trustingAuthorities(paypal.certificate()))
+                .build()
+                .send(
+                    java.net.http.HttpRequest.newBuilder(
+                            paypal.server().uri().resolve("/v1/oauth2/token"))
+                        .header("Authorization", basic)
+                        .header("Content-Type", "application/x-www-form-urlencoded")
+                        .POST(
+                            java.net.http.HttpRequest.BodyPublishers.ofString(
+                                "grant_type=client_credentials"))
+                        .build(),
+                    java.net.http.HttpResponse.BodyHandlers.ofString())
+                .body())
+        .path("access_token")
+        .stringValue();
+  }
+
+  private String tokenWith(String basic, String... scopes) throws Exception {
+    paypal.scopes(scopes);
+    return issuedToken(basic);
+  }
+
   @Test
   void theStandInRefusesWhatPayPalDocumentsAsRefused() throws Exception {
     String basic =
@@ -1430,26 +1487,7 @@ class PayPalClientTest {
     assertThat(raw("GET", "/v1/reporting/balances", null, null)).isEqualTo(401);
     assertThat(raw("GET", "/v1/other", null, null)).isEqualTo(404);
 
-    String token =
-        tools.jackson.databind.json.JsonMapper.builder()
-            .build()
-            .readTree(
-                java.net.http.HttpClient.newBuilder()
-                    .sslContext(TlsContexts.trustingAuthorities(paypal.certificate()))
-                    .build()
-                    .send(
-                        java.net.http.HttpRequest.newBuilder(
-                                paypal.server().uri().resolve("/v1/oauth2/token"))
-                            .header("Authorization", basic)
-                            .header("Content-Type", "application/x-www-form-urlencoded")
-                            .POST(
-                                java.net.http.HttpRequest.BodyPublishers.ofString(
-                                    "grant_type=client_credentials"))
-                            .build(),
-                        java.net.http.HttpResponse.BodyHandlers.ofString())
-                    .body())
-            .path("access_token")
-            .stringValue();
+    String token = issuedToken(basic);
     String bearer = "Bearer " + token;
     String search = "/v1/reporting/transactions?";
     assertThat(
@@ -1498,6 +1536,17 @@ class PayPalClientTest {
     assertThat(raw("POST", "/v1/reporting/balances", bearer, "x=y")).isEqualTo(405);
     paypal.scopes(FakePayPal.SEARCH_SCOPE);
     assertThat(raw("GET", "/v1/reporting/balances", bearer, null)).isEqualTo(200);
+    String searchOnly = "Bearer " + issuedToken(basic);
+    assertThat(raw("GET", "/v1/reporting/balances", searchOnly, null)).isEqualTo(403);
+    paypal.balancesWithoutScope();
+    assertThat(raw("GET", "/v1/reporting/balances", searchOnly, null)).isEqualTo(200);
+    assertThat(
+            raw(
+                "GET",
+                search + "start_date=2026-10-01T00:00:00Z&end_date=2026-10-02T00:00:00Z",
+                "Bearer " + tokenWith(basic, FakePayPal.BALANCES_SCOPE),
+                null))
+        .isEqualTo(403);
   }
 
   // Privacy

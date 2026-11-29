@@ -53,9 +53,12 @@ import tools.jackson.databind.json.JsonMapper;
  * <p>It refuses what a real PayPal is documented to refuse: a range over 31 days, a page size
  * outside 1 to 500, a page below 1, times that are no RFC 3339 date and time, a start older than
  * three years, a missing, unknown or expired token, a token without the scope of the endpoint, and
- * a token request with another grant type or other credentials. Which date the range filters on is
- * not documented; it filters on the initiation and, with {@link #filterOnUpdate}, on the last
- * update. Its answers are checked against the specification by hand; no schema validator is used.
+ * a token request with another grant type or other credentials. A token without the scope of the
+ * balances gets HTTP 403 {@code NOT_AUTHORIZED} from the balances, as documented, or, with {@link
+ * #balancesWithoutScope}, the balances, as observed in one real account. Which date the range
+ * filters on is not documented; it filters on the initiation and, with {@link #filterOnUpdate}, on
+ * the last update. Its answers are checked against the specification by hand; no schema validator
+ * is used.
  */
 public final class FakePayPal implements AutoCloseable {
 
@@ -177,6 +180,7 @@ public final class FakePayPal implements AutoCloseable {
   private volatile boolean filterOnUpdate;
   private volatile String lastRefreshed;
   private volatile boolean balancesRefreshed = true;
+  private volatile boolean balancesWithoutScope;
 
   public FakePayPal(Path dir, String clientId, String clientSecret) {
     this.certificate = TestCertificate.create(dir, "paypal");
@@ -266,6 +270,15 @@ public final class FakePayPal implements AutoCloseable {
   /** Leaves {@code last_refresh_time} out of the answers for the balances. */
   public FakePayPal withoutBalanceRefreshTime() {
     this.balancesRefreshed = false;
+    return this;
+  }
+
+  /**
+   * Answers the balances to a token whose {@code scope} lacks theirs, as one real business account
+   * did for a live app with "Transaction search" on 2026-11-29.
+   */
+  public FakePayPal balancesWithoutScope() {
+    this.balancesWithoutScope = true;
     return this;
   }
 
@@ -380,7 +393,11 @@ public final class FakePayPal implements AutoCloseable {
                 null));
       }
       boolean search = path.endsWith("transactions");
-      if (!granted.contains(search ? SEARCH_SCOPE : BALANCES_SCOPE)) {
+      boolean permitted =
+          search
+              ? granted.contains(SEARCH_SCOPE)
+              : granted.contains(BALANCES_SCOPE) || balancesWithoutScope;
+      if (!permitted) {
         return Response.json(
             403,
             error("NOT_AUTHORIZED", "Authorization failed due to insufficient permissions.", null));

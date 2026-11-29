@@ -54,6 +54,14 @@ public final class PayPalFront implements AutoCloseable {
     return server;
   }
 
+  /** The account a request with a bearer token went to, or null for any other request. */
+  public FakePayPal accountOf(Request request) {
+    String authorization = request.header("Authorization");
+    return authorization != null && authorization.startsWith("Bearer ")
+        ? byToken.get(authorization.substring(7))
+        : null;
+  }
+
   private Response handle(Request request) throws Exception {
     if (unavailable) {
       return Response.json(
