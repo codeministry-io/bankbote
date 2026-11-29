@@ -191,6 +191,38 @@ class PayPalConfigurationTest {
   }
 
   @Test
+  void acceptsATrailingSlashAndRefusesWhatIsLeftOut() {
+    List<Account> accounts = List.of(paypalAccount(M1, "EUR", "company-a"));
+
+    assertThat(
+            problems(
+                properties(
+                    null,
+                    paypal(
+                        URI.create("https://api-m.sandbox.paypal.com/"),
+                        null,
+                        "enforce",
+                        merchant(M1)),
+                    accounts,
+                    null)))
+        .isEmpty();
+    assertThat(
+            problems(
+                properties(
+                    null, new PayPal(SANDBOX, null, null, TEN, TEN, null, null), accounts, null)))
+        .containsExactly(
+            "bankbote.paypal.merchants is empty",
+            "bankbote.paypal.rate-limit-wait must not be negative",
+            "bankbote.paypal.balance-check is none of enforce, report and off: null",
+            "bankbote.accounts[0] (PAYPAL:AB…MN:EUR) names a merchant that"
+                + " bankbote.paypal.merchants does not configure");
+    assertThat(problems(properties(null, paypal(new Merchant(null, file, file)), accounts, null)))
+        .contains(
+            "bankbote.paypal.merchants[0].merchant-id is not a PayPal merchant id: 13 characters"
+                + " of A to Z without I and O and of 2 to 9");
+  }
+
+  @Test
   void refusesBrokenMerchants() {
     PayPal paypal =
         new PayPal(
