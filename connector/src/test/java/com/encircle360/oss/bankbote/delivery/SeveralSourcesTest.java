@@ -486,6 +486,13 @@ class SeveralSourcesTest {
   }
 
   @Test
+  void refusesADeliveryWithoutASource() {
+    assertThatThrownBy(() -> new Delivery(List.of(), List.of(), List.of(), CLOCK))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage("a delivery needs at least one source");
+  }
+
+  @Test
   void refusesTwoSourcesOfTheSameName() {
     assertThatThrownBy(() ->
             new Delivery(
