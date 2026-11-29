@@ -2,6 +2,15 @@
 
 Alle nennenswerten Änderungen an Bankbote stehen in dieser Datei. Das Format folgt [Keep a Changelog](https://keepachangelog.com/de/1.1.0/), die Versionen [Semantic Versioning](https://semver.org/lang/de/). Ein Release bekommt einen Abschnitt `## [X.Y.Z] - JJJJ-MM-TT`; der Workflow Release übernimmt ihn in die Release-Notes.
 
+## [Unreleased]
+
+### Hinzugefügt
+
+- **Mehrere Quellen im Kern.** Ein Lauf liest eine Liste von Quellen, jede unter einem Namen; der Hibiscus Server heißt `hibiscus` und ist weiter die einzige mitgelieferte Quelle. Eine Quelle, die sich nicht lesen lässt, lässt nur die Konten scheitern, die sie halten kann; die Konten der anderen gehen im selben Lauf durch. Der Lauf wird einmal wiederholt, wenn irgendeine Quelle ausfiel, und ein Nachholen bleibt offen, bis ein Lauf alle Quellen gelesen hat. Ein Konto, das zwei Quellen anbieten, wird von keiner geliefert. Siehe [Architektur](docs/architektur.md#quellen) und [Betrieb](docs/betrieb.md#eine-quelle-fällt-aus).
+- **Konten ohne IBAN.** Ein Konto kann statt an seiner IBAN an einer Kontonummer zu erkennen sein; in ERPNext findet Bankbote dann das eine Bankkonto des Unternehmens, dessen `bank_account_no` sie hält, verglichen in Großbuchstaben und ohne Leerraum. Log und Bericht zeigen sie maskiert, etwa `WALLET:AB…MN:EUR`. Die Liste der Bankkonten fragt dafür zusätzlich `bank_account_no` ab; das Recht Read auf Bank Account genügt, belegt gegen ein laufendes ERPNext 16.
+- **Kennung der Art `p`** für Umsätze, die eine Quelle selbst kennzeichnet: aus Kontoschlüssel, Tag und ID der Quelle, Betrag und Teil, immer mit der laufenden Nummer 1; zwei verschiedene Umsätze mit demselben Schlüssel werden nicht geliefert, genau gleiche einmal. Die Arten `r` und `c` und jede bisherige Kennung bleiben unverändert. Siehe [Architektur](docs/architektur.md#art-p-der-umsatz-kennzeichnet-sich-selbst).
+- Health-Endpunkt: `lastRun.sources` mit jeder Quelle, der Zahl ihrer Konten und ihrem Fehler; bei einem Konto ohne Zuordnung `source`. Mit mehreren Quellen nennt auch das Log jede Quelle. Für Konten mit IBAN bleiben Log und Health-Ausgabe sonst, wie sie waren.
+
 ## [0.4.1] - 2026-11-29
 
 ### Hinzugefügt

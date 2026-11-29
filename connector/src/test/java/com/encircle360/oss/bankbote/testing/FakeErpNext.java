@@ -38,8 +38,14 @@ public final class FakeErpNext implements AutoCloseable {
   private static final java.util.regex.Pattern CONTROL =
       java.util.regex.Pattern.compile("[\\x00-\\x1f\\x7f]");
 
-  /** A bank account of the fake. */
-  public record BankAccount(String name, String iban, boolean companyAccount) {}
+  /** A bank account of the fake, with an IBAN or an account number, empty when it has none. */
+  public record BankAccount(
+      String name, String iban, String bankAccountNo, boolean companyAccount) {
+
+    public BankAccount(String name, String iban, boolean companyAccount) {
+      this(name, iban, "", companyAccount);
+    }
+  }
 
   /** A part of a multipart form, with the file name it came with or null. */
   public record Part(String fileName, byte[] content) {
@@ -99,6 +105,12 @@ public final class FakeErpNext implements AutoCloseable {
 
   public FakeErpNext bankAccount(String name, String iban, boolean companyAccount) {
     bankAccounts.add(new BankAccount(name, iban, companyAccount));
+    return this;
+  }
+
+  /** A bank account without an IBAN, known by the field {@code bank_account_no}. */
+  public FakeErpNext bankAccountNo(String name, String bankAccountNo, boolean companyAccount) {
+    bankAccounts.add(new BankAccount(name, "", bankAccountNo, companyAccount));
     return this;
   }
 
@@ -266,6 +278,9 @@ public final class FakeErpNext implements AutoCloseable {
                 ObjectNode node = JSON.createObjectNode();
                 node.put("name", account.name());
                 node.put("iban", account.iban());
+                if (requested(query, "bank_account_no")) {
+                  node.put("bank_account_no", account.bankAccountNo());
+                }
                 return node;
               })
               .toList(),
@@ -615,8 +630,23 @@ public final class FakeErpNext implements AutoCloseable {
     Map<String, Object> fields = new LinkedHashMap<>();
     fields.put("is_company_account", account.companyAccount() ? 1 : 0);
     fields.put("iban", account.iban());
+    fields.put("bank_account_no", account.bankAccountNo());
     fields.put("name", account.name());
     return matches(fields, query);
+  }
+
+  /** Frappe answers only the fields a list asks for. */
+  private static boolean requested(Map<String, String> query, String field) {
+    String fields = query.get("fields");
+    if (fields == null) {
+      return false;
+    }
+    for (JsonNode name : JSON.readTree(fields)) {
+      if (name.asString().equals(field)) {
+        return true;
+      }
+    }
+    return false;
   }
 
   private static boolean matches(ObjectNode doc, Map<String, String> query) {

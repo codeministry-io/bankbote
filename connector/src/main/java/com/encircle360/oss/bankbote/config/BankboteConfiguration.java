@@ -17,16 +17,35 @@ import com.encircle360.oss.bankbote.statements.StatementDirectory;
 import com.encircle360.oss.bankbote.tls.TlsContexts;
 import java.time.Clock;
 import java.time.ZoneId;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.stream.Collectors;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.scheduling.annotation.EnableScheduling;
 
-/** Builds Bankbote from its checked configuration. */
+/**
+ * Builds Bankbote from its checked configuration: Hibiscus Server as the source {@value
+ * Delivery.Source#HIBISCUS}, and after it every further source in the context, each a bean of type
+ * {@link Delivery.Source} with a name of its own.
+ */
 @Configuration(proxyBeanMethods = false)
 @EnableScheduling
 public class BankboteConfiguration {
+
+  private final List<Delivery.Source> furtherSources;
+
+  /** Bankbote with Hibiscus Server as its only source. */
+  public BankboteConfiguration() {
+    this.furtherSources = List.of();
+  }
+
+  @Autowired
+  public BankboteConfiguration(ObjectProvider<Delivery.Source> furtherSources) {
+    this.furtherSources = furtherSources.orderedStream().toList();
+  }
 
   @Bean
   RunCoordinator runCoordinator(BankboteProperties properties) {
@@ -49,10 +68,13 @@ public class BankboteConfiguration {
         properties.accounts().stream()
             .map(account -> new Route(Iban.parse(account.iban()), account.target()))
             .toList();
+    List<Delivery.Source> sources = new ArrayList<>();
+    sources.add(new Delivery.Source(Delivery.Source.HIBISCUS, source));
+    sources.addAll(furtherSources);
     Statements statements = properties.statements();
     Delivery delivery =
         new Delivery(
-            source,
+            sources,
             routes,
             targets,
             clock,

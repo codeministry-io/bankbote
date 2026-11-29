@@ -1,5 +1,7 @@
 package com.encircle360.oss.bankbote.delivery;
 
+import com.encircle360.oss.bankbote.account.AccountKey;
+import com.encircle360.oss.bankbote.account.AccountNumber;
 import com.encircle360.oss.bankbote.account.Iban;
 import com.encircle360.oss.bankbote.erpnext.AttachedFile;
 import com.encircle360.oss.bankbote.erpnext.CompanyBankAccount;
@@ -11,6 +13,7 @@ import com.encircle360.oss.bankbote.erpnext.InsertedTransaction;
 import com.encircle360.oss.bankbote.erpnext.StatementDocument;
 import com.encircle360.oss.bankbote.source.SourceAccount;
 import com.encircle360.oss.bankbote.source.SourceEntries;
+import com.encircle360.oss.bankbote.source.SourceEntries.Unreadable;
 import com.encircle360.oss.bankbote.source.SourceException;
 import com.encircle360.oss.bankbote.source.SourceTransaction;
 import com.encircle360.oss.bankbote.source.TransactionSource;
@@ -41,8 +44,12 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 /**
- * One run: reads the accounts of the source, delivers the booked transactions of each mapped
+ * One run: reads the accounts of every source, delivers the booked transactions of each mapped
  * account to its one target and leaves every other account alone.
+ *
+ * <p>Sources are independent: one that cannot be read fails only the routed accounts it may hold
+ * ({@link TransactionSource#mayHold}), and the run delivers the others. An account that two sources
+ * hold is delivered by neither. When no source can be read, no target is asked.
  *
  * <p>Targets run side by side, each in its own virtual thread with its own client, so a target that
  * is down, slow or refuses its key delays and fails only its own accounts. Within a target the
@@ -85,18 +92,36 @@ public final class Delivery {
     }
   }
 
-  private final TransactionSource source;
+  /**
+   * A source of a run under the name that reports and logs give it.
+   *
+   * @param name a short name, such as {@value #HIBISCUS}
+   * @param source the source
+   */
+  public record Source(String name, TransactionSource source) {
+
+    /** The name of Hibiscus Server, also of the one source of a delivery built without names. */
+    public static final String HIBISCUS = "hibiscus";
+  }
+
+  /** A source account and the source that holds it. */
+  private record Held(Source source, SourceAccount account) {}
+
+  private final List<Source> sources;
   private final List<Route> routes;
   private final List<ErpNextClient> targets;
   private final Clock clock;
   private final Statements statements;
 
+  /** A delivery from Hibiscus Server alone, without statements. */
   public Delivery(
       TransactionSource source, List<Route> routes, List<ErpNextClient> targets, Clock clock) {
     this(source, routes, targets, clock, null);
   }
 
   /**
+   * A delivery from Hibiscus Server alone.
+   *
    * @param statements where statements come from and go to, or null when they are not delivered
    */
   public Delivery(
@@ -105,7 +130,35 @@ public final class Delivery {
       List<ErpNextClient> targets,
       Clock clock,
       Statements statements) {
-    this.source = source;
+    this(List.of(new Source(Source.HIBISCUS, source)), routes, targets, clock, statements);
+  }
+
+  /** A delivery from several sources, without statements. */
+  public Delivery(
+      List<Source> sources, List<Route> routes, List<ErpNextClient> targets, Clock clock) {
+    this(sources, routes, targets, clock, null);
+  }
+
+  /**
+   * @param sources the sources in the order the reports give them, each with its own name
+   * @param statements where statements come from and go to, or null when they are not delivered
+   */
+  public Delivery(
+      List<Source> sources,
+      List<Route> routes,
+      List<ErpNextClient> targets,
+      Clock clock,
+      Statements statements) {
+    if (sources.isEmpty()) {
+      throw new IllegalArgumentException("a delivery needs at least one source");
+    }
+    Set<String> names = new HashSet<>();
+    for (Source source : sources) {
+      if (!names.add(source.name())) {
+        throw new IllegalArgumentException("two sources are named " + source.name());
+      }
+    }
+    this.sources = List.copyOf(sources);
     this.routes = List.copyOf(routes);
     this.targets = List.copyOf(targets);
     this.clock = clock;
@@ -115,28 +168,45 @@ public final class Delivery {
   /** Delivers what is missing of the transactions booked on {@code from} or later. */
   public RunReport run(LocalDate from) {
     Instant startedAt = clock.instant();
-    List<SourceAccount> accounts;
-    try {
-      accounts = source.accounts();
-    } catch (SourceException e) {
-      return new RunReport(startedAt, clock.instant(), from, e.getMessage(), List.of(), List.of());
+    List<SourceReport> read = new ArrayList<>();
+    Map<Source, List<SourceAccount>> listed = new LinkedHashMap<>();
+    for (Source source : sources) {
+      try {
+        List<SourceAccount> accounts = source.source().accounts();
+        listed.put(source, accounts);
+        read.add(new SourceReport(source.name(), accounts.size(), null));
+      } catch (SourceException e) {
+        read.add(new SourceReport(source.name(), 0, e.getMessage()));
+      }
     }
-    Map<Iban, List<SourceAccount>> byIban = new LinkedHashMap<>();
-    List<SourceAccount> withoutIban = new ArrayList<>();
-    for (SourceAccount account : accounts) {
-      account
-          .validIban()
-          .ifPresentOrElse(
-              iban -> byIban.computeIfAbsent(iban, key -> new ArrayList<>()).add(account),
-              () -> withoutIban.add(account));
+    String sourceError = sourceError(read);
+    if (listed.isEmpty()) {
+      return new RunReport(
+          startedAt, clock.instant(), from, sourceError, read, List.of(), List.of(), null);
     }
+    Map<AccountKey, List<Held>> byKey = new LinkedHashMap<>();
+    List<Held> withoutKey = new ArrayList<>();
+    listed.forEach((source, accounts) -> {
+      for (SourceAccount account : accounts) {
+        account
+            .key()
+            .ifPresentOrElse(
+                key ->
+                    byKey
+                        .computeIfAbsent(key, k -> new ArrayList<>())
+                        .add(new Held(source, account)),
+                () -> withoutKey.add(new Held(source, account)));
+      }
+    });
+    List<String> unread =
+        read.stream().filter(report -> !report.successful()).map(SourceReport::name).toList();
     List<TargetReport> reports = new ArrayList<>();
     try (ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor()) {
       List<Future<TargetReport>> futures = new ArrayList<>();
       for (ErpNextClient target : targets) {
         List<Route> own =
             routes.stream().filter(route -> route.target().equals(target.target())).toList();
-        futures.add(executor.submit(() -> new TargetRun(target, own, byIban, from).run()));
+        futures.add(executor.submit(() -> new TargetRun(target, own, byKey, unread, from).run()));
       }
       for (Future<TargetReport> future : futures) {
         reports.add(future.get());
@@ -147,22 +217,45 @@ public final class Delivery {
     } catch (ExecutionException e) {
       throw new IllegalStateException("a target run failed unexpectedly", e.getCause());
     }
-    List<UnmappedAccount> unmapped = unmapped(byIban, withoutIban, from);
+    List<UnmappedAccount> unmapped = unmapped(listed.keySet(), byKey, withoutKey, from);
     return new RunReport(
         startedAt,
         clock.instant(),
         from,
-        null,
+        sourceError,
+        read,
         reports,
         unmapped,
         statements == null ? null : unmappedStatements());
+  }
+
+  /**
+   * The error of the sources that could not be read: with one source its message as it is, with
+   * several each by its name.
+   */
+  private String sourceError(List<SourceReport> read) {
+    List<SourceReport> failed = read.stream().filter(report -> !report.successful()).toList();
+    if (failed.isEmpty()) {
+      return null;
+    }
+    if (sources.size() == 1) {
+      return failed.getFirst().error();
+    }
+    return failed.stream()
+        .map(report -> report.name() + ": " + report.error())
+        .collect(Collectors.joining("; "));
   }
 
   private List<UnmappedDirectory> unmappedStatements() {
     try {
       return statements
           .source()
-          .unmapped(routes.stream().map(Route::iban).collect(Collectors.toSet()));
+          .unmapped(
+              routes.stream()
+                  .map(Route::account)
+                  .filter(Iban.class::isInstance)
+                  .map(Iban.class::cast)
+                  .collect(Collectors.toSet()));
     } catch (IOException | RuntimeException e) {
       LOG.warn(
           "the statements directory cannot be read for unmapped accounts: {}",
@@ -172,21 +265,36 @@ public final class Delivery {
   }
 
   private List<UnmappedAccount> unmapped(
-      Map<Iban, List<SourceAccount>> byIban, List<SourceAccount> withoutIban, LocalDate from) {
+      Set<Source> read, Map<AccountKey, List<Held>> byKey, List<Held> withoutKey, LocalDate from) {
     List<UnmappedAccount> unmapped = new ArrayList<>();
-    byIban.forEach((iban, accounts) -> {
-      if (routes.stream().noneMatch(route -> route.iban().equals(iban))) {
-        accounts.forEach(account ->
-            unmapped.add(new UnmappedAccount(iban.masked(), account.id(), found(account, from))));
-      }
-    });
-    withoutIban.forEach(account -> unmapped.add(new UnmappedAccount("none", account.id(), 0)));
+    for (Source source : read) {
+      byKey.forEach((key, held) -> {
+        if (routes.stream().noneMatch(route -> route.account().equals(key))) {
+          held.stream()
+              .filter(entry -> entry.source().equals(source))
+              .forEach(entry ->
+                  unmapped.add(
+                      new UnmappedAccount(
+                          key.masked(),
+                          key.kind(),
+                          source.name(),
+                          entry.account().id(),
+                          found(entry, from))));
+        }
+      });
+      withoutKey.stream()
+          .filter(entry -> entry.source().equals(source))
+          .forEach(entry ->
+              unmapped.add(
+                  new UnmappedAccount(
+                      "none", AccountKey.Kind.IBAN, source.name(), entry.account().id(), 0)));
+    }
     return unmapped;
   }
 
-  private int found(SourceAccount account, LocalDate from) {
+  private static int found(Held held, LocalDate from) {
     try {
-      SourceEntries entries = source.transactions(account, from);
+      SourceEntries entries = held.source().source().transactions(held.account(), from);
       return entries.transactions().size() + entries.unreadable().size();
     } catch (SourceException e) {
       return -1;
@@ -198,7 +306,8 @@ public final class Delivery {
 
     private final ErpNextClient target;
     private final List<Route> routes;
-    private final Map<Iban, List<SourceAccount>> sourceAccounts;
+    private final Map<AccountKey, List<Held>> sourceAccounts;
+    private final List<String> unread;
     private final LocalDate from;
     private List<CompanyBankAccount> companyAccounts;
     private String stopped;
@@ -210,11 +319,13 @@ public final class Delivery {
     TargetRun(
         ErpNextClient target,
         List<Route> routes,
-        Map<Iban, List<SourceAccount>> sourceAccounts,
+        Map<AccountKey, List<Held>> sourceAccounts,
+        List<String> unread,
         LocalDate from) {
       this.target = target;
       this.routes = routes;
       this.sourceAccounts = sourceAccounts;
+      this.unread = unread;
       this.from = from;
       this.mode = statements == null ? null : statements.mode(target.target());
     }
@@ -222,11 +333,13 @@ public final class Delivery {
     TargetReport run() {
       List<AccountReport> accounts = new ArrayList<>();
       for (Route route : routes) {
-        accounts.add(account(route.iban()));
+        accounts.add(account(route.account()));
       }
       if (statements != null) {
         for (int i = 0; i < routes.size(); i++) {
-          accounts.set(i, accounts.get(i).withStatements(statements(routes.get(i).iban())));
+          if (routes.get(i).account() instanceof Iban iban) {
+            accounts.set(i, accounts.get(i).withStatements(statements(iban)));
+          }
         }
       }
       return new TargetReport(
@@ -433,19 +546,47 @@ public final class Delivery {
       }
     }
 
-    private AccountReport account(Iban iban) {
-      Tally tally = new Tally(iban);
-      List<SourceAccount> matches = sourceAccounts.getOrDefault(iban, List.of());
-      if (matches.size() != 1) {
+    private AccountReport account(AccountKey key) {
+      Tally tally = new Tally(key);
+      List<String> missing =
+          sources.stream()
+              .filter(source -> unread.contains(source.name()) && source.source().mayHold(key))
+              .map(Source::name)
+              .toList();
+      if (!missing.isEmpty()) {
         return tally.error(
-            matches.isEmpty()
-                ? "the source has no account with this IBAN"
-                : "the source has " + matches.size() + " accounts with this IBAN");
+            (missing.size() == 1 ? "the source " : "the sources ")
+                + names(missing)
+                + " could not be read in this run");
       }
-      SourceAccount account = matches.getFirst();
+      List<Held> matches = sourceAccounts.getOrDefault(key, List.of());
+      List<String> holders = matches.stream().map(held -> held.source().name()).distinct().toList();
+      if (holders.size() > 1) {
+        return tally.error(
+            "the sources "
+                + names(holders)
+                + " each have an account with this "
+                + key.kind().noun());
+      }
+      String noun = key.kind().noun();
+      boolean single = sources.size() == 1;
+      if (matches.isEmpty()) {
+        return tally.error(
+            (single ? "the source has no" : "no source has an") + " account with this " + noun);
+      }
+      if (matches.size() > 1) {
+        return tally.error(
+            (single ? "the source" : "the source " + holders.getFirst())
+                + " has "
+                + matches.size()
+                + " accounts with this "
+                + noun);
+      }
+      Held held = matches.getFirst();
+      SourceAccount account = held.account();
       SourceEntries entries;
       try {
-        entries = source.transactions(account, from);
+        entries = held.source().source().transactions(account, from);
       } catch (SourceException e) {
         return tally.error(e.getMessage());
       }
@@ -457,7 +598,7 @@ public final class Delivery {
               LOG.warn(
                   "transaction {} of account {} cannot be read: {}",
                   entry.id(),
-                  iban,
+                  key,
                   entry.reason()));
       if (!entries.unreadable().isEmpty()) {
         tally.error = entries.unreadable().size() + " transaction(s) cannot be read at the source";
@@ -469,18 +610,45 @@ public final class Delivery {
               .toList();
       tally.pending = entries.transactions().size() - booked.size();
       if (!booked.isEmpty()) {
-        TransactionIds.Assignment ids = TransactionIds.assign(iban, booked);
+        TransactionIds.Assignment ids = TransactionIds.assign(key, booked);
         tally.withBankId = ids.withBankId();
         if (ids.sharedBankIds() > 0) {
           LOG.warn(
               "{} booked transaction(s) of account {} share a bank transaction id with a"
                   + " transaction of other content; each is delivered under its running number",
               ids.sharedBankIds(),
-              iban);
+              key);
         }
-        deliver(account, booked, ids.transactionIds(), tally);
+        identification(key, ids, tally);
+        deliver(account, ids.transactions(), ids.transactionIds(), tally);
       }
       return tally.report();
+    }
+
+    /**
+     * Counts what could not be identified as failed and copies of a transaction that identifies
+     * itself as found only once.
+     */
+    private void identification(AccountKey key, TransactionIds.Assignment ids, Tally tally) {
+      if (ids.merged() > 0) {
+        tally.found -= ids.merged();
+        LOG.info(
+            "{} transaction(s) of account {} were listed more than once by the source and are"
+                + " delivered once",
+            ids.merged(),
+            key);
+      }
+      for (Unreadable entry : ids.unreadable()) {
+        LOG.warn(
+            "transaction {} of account {} cannot be identified: {}",
+            entry.id(),
+            key,
+            entry.reason());
+      }
+      if (!ids.unreadable().isEmpty()) {
+        tally.failed += ids.unreadable().size();
+        tally.error = ids.unreadable().size() + " transaction(s) cannot be identified";
+      }
     }
 
     private void deliver(
@@ -493,7 +661,7 @@ public final class Delivery {
         if (stopped != null) {
           throw new Stop(stopped);
         }
-        String bankAccount = bankAccount(tally.iban);
+        String bankAccount = bankAccount(tally.key);
         Map<String, List<ExistingTransaction>> existing =
             target.existing(bankAccount, transactionIds).stream()
                 .collect(Collectors.groupingBy(ExistingTransaction::transactionId));
@@ -513,8 +681,8 @@ public final class Delivery {
             }
             LOG.warn(
                 "transaction {} of account {} was not delivered: {}",
-                transaction.id(),
-                tally.iban,
+                transaction.identity() == null ? transaction.id() : transactionIds.get(i),
+                tally.key,
                 e.getMessage());
             tally.failed++;
             tally.error = e.getMessage();
@@ -585,25 +753,46 @@ public final class Delivery {
               + " as a draft; submit or delete it there");
     }
 
-    private String bankAccount(Iban iban) throws ErpNextException, Stop {
+    private String bankAccount(AccountKey key) throws ErpNextException, Stop {
       if (companyAccounts == null) {
         companyAccounts = target.companyBankAccounts();
       }
       List<String> names =
           companyAccounts.stream()
-              .filter(account -> Iban.tryParse(account.iban()).equals(Optional.of(iban)))
+              .filter(account -> holds(account, key))
               .map(CompanyBankAccount::name)
               .toList();
       if (names.size() != 1) {
+        String noun = key.kind().noun();
         throw new Stop(
             "ERPNext "
                 + target.target()
                 + (names.isEmpty()
-                    ? " has no company bank account with this IBAN"
-                    : " has " + names.size() + " company bank accounts with this IBAN"));
+                    ? " has no company bank account with this " + noun
+                    : " has " + names.size() + " company bank accounts with this " + noun));
       }
       return names.getFirst();
     }
+  }
+
+  /**
+   * Whether a company Bank Account holds the key in its field: an IBAN compared as an IBAN, an
+   * account number in upper case and without blanks.
+   */
+  private static boolean holds(CompanyBankAccount account, AccountKey key) {
+    return switch (key) {
+      case Iban iban -> Iban.tryParse(account.iban()).equals(Optional.of(iban));
+      case AccountNumber number ->
+          AccountNumber.normalise(account.bankAccountNo()).equals(number.value());
+    };
+  }
+
+  /** Names in a sentence: {@code a}, {@code a and b}, {@code a, b and c}. */
+  private static String names(List<String> names) {
+    if (names.size() == 1) {
+      return names.getFirst();
+    }
+    return String.join(", ", names.subList(0, names.size() - 1)) + " and " + names.getLast();
   }
 
   /** Ends the delivery of one account without stopping the target. */
@@ -627,7 +816,7 @@ public final class Delivery {
   }
 
   private static final class Tally {
-    private final Iban iban;
+    private final AccountKey key;
     private int found;
     private int delivered;
     private int existing;
@@ -636,8 +825,8 @@ public final class Delivery {
     private int withBankId;
     private String error;
 
-    Tally(Iban iban) {
-      this.iban = iban;
+    Tally(AccountKey key) {
+      this.key = key;
     }
 
     AccountReport error(String message) {
@@ -647,7 +836,16 @@ public final class Delivery {
 
     AccountReport report() {
       return new AccountReport(
-          iban.masked(), found, delivered, existing, pending, failed, withBankId, error);
+          key.masked(),
+          key.kind(),
+          found,
+          delivered,
+          existing,
+          pending,
+          failed,
+          withBankId,
+          error,
+          null);
     }
   }
 }

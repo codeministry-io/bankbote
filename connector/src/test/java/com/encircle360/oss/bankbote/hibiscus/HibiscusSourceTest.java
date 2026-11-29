@@ -3,6 +3,8 @@ package com.encircle360.oss.bankbote.hibiscus;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.encircle360.oss.bankbote.account.AccountNumber;
+import com.encircle360.oss.bankbote.account.Iban;
 import com.encircle360.oss.bankbote.secret.Secret;
 import com.encircle360.oss.bankbote.source.SourceAccount;
 import com.encircle360.oss.bankbote.source.SourceEntries;
@@ -518,6 +520,12 @@ class HibiscusSourceTest {
                     "TX-1")
                 .toString())
         .isEqualTo("SourceTransaction[id=41]");
+  }
+
+  @Test
+  void holdsOnlyAccountsKnownByTheirIban() {
+    assertThat(source.mayHold(Iban.parse("DE17123456780000000001"))).isTrue();
+    assertThat(source.mayHold(AccountNumber.parse("WALLET:ABCDEFGHJKLMN:EUR"))).isFalse();
   }
 
   @Test

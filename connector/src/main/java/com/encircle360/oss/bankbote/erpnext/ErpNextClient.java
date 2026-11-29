@@ -127,8 +127,10 @@ public final class ErpNextClient {
         list(
             BANK_ACCOUNT,
             List.of(List.of("is_company_account", "=", 1)),
-            List.of("name", "iban"))) {
-      accounts.add(new CompanyBankAccount(text(row, "name"), text(row, "iban")));
+            List.of("name", "iban", "bank_account_no"))) {
+      accounts.add(
+          new CompanyBankAccount(
+              text(row, "name"), text(row, "iban"), text(row, "bank_account_no")));
     }
     return accounts;
   }

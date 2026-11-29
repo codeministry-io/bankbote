@@ -3,7 +3,10 @@ package com.encircle360.oss.bankbote.delivery;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.encircle360.oss.bankbote.account.AccountNumber;
 import com.encircle360.oss.bankbote.account.Iban;
+import com.encircle360.oss.bankbote.source.SourceEntries.Unreadable;
+import com.encircle360.oss.bankbote.source.SourceIdentity;
 import com.encircle360.oss.bankbote.source.SourceTransaction;
 import java.math.BigDecimal;
 import java.time.LocalDate;
@@ -328,6 +331,200 @@ class TransactionIdsTest {
         IntStream.rangeClosed(1, 120).mapToObj(i -> invoice(Integer.toString(i), "")).toList();
 
     assertThat(ids(many)).doesNotHaveDuplicates().last().asString().endsWith("-120");
+  }
+
+  private static final AccountNumber WALLET = AccountNumber.parse("WALLET:ABCDEFGHJKLMN:EUR");
+
+  /** A transaction that identifies itself, with an invented id of its source. */
+  private static SourceTransaction identified(
+      String id, String day, String amount, String sourceId, String part) {
+    return new SourceTransaction(
+        id,
+        LocalDate.parse(day),
+        null,
+        new BigDecimal(amount),
+        false,
+        "Invoice " + id,
+        "Example Customer",
+        "",
+        "T0006",
+        "",
+        "",
+        new SourceIdentity(LocalDate.parse(day), sourceId, part));
+  }
+
+  /**
+   * The vectors of the kind p in docs/architektur.md, each computed a second way from its canonical
+   * form, for example {@code printf '%s'
+   * 'b1|p|WALLET:ABCDEFGHJKLMN:EUR|2026-11-20|-119|7XY12345AB678901C|m' | sha256sum | cut -c1-32}.
+   */
+  @Test
+  void derivesTheDocumentedVectorsOfTransactionsThatIdentifyThemselves() {
+    assertThat(
+            TransactionIds.transactionId(
+                WALLET, identified("1", "2026-11-20", "-119.00", "7XY12345AB678901C", "m"), 1))
+        .isEqualTo("b1-p-ab6f01306a570453af4b360725f81376-1");
+    assertThat(
+            TransactionIds.transactionId(
+                WALLET, identified("2", "2026-11-20", "-3.79", "7XY12345AB678901C", "f"), 1))
+        .isEqualTo("b1-p-f0ffa378a28754956ca50f9bfb6e3d25-1");
+    assertThat(
+            TransactionIds.transactionId(
+                AccountNumber.parse("wallet:abcdefghjklmn:usd"),
+                identified("3", "2026-11-22", "1234.560", "1ab-23cd 45", "m"),
+                1))
+        .isEqualTo("b1-p-5f2629f11c8c857a5083f9fdc8adf4c7-1");
+    assertThat(
+            TransactionIds.transactionId(
+                A1, identified("4", "2026-11-21", "0.00", "TX-2026-0001", "m"), 1))
+        .isEqualTo("b1-p-5139bf1ca37ab9d58113fd9b8a73177d-1");
+    assertThat(
+            TransactionIds.canonical(
+                "p", WALLET.value(), "2026-11-20", "-119", "7XY12345AB678901C", "m"))
+        .isEqualTo("b1|p|WALLET:ABCDEFGHJKLMN:EUR|2026-11-20|-119|7XY12345AB678901C|m");
+  }
+
+  @Test
+  void theIdentifierOfKindPDependsOnTheDayOfTheSourceNotOnTheBookingDateOrTheTexts() {
+    SourceTransaction original = identified("1", "2026-11-20", "-119.00", "7XY12345AB678901C", "m");
+    SourceTransaction otherBooking =
+        new SourceTransaction(
+            "9",
+            LocalDate.of(2026, 11, 21),
+            LocalDate.of(2026, 11, 22),
+            new BigDecimal("-119"),
+            false,
+            "other purpose",
+            "other name",
+            "DE87123456780000000002",
+            "other type",
+            "other reference",
+            "other bank id",
+            original.identity());
+
+    assertThat(TransactionIds.key(WALLET, otherBooking))
+        .isEqualTo(TransactionIds.key(WALLET, original));
+    assertThat(
+            TransactionIds.key(
+                WALLET, identified("1", "2026-11-21", "-119", "7XY12345AB678901C", "m")))
+        .isNotEqualTo(TransactionIds.key(WALLET, original));
+  }
+
+  @Test
+  void transactionsThatIdentifyThemselvesAlwaysHaveTheNumberOneAndExactDuplicatesAreMerged() {
+    SourceTransaction main = identified("1", "2026-11-20", "-119.00", "7XY12345AB678901C", "m");
+    SourceTransaction fee = identified("2", "2026-11-20", "-3.79", "7XY12345AB678901C", "f");
+    SourceTransaction listedTwice =
+        new SourceTransaction(
+            "7",
+            main.bookingDate(),
+            main.valueDate(),
+            main.amount(),
+            false,
+            main.purpose(),
+            main.counterpartyName(),
+            main.counterpartyAccount(),
+            main.type(),
+            main.reference(),
+            main.bankId(),
+            main.identity());
+
+    TransactionIds.Assignment assignment =
+        TransactionIds.assign(WALLET, List.of(main, fee, listedTwice));
+
+    assertThat(assignment.transactions()).containsExactly(main, fee);
+    assertThat(assignment.transactionIds())
+        .containsExactly(
+            "b1-p-ab6f01306a570453af4b360725f81376-1", "b1-p-f0ffa378a28754956ca50f9bfb6e3d25-1");
+    assertThat(assignment.merged()).isEqualTo(1);
+    assertThat(assignment.unreadable()).isEmpty();
+    assertThat(assignment.withBankId()).isZero();
+  }
+
+  @Test
+  void twoDifferentTransactionsWithTheSameIdentifierAreNeitherDeliveredAndBothUnreadable() {
+    SourceTransaction one = identified("1", "2026-11-20", "-119.00", "7XY12345AB678901C", "m");
+    SourceTransaction other =
+        new SourceTransaction(
+            "2",
+            one.bookingDate(),
+            null,
+            one.amount(),
+            false,
+            "another purpose",
+            "",
+            "",
+            "",
+            "",
+            "",
+            one.identity());
+    SourceTransaction fine = identified("3", "2026-11-20", "5", "8XY12345AB678901C", "m");
+
+    TransactionIds.Assignment assignment = TransactionIds.assign(WALLET, List.of(one, other, fine));
+
+    assertThat(assignment.transactions()).containsExactly(fine);
+    assertThat(assignment.unreadable())
+        .containsExactly(
+            new Unreadable(
+                "b1-p-ab6f01306a570453af4b360725f81376-1",
+                "shares its identifier with a transaction of other content"),
+            new Unreadable(
+                "b1-p-ab6f01306a570453af4b360725f81376-1",
+                "shares its identifier with a transaction of other content"));
+    assertThat(assignment.merged()).isZero();
+  }
+
+  @Test
+  void aTransactionOfAnAccountWithoutIbanMustIdentifyItselfAndAnIdentityMustBeComplete() {
+    SourceTransaction plain = invoice("1", "");
+    SourceTransaction noId = identified("2", "2026-11-20", "1", " -/ ", "m");
+    SourceTransaction noDay =
+        new SourceTransaction(
+            "3",
+            LocalDate.of(2026, 11, 20),
+            null,
+            BigDecimal.ONE,
+            false,
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            new SourceIdentity(null, "7XY", "m"));
+    SourceTransaction badPart = identified("4", "2026-11-20", "1", "7XY", "M");
+    SourceTransaction noPart = identified("5", "2026-11-20", "1", "7XY", null);
+
+    TransactionIds.Assignment assignment =
+        TransactionIds.assign(WALLET, List.of(plain, noId, noDay, badPart, noPart));
+
+    assertThat(assignment.transactions()).isEmpty();
+    assertThat(assignment.transactionIds()).isEmpty();
+    assertThat(assignment.unreadable())
+        .containsExactly(
+            new Unreadable(
+                "1", "does not identify itself, which an account without an IBAN requires"),
+            new Unreadable("2", "has no id of the source"),
+            new Unreadable("3", "has no day of the source"),
+            new Unreadable("4", "has no part marker of lower case letters"),
+            new Unreadable("5", "has no part marker of lower case letters"));
+  }
+
+  @Test
+  void anIbanAccountMixesBothKindsAndTheRunningNumbersCountOnlyTheOthers() {
+    SourceTransaction identifiedOne = identified("1", "2026-11-20", "-119.00", "TX-1", "m");
+
+    TransactionIds.Assignment assignment =
+        TransactionIds.assign(A1, List.of(invoice("2", ""), identifiedOne, invoice("3", "")));
+
+    assertThat(assignment.transactions())
+        .containsExactly(invoice("2", ""), identifiedOne, invoice("3", ""));
+    assertThat(assignment.transactionIds())
+        .containsExactly(
+            key(invoice("2", "")) + "-1",
+            TransactionIds.key(A1, identifiedOne) + "-1",
+            key(invoice("2", "")) + "-2");
+    assertThat(TransactionIds.key(A1, identifiedOne)).startsWith("b1-p-");
   }
 
   @Test

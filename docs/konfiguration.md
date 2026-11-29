@@ -45,10 +45,10 @@ Die Meldungen nennen Schlüssel, Pfade und maskierte IBANs, nie den Inhalt einer
 | Schlüssel | Vorgabe | Bedeutung und Prüfung |
 |---|---|---|
 | `bankbote.lookback-days` | `14` | wie viele Tage ein Lauf zurückschaut, 1 bis 9996. Ein Fenster, das länger ist als die längste Pause des Hibiscus Servers, verpasst nichts |
-| `bankbote.backfill-from` | – | erster Buchungstag jedes Laufs nach dem Start, bis einer davon ganz durchgegangen ist (Quelle gelesen, jedes Ziel und jedes Konto ohne Fehler bei den Umsätzen; Kontoauszüge zählen nicht), `JJJJ-MM-TT`, nicht in der Zukunft. Danach gilt wieder `lookback-days`. Nach dem Nachholen wieder entfernen, sonst wiederholt jeder Neustart es. Siehe [Nachholen](betrieb.md#nachholen) |
+| `bankbote.backfill-from` | – | erster Buchungstag jedes Laufs nach dem Start, bis einer davon ganz durchgegangen ist (jede Quelle gelesen, jedes Ziel und jedes Konto ohne Fehler bei den Umsätzen; Kontoauszüge zählen nicht), `JJJJ-MM-TT`, nicht in der Zukunft. Danach gilt wieder `lookback-days`. Nach dem Nachholen wieder entfernen, sonst wiederholt jeder Neustart es. Siehe [Nachholen](betrieb.md#nachholen) |
 | `bankbote.time-zone` | `Europe/Berlin` | Zeitzone, die bestimmt, welcher Tag heute ist, für Fenster und Zeitplan |
 | `bankbote.schedule` | `0 0 * * * *` | Zeitplan als Cron-Ausdruck von Spring (Sekunde, Minute, Stunde, Tag, Monat, Wochentag), `-` für keinen |
-| `bankbote.notify-delay` | `60s` | Wartezeit nach einer Benachrichtigung des Hibiscus Servers und vor der einmaligen Wiederholung eines Laufs, der die Quelle nicht lesen konnte; nicht negativ |
+| `bankbote.notify-delay` | `60s` | Wartezeit nach einer Benachrichtigung des Hibiscus Servers und vor der einmaligen Wiederholung eines Laufs, der eine Quelle nicht lesen konnte; nicht negativ |
 
 ## Hibiscus Server
 

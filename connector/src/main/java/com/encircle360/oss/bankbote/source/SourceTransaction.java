@@ -22,6 +22,9 @@ import java.time.LocalDate;
  * @param type the kind of transaction as the bank names it
  * @param reference the reference that identifies the payment, such as the SEPA end-to-end id
  * @param bankId the id the bank gave the transaction, as the source holds it
+ * @param identity what identifies the transaction when the source identifies it itself, or null for
+ *     the identifier from bank reference or content; the {@code id} of such a transaction may
+ *     appear in logs and must not be the id of the record at the source
  */
 public record SourceTransaction(
     String id,
@@ -34,7 +37,36 @@ public record SourceTransaction(
     String counterpartyAccount,
     String type,
     String reference,
-    String bankId) {
+    String bankId,
+    SourceIdentity identity) {
+
+  /** A transaction whose identifier Bankbote derives from bank reference or content. */
+  public SourceTransaction(
+      String id,
+      LocalDate bookingDate,
+      LocalDate valueDate,
+      BigDecimal amount,
+      boolean pending,
+      String purpose,
+      String counterpartyName,
+      String counterpartyAccount,
+      String type,
+      String reference,
+      String bankId) {
+    this(
+        id,
+        bookingDate,
+        valueDate,
+        amount,
+        pending,
+        purpose,
+        counterpartyName,
+        counterpartyAccount,
+        type,
+        reference,
+        bankId,
+        null);
+  }
 
   @Override
   public String toString() {

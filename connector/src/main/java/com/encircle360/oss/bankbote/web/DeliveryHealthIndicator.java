@@ -1,8 +1,10 @@
 package com.encircle360.oss.bankbote.web;
 
+import com.encircle360.oss.bankbote.account.AccountKey;
 import com.encircle360.oss.bankbote.delivery.AccountReport;
 import com.encircle360.oss.bankbote.delivery.RunCoordinator;
 import com.encircle360.oss.bankbote.delivery.RunReport;
+import com.encircle360.oss.bankbote.delivery.SourceReport;
 import com.encircle360.oss.bankbote.delivery.StatementReport;
 import com.encircle360.oss.bankbote.delivery.TargetReport;
 import com.encircle360.oss.bankbote.delivery.UnmappedAccount;
@@ -15,10 +17,11 @@ import org.springframework.boot.health.contributor.HealthIndicator;
 import org.springframework.stereotype.Component;
 
 /**
- * The health component {@code delivery}: the last run per target and account, with counts, masked
- * IBANs and error messages, which never carry a secret or personal data, and the date of a backfill
- * that no run has completed yet. Down after a run with a failure, up otherwise; liveness and
- * readiness do not depend on it.
+ * The health component {@code delivery}: the last run per source, target and account, with counts,
+ * masked IBANs and account numbers and error messages, which never carry a secret or personal data,
+ * and the date of a backfill that no run has completed yet. An account shows its masked key as
+ * {@code iban} when it is an IBAN and as {@code account} otherwise. Down after a run with a
+ * failure, up otherwise; liveness and readiness do not depend on it.
  */
 @Component("delivery")
 public class DeliveryHealthIndicator implements HealthIndicator {
@@ -49,6 +52,7 @@ public class DeliveryHealthIndicator implements HealthIndicator {
     run.put("from", report.from().toString());
     run.put("successful", report.successful());
     run.put("sourceError", report.sourceError());
+    run.put("sources", report.sources().stream().map(DeliveryHealthIndicator::source).toList());
     run.put("targets", report.targets().stream().map(DeliveryHealthIndicator::target).toList());
     run.put("unmapped", report.unmapped().stream().map(DeliveryHealthIndicator::unmapped).toList());
     if (report.unmappedStatements() != null) {
@@ -64,6 +68,22 @@ public class DeliveryHealthIndicator implements HealthIndicator {
               .toList());
     }
     return run;
+  }
+
+  private static Map<String, Object> source(SourceReport source) {
+    Map<String, Object> details = new LinkedHashMap<>();
+    details.put("name", source.name());
+    details.put("accounts", source.accounts());
+    details.put("successful", source.successful());
+    details.put("error", source.error());
+    return details;
+  }
+
+  /**
+   * The masked key under {@code iban} for an IBAN, as ever, and under {@code account} otherwise.
+   */
+  private static void key(Map<String, Object> details, AccountKey.Kind kind, String masked) {
+    details.put(kind == AccountKey.Kind.IBAN ? "iban" : "account", masked);
   }
 
   private static Map<String, Object> target(TargetReport target) {
@@ -82,7 +102,7 @@ public class DeliveryHealthIndicator implements HealthIndicator {
 
   private static Map<String, Object> account(AccountReport account) {
     Map<String, Object> details = new LinkedHashMap<>();
-    details.put("iban", account.iban());
+    key(details, account.kind(), account.account());
     details.put("found", account.found());
     details.put("delivered", account.delivered());
     details.put("existing", account.existing());
@@ -106,7 +126,8 @@ public class DeliveryHealthIndicator implements HealthIndicator {
 
   private static Map<String, Object> unmapped(UnmappedAccount account) {
     Map<String, Object> details = new LinkedHashMap<>();
-    details.put("iban", account.iban());
+    key(details, account.kind(), account.account());
+    details.put("source", account.source());
     details.put("sourceId", account.sourceId());
     details.put("found", account.found());
     return details;

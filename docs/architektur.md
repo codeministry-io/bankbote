@@ -6,31 +6,59 @@ Bankbote ist ein kleiner Spring-Boot-Dienst in Java 25, gebaut als natives Image
 
 | Paket | Aufgabe |
 |---|---|
-| `account` | `Iban`: prüft eine IBAN nach ISO 13616 (mod 97), normalisiert sie und zeigt sie in `toString()` nur maskiert, etwa `DE17…0001` |
+| `account` | `AccountKey`: was ein Konto kennzeichnet, mit kanonischer und maskierter Form und dem Feld des Bankkontos in ERPNext, das ihn hält; `Iban`: prüft eine IBAN nach ISO 13616 (mod 97), normalisiert sie und zeigt sie in `toString()` nur maskiert, etwa `DE17…0001`; `AccountNumber`: eine Kontonummer, die keine IBAN ist, siehe [Kontoschlüssel](#kontoschlüssel) |
 | `secret` | `Secret`: liest ein Geheimnis aus einer Datei mit einer Zeile; `toString()` zeigt nie den Wert |
 | `tls` | `TlsContexts`: der Kontext mit genau einem gepinnten Zertifikat für den Hibiscus Server, der mit eigenen Zertifizierungsstellen und der des Systems für ERPNext |
 | `net` | `Failures`: beschreibt eine gescheiterte Verbindung mit Klasse und Meldung, ohne Inhalte |
-| `source` | die Schnittstelle `TransactionSource` mit `SourceAccount`, `SourceTransaction` und `SourceEntries`, unabhängig von Hibiscus |
+| `source` | die Schnittstelle `TransactionSource` mit `SourceAccount`, `SourceTransaction`, `SourceIdentity` und `SourceEntries`, unabhängig von Hibiscus |
 | `hibiscus` | `HibiscusClient` liest die JSON-Beans, `HibiscusSource` macht daraus Konten und Umsätze, `HibiscusValues` liest Beträge, Daten, Flags und Referenzen, siehe [Hibiscus Server](hibiscus.md) |
 | `statements` | `StatementSource` mit `StatementDirectory`: liest die Kontoauszüge, die Hibiscus als Dateien ablegt, je Konto aus dem Ordner mit seiner IBAN, ohne symbolischen Links zu folgen; `Statement`, `StatementScan`, `UnmappedDirectory` |
 | `erpnext` | `ErpNextClient`: ein Client je Ziel für die REST-API mit dem Schlüssel dieses Ziels, ohne Weiterleitungen; `BankTransactionDocument`, `AttachedFile` und die Antworten |
-| `delivery` | `Delivery` führt einen Lauf aus, `BankTransactionMapper` bildet die Felder, `RunCoordinator` sorgt für einen Lauf zur Zeit, `ScheduledRuns` für Start und Zeitplan, `RunReportLog` und die Berichte für die Zusammenfassung |
+| `delivery` | `Delivery` führt einen Lauf über alle Quellen aus (`Delivery.Source`: Quelle mit Namen), `BankTransactionMapper` bildet die Felder, `RunCoordinator` sorgt für einen Lauf zur Zeit, `ScheduledRuns` für Start und Zeitplan, `RunReportLog` und die Berichte (`RunReport`, `SourceReport`, `TargetReport`, `AccountReport`, `UnmappedAccount`) für die Zusammenfassung |
 | `config` | `BankboteProperties`, `ConfigurationCheck` mit allen Regeln, `BankboteConfiguration` baut daraus den Dienst, `InvalidConfigurationFailureAnalyzer` zeigt die Fehler beim Start |
 | `web` | `TriggerController` mit `POST /notify` und `POST /run`, `DeliveryHealthIndicator` für den Health-Endpunkt, `ProbePort` für den optionalen Probe-Port, der nur Liveness und Readiness beantwortet |
 
-Eine weitere Quelle implementiert `TransactionSource` und hält deren Regeln: Konten mit IBAN und Währung; Umsätze mit Buchungstag, Valuta, exaktem Betrag, Verwendungszweck, Gegenkonto, der Transaktions-ID der Bank, wenn es eine gibt, und dem Kennzeichen „vorgemerkt“; IDs, die nach ihrem Zahlenwert in der Reihenfolge stehen, in der die Quelle die Umsätze bekam; jeder gebuchte Umsatz eines Tages vollständig; und was sich nicht sicher lesen lässt, als `Unreadable`. Der Rest von Bankbote bleibt, wie er ist; die `transaction_id` hängt nicht von der Quelle ab, siehe [Die Kennung](#die-kennung-transaction_id).
+## Quellen
+
+Ein Lauf liest eine Liste von Quellen, jede unter einem kurzen Namen für Berichte und Log; der Hibiscus Server heißt `hibiscus`. Bankbote bringt nur ihn als Quelle mit. Weitere Quellen nimmt `BankboteConfiguration` als Beans vom Typ `Delivery.Source` aus dem Kontext, hinter dem Hibiscus Server; die Konfiguration kennt noch keine.
+
+Eine weitere Quelle implementiert `TransactionSource` und hält deren Regeln: Konten mit IBAN oder Kontonummer (`SourceAccount.withNumber`) und Währung; Umsätze mit Buchungstag, Valuta, exaktem Betrag, Verwendungszweck, Gegenkonto, der Transaktions-ID der Bank, wenn es eine gibt, und dem Kennzeichen „vorgemerkt“; was sich nicht sicher lesen lässt, als `Unreadable`. Für die Kennung gibt es zwei Wege:
+
+- **Kennung aus Bankreferenz oder Inhalt** (Arten `r` und `c`), nur für Konten mit IBAN: IDs, die nach ihrem Zahlenwert in der Reihenfolge stehen, in der die Quelle die Umsätze bekam, und jeder gebuchte Umsatz eines Tages vollständig, denn davon hängt die laufende Nummer ab.
+- **Der Umsatz kennzeichnet sich selbst** (Art `p`, `SourceIdentity`): Die Quelle gibt jedem Datensatz eine eigene, stabile ID, einen Tag, der sich nie ändert, und eine Markierung für den Teil des Datensatzes. Dann braucht Bankbote weder vollständige Tage noch eine feste Reihenfolge, siehe [Art `p`](#art-p-der-umsatz-kennzeichnet-sich-selbst). Ein Konto ohne IBAN nimmt nur solche Umsätze; die ID der Quelle erscheint nirgends, auch nicht als `id` des Umsatzes, denn die steht im Log.
+
+`TransactionSource.mayHold` sagt, welche Kontoschlüssel von einer Quelle kommen können; der Hibiscus Server hält nur Konten mit IBAN, die Vorgabe ist jeder Schlüssel. Der Rest von Bankbote bleibt, wie er ist; die `transaction_id` hängt nicht von der Quelle ab, siehe [Die Kennung](#die-kennung-transaction_id).
+
+### Fehler einer Quelle
+
+Eine Quelle, die ihre Konten nicht nennen kann, lässt nur die zugeordneten Konten scheitern, die sie halten kann (`mayHold`): Bankbote kann dann nicht ausschließen, dass sie eines davon ebenfalls hält. Die Konten der anderen Quellen gehen im selben Lauf durch. Kann keine Quelle gelesen werden, endet der Lauf, ohne ein Ziel zu fragen. `RunReport.sourceError` ist dann gesetzt, wenn mindestens eine Quelle nicht gelesen werden konnte: mit einer Quelle deren Meldung wie bisher, mit mehreren jede mit ihrem Namen, etwa `wallet: … cannot be reached: ConnectException`. Ein solcher Lauf ist nicht erfolgreich, wird einmal wiederholt und hält ein Nachholen offen, siehe [Ein Lauf](#ein-lauf).
+
+**Ein Konto in zwei Quellen** wird von keiner geliefert: Bietet mehr als eine Quelle ein Konto mit demselben Schlüssel an, scheitert das Konto mit `the sources hibiscus and … each have an account with this IBAN`, und Bankbote liest von keiner seine Umsätze. Welche der beiden recht hat, kann Bankbote nicht entscheiden, und zweimal liefern darf es nicht.
+
+### Kontoschlüssel
+
+Ein Konto ist an seinem Schlüssel (`AccountKey`) zu erkennen, in der Quelle, in der Zuordnung zu einem Ziel (`Route`) und in ERPNext. Jeder Schlüssel hat eine kanonische Form für Anfragen an ERPNext und für die Kennung, eine maskierte Form für Log, Berichte und Health-Ausgabe und eine Art, die das Feld des Bankkontos in ERPNext nennt:
+
+| Art | Schlüssel | kanonisch | maskiert | Feld in ERPNext |
+|---|---|---|---|---|
+| IBAN | `Iban` | Großbuchstaben, ohne Leerzeichen, Prüfziffer nach ISO 13616 | Land, Prüfziffer und die letzten vier Zeichen: `DE17…0001` | `iban` |
+| Kontonummer | `AccountNumber` | Großbuchstaben, ohne Leerraum; Abschnitte aus `A`–`Z` und Ziffern, getrennt durch `:`; höchstens 30 Zeichen, die Länge von `bank_account_no` in ERPNext 16 | siehe unten | `bank_account_no` |
+
+**Maske einer Kontonummer:** Von mehreren Abschnitten bleibt der erste, er nennt die Art des Kontos; von drei und mehr bleibt auch der letzte, etwa eine Währung. Was dazwischen steht, ist die Nummer: Sie zeigt ihre ersten und letzten zwei Zeichen, `WALLET:ABCDEFGHJKLMN:EUR` wird `WALLET:AB…MN:EUR`, eine Nummer unter acht Zeichen nur `…`. Eine Kontonummer aus einem Abschnitt ist ganz Nummer, `1234567890` wird `12…90`.
+
+Gesucht wird in ERPNext das eine Bankkonto des Unternehmens (`is_company_account = 1`), das den Schlüssel in seinem Feld hält: eine IBAN im Feld `iban`, verglichen als IBAN, eine Kontonummer im Feld `bank_account_no`, verglichen in Großbuchstaben und ohne Leerraum. Ein Feld vertritt nie das andere. Gibt es keines oder mehrere, bekommt das Konto nichts, und der Bericht nennt es. `bank_account_no` ist in ERPNext 16 ein Feld vom Typ Data mit 30 Zeichen, nicht eindeutig und ohne eigene Berechtigungsstufe (`erpnext/accounts/doctype/bank_account/bank_account.json` auf dem Zweig `version-16`, Commit `d770a3a`); das Recht Read der Rolle auf Bank Account genügt, und die Suite `erpnextTest` liest es mit dem engen Schlüssel.
 
 ## Ein Lauf
 
-1. `RunCoordinator` startet den Lauf auf seinem einzigen Thread. Der erste Tag des Fensters ist heute minus `lookback-days` in der Zeitzone `time-zone`, mit `backfill-from` dessen Tag, und zwar bei jedem Lauf nach dem Start, bis einer davon erfolgreich war (`RunReport.successful()`: Quelle gelesen, jedes Ziel und jedes Konto ohne Fehler). Ein Lauf, der daran scheitert, auch an einem unerwarteten Fehler, lässt das Nachholen für den nächsten stehen. Für das Nachholen zählen nur die Umsätze (`RunReport.transactionsSuccessful()`); ein fehlgeschlagener Kontoauszug macht den Lauf nicht erfolgreich, hält das Nachholen aber nicht offen, weil jeder Lauf ohnehin alle Auszüge ansieht.
-2. `Delivery` liest alle Konten der Quelle und ordnet sie nach gültiger IBAN. Konten ohne Zuordnung werden als `UnmappedAccount` gezählt; ihre Umsätze werden nur gezählt, nie geliefert.
+1. `RunCoordinator` startet den Lauf auf seinem einzigen Thread. Der erste Tag des Fensters ist heute minus `lookback-days` in der Zeitzone `time-zone`, mit `backfill-from` dessen Tag, und zwar bei jedem Lauf nach dem Start, bis einer davon erfolgreich war (`RunReport.successful()`: jede Quelle gelesen, jedes Ziel und jedes Konto ohne Fehler). Ein Lauf, der daran scheitert, auch an einem unerwarteten Fehler, lässt das Nachholen für den nächsten stehen. Für das Nachholen zählen nur die Umsätze (`RunReport.transactionsSuccessful()`); ein fehlgeschlagener Kontoauszug macht den Lauf nicht erfolgreich, hält das Nachholen aber nicht offen, weil jeder Lauf ohnehin alle Auszüge ansieht.
+2. `Delivery` liest die Konten jeder Quelle und ordnet sie nach ihrem Schlüssel, gültiger IBAN oder Kontonummer. Konten ohne Zuordnung werden je Quelle als `UnmappedAccount` gezählt; ihre Umsätze werden nur gezählt, nie geliefert.
 3. Für jedes Ziel startet `Delivery` einen virtuellen Thread. Ein Ziel bearbeitet seine Konten nacheinander:
-   1. Hat die Quelle die IBAN nicht oder mehrmals, wird das Konto nicht geliefert.
-   2. Umsätze des Fensters lesen; vorgemerkte zählen, unlesbare als fehlgeschlagen zählen. Jeder gebuchte Umsatz bekommt seine `transaction_id`, siehe [Die Kennung](#die-kennung-transaction_id).
-   3. Gibt es etwas zu liefern, beim ersten Mal die Bankkonten des Unternehmens holen (`Bank Account` mit `is_company_account = 1`) und das eine mit der IBAN wählen, verglichen nach Normalisierung, also auch mit Leerzeichen oder Kleinbuchstaben in ERPNext.
+   1. Konnte eine Quelle, die das Konto halten kann, nicht gelesen werden, hat keine Quelle den Schlüssel, eine ihn mehrmals oder haben ihn zwei Quellen, wird das Konto nicht geliefert, siehe [Quellen](#quellen).
+   2. Umsätze des Fensters von der Quelle des Kontos lesen; vorgemerkte zählen, unlesbare als fehlgeschlagen zählen. Jeder gebuchte Umsatz bekommt seine `transaction_id`, siehe [Die Kennung](#die-kennung-transaction_id); einer, der sich nicht kennzeichnen lässt, zählt als fehlgeschlagen.
+   3. Gibt es etwas zu liefern, beim ersten Mal die Bankkonten des Unternehmens holen (`Bank Account` mit `is_company_account = 1`, die Felder `name`, `iban` und `bank_account_no`) und das eine mit dem Schlüssel wählen, verglichen nach Normalisierung, also auch mit Leerzeichen oder Kleinbuchstaben in ERPNext, siehe [Kontoschlüssel](#kontoschlüssel).
    4. In ERPNext nachsehen, welche `transaction_id` dieser Umsätze das Bankkonto schon hat (je 50 in einer Anfrage).
    5. Je Umsatz, ältester zuerst: schon eingereicht oder storniert → übersprungen; nur als Entwurf vorhanden → fehlgeschlagen mit einer Meldung, weil der Dienstbenutzer keinen Entwurf einreichen darf; sonst angelegt und in derselben Anfrage eingereicht.
-4. Mit Kontoauszügen hängt das Ziel danach je Konto die Auszüge an das Bankkonto, siehe [Kontoauszüge](#kontoauszüge). Was dabei scheitert, ändert an den Umsätzen nichts mehr.
+4. Mit Kontoauszügen hängt das Ziel danach je Konto mit IBAN die Auszüge an das Bankkonto, siehe [Kontoauszüge](#kontoauszüge). Was dabei scheitert, ändert an den Umsätzen nichts mehr.
 5. Jeder Thread gibt einen `TargetReport` zurück; `Delivery` setzt den `RunReport` zusammen, `RunReportLog` schreibt ihn ins Log, `DeliveryHealthIndicator` zeigt ihn.
 
 ### Fehler
@@ -39,10 +67,12 @@ Ein Fehler betrifft so wenig wie möglich:
 
 | Fehler | Folge |
 |---|---|
-| Quelle nicht erreichbar oder Passwort abgelehnt | der Lauf endet mit `sourceError`, kein Ziel wird gefragt; `RunCoordinator` wiederholt ihn einmal nach `notify-delay`, danach erst wieder nach einem erfolgreichen Lauf |
+| keine Quelle erreichbar oder Passwort abgelehnt | der Lauf endet mit `sourceError`, kein Ziel wird gefragt; `RunCoordinator` wiederholt ihn einmal nach `notify-delay`, danach erst wieder nach einem erfolgreichen Lauf |
+| eine von mehreren Quellen nicht erreichbar | nur die zugeordneten Konten, die sie halten kann; der Lauf hat `sourceError` und wird wie oben einmal wiederholt |
+| zwei Quellen haben ein Konto mit demselben Schlüssel | nur dieses Konto, von keiner Quelle geliefert |
 | Umsätze eines Kontos nicht lesbar | nur dieses Konto |
-| ein Umsatz unlesbar | nur dieser Umsatz, als fehlgeschlagen gezählt |
-| kein oder mehr als ein Bankkonto mit der IBAN | nur dieses Konto |
+| ein Umsatz unlesbar oder nicht zu kennzeichnen | nur dieser Umsatz, als fehlgeschlagen gezählt |
+| kein oder mehr als ein Bankkonto mit der IBAN oder Kontonummer | nur dieses Konto |
 | ERPNext lehnt einen Umsatz ab (HTTP 4xx, etwa `ValidationError`) | nur dieser Umsatz |
 | ERPNext nicht erreichbar, langsam, HTTP 5xx oder Weiterleitung | dieses Ziel für den Rest des Laufs; seine übrigen Umsätze zählen als fehlgeschlagen |
 | ERPNext lehnt den Schlüssel ab (HTTP 401, 403) | dieses Ziel für den Rest des Laufs |
@@ -53,7 +83,7 @@ Die anderen Ziele laufen in eigenen Threads mit eigenen Clients und eigenen Zeit
 
 ## Kontoauszüge
 
-Mit `bankbote.statements.directory` liefert jedes Ziel nach seinen Umsätzen die Kontoauszüge seiner Konten, die Hibiscus als Dateien ablegt ([Hibiscus Server](hibiscus.md#elektronische-kontoauszüge), [Betrieb](betrieb.md#elektronische-kontoauszüge)):
+Mit `bankbote.statements.directory` liefert jedes Ziel nach seinen Umsätzen die Kontoauszüge seiner Konten mit IBAN, die Hibiscus als Dateien ablegt ([Hibiscus Server](hibiscus.md#elektronische-kontoauszüge), [Betrieb](betrieb.md#elektronische-kontoauszüge)):
 
 1. `StatementDirectory` liest den Ordner mit der IBAN des Kontos und alles darunter: reguläre Dateien mit erlaubter Endung, die sich seit einer Minute nicht geändert haben und nicht zu groß sind. Links, versteckte Einträge und andere Endungen bleiben liegen.
 2. Gibt es etwas zu liefern, sucht das Ziel das Bankkonto wie für die Umsätze, legt einmal je Lauf den Ordner des Dateimanagers an, wenn er fehlt, und fragt ERPNext nach den Dateien am Bankkonto (`File` mit `attached_to_doctype` = `Bank Account`).
@@ -99,7 +129,7 @@ b1-<Art>-<Hash>-<laufende Nummer>
 ```
 
 - `b1` ist die Version des Schemas. Wer das Verfahren unten ändert, braucht eine neue Version; mit ihr ändern sich alle Kennungen.
-- `<Art>` ist `r`, wenn die Bank dem Umsatz eine eigene Transaktions-ID gegeben hat (**Bankreferenz**), sonst `c` (**Inhalt**).
+- `<Art>` ist `r`, wenn die Bank dem Umsatz eine eigene Transaktions-ID gegeben hat (**Bankreferenz**), sonst `c` (**Inhalt**); `p`, wenn der Umsatz sich selbst kennzeichnet, siehe [Art `p`](#art-p-der-umsatz-kennzeichnet-sich-selbst).
 - `<Hash>` sind die ersten 128 Bit von SHA-256 über die kanonische Form, 32 Zeichen hexadezimal in Kleinbuchstaben.
 - `<laufende Nummer>` ist der Rang des Umsatzes unter allen gebuchten Umsätzen desselben Kontos mit demselben Schlüssel (`b1-<Art>-<Hash>`), in der Reihenfolge der Quelle, ab 1.
 
@@ -113,6 +143,7 @@ Die Felder stehen in fester Reihenfolge, getrennt durch `|`, das nach der Normal
 |---|---|
 | Bankreferenz | `b1\|r\|<IBAN>\|<Buchungstag>\|<Betrag>\|<Bank-ID>` |
 | Inhalt | `b1\|c\|<IBAN>\|<Buchungstag>\|<Valuta>\|<Betrag>\|<Gegenkonto>\|<Verwendungszweck>` |
+| selbst gekennzeichnet | `b1\|p\|<Kontoschlüssel>\|<Tag der Quelle>\|<Betrag>\|<ID der Quelle>\|<Teil>` |
 
 | Feld | Form |
 |---|---|
@@ -151,6 +182,37 @@ Berechnet vom Code, dieselben Werte prüft `TransactionIdsTest`. Konto `DE171234
 
 Die kanonische Form der ersten Zeile ist `b1|c|DE17123456780000000001|2026-11-20|2026-11-20|-119|DE87123456780000000002|RECHNUNG20260042FÜRMÜLLERSÖHNE`, die der dritten `b1|r|DE17123456780000000001|2026-11-20|-119|TX20260001`.
 
+### Art `p`: der Umsatz kennzeichnet sich selbst
+
+Eine Quelle, die jedem Datensatz eine eigene, stabile ID gibt, übergibt mit dem Umsatz eine `SourceIdentity`: den Tag, der sich für den Datensatz nie ändert, unabhängig von der Zeitzone von Bankbote; die ID; und den Teil, Kleinbuchstaben, etwa `m` für die Hauptzeile, wenn aus einem Datensatz mehrere Umsätze werden. Die kanonische Form steht oben; dazu:
+
+| Feld | Form |
+|---|---|
+| Kontoschlüssel | die kanonische Form des [Kontoschlüssels](#kontoschlüssel), eine IBAN oder eine Kontonummer |
+| Tag der Quelle | ISO 8601, `JJJJ-MM-TT`; nicht der Buchungstag, der von der Zeitzone abhängen kann |
+| Betrag | wie oben, der Betrag dieses Umsatzes |
+| ID der Quelle | Text wie oben; eine ID, die danach leer ist, macht den Umsatz unlesbar |
+| Teil | unverändert, nur Kleinbuchstaben; sonst ist der Umsatz unlesbar |
+
+Status, Zeitpunkt der letzten Änderung und Texte gehören nicht dazu, denn die Quelle kann sie später ändern. Die laufende Nummer ist immer 1:
+
+- **Zwei verschiedene Umsätze mit demselben Schlüssel** werden beide nicht geliefert und als nicht zu kennzeichnen gezählt; das Log nennt sie mit der Kennung, die sie hätten, und ohne Inhalt.
+- **Genau gleiche Umsätze**, etwa weil sich die Seiten einer Liste der Quelle während des Lesens verschoben haben, sind einer: Er wird einmal geliefert und einmal gezählt; das Log nennt die Zahl der Kopien. Gleich heißt gleich in allen Feldern außer der `id` des Umsatzes.
+- **Ein Konto ohne IBAN** nimmt nur Umsätze, die sich selbst kennzeichnen; jeder andere ist nicht zu kennzeichnen, weil die Arten `r` und `c` über die IBAN festgelegt sind. Ein Konto mit IBAN kann beide haben; die laufenden Nummern von `r` und `c` zählen dann nur ihre eigenen Umsätze.
+
+Diese Art ist bis zur ersten produktiven Lieferung einer Quelle, die sie nutzt, noch offen für Änderungen.
+
+Beispiele, berechnet vom Code und mit `TransactionIdsTest` geprüft; jeder Hash ist zusätzlich unabhängig aus der kanonischen Form gebildet, etwa `printf '%s' 'b1|p|WALLET:ABCDEFGHJKLMN:EUR|2026-11-20|-119|7XY12345AB678901C|m' | sha256sum | cut -c1-32`:
+
+| Kontoschlüssel | Tag | Betrag | ID der Quelle | Teil | `transaction_id` |
+|---|---|---|---|---|---|
+| `WALLET:ABCDEFGHJKLMN:EUR` | 2026-11-20 | -119.00 | `7XY12345AB678901C` | `m` | `b1-p-ab6f01306a570453af4b360725f81376-1` |
+| `WALLET:ABCDEFGHJKLMN:EUR` | 2026-11-20 | -3.79 | `7XY12345AB678901C` | `f` | `b1-p-f0ffa378a28754956ca50f9bfb6e3d25-1` |
+| `wallet:abcdefghjklmn:usd` | 2026-11-22 | 1234.560 | `1ab-23cd 45` | `m` | `b1-p-5f2629f11c8c857a5083f9fdc8adf4c7-1` |
+| `DE17123456780000000001` | 2026-11-21 | 0.00 | `TX-2026-0001` | `m` | `b1-p-5139bf1ca37ab9d58113fd9b8a73177d-1` |
+
+Die kanonischen Formen sind der Reihe nach `b1|p|WALLET:ABCDEFGHJKLMN:EUR|2026-11-20|-119|7XY12345AB678901C|m`, `b1|p|WALLET:ABCDEFGHJKLMN:EUR|2026-11-20|-3.79|7XY12345AB678901C|f`, `b1|p|WALLET:ABCDEFGHJKLMN:USD|2026-11-22|1234.56|1AB23CD45|m` und `b1|p|DE17123456780000000001|2026-11-21|0|TX20260001|m`.
+
 ### Was die Kennung übersteht und was nicht
 
 Sie übersteht eine neu aufgebaute Datenbank des Hibiscus Servers, ein gelöschtes und neu abgerufenes Konto, eine andere Reihenfolge der Zeilen und eine andere Quelle mit denselben Daten der Bank.
@@ -168,8 +230,8 @@ Dubletten dieser Art betreffen höchstens das Fenster eines Laufs und stehen in 
 | Bank Transaction | aus | Regel |
 |---|---|---|
 | `date` | Buchungstag (`datum`) | |
-| `bank_account` | das eine Bankkonto des Unternehmens mit der IBAN | daraus folgt in ERPNext das Unternehmen |
-| `currency` | Währung des Kontos im Hibiscus Server | |
+| `bank_account` | das eine Bankkonto des Unternehmens mit der IBAN oder Kontonummer | daraus folgt in ERPNext das Unternehmen |
+| `currency` | Währung des Kontos in der Quelle | |
 | `deposit`, `withdrawal` | Betrag | positiv → `deposit`, negativ → `withdrawal` mit Betrag ohne Vorzeichen, die andere Seite 0; 0 auf beiden Seiten bei 0 |
 | `description` | Verwendungszweck | alle Zeilen, ungekürzt |
 | `reference_number` | Ende-zu-Ende-Referenz (`endtoendid`), sonst Kundenreferenz (`customerref`) | ohne `NOTPROVIDED` und `NONREF`; Small Text, ungekürzt |
@@ -187,6 +249,7 @@ Felder vom Typ Data werden auf die 140 Zeichen von Frappe gekürzt, `transaction
 
 - **JSON-Beans statt XML-RPC:** nur sie zeigen vorgemerkte Umsätze, siehe [Hibiscus Server](hibiscus.md#welche-schnittstelle-bankbote-liest).
 - **Anlegen mit `docstatus` 1:** kein Entwurf zwischen Anlegen und Einreichen, und die Rechte Create und Submit genügen; Entwürfe, die es trotzdem gibt, meldet Bankbote, statt sie einzureichen.
+- **Quellen nebeneinander, nicht nacheinander abhängig:** Jede Quelle wird in jedem Lauf gelesen; ihr Fehler trifft nur die Konten, die sie halten kann. Ein Konto, das zwei Quellen anbieten, geht nirgendwohin, denn ein Konto hat genau ein Ziel und darf nicht zweimal ankommen.
 - **Ein Lauf für alle Konten statt je Konto:** Die Benachrichtigung des Hibiscus Servers nennt ein Konto, kommt aber vor dessen Umsätzen und nicht für jede Synchronisierung. Ein Lauf über alle Konten mit Verzögerung ist einfacher und verpasst nichts.
 - **Kein eigener Zustand:** Ohne Datenbank kann nichts zwischen Bankbote und ERPNext auseinanderlaufen. Der Preis sind wenige Anfragen je Konto und Lauf.
 - **Kontoauszüge aus Dateien:** Hibiscus Server hat für Kontoauszüge weder JSON-Bean noch XML-RPC-Dienst ([Hibiscus Server](hibiscus.md#elektronische-kontoauszüge)); die Dateien auf dem gemeinsamen Volume sind die einzige Schnittstelle. ERPNext 16 hat für Kontoauszüge keinen eigenen DocType; die App Bankbote dieses Repositories bringt einen mit, „Bank Statement“. Mit ihr bekommt ein Ziel die Auszüge als Dokumente (`statement-mode: document`); ohne sie kommen sie als Anhang an das Bankkonto (`attachment`, die Vorgabe), damit der Connector auch mit ERPNext allein auskommt.

@@ -12,7 +12,7 @@ import java.util.regex.Pattern;
  * the country, the check digits and the last four characters. Error messages never repeat the
  * value.
  */
-public final class Iban {
+public final class Iban implements AccountKey {
 
   private static final Pattern SHAPE = Pattern.compile("[A-Z]{2}[0-9]{2}[A-Z0-9]+");
   private static final BigInteger NINETY_SEVEN = BigInteger.valueOf(97);
@@ -62,13 +62,20 @@ public final class Iban {
   }
 
   /** The full IBAN, for requests to ERPNext. Never for logs. */
+  @Override
   public String value() {
     return value;
   }
 
   /** Country code, check digits and the last four characters, such as {@code DE17…0001}. */
+  @Override
   public String masked() {
     return value.substring(0, 4) + "…" + value.substring(value.length() - 4);
+  }
+
+  @Override
+  public Kind kind() {
+    return Kind.IBAN;
   }
 
   @Override
