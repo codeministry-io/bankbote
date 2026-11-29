@@ -627,21 +627,26 @@ class PayPalSourceTest {
         .info("transaction_amount", Map.of("currency_code", "USD", "value", "30.00"));
     Row withFee = paypal.hold("8HD12345AB678901C", "2026-11-20T13:00:00Z", "-30.00", "EUR");
     paypal.release("9HD12345AB678901C", "2026-11-21T14:00:00Z", withFee).fee("-1.00");
+    Row heldWithFee =
+        paypal.hold("0HE12345AB678901C", "2026-11-20T14:00:00Z", "-30.00", "EUR").fee("-1.00");
+    paypal
+        .release("0HF12345AB678901C", "2026-11-21T15:00:00Z", heldWithFee)
+        .info("fee_amount", null);
     PayPalSource source = source("EUR", "USD");
 
     SourceEntries eur = read(source, "EUR");
     SourceEntries usd = source.transactions(account("USD"), FROM);
 
     assertThat(booked(eur)).isEmpty();
-    assertThat(eur.transactions()).filteredOn(SourceTransaction::pending).hasSize(3);
+    assertThat(eur.transactions()).filteredOn(SourceTransaction::pending).hasSize(4);
     assertThat(eur.unreadable())
         .extracting(Unreadable::reason)
-        .containsExactly(DOES_NOT_CANCEL, DOES_NOT_CANCEL, DOES_NOT_CANCEL);
+        .containsExactly(DOES_NOT_CANCEL, DOES_NOT_CANCEL, DOES_NOT_CANCEL, DOES_NOT_CANCEL);
     assertThat(eur.details().holds()).isEqualTo(1);
     assertThat(eur.details().releases()).isEqualTo(1);
-    assertThat(eur.details().unresolvedReleases()).isEqualTo(3);
+    assertThat(eur.details().unresolvedReleases()).isEqualTo(4);
     assertThat(usd.transactions()).isEmpty();
-    assertThat(usd.unreadable()).containsExactly(new Unreadable("8", DOES_NOT_CANCEL));
+    assertThat(usd.unreadable()).containsExactly(new Unreadable("9", DOES_NOT_CANCEL));
     assertThat(usd.details().unresolvedReleases()).isEqualTo(1);
   }
 
@@ -962,7 +967,9 @@ class PayPalSourceTest {
   @Test
   void balancesThatCannotBeReadAtTheStartLeaveTheCheckUndoneAndDeliverAnyway() throws Exception {
     paypal.balance("EUR", "0.00", "0.00", "0.00");
-    paypal.transaction("1XY12345AB678901C", "2026-11-20T10:00:00Z", "10.00", "EUR");
+    paypal
+        .transaction("1XY12345AB678901C", "2026-11-20T10:00:00Z", "10.00", "EUR")
+        .info("paypal_reference_id", null);
     PayPalSource source = source("EUR");
     source.accounts();
     paypal.beforePage(1, () -> paypal.rateLimitOnce(""));
