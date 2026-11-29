@@ -117,7 +117,7 @@ Beide Methoden brauchen einen angemeldeten Benutzer, für den Connector API-Schl
                                          "bankbote_original_currency", "bankbote_original_amount"]}}
 ```
 
-`version` ist die installierte Version der App, während der Entwicklung etwa `0.7.1.dev0`. `api` ändert sich nur mit einer inkompatiblen Änderung der Methoden. `bank_transaction_fields` nennt in dieser Reihenfolge die Felder der [strukturierten Bankdaten](#strukturierte-bankdaten), die die Site als Felder der App hat, ohne den Abschnitt; ein Feld gleichen Namens von Hand fehlt darin. Die Liste ist eine kompatible Ergänzung: `api` bleibt 1, und eine App ohne sie ist älter. Der Connector sendet einen Wert nur in ein Feld, das diese Liste nennt ([Architektur](architektur.md#strukturierte-bankdaten)). Nur `GET`; jeder angemeldete Benutzer bekommt die Antwort.
+`version` ist die installierte Version der App, während der Entwicklung etwa `0.7.2.dev0`. `api` ändert sich nur mit einer inkompatiblen Änderung der Methoden. `bank_transaction_fields` nennt in dieser Reihenfolge die Felder der [strukturierten Bankdaten](#strukturierte-bankdaten), die die Site als Felder der App hat, ohne den Abschnitt; ein Feld gleichen Namens von Hand fehlt darin. Die Liste ist eine kompatible Ergänzung: `api` bleibt 1, und eine App ohne sie ist älter. Der Connector sendet einen Wert nur in ein Feld, das diese Liste nennt ([Architektur](architektur.md#strukturierte-bankdaten)). Nur `GET`; jeder angemeldete Benutzer bekommt die Antwort.
 
 ### `POST /api/method/bankbote.api.deliver_statement`
 
