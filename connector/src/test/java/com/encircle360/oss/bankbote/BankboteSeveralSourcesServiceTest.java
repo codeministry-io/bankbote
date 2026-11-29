@@ -196,7 +196,8 @@ class BankboteSeveralSourcesServiceTest {
     assertThat(run.at("/sources/1/error").asString())
         .isEqualTo("the second source cannot be reached: ConnectException");
     assertThat(run.at("/targets/0/accounts/0/iban").asString()).isEqualTo("DE17…0001");
-    assertThat(run.at("/targets/0/accounts/0/delivered").asInt()).isEqualTo(1);
+    assertThat(report.targets().getFirst().accounts().getFirst().delivered()).isEqualTo(1);
+    assertThat(run.at("/targets/0/accounts/0/existing").asInt()).isEqualTo(2);
     assertThat(run.at("/targets/1/accounts/0/iban").asString()).isEqualTo("DE76…0006");
     assertThat(run.at("/targets/1/accounts/0/error").asString())
         .isEqualTo("the source second could not be read in this run");

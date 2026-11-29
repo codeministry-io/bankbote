@@ -58,11 +58,7 @@ public final class ConfigurationCheck {
   public static List<String> problems(BankboteProperties properties, Clock clock) {
     List<String> problems = new ArrayList<>();
     general(properties, clock, problems);
-    if (properties.hibiscus() == null) {
-      problems.add("bankbote.hibiscus is missing");
-    } else {
-      hibiscus(properties.hibiscus(), problems);
-    }
+    sources(properties, problems);
     Set<String> targetNames = targets(properties.targets(), problems);
     accounts(properties.accounts(), targetNames, problems);
     if (properties.statements() != null) {
@@ -141,6 +137,21 @@ public final class ConfigurationCheck {
     }
     if (properties.notifyDelay() == null || properties.notifyDelay().isNegative()) {
       problems.add("bankbote.notify-delay must not be negative");
+    }
+  }
+
+  /**
+   * Each configured source by its own rules, and at least one source. Hibiscus Server is the only
+   * source of the configuration so far, which is why its absence is named.
+   */
+  private static void sources(BankboteProperties properties, List<String> problems) {
+    int configured = 0;
+    if (properties.hibiscus() != null) {
+      hibiscus(properties.hibiscus(), problems);
+      configured++;
+    }
+    if (configured == 0) {
+      problems.add("bankbote.hibiscus is missing");
     }
   }
 
