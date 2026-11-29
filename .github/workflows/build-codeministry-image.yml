@@ -1,0 +1,59 @@
+# codeministry fork only: builds the connector image of the branch cm and publishes it.
+#
+# Image: ghcr.io/codeministry-io/bankbote-connector:<connector version>-cm.<run>
+#   arm64 only, built natively, one plain image manifest (no index, no provenance): every node of the
+#   cluster it runs on is arm64, and the scanner there reads single-platform images only without an index.
+# The upstream workflows Image and Release publish for encircle360-oss only and do not run in this fork.
+name: codeministry image
+
+on:
+  push:
+    branches: [cm]
+    paths: [connector/**, .github/workflows/build-codeministry-image.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: codeministry-image
+  cancel-in-progress: false
+
+jobs:
+  image:
+    if: github.repository == 'codeministry-io/bankbote'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      packages: write
+    env:
+      IMAGE: ghcr.io/codeministry-io/bankbote-connector
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Version
+        id: version
+        run: |
+          connector=$(sed -n 's/^version *= *"\(.*\)"$/\1/p' connector/build.gradle.kts | head -1)
+          connector=${connector%-SNAPSHOT}
+          [ -n "$connector" ] || { echo "::error::no version in connector/build.gradle.kts"; exit 1; }
+          echo "version=${connector}-cm.${GITHUB_RUN_NUMBER}" >> "$GITHUB_OUTPUT"
+
+      - name: Log in to GHCR
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          docker buildx build --push --platform linux/arm64 --provenance=false --sbom=false \
+            --build-arg VERSION="$VERSION" --build-arg REVISION="$(git rev-parse HEAD)" \
+            --label org.opencontainers.image.source=https://github.com/codeministry-io/bankbote \
+            --file connector/Containerfile --tag "$IMAGE:$VERSION" connector
+          echo "published $IMAGE:$VERSION" >> "$GITHUB_STEP_SUMMARY"
