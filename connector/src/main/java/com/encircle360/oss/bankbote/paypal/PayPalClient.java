@@ -73,6 +73,12 @@ public final class PayPalClient {
    */
   static final Duration MARGIN = Duration.ofDays(1);
 
+  /**
+   * How far before a range {@link #lookBack} reads: one piece of {@link #LONGEST_RANGE} with the
+   * {@link #MARGIN} on both ends.
+   */
+  public static final Duration LOOK_BACK = LONGEST_RANGE.minus(MARGIN.multipliedBy(2));
+
   /** How long before its end a token is no longer used. */
   static final Duration TOKEN_RENEWAL = Duration.ofMinutes(5);
 
@@ -392,6 +398,28 @@ public final class PayPalClient {
   }
 
   /**
+   * The records initiated in the {@link #LOOK_BACK} before {@code before}, in one piece, for
+   * resolving references of a reading and never for delivery; empty without a request when PayPal's
+   * history of three years ends before {@code before}.
+   *
+   * @param verified whether every answer must name the merchant as {@code account_number}, as with
+   *     {@link #verifiedTransactions}
+   */
+  public synchronized PayPalTransactions lookBack(Instant before, boolean verified)
+      throws PayPalException {
+    if (!history(clock.instant()).isBefore(before)) {
+      return new PayPalTransactions(List.of(), List.of(), 0, 0, 0, before, true, null);
+    }
+    Instant from = before.minus(LOOK_BACK);
+    return verified ? verifiedTransactions(from, before) : read(from, before, null);
+  }
+
+  /** The start of PayPal's history of three years, a margin later. */
+  private static Instant history(Instant now) {
+    return ceilToSeconds(now.atOffset(ZoneOffset.UTC).minusYears(3).toInstant().plus(MARGIN));
+  }
+
+  /**
    * @param named collects {@code account_number} of every answer, the empty text for an answer
    *     without one; null leaves the field unread
    */
@@ -403,8 +431,7 @@ public final class PayPalClient {
     Budget budget = new Budget(rateLimitWait);
     requireSearchScope(budget);
     Instant now = clock.instant();
-    Instant history =
-        ceilToSeconds(now.atOffset(ZoneOffset.UTC).minusYears(3).toInstant().plus(MARGIN));
+    Instant history = history(now);
     boolean cut = from.isBefore(history);
     Instant rangeFrom = cut ? history : from;
     Instant queryFrom = later(rangeFrom.minus(MARGIN), history).truncatedTo(ChronoUnit.SECONDS);

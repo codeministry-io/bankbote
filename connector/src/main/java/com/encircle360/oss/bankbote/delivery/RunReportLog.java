@@ -105,6 +105,12 @@ public final class RunReportLog {
     }
     return "; denied "
         + details.denied()
+        + ", holds "
+        + details.holds()
+        + ", releases "
+        + details.releases()
+        + ", unresolved releases "
+        + details.unresolvedReleases()
         + ", outside window "
         + details.outsideWindow()
         + ", balance "
