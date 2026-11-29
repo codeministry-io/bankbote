@@ -62,6 +62,57 @@ public final class FakeHibiscus implements AutoCloseable {
     return this;
   }
 
+  /**
+   * An account without an IBAN, such as a card account: the bean leaves out {@code iban} and {@code
+   * bic}.
+   */
+  public FakeHibiscus accountWithNumber(String id, String number) {
+    accounts.add(
+        Map.of(
+            "id",
+            id,
+            "kontonummer",
+            number,
+            "blz",
+            "12345678",
+            "kundennummer",
+            "4711",
+            "bezeichnung",
+            "Card",
+            "name",
+            "Example GmbH",
+            "waehrung",
+            "EUR"));
+    return this;
+  }
+
+  /**
+   * A booked card payment as the bean writes it: neither counterparty nor an id of the bank, only
+   * dates, amount, kind, purpose and the checksum of Hibiscus.
+   */
+  public FakeHibiscus cardPayment(
+      String accountId, String id, String date, String valueDate, String amount, String purpose) {
+    return add(
+        accountId,
+        Map.of(
+            "id",
+            id,
+            "konto_id",
+            accountId,
+            "datum",
+            date,
+            "valuta",
+            valueDate,
+            "betrag",
+            amount,
+            "art",
+            "Card payment",
+            "zweck",
+            purpose,
+            "checksum",
+            "1234567890"));
+  }
+
   /** A booked transaction with an invented counterparty, as the bean writes it. */
   public FakeHibiscus booked(String accountId, String id, String date, String amount) {
     return add(accountId, row(accountId, id, date, amount));

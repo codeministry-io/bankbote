@@ -39,6 +39,23 @@ public final class HibiscusFixtures {
     }
   }
 
+  /**
+   * Inserts an account without IBAN and BIC, as Hibiscus holds a card account, and gives its id.
+   */
+  public String accountWithNumber(String number, String currency) throws SQLException {
+    try (Connection connection = server.database();
+        PreparedStatement insert =
+            connection.prepareStatement(
+                "INSERT INTO konto (kontonummer, blz, name, kundennummer, waehrung, bezeichnung)"
+                    + " VALUES (?, '12345678', 'Beispiel GmbH', '4711', ?, 'Karte')",
+                Statement.RETURN_GENERATED_KEYS)) {
+      insert.setString(1, number);
+      insert.setString(2, currency);
+      insert.executeUpdate();
+      return generatedId(insert);
+    }
+  }
+
   /** A transaction to insert; every field but account, date and amount may stay empty. */
   public static final class Row {
     private final String accountId;

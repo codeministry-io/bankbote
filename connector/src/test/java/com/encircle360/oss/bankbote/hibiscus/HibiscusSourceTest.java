@@ -90,7 +90,7 @@ class HibiscusSourceTest {
     assertThat(accounts)
         .containsExactly(
             new SourceAccount("3", "DE17 1234 5678 0000 0000 01", "EUR"),
-            new SourceAccount("4", "", ""));
+            SourceAccount.withNumber("4", AccountNumber.parse("2"), ""));
     FakeHttpServer.Request request = server.requests().getFirst();
     assertThat(request.method()).isEqualTo("GET");
     assertThat(request.uri().getPath()).isEqualTo("/webadmin/rest/hibiscus/konto/list");
@@ -526,6 +526,104 @@ class HibiscusSourceTest {
   void holdsOnlyAccountsKnownByTheirIban() {
     assertThat(source.mayHold(Iban.parse("DE17123456780000000001"))).isTrue();
     assertThat(source.mayHold(AccountNumber.parse("WALLET:ABCDEFGHJKLMN:EUR"))).isFalse();
+  }
+
+  @Test
+  void anAccountWithoutIbanIsKnownByItsAccountNumberAndOnlyByAPlainOne() throws SourceException {
+    server.handler(request ->
+        Response.json(
+            200,
+            "[{\"id\":\"5\",\"kontonummer\":\"9999 1234 5678 0001\",\"blz\":\"12345678\","
+                + "\"kundennummer\":\"4711\",\"bezeichnung\":\"Card\",\"name\":\"Example GmbH\","
+                + "\"waehrung\":\"EUR\",\"passport_class\":\"example\"},"
+                + "{\"id\":\"6\",\"iban\":\" \",\"kontonummer\":\"ab12\",\"waehrung\":\"EUR\"},"
+                + "{\"id\":\"7\",\"iban\":\"DE18123456780000000001\",\"kontonummer\":\"1\","
+                + "\"waehrung\":\"EUR\"},"
+                + "{\"id\":\"8\",\"kontonummer\":\"PAYPAL:AB2CDEFGH3JMN:EUR\",\"waehrung\":\"EUR\"},"
+                + "{\"id\":\"9\",\"kontonummer\":\"DE17123456780000000001\",\"waehrung\":\"EUR\"},"
+                + "{\"id\":\"10\",\"kontonummer\":\"12-34\",\"waehrung\":\"EUR\"},"
+                + "{\"id\":\"11\",\"waehrung\":\"EUR\"}]"));
+
+    List<SourceAccount> accounts = source.accounts();
+
+    assertThat(accounts)
+        .containsExactly(
+            SourceAccount.withNumber("5", AccountNumber.parse("9999123456780001"), "EUR"),
+            SourceAccount.withNumber("6", AccountNumber.parse("AB12"), "EUR"),
+            new SourceAccount("7", "DE18123456780000000001", "EUR"),
+            new SourceAccount("8", "", "EUR"),
+            new SourceAccount("9", "", "EUR"),
+            new SourceAccount("10", "", "EUR"),
+            new SourceAccount("11", "", "EUR"));
+    assertThat(accounts.get(0).key()).contains(AccountNumber.parse("9999123456780001"));
+    assertThat(accounts.subList(2, 7)).allSatisfy(account -> assertThat(account.key()).isEmpty());
+    assertThat(accounts.toString())
+        .contains("SourceAccount[id=5, account=99…01]")
+        .doesNotContain("9999123456780001", "12345678", "4711", "Example");
+  }
+
+  @Test
+  void theAccountNumberOfHibiscusIsOneSegmentAndNeverAnIban() {
+    assertThat(HibiscusSource.accountNumber(" 9999 1234 5678 0001 ").value())
+        .isEqualTo("9999123456780001");
+    assertThat(HibiscusSource.accountNumber("9999123456780001").masked()).isEqualTo("99…01");
+    assertThatThrownBy(() -> HibiscusSource.accountNumber(null))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage("not a valid account number: no value");
+    assertThatThrownBy(() -> HibiscusSource.accountNumber("12-34"))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage(
+            "not a valid account number: only letters A to Z and digits are allowed, in segments"
+                + " separated by colons");
+    assertThatThrownBy(() -> HibiscusSource.accountNumber("PAYPAL:AB2CDEFGH3JMN:EUR"))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage(
+            "not an account number of Hibiscus Server: only letters A to Z and digits are allowed,"
+                + " without colons");
+    assertThatThrownBy(() -> HibiscusSource.accountNumber("de17 1234 5678 0000 0000 01"))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage("not an account number of Hibiscus Server: it is an IBAN");
+  }
+
+  @Test
+  void holdsAccountsKnownByAPlainAccountNumberAndNoneOfAnotherSource() {
+    assertThat(source.mayHold(AccountNumber.parse("9999123456780001"))).isTrue();
+    assertThat(source.mayHold(AccountNumber.parse("AB12"))).isTrue();
+    assertThat(source.mayHold(AccountNumber.parse("PAYPAL:AB2CDEFGH3JMN:EUR"))).isFalse();
+    assertThat(source.mayHold(AccountNumber.parse("12345678:9999123456780001"))).isFalse();
+  }
+
+  @Test
+  void readsACardPaymentThatHasNeitherCounterpartyNorAnIdOfTheBank() throws SourceException {
+    SourceAccount card =
+        SourceAccount.withNumber("5", AccountNumber.parse("9999123456780001"), "EUR");
+    server.handler(request ->
+        Response.json(
+            200,
+            "[{\"id\":\"77\",\"konto_id\":\"5\",\"datum\":\"2026-11-21\","
+                + "\"valuta\":\"2026-11-23\",\"betrag\":\"-42.9\",\"art\":\"Card payment\","
+                + "\"zweck\":\"Beispielmarkt Musterstadt\",\"checksum\":\"1234567890\"}]"));
+
+    SourceEntries entries = source.transactions(card, LocalDate.of(2026, 11, 20));
+
+    assertThat(server.requests().getFirst().uri().getPath())
+        .isEqualTo("/webadmin/rest/hibiscus/konto/5/umsaetze/days/10");
+    assertThat(entries.unreadable()).isEmpty();
+    assertThat(entries.transactions())
+        .containsExactly(
+            new SourceTransaction(
+                "77",
+                LocalDate.of(2026, 11, 21),
+                LocalDate.of(2026, 11, 23),
+                new java.math.BigDecimal("-42.90"),
+                false,
+                "Beispielmarkt Musterstadt",
+                "",
+                "",
+                "Card payment",
+                "",
+                ""));
+    assertThat(entries.transactions().getFirst().identity()).isNull();
   }
 
   @Test

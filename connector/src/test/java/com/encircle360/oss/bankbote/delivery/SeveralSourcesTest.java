@@ -355,7 +355,7 @@ class SeveralSourcesTest {
   }
 
   @Test
-  void anAccountWithoutIbanDeliversOnlyTransactionsThatIdentifyThemselvesAndMergesDuplicates(
+  void anAccountWithoutIbanMergesDuplicatesAndIdentifiesOtherTransactionsByTheirContent(
       CapturedOutput output) {
     FakeErpNext b = erp("b").bankAccountNo("Wallet - B", W1, true);
     SourceTransaction main =
@@ -399,13 +399,19 @@ class SeveralSourcesTest {
 
     RunReport report = delivery(List.of(number(W1, "b")), client("b", b)).run(FROM);
 
-    assertThat(purposes(b)).containsExactly("Invoice 21");
+    assertThat(purposes(b)).containsExactly("Invoice 21", "Invoice 25");
+    assertThat(b.transactions().getLast().get("transaction_id").asString())
+        .isEqualTo(
+            TransactionIds.transactionId(
+                AccountNumber.parse(W1),
+                FakeSource.transaction("25", "2026-11-22", "5.00", "Invoice 25", ""),
+                1));
     AccountReport account = account(report, "WALLET:AB…MN:EUR");
     assertThat(account.found()).isEqualTo(5);
-    assertThat(account.delivered()).isEqualTo(1);
+    assertThat(account.delivered()).isEqualTo(2);
     assertThat(account.pending()).isEqualTo(1);
-    assertThat(account.failed()).isEqualTo(3);
-    assertThat(account.error()).isEqualTo("3 transaction(s) cannot be identified");
+    assertThat(account.failed()).isEqualTo(2);
+    assertThat(account.error()).isEqualTo("2 transaction(s) cannot be identified");
     String conflict = TransactionIds.transactionId(AccountNumber.parse(W1), conflicting, 1);
     assertThat(output.getAll())
         .contains(
@@ -414,12 +420,9 @@ class SeveralSourcesTest {
                 + " of account WALLET:AB…MN:EUR cannot be identified: shares its identifier with a"
                 + " transaction of other content")
         .contains(
-            "transaction 25 of account WALLET:AB…MN:EUR cannot be identified: does not identify"
-                + " itself, which an account without an IBAN requires")
-        .contains(
             "1 transaction(s) of account WALLET:AB…MN:EUR were listed more than once by the"
                 + " source and are delivered once")
-        .doesNotContain("7XY12345AB678901C", "8XY12345AB678901C", W1);
+        .doesNotContain("transaction 25 of account", "7XY12345AB678901C", "8XY12345AB678901C", W1);
   }
 
   @Test
