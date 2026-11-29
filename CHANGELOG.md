@@ -2,6 +2,12 @@
 
 Alle nennenswerten Änderungen an Bankbote stehen in dieser Datei. Das Format folgt [Keep a Changelog](https://keepachangelog.com/de/1.1.0/), die Versionen [Semantic Versioning](https://semver.org/lang/de/). Ein Release bekommt einen Abschnitt `## [X.Y.Z] - JJJJ-MM-TT`; der Workflow Release übernimmt ihn in die Release-Notes.
 
+## [Unreleased]
+
+### Behoben
+
+- **PayPal: Keine fremde Gegenseite mehr auf Zeilen ohne eigene.** Seit 0.6.0 endete die Zeile `PayPal reference …` der Beschreibung mit Ereignis und Gegenseite des Datensatzes, auf den sie sich bezieht, wenn er in derselben Lesung stand, etwa `PayPal reference TXN <ID>: Express Checkout payment, Example Shop GmbH` bei einer Einzahlung von der Bank, die eine Zahlung deckt. Die automatische Zuordnung der Partei in ERPNext durchsucht mit „Enable Fuzzy Matching“ auch die Beschreibung nach Namen von Parteien (`auto_match_party.py`, Zweig `version-16`); in einem echten ERPNext 16 bekamen so Einzahlungen (`T0300`) einen Lieferanten als Partei, obwohl sie Überweisungen vom eigenen Bankkonto sind. Jetzt nennt die Zeile die Gegenseite des anderen Datensatzes nur, wenn die Zeile selbst eine Gegenseite hat (Name des Zahlers oder PayPal-ID der Gegenseite); sonst steht nur das Ereignis da: `PayPal reference TXN <ID>: Express Checkout payment`. Die Regel hängt nicht am T-Code; betroffen sind etwa Einzahlungen, Umrechnungen und Auszahlungen auf die Bank. Die ID des anderen Datensatzes bleibt in der Zeile und in `bankbote_paypal_reference_id`, Artikel bleiben stehen, die Kennung ändert sich nicht. Zeilen, die schon in ERPNext sind, behalten Text und Partei; eine falsch gesetzte Partei ist von Hand zu entfernen. Siehe [PayPal](docs/paypal.md#einrichten-in-erpnext).
+
 ## [0.7.0] - 2026-11-29
 
 ### Hinzugefügt
