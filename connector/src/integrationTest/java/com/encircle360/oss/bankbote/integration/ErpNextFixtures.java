@@ -108,6 +108,50 @@ public final class ErpNextFixtures {
   }
 
   /**
+   * A ledger account of type Bank in {@code currency} and a company Bank Account on it without an
+   * IBAN, known by {@code bankAccountNo}; gives the name of the Bank Account. ERPNext keeps a Bank
+   * Transaction only in the currency of the ledger account of its Bank Account ({@code
+   * BankTransaction.validate_currency}), so each currency needs its own ledger account.
+   */
+  public String bankAccountByNumber(
+      String company,
+      String abbreviation,
+      String name,
+      String bank,
+      String bankAccountNo,
+      String currency) {
+    String ledger =
+        admin
+            .insert(
+                "Account",
+                Map.of(
+                    "account_name",
+                    name,
+                    "parent_account",
+                    "Bank Accounts - " + abbreviation,
+                    "account_type",
+                    "Bank",
+                    "company",
+                    company,
+                    "account_currency",
+                    currency))
+            .path("name")
+            .asString();
+    return admin
+        .insert(
+            "Bank Account",
+            Map.of(
+                "account_name", name,
+                "bank", bank,
+                "account", ledger,
+                "is_company_account", 1,
+                "company", company,
+                "bank_account_no", bankAccountNo))
+        .path("name")
+        .asString();
+  }
+
+  /**
    * The role {@link #ROLE} with exactly {@link #PERMISSIONS}, through the permission manager as an
    * administrator would set it up, and a user with only this role and a generated API key.
    */
