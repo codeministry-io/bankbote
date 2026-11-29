@@ -2,6 +2,12 @@
 
 Alle nennenswerten Änderungen an Bankbote stehen in dieser Datei. Das Format folgt [Keep a Changelog](https://keepachangelog.com/de/1.1.0/), die Versionen [Semantic Versioning](https://semver.org/lang/de/). Ein Release bekommt einen Abschnitt `## [X.Y.Z] - JJJJ-MM-TT`; der Workflow Release übernimmt ihn in die Release-Notes.
 
+## [Unreleased]
+
+### Geändert
+
+- **Build: Die Gradle-Plugins kommen zuerst von Maven Central**, das Gradle Plugin Portal bleibt als zweite Quelle (`connector/settings.gradle.kts`). Ein Ausfall des Portals hält damit weder einen Build noch ein Release auf; zweimal war ein Lauf daran gescheitert, dass das Portal ein Plugin nicht auslieferte.
+
 ## [0.6.0] - 2026-11-29
 
 ### Geändert
