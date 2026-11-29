@@ -109,7 +109,7 @@ Beide Methoden brauchen einen angemeldeten Benutzer, für den Connector API-Schl
 ### `GET /api/method/bankbote.api.ping`
 
 ```json
-{"message": {"app": "bankbote", "version": "0.6.0", "api": 1,
+{"message": {"app": "bankbote", "version": "0.6.1", "api": 1,
              "bank_transaction_fields": ["bankbote_end_to_end_id", "bankbote_mandate_reference",
                                          "bankbote_creditor_id", "bankbote_transaction_code",
                                          "bankbote_transaction_code_addition", "bankbote_purpose_code",
@@ -117,7 +117,7 @@ Beide Methoden brauchen einen angemeldeten Benutzer, für den Connector API-Schl
                                          "bankbote_original_currency", "bankbote_original_amount"]}}
 ```
 
-`version` ist die installierte Version der App, während der Entwicklung etwa `0.6.0.dev0`. `api` ändert sich nur mit einer inkompatiblen Änderung der Methoden. `bank_transaction_fields` nennt in dieser Reihenfolge die Felder der [strukturierten Bankdaten](#strukturierte-bankdaten), die die Site als Felder der App hat, ohne den Abschnitt; ein Feld gleichen Namens von Hand fehlt darin. Die Liste ist eine kompatible Ergänzung: `api` bleibt 1, und eine App ohne sie ist älter. Der Connector sendet einen Wert nur in ein Feld, das diese Liste nennt ([Architektur](architektur.md#strukturierte-bankdaten)). Nur `GET`; jeder angemeldete Benutzer bekommt die Antwort.
+`version` ist die installierte Version der App, während der Entwicklung etwa `0.6.1.dev0`. `api` ändert sich nur mit einer inkompatiblen Änderung der Methoden. `bank_transaction_fields` nennt in dieser Reihenfolge die Felder der [strukturierten Bankdaten](#strukturierte-bankdaten), die die Site als Felder der App hat, ohne den Abschnitt; ein Feld gleichen Namens von Hand fehlt darin. Die Liste ist eine kompatible Ergänzung: `api` bleibt 1, und eine App ohne sie ist älter. Der Connector sendet einen Wert nur in ein Feld, das diese Liste nennt ([Architektur](architektur.md#strukturierte-bankdaten)). Nur `GET`; jeder angemeldete Benutzer bekommt die Antwort.
 
 ### `POST /api/method/bankbote.api.deliver_statement`
 
