@@ -174,6 +174,7 @@ public final class FakePayPal implements AutoCloseable {
   private volatile int resultSetLimit = Integer.MAX_VALUE;
   private volatile boolean filterOnUpdate;
   private volatile String lastRefreshed;
+  private volatile boolean balancesRefreshed = true;
 
   public FakePayPal(Path dir, String clientId, String clientSecret) {
     this.certificate = TestCertificate.create(dir, "paypal");
@@ -235,6 +236,12 @@ public final class FakePayPal implements AutoCloseable {
   /** {@code last_refreshed_datetime} of the search answers. */
   public FakePayPal lastRefreshed(String time) {
     this.lastRefreshed = time;
+    return this;
+  }
+
+  /** Leaves {@code last_refresh_time} out of the answers for the balances. */
+  public FakePayPal withoutBalanceRefreshTime() {
+    this.balancesRefreshed = false;
     return this;
   }
 
@@ -494,7 +501,9 @@ public final class FakePayPal implements AutoCloseable {
     }
     answer.put("account_id", accountId);
     answer.put("as_of_time", asOf.toString());
-    answer.put("last_refresh_time", clock.instant().minus(Duration.ofHours(1)).toString());
+    if (balancesRefreshed) {
+      answer.put("last_refresh_time", clock.instant().minus(Duration.ofHours(1)).toString());
+    }
     return Response.json(200, JSON.writeValueAsString(answer));
   }
 

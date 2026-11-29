@@ -452,6 +452,24 @@ class PayPalSourceTest {
   }
 
   @Test
+  void aSearchRefreshedAfterTheBalancesLeavesTheBalancesInstantAsTheEnd() throws Exception {
+    paypal.lastRefreshed("2026-11-27T08:30:00Z");
+    paypal.balanceSince(Instant.MIN, "EUR", "100.00", "90.00", "10.00");
+    paypal.balanceSince(Instant.parse("2026-11-25T00:00:00Z"), "EUR", "110.00", "1.00", "0.00");
+    paypal.transaction("1XY12345AB678901C", "2026-11-20T10:00:00Z", "10.00", "EUR");
+    paypal.transaction("2XY12345AB678901C", "2026-11-27T08:10:00Z", "99.00", "EUR");
+
+    assertThat(read(source("EUR"), "EUR").details().balance()).isEqualTo(Balance.MATCHES);
+  }
+
+  @Test
+  void withoutTheTimeOfTheLastRefreshTheBalanceIsNotChecked() throws Exception {
+    paypal.withoutBalanceRefreshTime().balance("EUR", "0.00", "0.00", "0.00");
+
+    assertThat(read(source("EUR"), "EUR").details().balance()).isEqualTo(Balance.NOT_CHECKED);
+  }
+
+  @Test
   void anExactDuplicateCountsOnceInTheBalanceCheck() throws Exception {
     paypal.balanceSince(Instant.MIN, "EUR", "0.00", "0.00", "0.00");
     paypal.balanceSince(Instant.parse("2026-11-25T00:00:00Z"), "EUR", "10.00", "1.00", "0.00");
@@ -511,6 +529,7 @@ class PayPalSourceTest {
 
     assertThat(source.notes()).isEmpty();
     source.accounts();
+    assertThat(source.notes()).isEmpty();
     source.transactions(account("EUR"), LocalDate.of(2026, 11, 26));
     assertThat(source.notes()).isEmpty();
     source.accounts();
