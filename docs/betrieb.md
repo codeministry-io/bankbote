@@ -158,6 +158,22 @@ Lehnt ERPNext das Anhängen mit 403 ab, zählt Bankbote die Auszüge dieses Kont
 
 Für jedes Konto braucht das ERPNext genau ein Bankkonto mit „Is Company Account“ und der IBAN des Kontos, mit oder ohne Leerzeichen. Gibt es keines oder mehrere, liefert Bankbote für dieses Konto nichts und nennt das in der Zusammenfassung.
 
+### Ein Konto ohne IBAN
+
+Ein Konto, das der Hibiscus Server ohne IBAN hält, etwa ein Kartenkonto, liefert Bankbote über seine Kontonummer:
+
+1. In der Konfiguration `bankbote.accounts[n].account-number` mit der Kontonummer, wie der Hibiscus Server sie beim Konto zeigt, und `target`, siehe [Konfiguration](konfiguration.md#konten).
+2. In ERPNext ein Bankkonto des Unternehmens („Is Company Account“) ohne IBAN, mit derselben Nummer im Feld *Bank Account No* (`bank_account_no`), mit oder ohne Leerzeichen, und einem eigenen Sachkonto. Genau ein Bankkonto des Unternehmens darf die Nummer halten. Der Dienstbenutzer braucht nichts Zusätzliches.
+
+Log, Zusammenfassung und Health-Endpunkt zeigen die Nummer nur maskiert, im Health-Endpunkt unter `account` statt `iban`. In der Konfiguration und in ERPNext steht sie ganz; wer dort keine volle Kartennummer halten will, kann ein solches Konto nicht liefern lassen.
+
+Was dabei anders ist als bei einem Konto mit IBAN:
+
+- **Vorgemerkte Kartenumsätze sind nicht zu erkennen.** Der Hibiscus Server zeigt bei einem Kartenkonto heute nicht, ob ein Umsatz noch vorgemerkt ist; Bankbote liefert ihn deshalb wie einen gebuchten. Ändert die Bank ihn beim Buchen, steht er in ERPNext zweimal, und der frühere ist dort zu stornieren, siehe [Hibiscus Server](hibiscus.md#konten-ohne-iban).
+- **Die Umsätze tragen weniger.** Gegenseite, Referenz und Transaktions-ID der Bank fehlen; `with bank id` bleibt 0, und die `transaction_id` folgt aus Buchungstag, Valuta, Betrag und Zweck.
+- **Keine Kontoauszüge.** Auszüge liefert Bankbote nur für Konten mit IBAN; ein Ordner, den Hibiscus nach der Kontonummer benennt, zählt als Dateien ohne Konto.
+- **Zwei Konten mit derselben Nummer** beim Hibiscus Server bekommen beide nichts (`the source has 2 accounts with this account number`).
+
 **Die Adresse muss die Site nennen.** Frappe wählt die Site nach dem Host der Anfrage. `bankbote.targets[n].url` ist deshalb die Adresse, unter der die Site heißt, etwa `https://erp.unternehmen-a.example.com`; die Adresse eines Containers oder eine IP-Adresse beantwortet ERPNext mit 404, solange kein Reverse Proxy davor den Host der Site setzt.
 
 Zum ersten Prüfen gegen ein echtes ERPNext eignet sich eine Kopie der Site mit einem Konto und `backfill-from` auf wenige Tage:
@@ -322,7 +338,7 @@ Der Probe-Port ist ein zweiter Listener desselben Servers. Er vergleicht Methode
 
 ### Eine Quelle fällt aus
 
-Mit mehreren Quellen trifft der Ausfall einer Quelle nur die zugeordneten Konten, die sie halten kann; der Hibiscus Server hält nur Konten mit IBAN. Diese Konten stehen mit `the source <Name> could not be read in this run` im Bericht, die Konten der anderen Quellen gehen im selben Lauf durch. Der Lauf ist nicht erfolgreich (Health `DOWN`), wird einmal nach `bankbote.notify-delay` wiederholt und hält ein [Nachholen](#nachholen) offen. Lässt sich keine Quelle lesen, fragt der Lauf kein Ziel, wie mit einer Quelle allein. Bietet mehr als eine Quelle dasselbe Konto an, bekommt es nichts (`the sources … each have an account with this IBAN`); das ist ein Fehler der Einrichtung, den ein Mensch beheben muss.
+Mit mehreren Quellen trifft der Ausfall einer Quelle nur die zugeordneten Konten, die sie halten kann; der Hibiscus Server hält die Konten mit IBAN und die mit `account-number`, ein PayPal-Händler die seinen. Diese Konten stehen mit `the source <Name> could not be read in this run` im Bericht, die Konten der anderen Quellen gehen im selben Lauf durch. Der Lauf ist nicht erfolgreich (Health `DOWN`), wird einmal nach `bankbote.notify-delay` wiederholt und hält ein [Nachholen](#nachholen) offen. Lässt sich keine Quelle lesen, fragt der Lauf kein Ziel, wie mit einer Quelle allein. Bietet mehr als eine Quelle dasselbe Konto an, bekommt es nichts (`the sources … each have an account with this IBAN`); das ist ein Fehler der Einrichtung, den ein Mensch beheben muss.
 
 Das Log hat je Lauf eine Zeile je Konto und Ziel, eine je Konto ohne Zuordnung und eine Schlusszeile; mit mehreren Quellen vorneweg eine je Quelle, `source hibiscus: 5 account(s)` oder `source <Name> cannot be read: …`, und bei einem Konto ohne Zuordnung den Namen der Quelle (`id 5 at the source hibiscus`):
 

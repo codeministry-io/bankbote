@@ -2,6 +2,16 @@
 
 Alle nennenswerten Änderungen an Bankbote stehen in dieser Datei. Das Format folgt [Keep a Changelog](https://keepachangelog.com/de/1.1.0/), die Versionen [Semantic Versioning](https://semver.org/lang/de/). Ein Release bekommt einen Abschnitt `## [X.Y.Z] - JJJJ-MM-TT`; der Workflow Release übernimmt ihn in die Release-Notes.
 
+## [Unreleased]
+
+### Hinzugefügt
+
+- **Konten des Hibiscus Servers ohne IBAN**, etwa Kartenkonten. `bankbote.accounts[n].account-number` (Umgebungsvariable `BANKBOTE_ACCOUNTS_<n>_ACCOUNT_NUMBER`) ordnet ein Konto, das der Server ohne IBAN hält, über seine Kontonummer einem Ziel zu; in ERPNext gehört dazu ein Bankkonto des Unternehmens ohne IBAN mit derselben Nummer in `bank_account_no`. Log, Meldungen beim Start und Health-Endpunkt zeigen die Nummer nur maskiert, etwa `99…01`. Ein Konto des Servers ohne IBAN steht jetzt auch ohne Zuordnung mit seiner maskierten Nummer im Bericht statt mit `none`. Kontoauszüge bleiben Konten mit IBAN vorbehalten. **Vorgemerkte Umsätze eines Kartenkontos kennzeichnet der Hibiscus Server heute nicht; Bankbote liefert sie wie gebuchte.** Siehe [Betrieb](docs/betrieb.md#ein-konto-ohne-iban) und [Hibiscus Server](docs/hibiscus.md#konten-ohne-iban).
+
+### Geändert
+
+- **Die Kennungen der Arten `r` und `c` gelten für jedes Konto**, nicht mehr nur für Konten mit IBAN: In der kanonischen Form steht der Kontoschlüssel, für ein Konto ohne IBAN seine Kontonummer. Jede bisherige Kennung bleibt Zeichen für Zeichen dieselbe, die Version `b1` auch. Ein Umsatz eines Kontos ohne IBAN, der sich nicht selbst kennzeichnet, galt bisher als nicht zu kennzeichnen und wird jetzt mit der Art `r` oder `c` geliefert; die PayPal-Quelle liefert keine solchen. Siehe [Architektur](docs/architektur.md#konten-ohne-iban).
+
 ## [0.5.0] - 2026-11-29
 
 ### Hinzugefügt

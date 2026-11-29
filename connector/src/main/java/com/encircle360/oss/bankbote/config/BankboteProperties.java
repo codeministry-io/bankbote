@@ -160,22 +160,35 @@ public record BankboteProperties(
   }
 
   /**
-   * An account and the one target it goes to: an account with IBAN at Hibiscus Server, or one
-   * currency of a PayPal business account.
+   * An account and the one target it goes to: an account at Hibiscus Server, known by its IBAN or,
+   * when it has none, by its account number, or one currency of a PayPal business account.
    *
-   * @param iban the IBAN of the account, or null for a PayPal account
+   * @param iban the IBAN of the account, or null
+   * @param accountNumber the account number of an account that Hibiscus Server holds without an
+   *     IBAN, or null
    * @param paypal the merchant id of the PayPal business account, or null
    * @param currency the currency of the PayPal account, ISO 4217
    * @param target the name of the target
    */
-  public record Account(String iban, String paypal, String currency, String target) {
+  public record Account(
+      String iban, String accountNumber, String paypal, String currency, String target) {
 
     @ConstructorBinding
     public Account {}
 
+    /** An account with IBAN or a PayPal account. */
+    public Account(String iban, String paypal, String currency, String target) {
+      this(iban, null, paypal, currency, target);
+    }
+
     /** An account with IBAN. */
     public Account(String iban, String target) {
-      this(iban, null, null, target);
+      this(iban, null, null, null, target);
+    }
+
+    /** An account of Hibiscus Server without an IBAN, known by its account number. */
+    public static Account withNumber(String accountNumber, String target) {
+      return new Account(null, accountNumber, null, null, target);
     }
   }
 

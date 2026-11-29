@@ -9,6 +9,7 @@ import com.encircle360.oss.bankbote.config.BankboteProperties.PayPal;
 import com.encircle360.oss.bankbote.config.BankboteProperties.Statements;
 import com.encircle360.oss.bankbote.config.BankboteProperties.Target;
 import com.encircle360.oss.bankbote.delivery.StatementMode;
+import com.encircle360.oss.bankbote.hibiscus.HibiscusSource;
 import com.encircle360.oss.bankbote.paypal.PayPalClient;
 import com.encircle360.oss.bankbote.paypal.PayPalSource;
 import com.encircle360.oss.bankbote.secret.Secret;
@@ -385,11 +386,18 @@ public final class ConfigurationCheck {
       String prefix = "bankbote.accounts[" + i + "]";
       AccountKey key;
       if (account.paypal() == null) {
-        Iban iban;
+        boolean byNumber = account.accountNumber() != null;
+        if (byNumber && account.iban() != null) {
+          problems.add(prefix + " has both iban and account-number; an account has exactly one");
+          continue;
+        }
         try {
-          iban = Iban.parse(account.iban());
+          key =
+              byNumber
+                  ? HibiscusSource.accountNumber(account.accountNumber())
+                  : Iban.parse(account.iban());
         } catch (IllegalArgumentException e) {
-          problems.add(prefix + ".iban: " + e.getMessage());
+          problems.add(prefix + (byNumber ? ".account-number: " : ".iban: ") + e.getMessage());
           continue;
         }
         if (account.currency() != null) {
@@ -399,13 +407,18 @@ public final class ConfigurationCheck {
           problems.add(
               prefix
                   + " ("
-                  + iban.masked()
-                  + ") is an account with IBAN, which needs bankbote.hibiscus");
+                  + key.masked()
+                  + ") is an account with "
+                  + key.kind().noun()
+                  + ", which needs bankbote.hibiscus");
         }
-        key = iban;
       } else {
         if (account.iban() != null) {
           problems.add(prefix + " has both iban and paypal; an account has exactly one");
+          continue;
+        }
+        if (account.accountNumber() != null) {
+          problems.add(prefix + " has both account-number and paypal; an account has exactly one");
           continue;
         }
         if (!validMerchantId(account.paypal())) {

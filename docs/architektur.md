@@ -27,10 +27,10 @@ Ein Lauf liest eine Liste von Quellen, jede unter einem kurzen Namen für Berich
 
 Eine weitere Quelle implementiert `TransactionSource` und hält deren Regeln: Konten mit IBAN oder Kontonummer (`SourceAccount.withNumber`) und Währung; Umsätze mit Buchungstag, Valuta, exaktem Betrag, Verwendungszweck, Gegenkonto, der Transaktions-ID der Bank, wenn es eine gibt, und dem Kennzeichen „vorgemerkt“; was sich nicht sicher lesen lässt, als `Unreadable`. Für die Kennung gibt es zwei Wege:
 
-- **Kennung aus Bankreferenz oder Inhalt** (Arten `r` und `c`), nur für Konten mit IBAN: IDs, die nach ihrem Zahlenwert in der Reihenfolge stehen, in der die Quelle die Umsätze bekam, und jeder gebuchte Umsatz eines Tages vollständig, denn davon hängt die laufende Nummer ab.
-- **Der Umsatz kennzeichnet sich selbst** (Art `p`, `SourceIdentity`): Die Quelle gibt jedem Datensatz eine eigene, stabile ID, einen Tag, der sich nie ändert, und eine Markierung für den Teil des Datensatzes. Dann braucht Bankbote weder vollständige Tage noch eine feste Reihenfolge, siehe [Art `p`](#art-p-der-umsatz-kennzeichnet-sich-selbst). Ein Konto ohne IBAN nimmt nur solche Umsätze; die ID der Quelle erscheint nirgends, auch nicht als `id` des Umsatzes, denn die steht im Log.
+- **Kennung aus Bankreferenz oder Inhalt** (Arten `r` und `c`), für Konten mit IBAN oder Kontonummer: IDs, die nach ihrem Zahlenwert in der Reihenfolge stehen, in der die Quelle die Umsätze bekam, und jeder gebuchte Umsatz eines Tages vollständig, denn davon hängt die laufende Nummer ab. Was die Quelle dafür halten muss, hängt nicht davon ab, woran das Konto zu erkennen ist.
+- **Der Umsatz kennzeichnet sich selbst** (Art `p`, `SourceIdentity`): Die Quelle gibt jedem Datensatz eine eigene, stabile ID, einen Tag, der sich nie ändert, und eine Markierung für den Teil des Datensatzes. Dann braucht Bankbote weder vollständige Tage noch eine feste Reihenfolge, siehe [Art `p`](#art-p-der-umsatz-kennzeichnet-sich-selbst). Die ID der Quelle erscheint nirgends, auch nicht als `id` des Umsatzes, denn die steht im Log.
 
-`TransactionSource.mayHold` sagt, welche Kontoschlüssel von einer Quelle kommen können; der Hibiscus Server hält nur Konten mit IBAN, die Vorgabe ist jeder Schlüssel. Der Rest von Bankbote bleibt, wie er ist; die `transaction_id` hängt nicht von der Quelle ab, siehe [Die Kennung](#die-kennung-transaction_id).
+`TransactionSource.mayHold` sagt, welche Kontoschlüssel von einer Quelle kommen können; der Hibiscus Server hält Konten mit IBAN und Konten mit einer Kontonummer aus einem Abschnitt, also keinen Schlüssel einer anderen Quelle wie `PAYPAL:…`; die Vorgabe ist jeder Schlüssel. Der Rest von Bankbote bleibt, wie er ist; die `transaction_id` hängt nicht von der Quelle ab, siehe [Die Kennung](#die-kennung-transaction_id).
 
 ### Fehler einer Quelle
 
@@ -48,6 +48,8 @@ Ein Konto ist an seinem Schlüssel (`AccountKey`) zu erkennen, in der Quelle, in
 | Kontonummer | `AccountNumber` | Großbuchstaben, ohne Leerraum; Abschnitte aus `A`–`Z` und Ziffern, getrennt durch `:`; höchstens 30 Zeichen, die Länge von `bank_account_no` in ERPNext 16 | siehe unten | `bank_account_no` |
 
 **Maske einer Kontonummer:** Von mehreren Abschnitten bleibt der erste, er nennt die Art des Kontos; von drei und mehr bleibt auch der letzte, etwa eine Währung. Was dazwischen steht, ist die Nummer: Sie zeigt ihre ersten und letzten zwei Zeichen, `WALLET:ABCDEFGHJKLMN:EUR` wird `WALLET:AB…MN:EUR`, eine Nummer unter acht Zeichen nur `…`. Eine Kontonummer aus einem Abschnitt ist ganz Nummer, `1234567890` wird `12…90`.
+
+**Ein Konto des Hibiscus Servers ohne IBAN**, etwa ein Kartenkonto, ist an seiner Kontonummer zu erkennen, der Spalte `kontonummer` in Großbuchstaben und ohne Leerraum (`HibiscusSource.accountNumber`): ein Abschnitt aus `A`–`Z` und Ziffern, ohne Doppelpunkt, damit kein Konto des Hibiscus Servers den Schlüssel einer anderen Quelle tragen kann, und keine gültige IBAN, denn die gehört in die Spalte `iban`. Die Bankleitzahl gehört nicht zum Schlüssel: In `bank_account_no` steht in ERPNext die Nummer, wie die Bank sie nennt, und die Maske zeigt, wie bei einer IBAN, nichts von der Bank. Halten zwei Konten des Servers dieselbe Nummer, etwa bei zwei Banken oder als Unterkonten, bekommt keines etwas (`the source has 2 accounts with this account number`). Eine Kartennummer wird `99…01`. Hält der Server eine IBAN, gilt nur sie, auch wenn sie ungültig ist; dann hat das Konto wie bisher keinen Schlüssel. Siehe [Hibiscus Server](hibiscus.md#konten-ohne-iban).
 
 Gesucht wird in ERPNext das eine Bankkonto des Unternehmens (`is_company_account = 1`), das den Schlüssel in seinem Feld hält: eine IBAN im Feld `iban`, verglichen als IBAN, eine Kontonummer im Feld `bank_account_no`, verglichen in Großbuchstaben und ohne Leerraum. Ein Feld vertritt nie das andere. Gibt es keines oder mehrere, bekommt das Konto nichts, und der Bericht nennt es. `bank_account_no` ist in ERPNext 16 ein Feld vom Typ Data mit 30 Zeichen, nicht eindeutig und ohne eigene Berechtigungsstufe (`erpnext/accounts/doctype/bank_account/bank_account.json` auf dem Zweig `version-16`, Commit `d770a3a`); das Recht Read der Rolle auf Bank Account genügt, und die Suite `erpnextTest` liest es mit dem engen Schlüssel.
 
@@ -144,16 +146,16 @@ Die Felder stehen in fester Reihenfolge, getrennt durch `|`, das nach der Normal
 
 | Art | kanonische Form |
 |---|---|
-| Bankreferenz | `b1\|r\|<IBAN>\|<Buchungstag>\|<Betrag>\|<Bank-ID>` |
-| Inhalt | `b1\|c\|<IBAN>\|<Buchungstag>\|<Valuta>\|<Betrag>\|<Gegenkonto>\|<Verwendungszweck>` |
+| Bankreferenz | `b1\|r\|<Kontoschlüssel>\|<Buchungstag>\|<Betrag>\|<Bank-ID>` |
+| Inhalt | `b1\|c\|<Kontoschlüssel>\|<Buchungstag>\|<Valuta>\|<Betrag>\|<Gegenkonto>\|<Verwendungszweck>` |
 | selbst gekennzeichnet | `b1\|p\|<Kontoschlüssel>\|<Tag der Quelle>\|<Betrag>\|<ID der Quelle>\|<Teil>` |
 
 | Feld | Form |
 |---|---|
-| IBAN | die IBAN des Kontos, in Großbuchstaben, ohne Leerzeichen |
+| Kontoschlüssel | die kanonische Form des [Kontoschlüssels](#kontoschlüssel): die IBAN des Kontos, in Großbuchstaben, ohne Leerzeichen; für ein Konto ohne IBAN seine Kontonummer, in Großbuchstaben, ohne Leerraum |
 | Buchungstag, Valuta | ISO 8601, `JJJJ-MM-TT`. Hat die Quelle keine Valuta, gilt der Buchungstag |
 | Betrag | Dezimalzahl mit Vorzeichen, ohne Nullen am Ende und ohne Exponent: `-119`, `0.5`, `1234.56`, `0`. Die Nachkommastellen der Quelle spielen so keine Rolle |
-| Bank-ID, Gegenkonto, Verwendungszweck | Text: Unicode-Normalform NFKC, dann Großbuchstaben ohne Rücksicht auf eine Sprache (`Locale.ROOT`, `ß` wird `SS`), dann bleiben nur Buchstaben (Unicode-Kategorien L) und Dezimalziffern (Nd). Zeilenumbrüche, Leerzeichen und Satzzeichen ändern so nichts |
+| Bank-ID, Gegenkonto, Verwendungszweck | Text, ein fehlender Wert ist leer: Unicode-Normalform NFKC, dann Großbuchstaben ohne Rücksicht auf eine Sprache (`Locale.ROOT`, `ß` wird `SS`), dann bleiben nur Buchstaben (Unicode-Kategorien L) und Dezimalziffern (Nd). Zeilenumbrüche, Leerzeichen und Satzzeichen ändern so nichts |
 
 Eine Bank-ID gilt als fehlend, wenn ihre Normalform leer oder einer der Platzhalter `NONREF`, `NOTPROVIDED`, `NOTAVAILABLE` oder `NOREF` ist; dann gilt der Schlüssel aus dem Inhalt.
 
@@ -169,7 +171,7 @@ Zwei Umsätze, die sich in nichts unterscheiden, etwa dieselbe Kartenzahlung zwe
 - Gezählt wird in der Reihenfolge der Quelle, beim Hibiscus Server nach aufsteigender ID, verglichen als Zahl.
 - Der Schlüssel enthält den Buchungstag, gezählt wird also je Tag. Bankbote liest deshalb jeden Tag des Fensters vollständig, auch den ersten, siehe [Hibiscus Server](hibiscus.md#welche-schnittstelle-bankbote-liest).
 - Kommt später ein weiterer gleicher Umsatz desselben Tages hinzu, bekommt er die nächste Nummer und wird geliefert; die früheren behalten ihre.
-- Haben Umsätze mit derselben Bank-ID verschiedenen Inhalt, weil eine Bank eine ID mehrfach vergibt, werden sie mit laufenden Nummern geliefert, und das Log nennt je Lauf und Konto einmal ihre Anzahl, mit maskierter IBAN und ohne Inhalt.
+- Haben Umsätze mit derselben Bank-ID verschiedenen Inhalt, weil eine Bank eine ID mehrfach vergibt, werden sie mit laufenden Nummern geliefert, und das Log nennt je Lauf und Konto einmal ihre Anzahl, mit maskiertem Kontoschlüssel und ohne Inhalt.
 
 ### Beispiele
 
@@ -184,6 +186,22 @@ Berechnet vom Code, dieselben Werte prüft `TransactionIdsTest`. Konto `DE171234
 | 2026-11-22 | 2026-11-23 | 1234.560 | – | `Gutschrift` | – | 1 | `b1-c-21c5d87925d386bbfb59abd480bc2a32-1` |
 
 Die kanonische Form der ersten Zeile ist `b1|c|DE17123456780000000001|2026-11-20|2026-11-20|-119|DE87123456780000000002|RECHNUNG20260042FÜRMÜLLERSÖHNE`, die der dritten `b1|r|DE17123456780000000001|2026-11-20|-119|TX20260001`.
+
+### Konten ohne IBAN
+
+Die Arten `r` und `c` gelten für jedes Konto, ob es an einer IBAN oder an einer Kontonummer zu erkennen ist; an der Stelle des Kontos steht die kanonische Form seines Schlüssels. Bis 0.5.0 waren beide Arten nur für Konten mit IBAN festgelegt, und ein Konto ohne IBAN nahm nur Umsätze der Art `p`. Die Version `b1` bleibt: Für ein Konto mit IBAN ist die kanonische Form Zeichen für Zeichen dieselbe wie zuvor, also auch jede Kennung, und für ein Konto ohne IBAN gab es zuvor keine Kennung dieser Arten, die sich ändern könnte. Eine Kontonummer und eine IBAN sind verschiedene Zeichenketten, und die Kennungen werden je Bankkonto in ERPNext verglichen.
+
+Ein Kartenkonto des Hibiscus Servers liefert je Umsatz nur Buchungstag, Valuta, Betrag, Art und Verwendungszweck, weder Gegenkonto noch Transaktions-ID der Bank ([Hibiscus Server](hibiscus.md#konten-ohne-iban)). Seine Kennungen sind deshalb von der Art `c` mit leerem Gegenkonto. Der Schlüssel muss dafür nicht eindeutig sein, nur beständig: Zwei Zahlungen mit gleichem Tag, gleicher Valuta, gleichem Betrag und gleichem Zweck bekommen wie auf jedem Konto die laufenden Nummern 1 und 2, und Hibiscus hält sie als zwei Zeilen, weil es beim Abruf ebenso zählt. Die Prüfsumme und die ID, die Hibiscus einem Umsatz gibt, gehören zur Datenbank des Servers und nie zur Kennung, siehe [Stabile IDs](hibiscus.md#stabile-ids).
+
+Beispiele, berechnet vom Code und mit `TransactionIdsTest` geprüft; jeder Hash ist zusätzlich unabhängig aus der kanonischen Form gebildet. Konto `9999123456780001`, kein Gegenkonto, Zweck `Beispielmarkt Musterstadt`:
+
+| Buchungstag | Valuta | Betrag | Bank-ID | Nummer | `transaction_id` |
+|---|---|---|---|---|---|
+| 2026-11-21 | 2026-11-23 | -42.90 | – | 1 | `b1-c-4f5c5cd8e8076ff4ee5dd929ab15995e-1` |
+| 2026-11-21 | 2026-11-23 | -42.90 | `NONREF` | 2 | `b1-c-4f5c5cd8e8076ff4ee5dd929ab15995e-2` |
+| 2026-11-21 | 2026-11-23 | -42.90 | `TX-2026-0001` | 1 | `b1-r-1391b3b2bd72c7ecaa8556a4969351c1-1` |
+
+Die kanonische Form der ersten Zeile ist `b1|c|9999123456780001|2026-11-21|2026-11-23|-42.9||BEISPIELMARKTMUSTERSTADT`, die der dritten `b1|r|9999123456780001|2026-11-21|-42.9|TX20260001`.
 
 ### Art `p`: der Umsatz kennzeichnet sich selbst
 
@@ -201,7 +219,7 @@ Status, Zeitpunkt der letzten Änderung und Texte gehören nicht dazu, denn die 
 
 - **Zwei verschiedene Umsätze mit demselben Schlüssel** werden beide nicht geliefert und als nicht zu kennzeichnen gezählt; das Log nennt sie mit der Kennung, die sie hätten, und ohne Inhalt.
 - **Genau gleiche Umsätze**, etwa weil sich die Seiten einer Liste der Quelle während des Lesens verschoben haben, sind einer: Er wird einmal geliefert und einmal gezählt; das Log nennt die Zahl der Kopien. Gleich heißt gleich in allen Feldern außer der `id` des Umsatzes.
-- **Ein Konto ohne IBAN** nimmt nur Umsätze, die sich selbst kennzeichnen; jeder andere ist nicht zu kennzeichnen, weil die Arten `r` und `c` über die IBAN festgelegt sind. Ein Konto mit IBAN kann beide haben; die laufenden Nummern von `r` und `c` zählen dann nur ihre eigenen Umsätze.
+- **Ein Konto kann Umsätze beider Wege haben**, ob mit IBAN oder Kontonummer: Ein Umsatz ohne `SourceIdentity` bekommt die Art `r` oder `c`, und deren laufende Nummern zählen nur ihre eigenen Umsätze.
 
 Diese Art ist bis zur ersten produktiven Lieferung einer Quelle, die sie nutzt, noch offen für Änderungen.
 
@@ -235,6 +253,8 @@ Sie übersteht nicht:
 - **Die Bank liefert für Umsätze ohne eigene ID einen anderen Text**, etwa einen anders zusammengesetzten Verwendungszweck oder ein anderes Gegenkonto: Die betroffenen Umsätze im Fenster werden ein zweites Mal geliefert.
 - **Die Bank ändert einen gebuchten Umsatz nachträglich** in Buchungstag, Valuta, Betrag, Gegenkonto, Zweck oder ID: Er kommt als neuer Umsatz an, der alte bleibt in ERPNext.
 
+- **Die Quelle zeigt einen vorgemerkten Umsatz als gebucht**, wie der Hibiscus Server es bei Kartenkonten heute tut ([Hibiscus Server](hibiscus.md#konten-ohne-iban)): Er wird geliefert, und ändert die Bank beim Buchen Tag, Valuta, Betrag oder Zweck, kommt der gebuchte Umsatz als weiterer an.
+
 Dubletten dieser Art betreffen höchstens das Fenster eines Laufs und stehen in ERPNext nebeneinander; sie lassen sich dort stornieren.
 
 ## Felder
@@ -247,7 +267,7 @@ Dubletten dieser Art betreffen höchstens das Fenster eines Laufs und stehen in 
 | `deposit`, `withdrawal` | Betrag | positiv → `deposit`, negativ → `withdrawal` mit Betrag ohne Vorzeichen, die andere Seite 0; 0 auf beiden Seiten bei 0 |
 | `description` | Verwendungszweck | alle Zeilen, ungekürzt |
 | `reference_number` | Ende-zu-Ende-Referenz (`endtoendid`), sonst Kundenreferenz (`customerref`) | ohne `NOTPROVIDED` und `NONREF`; Small Text, ungekürzt |
-| `transaction_id` | Konto, Buchungstag, Valuta, Betrag, Gegenkonto, Zweck oder Transaktions-ID der Bank (`txid`) | siehe [Die Kennung](#die-kennung-transaction_id) |
+| `transaction_id` | Kontoschlüssel, Buchungstag, Valuta, Betrag, Gegenkonto, Zweck oder Transaktions-ID der Bank (`txid`) | siehe [Die Kennung](#die-kennung-transaction_id) |
 | `transaction_type` | Art (`art`) | auf 50 Zeichen gekürzt, die Länge des Felds in ERPNext 16 |
 | `bank_party_name` | Name der Gegenseite | |
 | `bank_party_iban` | Konto der Gegenseite, wenn es eine gültige IBAN ist | normalisiert |
@@ -261,6 +281,7 @@ Felder vom Typ Data werden auf die 140 Zeichen von Frappe gekürzt, `transaction
 
 - **JSON-Beans statt XML-RPC:** nur sie zeigen vorgemerkte Umsätze, siehe [Hibiscus Server](hibiscus.md#welche-schnittstelle-bankbote-liest).
 - **Anlegen mit `docstatus` 1:** kein Entwurf zwischen Anlegen und Einreichen, und die Rechte Create und Submit genügen; Entwürfe, die es trotzdem gibt, meldet Bankbote, statt sie einzureichen.
+- **Die Kennung eines Kontos ohne IBAN folgt aus dem Umsatz wie bei jedem Konto**, nicht aus der Prüfsumme oder der ID, die Hibiscus ihm gibt: Beide gehören zur Datenbank des Servers, und eine neu aufgebaute Datenbank gäbe denselben Umsätzen andere. Dafür steht in den Arten `r` und `c` der Kontoschlüssel, wo zuvor die IBAN stand, siehe [Konten ohne IBAN](#konten-ohne-iban).
 - **Quellen nebeneinander, nicht nacheinander abhängig:** Jede Quelle wird in jedem Lauf gelesen; ihr Fehler trifft nur die Konten, die sie halten kann. Ein Konto, das zwei Quellen anbieten, geht nirgendwohin, denn ein Konto hat genau ein Ziel und darf nicht zweimal ankommen.
 - **Ein Lauf für alle Konten statt je Konto:** Die Benachrichtigung des Hibiscus Servers nennt ein Konto, kommt aber vor dessen Umsätzen und nicht für jede Synchronisierung. Ein Lauf über alle Konten mit Verzögerung ist einfacher und verpasst nichts.
 - **Kein eigener Zustand:** Ohne Datenbank kann nichts zwischen Bankbote und ERPNext auseinanderlaufen. Der Preis sind wenige Anfragen je Konto und Lauf.

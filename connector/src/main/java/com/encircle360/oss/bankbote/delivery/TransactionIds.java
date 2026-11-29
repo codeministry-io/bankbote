@@ -1,7 +1,6 @@
 package com.encircle360.oss.bankbote.delivery;
 
 import com.encircle360.oss.bankbote.account.AccountKey;
-import com.encircle360.oss.bankbote.account.Iban;
 import com.encircle360.oss.bankbote.source.SourceEntries.Unreadable;
 import com.encircle360.oss.bankbote.source.SourceIdentity;
 import com.encircle360.oss.bankbote.source.SourceTransaction;
@@ -28,7 +27,8 @@ import java.util.regex.Pattern;
  * The {@code transaction_id} of a booked transaction, derived from the transaction itself and not
  * from the database of the source, so that a rebuilt source or another source with the same bank
  * data gives the same identifier. The canonical form is specified in {@code docs/architektur.md};
- * whatever changes it changes every identifier and needs a new scheme.
+ * whatever changes it changes every identifier and needs a new scheme. The account enters it by the
+ * canonical form of its key, an IBAN or an account number.
  *
  * <p>An identifier is {@code b1-<kind>-<hash>-<number>}: kind {@code p} when the source identifies
  * the transaction itself ({@link SourceIdentity}), {@code r} when the bank gave the transaction an
@@ -89,9 +89,7 @@ public final class TransactionIds {
    * Gives every booked transaction of an account its identifier. The running number needs every
    * booked transaction of the account on the booking dates involved, and no pending one. A
    * transaction that identifies itself needs neither: two of them with the same identifier and the
-   * same content are one listed twice, and with other content both are unreadable. An account
-   * without an IBAN takes only transactions that identify themselves, since the other kinds are
-   * defined by the IBAN.
+   * same content are one listed twice, and with other content both are unreadable.
    */
   static Assignment assign(AccountKey account, List<SourceTransaction> booked) {
     List<SourceTransaction> counted = new ArrayList<>();
@@ -107,13 +105,8 @@ public final class TransactionIds {
         } catch (IllegalArgumentException e) {
           unreadable.add(new Unreadable(transaction.id(), e.getMessage()));
         }
-      } else if (account instanceof Iban) {
-        counted.add(transaction);
       } else {
-        unreadable.add(
-            new Unreadable(
-                transaction.id(),
-                "does not identify itself, which an account without an IBAN requires"));
+        counted.add(transaction);
       }
     }
     int merged = 0;
@@ -178,7 +171,7 @@ public final class TransactionIds {
 
   /**
    * The identifier without its running number: the key the transaction gives itself, else the bank
-   * reference key or the content key, which only an account with an IBAN has.
+   * reference key or the content key.
    */
   static String key(AccountKey account, SourceTransaction transaction) {
     if (transaction.identity() != null) {
