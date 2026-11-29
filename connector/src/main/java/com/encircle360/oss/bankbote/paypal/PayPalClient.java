@@ -20,6 +20,7 @@ import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.Deque;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
@@ -84,6 +85,7 @@ public final class PayPalClient {
   private static final Pattern ERROR_NAME = Pattern.compile("[A-Za-z_]{1,64}");
   private static final Pattern DEBUG_ID = Pattern.compile("[A-Za-z0-9]{1,64}");
   private static final Pattern TOKEN_VALUE = Pattern.compile("[\\x21-\\x7E]{1,8192}");
+  private static final Pattern ACCOUNT_NUMBER = Pattern.compile("[a-zA-Z0-9]{1,255}");
   private static final DateTimeFormatter QUERY_TIME =
       DateTimeFormatter.ofPattern("uuuu-MM-dd'T'HH:mm:ss'Z'").withZone(ZoneOffset.UTC);
   private static final JsonMapper JSON = JsonMapper.builder().build();
@@ -251,15 +253,24 @@ public final class PayPalClient {
   }
 
   /**
-   * The scopes of the token PayPal issues to the merchant's app. A token that lacks one of the two
-   * scopes the client needs is not kept, so the next call asks PayPal again.
+   * The scopes of the token PayPal issues to the merchant's app. A token without {@link
+   * #SEARCH_SCOPE}, which every reading needs, is not kept, so the next call asks PayPal again.
    */
   public synchronized Set<String> scopes() throws PayPalException {
     Set<String> scopes = token(new Budget(rateLimitWait)).scopes();
-    if (!scopes.contains(SEARCH_SCOPE) || !scopes.contains(BALANCES_SCOPE)) {
+    if (!scopes.contains(SEARCH_SCOPE)) {
       token = null;
     }
     return scopes;
+  }
+
+  /**
+   * Whether the token carries the optional {@link #BALANCES_SCOPE}; fails as {@link #transactions}
+   * does when it lacks {@link #SEARCH_SCOPE}. A token without the optional scope is kept until it
+   * is renewed before its end, so an app that gains the scope is seen with the next token.
+   */
+  public synchronized boolean balancesReadable() throws PayPalException {
+    return require(SEARCH_SCOPE, new Budget(rateLimitWait)).scopes().contains(BALANCES_SCOPE);
   }
 
   /**
@@ -307,6 +318,57 @@ public final class PayPalClient {
    */
   public synchronized PayPalTransactions transactions(Instant from, Instant to)
       throws PayPalException {
+    return read(from, to, null);
+  }
+
+  /**
+   * The records of {@link #transactions}, returned only when every answer of the whole range names
+   * the configured merchant as {@code account_number}; the check for an app without {@link
+   * #BALANCES_SCOPE}. Fails closed when an answer names no account, when the answers name different
+   * accounts, when the one they name is another than the merchant, and when no answer was read.
+   */
+  public synchronized PayPalTransactions verifiedTransactions(Instant from, Instant to)
+      throws PayPalException {
+    Set<String> named = new LinkedHashSet<>();
+    PayPalTransactions transactions = read(from, to, named);
+    if (named.isEmpty() || named.contains("")) {
+      throw new PayPalException(
+          Kind.UNVERIFIED_ACCOUNT,
+          prefix()
+              + " named no account_number in the transaction search, and the app lacks the scope "
+              + BALANCES_SCOPE
+              + " to check the account id through the balances");
+    }
+    if (named.size() > 1) {
+      throw new PayPalException(
+          Kind.WRONG_ACCOUNT,
+          prefix()
+              + " named "
+              + named.size()
+              + " different account numbers in the transaction search of one range");
+    }
+    String number = named.iterator().next();
+    if (!merchantId.equals(number)) {
+      throw new PayPalException(
+          Kind.WRONG_ACCOUNT,
+          prefix()
+              + " answered the transaction search for another account than the configured merchant"
+              + " (account_number "
+              + mask(number)
+              + ", "
+              + number.length()
+              + " characters); the client id and secret belong to another PayPal account, or"
+              + " PayPal writes another number than the merchant id there");
+    }
+    return transactions;
+  }
+
+  /**
+   * @param named collects {@code account_number} of every answer, the empty text for an answer
+   *     without one; null leaves the field unread
+   */
+  private PayPalTransactions read(Instant from, Instant to, Set<String> named)
+      throws PayPalException {
     if (from == null || to == null || !from.isBefore(to)) {
       throw new IllegalArgumentException("the range must begin before it ends");
     }
@@ -338,7 +400,7 @@ public final class PayPalClient {
       Instant[] piece = pieces.removeFirst();
       Piece rows;
       try {
-        rows = piece(piece[0], piece[1], budget);
+        rows = piece(piece[0], piece[1], named, budget);
       } catch (PayPalException e) {
         Duration length = Duration.between(piece[0], piece[1]);
         if (e.kind() == Kind.RESULT_TOO_LARGE && length.compareTo(SHORTEST_PIECE) > 0) {
@@ -380,7 +442,8 @@ public final class PayPalClient {
 
   private record Piece(List<JsonNode> rows, Instant refreshed) {}
 
-  private Piece piece(Instant start, Instant end, Budget budget) throws PayPalException {
+  private Piece piece(Instant start, Instant end, Set<String> named, Budget budget)
+      throws PayPalException {
     List<JsonNode> rows = new ArrayList<>();
     Instant refreshed = null;
     int pages;
@@ -408,6 +471,9 @@ public final class PayPalClient {
         throw invalid("without a readable total_pages");
       }
       pages = totalPages.intValue();
+      if (named != null) {
+        named.add(accountNumber(answer.get("account_number")));
+      }
       JsonNode details = answer.path("transaction_details");
       if (!details.isMissingNode() && !details.isArray()) {
         throw invalid("with transaction_details that are no list");
@@ -431,16 +497,19 @@ public final class PayPalClient {
   }
 
   /**
-   * The token, when it carries {@code scope}. A token without it is dropped, so that the next call
-   * asks PayPal again instead of failing with it until it expires. The message names only the two
-   * scopes the client knows, never the token's other scopes.
+   * The token, when it carries {@code scope}. A token without {@link #SEARCH_SCOPE}, which every
+   * reading needs, is dropped, so that the next call asks PayPal again instead of failing with it
+   * until it expires; one that lacks only the optional {@link #BALANCES_SCOPE} is kept. The message
+   * names only the two scopes the client knows, never the token's other scopes.
    */
   private Token require(String scope, Budget budget) throws PayPalException {
     Token current = token(budget);
     if (current.scopes().contains(scope)) {
       return current;
     }
-    token = null;
+    if (!current.scopes().contains(SEARCH_SCOPE)) {
+      token = null;
+    }
     String other = scope.equals(SEARCH_SCOPE) ? BALANCES_SCOPE : SEARCH_SCOPE;
     String lacks = "the PayPal app of merchant " + masked + " lacks the scope";
     throw new PayPalException(
@@ -456,6 +525,17 @@ public final class PayPalClient {
                 + other
                 + ", "
                 + purpose(other));
+  }
+
+  /** {@code account_number} of a search answer as specified, or the empty text without one. */
+  private String accountNumber(JsonNode value) throws PayPalException {
+    if (value == null) {
+      return "";
+    }
+    if (!value.isString() || !ACCOUNT_NUMBER.matcher(value.stringValue()).matches()) {
+      throw invalid("with an account_number that is not as specified");
+    }
+    return value.stringValue();
   }
 
   private static String purpose(String scope) {

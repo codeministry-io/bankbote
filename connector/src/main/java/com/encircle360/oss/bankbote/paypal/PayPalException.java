@@ -25,8 +25,10 @@ public class PayPalException extends Exception {
     REFUSED,
     /** PayPal answers with something Bankbote cannot read safely. */
     INVALID_ANSWER,
-    /** The balances belong to another account than the configured merchant. */
-    WRONG_ACCOUNT
+    /** The balances or the transaction search belong to another account than the merchant. */
+    WRONG_ACCOUNT,
+    /** Without the scope of the balances, the transaction search names no account to check. */
+    UNVERIFIED_ACCOUNT
   }
 
   private final Kind kind;

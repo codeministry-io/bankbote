@@ -175,7 +175,7 @@ Gegen **PayPal** nur mit dem nachgebauten Server `FakePayPal`, der PayPals Unter
 - die Benachrichtigung `notify.url` nach einer echten Synchronisierung;
 - ein ERPNext mit echten Daten, eigenen Rechten, User Permissions auf Unternehmen, weiteren Apps oder einem Reverse Proxy davor; ERPNext-Versionen außer 16.61;
 - Kontoauszüge, die ein Hibiscus Server wirklich von einer Bank abruft, und das Einhängen ihres Ordners als `subPath` in einem echten Cluster;
-- ein echtes PayPal-Konto, auch die Sandbox: Statuswechsel, Rückzahlungen, Einbehalte, Gebühren, `account_id` und der Abgleich des Saldos mit echten Daten; die automatische Zuordnung der Gegenseite in ERPNext über die PayPal-ID.
+- ein echtes PayPal-Konto, auch die Sandbox: Statuswechsel, Rückzahlungen, Einbehalte, Gebühren, `account_id` der Salden und `account_number` der Umsatzsuche und der Abgleich des Saldos mit echten Daten; die automatische Zuordnung der Gegenseite in ERPNext über die PayPal-ID.
 
 ## Bekannte Grenzen
 

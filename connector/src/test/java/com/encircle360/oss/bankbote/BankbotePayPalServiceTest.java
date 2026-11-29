@@ -436,13 +436,14 @@ class BankbotePayPalServiceTest {
 
   @Test
   @Order(7)
-  void aTokenWithoutAScopeIsNotKeptSoTheRetryAndTheNextRunAskPayPalAgain(CapturedOutput output)
-      throws Exception {
+  void aTokenWithoutTheSearchScopeIsNotKeptSoTheRetryAndTheNextRunAskPayPalAgain(
+      CapturedOutput output) throws Exception {
     paypalB.accountId(M2);
     assertThat(run().sourceError()).isNull();
     long before = tokenRequests(CLIENT_A);
-    paypalA.scopes(FakePayPal.SEARCH_SCOPE).expireTokenOnce();
+    paypalA.scopes(FakePayPal.BALANCES_SCOPE).expireTokenOnce();
 
+    RunReport reading = run();
     RunReport missing = run();
     RunReport retried = awaitRun(Optional.of(missing));
     long afterRetry = tokenRequests(CLIENT_A);
@@ -452,9 +453,12 @@ class BankbotePayPalServiceTest {
 
     String lacks =
         "the PayPal app of merchant AB…MN lacks the scope"
-            + " https://uri.paypal.com/services/reporting/balances/read, which reading the"
-            + " balances and checking the account id need (it has"
-            + " https://uri.paypal.com/services/reporting/search/read)";
+            + " https://uri.paypal.com/services/reporting/search/read, which reading the"
+            + " transactions needs (it has"
+            + " https://uri.paypal.com/services/reporting/balances/read)";
+    assertThat(reading.sourceError()).isNull();
+    assertThat(account(reading, "PAYPAL:AB…MN:EUR").error()).isEqualTo(lacks);
+    assertThat(account(reading, "PAYPAL:AB…MN:USD").error()).isEqualTo(lacks);
     assertThat(missing.sources().get(1).error()).isEqualTo(lacks);
     assertThat(retried.sources().get(1).error()).isEqualTo(lacks);
     assertThat(account(missing, "PAYPAL:AB…MN:EUR").error())
@@ -462,11 +466,55 @@ class BankbotePayPalServiceTest {
     assertThat(missing.sources().get(0).successful()).isTrue();
     assertThat(missing.sources().get(2).successful()).isTrue();
     assertThat(output.getAll()).contains("source paypal-AB…MN cannot be read: " + lacks);
-    assertThat(afterRetry - before).isEqualTo(2);
+    assertThat(afterRetry - before).isEqualTo(3);
     assertThat(fixed.sourceError()).isNull();
     assertThat(next.sourceError()).isNull();
-    assertThat(tokenRequests(CLIENT_A) - before).isEqualTo(3);
+    assertThat(tokenRequests(CLIENT_A) - before).isEqualTo(4);
     assertNothingOfPayPal(output.getAll());
     assertThat(output.getAll()).doesNotContain("A21AA");
+  }
+
+  @Test
+  @Order(8)
+  void anAppWithOnlyTheSearchScopeIsCheckedThroughTheSearchAndItsBalanceIsNotChecked(
+      CapturedOutput output) throws Exception {
+    int delivered = rows(erpB, "PayPal EUR - B").size();
+    paypalB.scopes(FakePayPal.SEARCH_SCOPE).expireTokenOnce();
+    paypalB.transaction("9AB34567CD890123E", at(1), "14.00", "EUR");
+    paypalB.transaction("9BB34567CD890123E", at(1), "15.00", "USD");
+
+    RunReport read = run();
+    HttpResponse<String> health = call("GET", "/actuator/health");
+    paypalB.accountNumbers("EF2GHJKLM3NPQ");
+    paypalB.transaction("9CB34567CD890123E", at(1), "16.00", "EUR");
+    RunReport wrong = run();
+    paypalB.accountNumbers();
+
+    String note =
+        "the balances are not checked: the PayPal app lacks the scope"
+            + " https://uri.paypal.com/services/reporting/balances/read, so the account_number of the"
+            + " transaction search identifies the account";
+    assertThat(read.sourceError()).isNull();
+    assertThat(read.sources().get(2).notes())
+        .containsExactly(
+            note, "records in USD have no account in bankbote.accounts and are not delivered");
+    assertThat(account(read, "PAYPAL:CD…MN:EUR").delivered()).isEqualTo(1);
+    assertThat(account(read, "PAYPAL:CD…MN:EUR").details().balance().value())
+        .isEqualTo("not checked");
+    assertThat(health.body()).contains(note);
+    assertThat(account(wrong, "PAYPAL:CD…MN:EUR").error())
+        .isEqualTo(
+            "PayPal for merchant CD…MN answered the transaction search for another account than"
+                + " the configured merchant (account_number EF…PQ, 13 characters); the client id"
+                + " and secret belong to another PayPal account, or PayPal writes another number"
+                + " than the merchant id there");
+    assertThat(account(wrong, "PAYPAL:CD…MN:EUR").delivered()).isZero();
+    assertThat(rows(erpB, "PayPal EUR - B")).hasSize(delivered + 1);
+    for (String text : List.of(output.getAll(), health.body())) {
+      assertNothingOfPayPal(text);
+      assertThat(text)
+          .doesNotContain(
+              "9AB34567CD890123E", "9BB34567CD890123E", "9CB34567CD890123E", "EF2GHJKLM3NPQ");
+    }
   }
 }
