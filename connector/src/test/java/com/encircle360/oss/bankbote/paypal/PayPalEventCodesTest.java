@@ -49,14 +49,14 @@ class PayPalEventCodesTest {
   void theDocumentationStatesTheSourceTheDateAndTheSizeOfTheTable() throws IOException {
     List<String> lines =
         Files.readAllLines(Path.of(System.getProperty("bankbote.docs"), "paypal.md"));
-    String date = PayPalEventCodes.RETRIEVED.format(DateTimeFormatter.ofPattern("dd.MM.yyyy"));
+    String date = PayPalEventCodes.RETRIEVED.format(DateTimeFormatter.ISO_LOCAL_DATE);
 
     assertThat(lines)
         .filteredOn(line -> line.contains("`PayPalEventCodes`"))
         .anySatisfy(line ->
             assertThat(line)
-                .contains(PayPalEventCodes.all().size() + " T-Codes")
-                .contains("abgerufen am " + date)
+                .contains(PayPalEventCodes.all().size() + " T-codes")
+                .contains("retrieved on " + date)
                 .contains(PayPalEventCodes.SOURCE));
   }
 }

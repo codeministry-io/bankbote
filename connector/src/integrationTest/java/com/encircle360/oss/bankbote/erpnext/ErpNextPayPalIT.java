@@ -42,7 +42,8 @@ import tools.jackson.databind.JsonNode;
  * A PayPal business account through the stand-in PayPal into a real ERPNext 16: company Bank
  * Accounts without IBAN found by {@code bank_account_no}, gross and fee rows submitted in two
  * currencies, a ledger account of the wrong currency refused, and a second run that delivers
- * nothing; with the service user whose role has exactly the permissions of {@code docs/betrieb.md}.
+ * nothing; with the service user whose role has exactly the permissions of {@code
+ * docs/operation.md}.
  */
 @Tag("erpnext")
 class ErpNextPayPalIT {

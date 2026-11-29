@@ -1,8 +1,8 @@
 blank_issues_enabled: true
 contact_links:
-  - name: Fragen und Austausch
+  - name: Questions and discussion
     url: https://github.com/encircle360-oss/bankbote/discussions
-    about: Für Fragen zu Einrichtung, Betrieb und Einordnung.
-  - name: Sicherheitslücke melden
+    about: For questions about setup, operation and where Bankbote fits.
+  - name: Report a vulnerability
     url: https://github.com/encircle360-oss/bankbote/blob/main/SECURITY.md
-    about: Bitte nicht als öffentliches Issue, sondern wie in SECURITY.md beschrieben.
+    about: Please not as a public issue, but as described in SECURITY.md.

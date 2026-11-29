@@ -1,25 +1,25 @@
-# Die App für ERPNext
+# The app for ERPNext
 
-Die Frappe-App `bankbote` liegt an der Wurzel des Repositories, neben dem Dienst unter `connector/`. Sie gibt ERPNext 16 einen eigenen Beleg für elektronische Kontoauszüge, die Rolle des Dienstbenutzers, Felder für strukturierte Bankdaten an Bank Transaction und eine Methode, über die der Bankbote Connector einen Auszug liefert. Ohne die App liefert der Connector wie bisher: Umsätze über die REST-API ohne die strukturierten Bankdaten, Kontoauszüge als private Anhänge am Bankkonto ([Betrieb](betrieb.md#elektronische-kontoauszüge)).
+The Frappe app `bankbote` lives at the root of the repository, next to the service in `connector/`. It gives ERPNext 16 its own document for electronic statements, the role of the service user, fields for structured bank data on Bank Transaction, and a method through which the Bankbote Connector delivers a statement. Without the app, the connector delivers as before: transactions through the REST API without the structured bank data, statements as private attachments on the bank account ([Operation](operation.md#electronic-statements)).
 
-## Was die App mitbringt
+## What the app brings
 
-| Was | Name | Wofür |
+| What | Name | What for |
 |---|---|---|
-| Modul | Bankbote | hält DocType, Arbeitsbereich und Seitenleiste |
-| DocType | `Bank Statement` (Kontoauszug) | ein Auszug als private PDF-Datei an einem Bankkonto des Unternehmens |
-| Rolle | `Bankbote` | die Rolle des Dienstbenutzers, siehe [Die Rolle Bankbote](#die-rolle-bankbote) |
-| Felder an Bank Transaction | Abschnitt „Strukturierte Bankdaten“ | SEPA-Referenzen, Codes der Bank und Referenzen von PayPal, siehe [Strukturierte Bankdaten](#strukturierte-bankdaten) |
-| API | `bankbote.api.ping`, `bankbote.api.deliver_statement` | siehe [API](#api) |
-| Verbindungen am Bankkonto | Gruppe „Kontoauszüge“ | die Auszüge eines Bankkontos im Formular des Bankkontos, neben dem, was ERPNext dort zeigt |
-| Arbeitsbereich | Bankbote | Kontoauszüge, Banktransaktionen und Bankkonten, darunter der Kasten „Über Bankbote“ mit der installierten Version |
-| Seitenleiste | Bankbote | dieselben drei Listen und der Arbeitsbereich, je mit Symbol, erreichbar über einen Eintrag in der Leiste von ERPNext |
+| Module | Bankbote | holds the DocType, the workspace and the sidebar |
+| DocType | `Bank Statement` (Kontoauszug in the German user interface) | one statement as a private PDF file on a bank account of the company |
+| Role | `Bankbote` | the role of the service user, see [The role Bankbote](#the-role-bankbote) |
+| Fields on Bank Transaction | section "Structured Bank Data" | SEPA references, codes of the bank and references from PayPal, see [Structured bank data](#structured-bank-data) |
+| API | `bankbote.api.ping`, `bankbote.api.deliver_statement` | see [API](#api) |
+| Connections on the bank account | group "Statements" | the statements of a bank account in the form of the bank account, next to what ERPNext shows there |
+| Workspace | Bankbote | Bank Statements, Bank Transactions and Bank Accounts, below them the "About Bankbote" block with the installed version |
+| Sidebar | Bankbote | the same three lists and the workspace, each with an icon, reached through an entry in the ERPNext dock |
 
-Sonst ändert die App nichts, was ein Benutzer sieht: keine weiteren Felder an Dokumenten von ERPNext, keine Skripte in deren Formularen, keine geplanten Aufgaben, keine E-Mails. Die Seitenleisten und Arbeitsbereiche von ERPNext bleiben unverändert; die App bringt ihre eigenen, damit ein Update von ERPNext sie nicht überschreibt.
+Apart from that, the app changes nothing a user sees: no further fields on ERPNext documents, no scripts in their forms, no scheduled jobs, no emails. The sidebars and workspaces of ERPNext stay unchanged; the app brings its own, so that an ERPNext update does not overwrite them.
 
 ## Installation
 
-Die App braucht Frappe und ERPNext 16 und Python 3.14.
+The app needs Frappe and ERPNext 16 and Python 3.14.
 
 ```bash
 bench get-app https://github.com/encircle360-oss/bankbote --branch vX.Y.Z
@@ -27,72 +27,72 @@ bench --site <site> install-app bankbote
 bench --site <site> migrate
 ```
 
-`bench get-app` klont das ganze Repository; installiert wird nur das Python-Paket `bankbote/`, der Connector und die Dokumentation gehören nicht dazu. Die Version der App ist die des Connectors, ein Tag `vX.Y.Z` gilt für beide ([Entwicklung](entwicklung.md#ein-release)).
+`bench get-app` clones the whole repository; only the Python package `bankbote/` is installed, the connector and the documentation are not part of it. The version of the app is that of the connector; one tag `vX.Y.Z` applies to both ([Development](development.md#a-release)).
 
-Nach dem Installieren den Dienstbenutzer anlegen, wie unter [Der Dienstbenutzer in ERPNext](betrieb.md#der-dienstbenutzer-in-erpnext) beschrieben, und ihm die Rolle `Bankbote` geben. Ihre Rechte setzt die App selbst.
+After installing, create the service user as described in [The service user in ERPNext](operation.md#the-service-user-in-erpnext) and give it the role `Bankbote`. The app sets the role's permissions itself.
 
-## Die Rolle Bankbote
+## The role Bankbote
 
-Die App legt die Rolle an, wenn es sie noch nicht gibt, mit Zugang zum Desk. Bei der Installation und bei jedem `bench migrate` gibt sie ihr diese Rechte:
+The app creates the role if it does not exist yet, with desk access. On installation and on every `bench migrate` it gives the role these permissions:
 
-| DocType | Rechte | Woher |
+| DocType | Permissions | From |
 |---|---|---|
-| Bank Statement | Read, Create | aus der Definition des DocTypes |
-| Bank Transaction | Read, Create, Submit | als Regel im Role Permissions Manager |
-| Bank Account | Read | als Regel im Role Permissions Manager |
+| Bank Statement | Read, Create | from the definition of the DocType |
+| Bank Transaction | Read, Create, Submit | as a rule in the Role Permissions Manager |
+| Bank Account | Read | as a rule in the Role Permissions Manager |
 
-Die Rechte auf den DocTypes von ERPNext setzt die App über dieselbe Schnittstelle von Frappe, die der Role Permissions Manager benutzt (`frappe.permissions.add_permission`, `frappe.core.doctype.custom_docperm.custom_docperm.update_custom_docperm`). Die erste Regel an einem DocType kopiert dessen Standardrechte nach *Custom DocPerm* (`frappe.permissions.setup_custom_perms`), so dass alle anderen Rollen behalten, was sie hatten. Das ist dieselbe Folge wie bei einer Änderung von Hand: Ändert ERPNext später die Standardrechte dieser beiden DocTypes, gilt auf der Site weiter die Kopie, bis jemand im Role Permissions Manager *Zurücksetzen* wählt (danach setzt der nächste `bench migrate` die Regel der Rolle wieder).
+The app sets the permissions on ERPNext's DocTypes through the same Frappe interface that the Role Permissions Manager uses (`frappe.permissions.add_permission`, `frappe.core.doctype.custom_docperm.custom_docperm.update_custom_docperm`). The first rule on a DocType copies its standard permissions to *Custom DocPerm* (`frappe.permissions.setup_custom_perms`), so all other roles keep what they had. This is the same consequence as with a change made by hand: if ERPNext later changes the standard permissions of these two DocTypes, the site keeps using the copy until someone chooses *Restore Original Permissions* in the Role Permissions Manager (after that, the next `bench migrate` sets the role's rule again).
 
-- **Eine Rolle von Hand:** Gibt es die Rolle `Bankbote` schon mit genau diesen Rechten, wie die Anleitung des Connectors sie bisher anlegen ließ, ändert die Installation nichts daran. Der Role Permissions Manager gibt einer neuen Regel zusätzlich Export; eine so angelegte Rolle behält es. Legt die App die Regel selbst an, hat sie genau die Rechte der Tabelle. Fehlt ihr ein Recht, kommt es dazu. Rechte darüber hinaus, etwa Write auf geteilte Bankkonten, bleiben; die App nimmt nie ein Recht weg.
-- **Ein zweiter `bench migrate`** schreibt nichts, wenn nichts fehlt.
+- **A role created by hand:** if the role `Bankbote` already exists with exactly these permissions, as the connector's instructions used to have it created, the installation changes nothing about it. The Role Permissions Manager also gives a new rule Export; a role created that way keeps it. If the app creates the rule itself, the rule has exactly the permissions of the table. If a permission is missing, it is added. Permissions beyond that, such as Write on shared bank accounts, stay; the app never takes a permission away.
+- **A second `bench migrate`** writes nothing if nothing is missing.
 
-## Strukturierte Bankdaten
+## Structured bank data
 
-Die App legt an Bank Transaction einen eigenen, zugeklappten Abschnitt „Strukturierte Bankdaten“ (`bankbote_structured_data_section`) hinter dem letzten Feld von ERPNext (`excluded_fee`) an, mit diesen Feldern:
+On Bank Transaction, the app creates its own collapsed section "Structured Bank Data" (`bankbote_structured_data_section`) after ERPNext's last field (`excluded_fee`), with these fields:
 
-| Feld | Typ | Bezeichnung | Inhalt |
+| Field | Type | Label | Content |
 |---|---|---|---|
-| `bankbote_end_to_end_id` | Data (140) | Ende-zu-Ende-Referenz | die SEPA-Ende-zu-Ende-Referenz des Zahlers |
-| `bankbote_mandate_reference` | Data (140) | Mandatsreferenz | die Mandatsreferenz einer SEPA-Lastschrift |
-| `bankbote_creditor_id` | Data (140) | Gläubiger-ID | die Gläubiger-Identifikationsnummer einer SEPA-Lastschrift |
-| `bankbote_transaction_code` | Data (140) | Geschäftsvorfallcode | der dreistellige Geschäftsvorfallcode der Bank (GVC) |
-| `bankbote_transaction_code_addition` | Data (140) | Textschlüsselergänzung | was die Bank zum Geschäftsvorfallcode ergänzt |
-| `bankbote_purpose_code` | Data (140) | Purpose Code | der Purpose Code der Zahlung nach ISO 20022 |
-| `bankbote_paypal_bank_reference_id` | Data (140) | Bankreferenz von PayPal | PayPals `bank_reference_id` einer Einzahlung auf das oder Auszahlung vom PayPal-Guthaben, der Wert, der auch im Text der passenden Zeile am Bankkonto steht |
-| `bankbote_paypal_reference_id` | Data (140) | Zugehörige PayPal-Transaktion | die ID des PayPal-Datensatzes, auf den sich die Zeile bezieht (`paypal_reference_id` vom Typ `TXN`) |
-| `bankbote_original_currency` | Link auf Currency | Originalwährung | die Währung des Originalbetrags |
-| `bankbote_original_amount` | Currency in `bankbote_original_currency` | Originalbetrag | der Betrag in seiner Originalwährung, ohne Vorzeichen |
+| `bankbote_end_to_end_id` | Data (140) | End-to-End Reference | the payer's SEPA end-to-end reference |
+| `bankbote_mandate_reference` | Data (140) | Mandate Reference | the mandate reference of a SEPA direct debit |
+| `bankbote_creditor_id` | Data (140) | Creditor Identifier | the creditor identifier of a SEPA direct debit |
+| `bankbote_transaction_code` | Data (140) | Business Transaction Code | the bank's three-digit business transaction code (GVC) |
+| `bankbote_transaction_code_addition` | Data (140) | Transaction Code Addition | what the bank adds to the business transaction code |
+| `bankbote_purpose_code` | Data (140) | Purpose Code | the ISO 20022 purpose code of the payment |
+| `bankbote_paypal_bank_reference_id` | Data (140) | PayPal Bank Reference | PayPal's `bank_reference_id` of a deposit to or withdrawal from the PayPal balance, the value that also appears in the text of the matching row on the bank account |
+| `bankbote_paypal_reference_id` | Data (140) | Related PayPal Transaction | the id of the PayPal record the row refers to (`paypal_reference_id` of type `TXN`) |
+| `bankbote_original_currency` | Link to Currency | Original Currency | the currency of the original amount |
+| `bankbote_original_amount` | Currency in `bankbote_original_currency` | Original Amount | the amount in its original currency, without sign |
 
-Woher jeder Wert kommt und welche Felder eine Quelle heute leer lässt, steht unter [Architektur](architektur.md#strukturierte-bankdaten). Originalwährung und Originalbetrag füllt heute keine Quelle; die Felder sind da, damit eine Quelle, die einen eindeutigen Originalbetrag nennt, sie füllen kann, ohne dass die App sich ändert.
+Where each value comes from, and which fields a source leaves empty today, is described in [Architecture](architecture.md#structured-bank-data). No source fills original currency and original amount today; the fields exist so that a source that states an unambiguous original amount can fill them without a change to the app.
 
-- **Namen:** Jedes Feld beginnt mit `bankbote_`, dem Namen der App; so kann kein Feld von ERPNext oder einer anderen App denselben Namen haben. Andere Projekte dürfen sich auf genau diese Namen verlassen.
-- **Länge:** Data-Felder haben die 140 Zeichen, die Frappe vorgibt. Keine Quelle gibt längere Werte (Hibiscus hält höchstens 100), und eine engere Spalte ließe ERPNext einen ganzen Bankumsatz wegen einer Angabe ablehnen; der Connector sendet einen längeren Wert gar nicht, statt ihn zu kürzen.
-- **Eigenschaften:** schreibgeschützt im Formular, Berechtigungsstufe 0 (wer den Bankumsatz lesen darf, liest sie, die Rolle Bankbote kann sie beim Anlegen setzen), `no_copy` (eine Kopie übernimmt sie nicht), nicht übersetzbar, nicht Pflicht. Ende-zu-Ende-Referenz, Mandatsreferenz, Gläubiger-ID und die beiden Referenzen von PayPal haben einen Index der Datenbank, damit die Suche nach ihnen in der Liste schnell ist. Leere Felder zeigt der Desk nicht, wie jedes schreibgeschützte leere Feld.
-- **Nur Angaben:** Nichts in ERPNext hängt an diesen Feldern, kein Feld holt Werte aus ihnen, und der Bankabgleich nutzt weiter `reference_number`, wo die Ende-zu-Ende-Referenz auch steht.
-- **Anlegen:** bei `install-app` und bei jedem `bench migrate` über Frappes eigene Schnittstelle für Custom Fields (`frappe.custom.doctype.custom_field.custom_field.create_custom_fields`); sie legt an, was fehlt, und speichert ein Feld nur, wenn sich seine Definition geändert hat, so dass ein zweiter Migrate nichts schreibt. Jedes Feld trägt das Modul Bankbote und `is_system_generated`.
-- **Ein Feld dieses Namens von Hand:** Hat eine Site schon ein Custom Field mit einem dieser Namen, das nicht zum Modul Bankbote gehört, oder hat ERPNext selbst ein Feld dieses Namens, lässt die App es, wie es ist, und nennt es nicht in `ping`; der Connector sendet dann diesen einen Wert nicht.
+- **Names:** every field starts with `bankbote_`, the name of the app; this way no field of ERPNext or of another app can have the same name. Other projects may rely on exactly these names.
+- **Length:** Data fields have the 140 characters Frappe defaults to. No source gives longer values (Hibiscus holds at most 100), and a narrower column would let ERPNext reject a whole bank transaction because of one detail; the connector does not send a longer value at all, rather than truncating it.
+- **Properties:** read-only in the form, permission level 0 (whoever may read the bank transaction reads them, and the role Bankbote can set them on creation), `no_copy` (a copy does not take them over), not translatable, not mandatory. End-to-end reference, mandate reference, creditor id and the two PayPal references have a database index, so that searching for them in the list is fast. The desk does not show empty fields, like any read-only empty field.
+- **Information only:** nothing in ERPNext depends on these fields, no field fetches values from them, and bank reconciliation keeps using `reference_number`, where the end-to-end reference also appears.
+- **Creation:** on `install-app` and on every `bench migrate`, through Frappe's own interface for Custom Fields (`frappe.custom.doctype.custom_field.custom_field.create_custom_fields`); it creates what is missing and saves a field only when its definition has changed, so a second migrate writes nothing. Every field carries the module Bankbote and `is_system_generated`.
+- **A field of the same name created by hand:** if a site already has a Custom Field with one of these names that does not belong to the module Bankbote, or if ERPNext itself has a field of that name, the app leaves it as it is and does not name it in `ping`; the connector then does not send that one value.
 
-## Der Kontoauszug
+## The bank statement
 
-Ein Kontoauszug (`Bank Statement`) gehört zu genau einem Bankkonto mit „Is Company Account“. Er ist kein einreichbarer Beleg und wird nicht geändert: Alle Felder sind schreibgeschützt, und niemand hat das Recht Write. Änderungen am Dokument führt Frappe in der Versionshistorie.
+A bank statement (`Bank Statement`) belongs to exactly one bank account with "Is Company Account". It is not a submittable document and is never changed: all fields are read-only, and no one has the permission Write. Frappe records changes to the document in the version history.
 
-| Feld | Inhalt |
+| Field | Content |
 |---|---|
-| Bankkonto (`bank_account`) | das Bankkonto; nur beim Anlegen gesetzt |
-| Unternehmen (`company`) | aus dem Bankkonto übernommen |
-| Jahr (`statement_year`), Nummer (`statement_number`) | aus dem Pfad der Datei bei Hibiscus, 0, wenn unbekannt; nie eindeutig |
-| Datei (`file`) | die private PDF-Datei, am Dokument und an diesem Feld angehängt |
-| Dateiname (`file_name`), Pfad an der Quelle (`source_path`) | wie die Datei bei Hibiscus hieß und wo sie unter dem Ordner des Kontos lag |
-| SHA-256 des Inhalts (`content_sha256`) | von ERPNext aus dem Inhalt der Datei berechnet, nie aus der Anfrage übernommen |
-| Titel (`title`) | Bankkonto mit Jahr und Nummer, etwa `Giro Nord - Testbank 2026/10`, sonst Bankkonto mit Dateiname |
+| Bank Account (`bank_account`) | the bank account; set only on creation |
+| Company (`company`) | taken from the bank account |
+| Year (`statement_year`), Number (`statement_number`) | from the path of the file at Hibiscus, 0 if unknown; never unique |
+| File (`file`) | the private PDF file, attached to the document and to this field |
+| File Name (`file_name`), Source Path (`source_path`) | what the file was called at Hibiscus and where it lay below the folder of the account |
+| Content SHA-256 (`content_sha256`) | computed by ERPNext from the content of the file, never taken from the request |
+| Title (`title`) | bank account with year and number, such as `Giro Nord - Testbank 2026/10`, otherwise bank account with file name |
 
-Die Namen sind zufällig, zehn Zeichen wie `a1b2c3d4e5`; ein fortlaufender Zähler würde zwei gleichzeitige Lieferungen um eine Zeile der Datenbank streiten lassen, und MariaDB 11.8 bricht eine davon dann ab. Der Connector behandelt die Namen als undurchsichtig. Jahr und Nummer sind Angaben, wie die Quelle sie hat: Sie dürfen sich wiederholen, die App prüft keine Folge und leitet aus ihnen nichts ab. Ein Bankkonto hält jeden Inhalt nur einmal: `(bank_account, content_sha256)` ist eindeutig, im Controller und als eindeutiger Index der Datenbank (`unique_bank_account_content`). Derselbe Auszug an zwei Bankkonten ist zweimal ein Kontoauszug.
+The names are random, ten characters such as `a1b2c3d4e5`; a sequential counter would make two simultaneous deliveries compete for one database row, and MariaDB 11.8 then aborts one of them. The connector treats the names as opaque. Year and number are information as the source has it: they may repeat, and the app checks no sequence and derives nothing from them. A bank account holds each content only once: `(bank_account, content_sha256)` is unique, in the controller and as a unique database index (`unique_bank_account_content`). The same statement on two bank accounts is two bank statements.
 
-Im Desk bietet die Liste keinen Knopf „Neu“; Kontoauszüge kommen vom Connector. Wer das Recht Create hat, kann einen über die REST-API anlegen: erst die Datei privat hochladen, dann das Dokument mit `bank_account` und `file`. Der Controller berechnet dann den SHA-256 aus der Datei und hängt sie an. Eine öffentliche Datei lehnt er ab, ebenso eine, die der Benutzer nicht lesen darf.
+In the desk, the list offers no "Add" button; bank statements come from the connector. Whoever has the permission Create can create one through the REST API: first upload the file as private, then create the document with `bank_account` and `file`. The controller then computes the SHA-256 from the file and attaches it. It rejects a public file, and also a file the user may not read.
 
-### Wer was sieht
+### Who sees what
 
-| Rolle | Rechte |
+| Role | Permissions |
 |---|---|
 | Bankbote | Read, Create |
 | Accounts User | Read |
@@ -100,11 +100,11 @@ Im Desk bietet die Liste keinen Knopf „Neu“; Kontoauszüge kommen vom Connec
 | Auditor | Read, Export, Report |
 | System Manager | Read, Delete, Export, Report |
 
-Die Datei sieht, wer den Kontoauszug lesen darf, denn sie hängt an ihm; sonst nur der Administrator. Eine User Permission auf *Company* beschränkt die Liste, das Dokument und die Datei wie bei jedem Beleg von ERPNext auf die Unternehmen des Benutzers. Löscht jemand einen Kontoauszug, löscht Frappe die Datei mit; der Connector liefert den Auszug dann beim nächsten Lauf neu. Hat ein anderes Bankkonto einen Kontoauszug mit demselben Inhalt, bleibt dessen Datei: Frappe legt gleiche Inhalte nur einmal auf der Platte ab und löscht die Datei erst, wenn kein anderer File-Eintrag denselben `content_hash` hat (`File._delete_file_on_disk` in `frappe/core/doctype/file/file.py`); `test_bank_statement.py` belegt das.
+Whoever may read the bank statement sees the file, because it is attached to the statement; otherwise only the Administrator does. A User Permission on *Company* restricts the list, the document and the file to the user's companies, as with any ERPNext document. If someone deletes a bank statement, Frappe deletes the file with it; the connector then delivers the statement again on the next run. If another bank account has a bank statement with the same content, that statement's file stays: Frappe stores identical content only once on disk and deletes the file only when no other File entry has the same `content_hash` (`File._delete_file_on_disk` in `frappe/core/doctype/file/file.py`); `test_bank_statement.py` shows this.
 
 ## API
 
-Beide Methoden brauchen einen angemeldeten Benutzer, für den Connector API-Schlüssel und Geheimnis des Dienstbenutzers (`Authorization: token <key>:<secret>`). Gäste bekommen 403.
+Both methods need a logged-in user; for the connector, the API key and secret of the service user (`Authorization: token <key>:<secret>`). Guests get 403.
 
 ### `GET /api/method/bankbote.api.ping`
 
@@ -117,101 +117,101 @@ Beide Methoden brauchen einen angemeldeten Benutzer, für den Connector API-Schl
                                          "bankbote_original_currency", "bankbote_original_amount"]}}
 ```
 
-`version` ist die installierte Version der App, während der Entwicklung etwa `0.7.2.dev0`. `api` ändert sich nur mit einer inkompatiblen Änderung der Methoden. `bank_transaction_fields` nennt in dieser Reihenfolge die Felder der [strukturierten Bankdaten](#strukturierte-bankdaten), die die Site als Felder der App hat, ohne den Abschnitt; ein Feld gleichen Namens von Hand fehlt darin. Die Liste ist eine kompatible Ergänzung: `api` bleibt 1, und eine App ohne sie ist älter. Der Connector sendet einen Wert nur in ein Feld, das diese Liste nennt ([Architektur](architektur.md#strukturierte-bankdaten)). Nur `GET`; jeder angemeldete Benutzer bekommt die Antwort.
+`version` is the installed version of the app, during development for example `0.7.2.dev0`. `api` changes only with an incompatible change to the methods. `bank_transaction_fields` names, in this order, the fields of the [structured bank data](#structured-bank-data) that the site has as fields of the app, without the section; a field of the same name created by hand is missing from it. The list is a compatible addition: `api` stays 1, and an app without it is older. The connector sends a value only into a field this list names ([Architecture](architecture.md#structured-bank-data)). `GET` only; every logged-in user gets the response.
 
 ### `POST /api/method/bankbote.api.deliver_statement`
 
-`multipart/form-data` mit diesen Teilen:
+`multipart/form-data` with these parts:
 
-| Teil | Inhalt |
+| Part | Content |
 |---|---|
-| `bank_account` | der Name (docname) des Bankkontos |
-| `file` | die Datei mit ihrem Namen, ohne Pfad; Content-Type des Teils beliebig. Ein Name, der nicht reines ASCII ist, steht zusätzlich in `filename*=UTF-8''…` (RFC 5987); die App nimmt den Namen, den der Parser von Frappe daraus liest, und der bevorzugt `filename*` |
-| `source_path` | optional, relativ, ohne `..` |
-| `statement_year` | optional; fehlt oder leer: unbekannt, sonst 1000 bis 9999 |
-| `statement_number` | optional; fehlt oder leer: unbekannt, sonst 1 bis 999999999 |
+| `bank_account` | the name (docname) of the bank account |
+| `file` | the file with its name, without a path; any Content-Type for the part. A name that is not pure ASCII is also given in `filename*=UTF-8''…` (RFC 5987); the app takes the name that Frappe's parser reads from it, and the parser prefers `filename*` |
+| `source_path` | optional, relative, without `..` |
+| `statement_year` | optional; missing or empty: unknown, otherwise 1000 to 9999 |
+| `statement_number` | optional; missing or empty: unknown, otherwise 1 to 999999999 |
 
-Alles geschieht in der Transaktion der Anfrage:
+Everything happens in the transaction of the request:
 
-1. Der Benutzer muss Kontoauszüge anlegen und das Bankkonto lesen dürfen; das Bankkonto muss es geben, und es muss ein Konto des Unternehmens sein.
-2. ERPNext berechnet den SHA-256 des Inhalts. Hält das Bankkonto schon einen Kontoauszug mit diesem Inhalt, wird nichts geschrieben, und die Antwort nennt ihn mit `"created": false`.
-3. Sonst legt ERPNext die Datei privat an und den Kontoauszug, an dessen Feld `file` sie hängt. Es gelten die Prüfungen von Frappe für Dateien: Größe, erlaubte Endungen, und eine PDF-Datei muss sich lesen lassen und darf kein JavaScript enthalten.
+1. The user must be allowed to create bank statements and to read the bank account; the bank account must exist, and it must be a company account.
+2. ERPNext computes the SHA-256 of the content. If the bank account already holds a bank statement with this content, nothing is written, and the response names that statement with `"created": false`.
+3. Otherwise ERPNext creates the file as private and the bank statement whose field `file` it is attached to. Frappe's checks for files apply: size, allowed extensions, and a PDF file must be readable and must not contain JavaScript.
 
 ```json
 {"message": {"name": "a1b2c3d4e5", "created": true, "bank_account": "Giro Nord - Testbank",
              "content_sha256": "…", "file_url": "/private/files/2026-010.pdf", "is_private": 1}}
 ```
 
-Die Typen der Antworten sind fest: `created` ist ein JSON-Boolean, `is_private` die Zahl 1, `api` eine Zahl, `content_sha256` 64 kleine Hexadezimalziffern, `file_url` beginnt mit `/private/files/`.
+The types of the responses are fixed: `created` is a JSON boolean, `is_private` the number 1, `api` a number, `content_sha256` 64 lower-case hexadecimal digits, and `file_url` starts with `/private/files/`.
 
-Liefern zwei Anfragen denselben Inhalt für dasselbe Bankkonto gleichzeitig, entscheidet der eindeutige Index: Die zweite Anfrage rollt ihre Transaktion zurück, mit ihrer Datei, und antwortet mit dem Kontoauszug der ersten und `"created": false`.
+If two requests deliver the same content for the same bank account at the same time, the unique index decides: the second request rolls back its transaction, with its file, and responds with the first request's bank statement and `"created": false`.
 
-Scheitert eine Anfrage, nachdem Frappe die Datei schon geschrieben hat, rollt Frappe die Transaktion zurück und löscht die Datei auf der Platte wieder, außer eine andere Datei der Site hat denselben Inhalt (`File.on_rollback` in `frappe/core/doctype/file/file.py`).
+If a request fails after Frappe has already written the file, Frappe rolls back the transaction and deletes the file from disk again, unless another file of the site has the same content (`File.on_rollback` in `frappe/core/doctype/file/file.py`).
 
-**Fehler:** Jede Meldung nennt die Ursache und nie einen Wert der Anfrage, also weder den Inhalt der Datei noch Namen, IBAN oder Nummer des Bankkontos.
+**Errors:** every message names the cause and never a value from the request, so neither the content of the file nor the name, IBAN or number of the bank account.
 
-| Fall | Status |
+| Case | Status |
 |---|---|
-| nicht angemeldet | 403 |
-| Benutzer ohne das Recht, Kontoauszüge anzulegen, etwa Accounts User | 403 |
-| Bankkonto, das der Benutzer nicht lesen darf, etwa wegen einer User Permission | 403 |
-| Bankkonto, das es nicht gibt | 404 |
-| `bank_account` fehlt | 417 |
-| Bankkonto, das kein Konto des Unternehmens ist | 417 |
-| keine Datei, leere Datei | 417 |
-| Dateiname mit Pfad (`/` oder `\`) oder Steuerzeichen | 417 |
-| `source_path` absolut, mit `..` oder Steuerzeichen | 417 |
-| ungültiges Jahr oder ungültige Nummer, auch `0` | 417 |
-| keine lesbare PDF-Datei | 417, „The file is not a readable PDF.“ (ohne die App antwortet Frappe hier mit 500) |
-| PDF mit JavaScript | 417 |
-| Endung, die die System Settings nicht erlauben | 417 |
-| Datei über „Max File Size“ der System Settings | 417 |
-| Anfrage über `max_file_size` der Site-Konfiguration, ohne Eintrag 25 MB | 413, bevor die App die Anfrage sieht |
-| `GET` statt `POST`, bei `ping` `POST` statt `GET` | 403 (Frappe prüft die Methode mit `frappe.throw_permission_error`, `frappe/handler.py`, `is_valid_http_method`) |
+| not logged in | 403 |
+| user without the permission to create bank statements, such as Accounts User | 403 |
+| bank account the user may not read, for example because of a User Permission | 403 |
+| bank account that does not exist | 404 |
+| `bank_account` missing | 417 |
+| bank account that is not a company account | 417 |
+| no file, empty file | 417 |
+| file name with a path (`/` or `\`) or control characters | 417 |
+| `source_path` absolute, with `..` or with control characters | 417 |
+| invalid year or invalid number, including `0` | 417 |
+| no readable PDF file | 417, "The file is not a readable PDF." (without the app, Frappe responds with 500 here) |
+| PDF with JavaScript | 417 |
+| extension the System Settings do not allow | 417 |
+| file above "Max File Size" of the System Settings | 417 |
+| request above `max_file_size` of the site configuration, 25 MB without an entry | 413, before the app sees the request |
+| `GET` instead of `POST`, for `ping` `POST` instead of `GET` | 403 (Frappe checks the method with `frappe.throw_permission_error`, `frappe/handler.py`, `is_valid_http_method`) |
 
-Frappe liest den Körper jeder Anfrage außer `upload_file` nur bis `max_file_size` der Site-Konfiguration, ohne Eintrag 25 MB (`frappe/app.py`, `init_request`), und nicht bis zur Grenze der System Settings. Steht „Max File Size“ in den System Settings höher als 25 MB, gilt für Kontoauszüge trotzdem die Grenze der Site-Konfiguration.
+Frappe reads the body of every request except `upload_file` only up to `max_file_size` of the site configuration, 25 MB without an entry (`frappe/app.py`, `init_request`), and not up to the limit of the System Settings. If "Max File Size" in the System Settings is set higher than 25 MB, the limit of the site configuration still applies to bank statements.
 
-### Was ein Bankkonto schon hält
+### What a bank account already holds
 
-Ohne eigene Methode, über die REST-API von Frappe, seitenweise:
+Without a method of its own, through Frappe's REST API, page by page:
 
 ```text
-GET /api/resource/Bank Statement?filters=[["bank_account","=","<Bankkonto>"]]&fields=["name","content_sha256"]&limit_start=0&limit_page_length=100
+GET /api/resource/Bank Statement?filters=[["bank_account","=","<bank account>"]]&fields=["name","content_sha256"]&limit_start=0&limit_page_length=100
 ```
 
-Das Recht Read der Rolle genügt.
+The role's permission Read is enough.
 
-## Entfernen
+## Removal
 
 ```bash
 bench --site <site> uninstall-app bankbote
 ```
 
-Frappe löscht das Modul mit dem DocType Bank Statement, seiner Tabelle, dem Arbeitsbereich, der Seitenleiste und den Feldern der strukturierten Bankdaten an Bank Transaction, denn sie tragen das Modul. Die App löscht danach, was kein Modul hat: ihren Eintrag in der Leiste von ERPNext (Dock) mit allen Zeilen, die auf die Seitenleiste zeigen, und den Kasten „Über Bankbote“. Frappe löscht die Seitenleiste beim Entfernen ohne deren `on_trash` (`frappe/installer.py`, `_delete_linked_documents`), das sonst die Zeilen der Leiste mitnähme.
+Frappe deletes the module together with the DocType Bank Statement, its table, the workspace, the sidebar and the fields of the structured bank data on Bank Transaction, because they carry the module. The app then deletes what has no module: its entry in the ERPNext dock with all rows that point to the sidebar, and the "About Bankbote" block. On removal, Frappe deletes the sidebar without running its `on_trash` (`frappe/installer.py`, `_delete_linked_documents`), which would otherwise take the dock rows with it.
 
-**Was bleibt:**
+**What stays:**
 
-- **Die Dateien der Kontoauszüge**, als private Dateien, die nur noch der Administrator und der Dienstbenutzer öffnen können. Wer sie behalten will, lädt sie vorher herunter oder hängt sie im Dateimanager an das Bankkonto.
-- **Die Spalten der strukturierten Bankdaten in der Tabelle von Bank Transaction**, mit den Werten der gelieferten Umsätze. Frappe löscht beim Entfernen eines Custom Fields nie dessen Spalte; der Desk zeigt die Werte nicht mehr, ein erneutes Installieren der App zeigt sie wieder.
-- **Die Rolle `Bankbote` und ihre Rechte auf Bank Transaction und Bank Account.** Ein Connector, der weiter Umsätze liefert, arbeitet ohne die App weiter. Wer die Rolle nicht mehr braucht, entfernt ihre Regeln im Role Permissions Manager und die Rolle.
+- **The files of the bank statements**, as private files that only the Administrator and the service user can still open. Whoever wants to keep them downloads them beforehand or attaches them to the bank account in the File Manager.
+- **The columns of the structured bank data in the table of Bank Transaction**, with the values of the delivered transactions. Frappe never deletes a Custom Field's column when it removes the field; the desk no longer shows the values, and installing the app again shows them again.
+- **The role `Bankbote` and its permissions on Bank Transaction and Bank Account.** A connector that keeps delivering transactions keeps working without the app. Whoever no longer needs the role removes its rules in the Role Permissions Manager and then the role.
 
-Die Suite prüft das in der CI: Nach `uninstall-app` gibt es DocType, Tabelle, Modul, Arbeitsbereich, Seitenleiste, Kasten, Eintrag in der Leiste und die Felder an Bank Transaction nicht mehr, ihre Spalten stehen noch, Rolle und Rechte stehen, die Verbindungen eines Bankkontos zeigen, was ERPNext zeigt, die Dateien sind privat und für einen Accounts User nicht lesbar, und ein weiterer `bench migrate` läuft durch.
+The suite checks this in CI: after `uninstall-app`, the DocType, table, module, workspace, sidebar, block, dock entry and the fields on Bank Transaction no longer exist, their columns are still there, the role and its permissions are still there, the connections of a bank account show what ERPNext shows, the files are private and not readable for an Accounts User, and a further `bench migrate` runs through.
 
-## Was belegt ist
+## What is documented
 
-| Aussage | Wo belegt |
+| Statement | Evidence |
 |---|---|
-| Felder, Rechte, Liste, Filter, Name und Titel des DocTypes | `bankbote/tests/test_doctype_files.py` ohne Bench; `test_bank_statement.py` in einer Site |
-| Accounts User liest Liste, Dokument und Datei, ändert, löscht und legt nichts an; eine User Permission auf Company beschränkt Liste, Dokument und Datei | `test_bank_statement.py` über HTTP |
-| Löschen eines Kontoauszugs löscht die Datei auf der Platte | `test_bank_statement.py` |
-| eindeutiger Index, auch wenn zwei Anfragen die Prüfungen passiert haben; zwei gleichzeitige Anfragen | `test_api.py`, `test_bank_statement.py` |
-| jeder Status der Tabelle oben, keine IBAN und kein Inhalt in einer Antwort, kein Eintrag im Error Log | `test_api.py` über HTTP gegen die WSGI-Anwendung von Frappe |
-| Rücknahme der Datei auf der Platte, wenn die Anfrage scheitert | `test_api.py` |
-| Rechte der Rolle, Standardrechte der anderen Rollen, Rolle von Hand, zweiter Migrate | `test_role.py`; in der CI dazu eine Site, auf der die Rolle vor der Installation von Hand angelegt wird, und zwei `bench migrate` ohne Änderung an einer Regel |
-| Verbindungen am Bankkonto ergänzen die von ERPNext | `test_desk.py`; die Gruppen von ERPNext stehen in `erpnext/accounts/doctype/bank_account/bank_account.json` (`links`), Frappe ruft den Hook danach auf (`frappe/model/meta.py`, `get_dashboard_data`) |
-| Arbeitsbereich, Seitenleiste, Eintrag in der Leiste, Kasten mit der installierten Version | `test_menu.py` und `test_about_files.py` ohne Bench, `test_desk.py` in einer Site |
-| Felder der strukturierten Bankdaten: Namen, Typen, Eigenschaften, Reihenfolge, ein Feld von Hand, deutsche Bezeichnungen | `test_bank_transaction_fields.py` und `test_translations.py` ohne Bench; `test_structured_fields.py` in einer Site: nach Installation und Migrate da, ein zweiter Migrate ändert nichts, ein Feld von Hand bleibt und fehlt in `ping`, der Dienstbenutzer legt über die REST-API einen eingereichten Bankumsatz mit allen Feldern an |
-| `ping` nennt die Felder | `test_api.py`, `test_structured_fields.py`; gegen den Connector `ErpNextStatementDocumentsIT` |
-| Entfernen | der Job `frappe` in `.github/workflows/app.yml` |
+| Fields, permissions, list, filters, name and title of the DocType | `bankbote/tests/test_doctype_files.py` without a bench; `test_bank_statement.py` in a site |
+| Accounts User reads list, document and file, and changes, deletes and creates nothing; a User Permission on Company restricts list, document and file | `test_bank_statement.py` over HTTP |
+| Deleting a bank statement deletes the file on disk | `test_bank_statement.py` |
+| unique index, also when two requests have passed the checks; two simultaneous requests | `test_api.py`, `test_bank_statement.py` |
+| every status of the table above, no IBAN and no content in a response, no entry in the Error Log | `test_api.py` over HTTP against Frappe's WSGI application |
+| Removal of the file on disk when the request fails | `test_api.py` |
+| Permissions of the role, standard permissions of the other roles, role created by hand, second migrate | `test_role.py`; in CI also a site on which the role is created by hand before installation, and two `bench migrate` runs without a change to any rule |
+| Connections on the bank account add to those of ERPNext | `test_desk.py`; ERPNext's groups are in `erpnext/accounts/doctype/bank_account/bank_account.json` (`links`), and Frappe calls the hook after them (`frappe/model/meta.py`, `get_dashboard_data`) |
+| Workspace, sidebar, dock entry, block with the installed version | `test_menu.py` and `test_about_files.py` without a bench, `test_desk.py` in a site |
+| Fields of the structured bank data: names, types, properties, order, a field created by hand, German labels | `test_bank_transaction_fields.py` and `test_translations.py` without a bench; `test_structured_fields.py` in a site: present after installation and migrate, a second migrate changes nothing, a field created by hand stays and is missing from `ping`, the service user creates a submitted bank transaction with all fields through the REST API |
+| `ping` names the fields | `test_api.py`, `test_structured_fields.py`; against the connector `ErpNextStatementDocumentsIT` |
+| Removal | the job `frappe` in `.github/workflows/app.yml` |
 
-Gegen ein produktives ERPNext und gegen den Connector im Dokument-Modus ist die App noch nicht gelaufen.
+The app has not yet run against a production ERPNext or against the connector in document mode.

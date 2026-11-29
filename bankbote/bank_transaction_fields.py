@@ -1,5 +1,5 @@
 """The structured bank data the app adds to the stock DocType Bank Transaction as custom fields: values of the
-source that the Bankbote Connector delivers beside the fields of ERPNext (docs/app.md, "Strukturierte Bankdaten").
+source that the Bankbote Connector delivers beside the fields of ERPNext (docs/app.md, "Structured bank data").
 
 They are information only: nothing in ERPNext depends on them, nobody edits them, and a copied Bank Transaction
 leaves them behind. Every field is named with the prefix of the app, so no field of ERPNext or of another app can

@@ -11,7 +11,7 @@ from bankbote import __version__, hooks
 APP = Path(__file__).resolve().parents[1]
 ROOT = APP.parent
 GRADLE_BUILD = ROOT / "connector" / "build.gradle.kts"
-# docs/entwicklung.md, "Ein Release": X.Y.Z of the connector is X.Y.Z of the app, X.Y.Z-SNAPSHOT is X.Y.Z.dev0.
+# docs/development.md, "A release": X.Y.Z of the connector is X.Y.Z of the app, X.Y.Z-SNAPSHOT is X.Y.Z.dev0.
 RELEASE = re.compile(r"(\d+)\.(\d+)\.(\d+)")
 SNAPSHOT = re.compile(r"(\d+)\.(\d+)\.(\d+)-SNAPSHOT")
 

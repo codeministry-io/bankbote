@@ -44,7 +44,7 @@ import tools.jackson.databind.JsonNode;
 
 /**
  * Bankbote's ERPNext client and delivery against a real ERPNext 16 with two companies, through a
- * service user whose role has exactly the permissions of {@code docs/betrieb.md}.
+ * service user whose role has exactly the permissions of {@code docs/operation.md}.
  */
 @Tag("erpnext")
 class ErpNextIT {
