@@ -21,6 +21,6 @@ We confirm receipt as fast as we can, usually within a few working days, and agr
 - Bankbote talks only to the configured Hibiscus Server and the configured ERPNext installations.
 - Dependencies, CI tools, actions and base images are pinned exactly; Dependabot, Trivy, secret scans, `zizmor` and CodeQL run in the CI.
 
-[Security](docs/sicherheit.md) describes the security model and its assumptions.
+[Security](docs/security.md) describes the security model and its assumptions.
 
 Please report vulnerabilities in Hibiscus Server or ERPNext themselves directly to the project concerned.

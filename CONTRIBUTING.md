@@ -14,7 +14,7 @@ Please open an [issue from the templates](https://github.com/encircle360-oss/ban
 2. **Test first.** Every change starts with a test that fails without it, as a commit of its own before the code. No existing test is weakened or deleted to make it pass. Line and branch coverage stays at 100%, in the connector and in the app's modules without Frappe.
 3. **Name the source.** Every behaviour of Hibiscus Server or ERPNext that Bankbote relies on needs evidence: the place in the source code with its commit, or the documentation. The evidence goes in `docs/`, not only in the pull request.
 4. **One topic per pull request**, documentation in the same pull request.
-5. **Check locally:** `./gradlew check` in the directory `connector/`, `pytest --cov` and `pre-commit run --all-files` in the root directory; if you change Frappe parts of the app, also `bench --site <site> run-tests --app bankbote`, see [Development](docs/entwicklung.md).
+5. **Check locally:** `./gradlew check` in the directory `connector/`, `pytest --cov` and `pre-commit run --all-files` in the root directory; if you change Frappe parts of the app, also `bench --site <site> run-tests --app bankbote`, see [Development](docs/development.md).
 6. **Open the pull request.** The template asks for the change, the source and a checklist. The CI must be green.
 7. **Review.** Changes to mapping, idempotency, pending transactions, TLS and secrets are merged only after a maintainer has reviewed them.
 
