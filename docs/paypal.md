@@ -55,6 +55,17 @@ Aus jedem Datensatz mit Status `S` oder `V`, der nicht die Freigabe eines Einbeh
 
 Data-Felder kürzt Bankbote wie bei jeder Quelle auf 140 Zeichen, `transaction_type` auf seine 50; die Kennung hängt an keinem gekürzten Feld. ERPNexts eigenes Feld `included_fee` bleibt ungenutzt.
 
+**Mit der App Bankbote** in der Site kommen zwei Felder der [strukturierten Bankdaten](app.md#strukturierte-bankdaten) dazu; ohne App fehlen sie, siehe [Betrieb](betrieb.md#strukturierte-bankdaten):
+
+| Feld der App | Bruttozeile | Gebührenzeile |
+|---|---|---|
+| `bankbote_paypal_bank_reference_id` | `bank_reference_id` (Zeile 1697), bereinigt wie in der Beschreibung: der Wert, den die Bank einer Einzahlung auf das oder Auszahlung vom PayPal-Guthaben gibt und der so auch im Text der passenden Zeile am Bankkonto steht | leer |
+| `bankbote_paypal_reference_id` | `paypal_reference_id` (Zeilen 1565–1571), bereinigt, nur mit `paypal_reference_id_type` `TXN` (Zeilen 1572–1599) und wenn sie nicht die eigene `transaction_id` ist: die ID des Datensatzes, auf den sich die Zeile bezieht | ebenso |
+
+Die Zeilen der Beschreibung `Bank reference: …` und `PayPal reference …` bleiben, wie sie sind. Ein Verweis vom Typ `ODR`, `SUB` oder `PAP` ist keine Transaktion und füllt das Feld nicht. Dass `bank_reference_id` im Text der Zeile am Bankkonto erscheint, sagt PayPals Spezifikation nicht („The bank provides this value for an ACH transaction.“); es ist nicht gegen ein echtes Konto geprüft, siehe unten.
+
+**Originalwährung und Originalbetrag bleiben leer.** `transaction_info` der Spezifikation (Zeilen 1547–1809) nennt neben `transaction_amount` und `fee_amount` nur aufgeschlüsselte Beträge (Steuer, Versand, Rabatt, Versicherung, Trinkgeld, Sonstiges), Salden (`ending_balance`, `available_balance`) und Gebühren einer Finanzierung (`credit_transactional_fee`, `credit_promotional_fee`); keiner davon ist der Betrag des Datensatzes in einer anderen Währung. Eine Umrechnung erscheint als eigene Datensätze (`T0200`), je einer in jeder Währung; das ist kein Originalbetrag einer Zeile.
+
 ### Beschreibung einer Zeile
 
 `PayPalDescription` schreibt in `description` alles, was PayPal zu einem Datensatz schickt, eine Angabe je Zeile, immer in dieser Reihenfolge. Oben steht, was ein Mensch zuerst braucht, ganz unten PayPals ID:
@@ -453,6 +464,8 @@ Ein lesender Blick auf die Antworten der Reporting-API für ein echtes Geschäft
 - Die Änderung von `total_balance` und von `available_balance` zwischen zwei Zeitpunkten 30 Tage auseinander war gleich der Summe **aller** dazwischen begonnenen Datensätze mit `S` oder `P`, und keiner der anderen Summen (nur `S`; `S` ohne `T1105`; `S` und `P` ohne Einbehalte und Freigaben; `S` und die offenen Einbehalte). `withheld_balance` änderte sich nicht. Darauf beruht die Formel des [Abgleichs](#abgleich-des-saldos) (`PayPalSourceTest.theBalanceCountsDeliveredRowsPendingRecordsAndReleasesAsPayPalsTotalBalanceWasObservedTo`).
 
 ## Nicht gegen ein echtes PayPal-Konto geprüft
+
+- `bank_reference_id` einer Einzahlung oder Auszahlung steht so im Text der passenden Zeile am Bankkonto, dass sich beide über das Feld `bankbote_paypal_bank_reference_id` finden lassen; PayPals Unterlagen sagen dazu nichts (`PayPalSourceTest.aRowCarriesThePayPalBankReferenceAndTheTransactionItRelatesToInFieldsOfTheirOwn`).
 
 Jede dieser Annahmen hat einen Test, dessen Name sie nennt (`PayPalClientTest`, für die Quelle `PayPalSourceTest`):
 

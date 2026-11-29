@@ -56,7 +56,8 @@ Die Tests laufen auf der JVM und nur gegen Server auf `127.0.0.1`, die sie selbs
 | `ErpNextClientTest` | Bankkonten seitenweise, vorhandene Umsätze, Anlegen und Einreichen, Anhänge eines Bankkontos, Ordner, Hochladen als private Datei, Fehlerarten, Token nie an eine andere Adresse |
 | `StatementDirectoryTest` | das Verzeichnis der Kontoauszüge: je Konto der Ordner mit seiner IBAN, versteckte Einträge, Endungen, symbolische Links beim Suchen und Lesen, Pfade außerhalb, Dateien der letzten Minute, Größengrenze, nicht lesbare Ordner, Dateien ohne Konto |
 | `StatementDeliveryTest` | Kontoauszüge nach den Umsätzen: aus ohne Schlüssel, privat am Bankkonto im Ordner, zweiter Lauf, gleicher Auszug für zwei Konten, gelöschte Datei, Ordner anlegen oder nicht, ausgefallenes und angehaltenes Ziel, 403 beim Anhängen, Datei nicht privat oder nicht angehängt, Fehler, die keinen Umsatz aufhalten |
-| `BankTransactionMapperTest` | die Felder des Bankumsatzes, auch einer Zeile von PayPal |
+| `BankTransactionMapperTest` | die Felder des Bankumsatzes, auch einer Zeile von PayPal, und die strukturierten Bankdaten nur in den Feldern, die das Ziel hat |
+| `StructuredDataDeliveryTest`, `StructuredDataTest` | strukturierte Bankdaten: ein `ping` je Ziel und Lauf, nur bei Bedarf; mit App alle Felder, ohne App, mit älterer App, mit unlesbarer Antwort keine und ein Hinweis, eine App mit einem Teil der Felder; vorhandene Zeilen bleiben, wie sie sind, die Kennung hängt nicht an den Feldern |
 | `PayPalValuesTest` | Beträge auf die Nachkommastellen der Währung nach PayPal, Zeiten nach RFC 3339, Felder eines Umsatzes, Name des Zahlers, Salden, Scopes, `Retry-After` |
 | `PayPalDetailsTest`, `PayPalDescriptionTest`, `PayPalEventCodesTest` | Angaben nur für die Beschreibung, streng gelesen und nie ein Grund, einen Datensatz abzulehnen; Reihenfolge, Bezeichnungen, Bereinigung und Grenzen der Beschreibung, Artikel, Referenz auf einen Datensatz derselben Lesung; die Tabelle der T-Codes und ihre Quelle in `docs/paypal.md` |
 | `PayPalClientTest` | der Client gegen `FakePayPal` über HTTPS mit eigenem Zertifikat: Token und seine Erneuerung, Scopes, Stücke von 31 Tagen, Seiten, `RESULTSET_TOO_LARGE`, HTTP 429, verschobene Seiten, Statuswechsel, fremde `account_id`, drei Jahre, Fehler ohne Inhalt |
@@ -69,7 +70,7 @@ Die Tests laufen auf der JVM und nur gegen Server auf `127.0.0.1`, die sie selbs
 | `ConfigurationCheckTest`, `StartupFailureTest`, `BankboteConfigurationTest` | jede Regel der Konfiguration und der Start mit falscher Zuordnung |
 | `BankboteServiceTest` | der ganze Dienst gegen `FakeHibiscus` und drei `FakeErpNext`, mit Benachrichtigung, Health und Log ohne Geheimnisse und persönliche Daten, ohne Kontoauszüge |
 | `BankbotePayPalServiceTest` | der ganze Dienst gegen `FakeHibiscus`, zwei `FakePayPal` hinter einer Adresse (`PayPalFront`) und zwei `FakeErpNext`: Nachholen über mehr als 31 Tage, jede Quelle an ihr Unternehmen, Gebühren mit beiden Vorzeichen, mehrere Währungen, nicht zugeordnete Währung, Wechsel von `P` auf `S`, PayPal nicht erreichbar, fremde `account_id`, Health und Log ohne Werte von PayPal |
-| `StatementDocumentDeliveryTest` | Kontoauszüge im Modus `document`: Bank Statements mit Pfad, Jahr und Nummer nur aus der Vorgabe von Hibiscus, `ping` einmal je Lauf und nur bei Bedarf, ohne App, mit API 2, unlesbar oder nicht erreichbar keine Auszüge und kein Anhang, zweiter Lauf, gleicher Auszug für zwei Konten, gelöschtes Dokument, `created: false`, 403, 404, 417 und `PdfReadError`, Antworten mit anderem Bankkonto, anderem SHA-256 oder nicht privat, zwei Ziele in verschiedenen Modi |
+| `StatementDocumentDeliveryTest` | Kontoauszüge im Modus `document`: Bank Statements mit Pfad, Jahr und Nummer nur aus der Vorgabe von Hibiscus, `ping` einmal je Lauf und nur bei Bedarf, auch gemeinsam mit den Umsätzen, ein nicht erreichbarer `ping` hält das Ziel an, ohne App, mit API 2, unlesbar oder nicht erreichbar keine Auszüge und kein Anhang, zweiter Lauf, gleicher Auszug für zwei Konten, gelöschtes Dokument, `created: false`, 403, 404, 417 und `PdfReadError`, Antworten mit anderem Bankkonto, anderem SHA-256 oder nicht privat, zwei Ziele in verschiedenen Modi |
 | `StatementNumberTest` | Jahr und Nummer nur aus einem Pfad genau in der Vorgabe von Hibiscus, siehe [Hibiscus Server](hibiscus.md#elektronische-kontoauszüge) |
 | `BankboteStatementDocumentsServiceTest` | der ganze Dienst mit drei Zielen: Dokumente mit App, Anhänge, Dokumente ohne App; Modus je Ziel in Health und Log, ohne Namen, Pfade, Bankkonten und volle IBANs, zweiter Lauf |
 | `BankboteStatementsServiceTest` | der ganze Dienst mit Kontoauszügen aus einem Verzeichnis wie von Hibiscus, Health und Log ohne Namen, Pfade und volle IBANs, zweiter Lauf |
@@ -80,7 +81,7 @@ Was nur gegen einen echten Hibiscus Server und ein echtes ERPNext geprüft werde
 
 ## Die App
 
-Die App braucht Python 3.14 und für ihre Tests mit Frappe eine Bench mit Frappe und ERPNext 16 und einer Site mit ERPNext. Ohne Bench laufen die Module ohne Frappe-Import (`bankbote/rules.py`, `bankbote/about.py`) und die Tests, die nur Dateien lesen:
+Die App braucht Python 3.14 und für ihre Tests mit Frappe eine Bench mit Frappe und ERPNext 16 und einer Site mit ERPNext. Ohne Bench laufen die Module ohne Frappe-Import (`bankbote/rules.py`, `bankbote/about.py`, `bankbote/bank_transaction_fields.py`) und die Tests, die nur Dateien lesen:
 
 ```bash
 python3.14 -m venv .venv && .venv/bin/pip install -r requirements-dev.txt
@@ -103,6 +104,8 @@ Die Tests mit Frappe legen erfundene Unternehmen, Bankkonten und Benutzer an und
 | Test | prüft |
 |---|---|
 | `test_rules.py` | Jahr, Nummer, Dateiname, Pfad an der Quelle, Inhalt, SHA-256 und Titel eines gelieferten Auszugs |
+| `test_bank_transaction_fields.py` | Namen, Typen, Eigenschaften und Reihenfolge der Felder der strukturierten Bankdaten, welche die App anlegt und in `ping` nennt |
+| `test_structured_fields.py` | die Felder in einer Site nach Installation und Migrate, ein zweiter Migrate, ein Feld von Hand, `ping`, ein Bankumsatz mit allen Feldern über die REST-API mit der Rolle Bankbote |
 | `test_doctype_files.py`, `test_app_files.py` | Definition des DocTypes nach dem Vertrag mit dem Connector, Paketdaten, Hooks, die Version gegen die des Connectors, keine weiteren Eingriffe in ERPNext |
 | `test_menu.py`, `test_about_files.py`, `test_translations.py` | Seitenleiste, Eintrag in der Leiste und Arbeitsbereich mit Symbolen, die der Desk hat (`tests/desk_symbols.txt`); Kasten „Über Bankbote“; jede deutsche Zeile |
 | `test_bank_statement.py` | was Accounts User, Accounts Manager und der Dienstbenutzer sehen und dürfen, User Permissions auf Company, Löschen mit der Datei, ein Auszug von Hand über die REST-API, der eindeutige Index |
