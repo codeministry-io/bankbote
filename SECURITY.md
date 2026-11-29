@@ -1,26 +1,26 @@
-# Sicherheit
+# Security
 
-## Unterstützte Versionen
+## Supported versions
 
-Sicherheitskorrekturen gibt es für den Branch `main` und die jeweils neueste Veröffentlichung. Ältere Stände werden nicht nachgepflegt.
+Security fixes are made for the branch `main` and for the latest release. Older versions are not maintained.
 
-## Sicherheitslücke melden
+## Reporting a vulnerability
 
-Bitte **nicht** als öffentliches Issue. Melde sie über die private Meldefunktion von GitHub: [„Report a vulnerability“](https://github.com/encircle360-oss/bankbote/security/advisories/new) unter *Security*. Die Meldung sehen nur du und die Maintainer des Repositorys. Ohne GitHub-Konto sende eine Beschreibung an **oss@encircle360.com**.
+Please do **not** report it as a public issue. Report it through GitHub's private reporting: ["Report a vulnerability"](https://github.com/encircle360-oss/bankbote/security/advisories/new) under *Security*. Only you and the maintainers of the repository see the report. Without a GitHub account, send a description to **oss@encircle360.com**.
 
-Hilfreich sind: betroffene Version, Schritte zum Nachstellen, mögliche Auswirkungen und, wenn vorhanden, ein Vorschlag zur Behebung. Keine echten Master-Passwörter, API-Schlüssel, Zertifikate, IBANs oder Umsätze mitschicken.
+Helpful are: the affected version, steps to reproduce, the possible impact and, if you have one, a proposed fix. Do not send real master passwords, API keys, certificates, IBANs or transactions.
 
-Wir bestätigen den Eingang so schnell wie möglich, in der Regel innerhalb weniger Werktage, und stimmen die Veröffentlichung einer Korrektur mit dir ab.
+We confirm receipt as fast as we can, usually within a few working days, and agree the publication of a fix with you.
 
-## Was Bankbote beim Umgang mit Geheimnissen und Daten zusichert
+## What Bankbote guarantees in handling secrets and data
 
-- Das Master-Passwort des Hibiscus Servers und die API-Schlüssel und -Geheimnisse der ERPNext-Installationen kommen aus Dateien, werden nicht gespeichert, nicht protokolliert und nur an die Adresse geschickt, zu der sie gehören; Weiterleitungen folgt Bankbote nie.
-- Beim Hibiscus Server vertraut Bankbote genau dem konfigurierten Zertifikat.
-- Jedes Konto geht an genau das eine konfigurierte Ziel; ein Konto ohne Zuordnung geht nirgendwohin.
-- Log, Fehlermeldungen und Health-Ausgabe enthalten keine Geheimnisse, keine vollen IBANs und keine Beträge, Verwendungszwecke oder Namen.
-- Bankbote spricht nur mit dem konfigurierten Hibiscus Server und den konfigurierten ERPNext-Installationen.
-- Abhängigkeiten, Werkzeuge der CI, Actions und Basis-Images sind exakt gepinnt; Dependabot, Trivy, Geheimnis-Scans, `zizmor` und CodeQL laufen in der CI.
+- The master password of the Hibiscus Server and the API keys and secrets of the ERPNext installations come from files, are not stored, not logged, and are sent only to the address they belong to; Bankbote never follows redirects.
+- For the Hibiscus Server, Bankbote trusts exactly the configured certificate.
+- Every account goes to exactly the one configured target; an account without a mapping goes nowhere.
+- Log, error messages and health output contain no secrets, no full IBANs, and no amounts, purpose texts or names.
+- Bankbote talks only to the configured Hibiscus Server and the configured ERPNext installations.
+- Dependencies, CI tools, actions and base images are pinned exactly; Dependabot, Trivy, secret scans, `zizmor` and CodeQL run in the CI.
 
-Das Sicherheitsmodell und seine Annahmen beschreibt [Sicherheit](docs/sicherheit.md).
+[Security](docs/sicherheit.md) describes the security model and its assumptions.
 
-Lücken in Hibiscus Server oder ERPNext selbst meldest du bitte direkt beim jeweiligen Projekt.
+Please report vulnerabilities in Hibiscus Server or ERPNext themselves directly to the project concerned.

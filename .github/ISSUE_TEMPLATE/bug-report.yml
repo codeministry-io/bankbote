@@ -1,31 +1,31 @@
-name: Fehler melden
-description: Ein Umsatz kommt falsch, doppelt, gar nicht oder beim falschen Unternehmen an, oder Bankbote startet nicht.
+name: Report a bug
+description: A transaction arrives wrong, twice, not at all or at the wrong company, or Bankbote does not start.
 labels: [bug]
 body:
   - type: markdown
     attributes:
       value: |
-        Bitte keine echten IBANs, Verwendungszwecke, Namen, Beträge, Master-Passwörter, API-Schlüssel, Zertifikate oder Hostnamen einfügen. Die Zusammenfassung eines Laufs aus dem Log oder dem Health-Endpunkt enthält nur maskierte IBANs und Zähler und darf so eingefügt werden; Beträge und Konten dürfen erfunden sein, solange der Fehler damit nachvollziehbar bleibt.
+        Please do not paste real IBANs, purpose texts, names, amounts, master passwords, API keys, certificates or host names. The summary of a run from the log or the health endpoint contains only masked IBANs and counters and may be pasted as it is; amounts and accounts may be invented as long as the bug can still be followed with them.
   - type: textarea
-    id: beobachtet
+    id: observed
     attributes:
-      label: Was passiert?
-      description: Beobachtetes Verhalten, Fehlermeldung, Zusammenfassung des Laufs.
+      label: What happens?
+      description: Observed behaviour, error message, summary of the run.
     validations:
       required: true
   - type: textarea
-    id: erwartet
+    id: expected
     attributes:
-      label: Was sollte passieren?
+      label: What should happen?
     validations:
       required: true
   - type: textarea
-    id: schritte
+    id: steps
     attributes:
-      label: Schritte zum Nachstellen
-      description: Konfiguration ohne Geheimnisse, erfundene Umsätze, die den Fehler zeigen.
+      label: Steps to reproduce
+      description: Configuration without secrets, invented transactions that show the bug.
   - type: input
-    id: versionen
+    id: versions
     attributes:
-      label: Versionen
+      label: Versions
       description: Bankbote, Hibiscus Server, ERPNext.

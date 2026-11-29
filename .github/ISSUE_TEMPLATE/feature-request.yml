@@ -1,29 +1,29 @@
-name: Funktion vorschlagen
-description: Eine Quelle, ein Feld, ein Auslöser oder eine Funktion fehlt.
+name: Suggest a feature
+description: A source, a field, a trigger or a feature is missing.
 labels: [enhancement]
 body:
   - type: textarea
     id: problem
     attributes:
-      label: Welches Problem soll gelöst werden?
+      label: Which problem should be solved?
     validations:
       required: true
   - type: textarea
-    id: vorschlag
+    id: proposal
     attributes:
-      label: Vorschlag
-      description: Wie könnte die Lösung aussehen? Welche Dokumentation von Hibiscus oder ERPNext beschreibt das Verhalten?
+      label: Proposal
+      description: What could the solution look like? Which documentation of Hibiscus or ERPNext describes the behaviour?
   - type: dropdown
-    id: bereich
+    id: area
     attributes:
-      label: Bereich
+      label: Area
       options:
-        - Hibiscus Server als Quelle
-        - Weitere Quelle
-        - Zuordnung der Felder
-        - Zuordnung der Konten und Ziele
-        - Auslöser und Zeitplan
-        - Betrieb, Container und Health
-        - Sicherheit
-        - Dokumentation
-        - Sonstiges
+        - Hibiscus Server as a source
+        - Another source
+        - Mapping of the fields
+        - Mapping of accounts and targets
+        - Triggers and schedule
+        - Operation, container and health
+        - Security
+        - Documentation
+        - Other

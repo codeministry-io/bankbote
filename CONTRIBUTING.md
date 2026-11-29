@@ -1,42 +1,42 @@
-# Mitwirken an Bankbote
+# Contributing to Bankbote
 
-Issues und Pull Requests sind willkommen. Bankbote ist ein Dienst, der Kontoumsätze von einem Hibiscus Server an die ERPNext-Installationen der Unternehmen liefert, denen die Konten gehören. Diese Seite beschreibt, wie ein Beitrag abläuft und welche Regeln gelten. Die Regeln gelten für Menschen und für Coding-Agenten gleichermaßen, siehe [AGENTS.md](AGENTS.md).
+Issues and pull requests are welcome. Bankbote is a service that delivers bank transactions from a Hibiscus Server to the ERPNext installations of the companies that own the accounts. This page describes how a contribution works and which rules apply. The rules apply to humans and coding agents alike, see [AGENTS.md](AGENTS.md).
 
-## Fehler und Wünsche melden
+## Reporting bugs and requests
 
-Bitte ein [Issue über die Vorlagen](https://github.com/encircle360-oss/bankbote/issues/new/choose) anlegen. Fragen und Austausch gehen in die [Discussions](https://github.com/encircle360-oss/bankbote/discussions) oder auf [Matrix](https://matrix.to/#/#oss:encircle360.com).
+Please open an [issue from the templates](https://github.com/encircle360-oss/bankbote/issues/new/choose). Questions and discussion go to the [Discussions](https://github.com/encircle360-oss/bankbote/discussions) or to [Matrix](https://matrix.to/#/#oss:encircle360.com).
 
-**Keine echten IBANs, Verwendungszwecke, Namen, Beträge, Master-Passwörter, API-Schlüssel, Zertifikate oder Hostnamen** in Issues, Screenshots, Logs oder Pull Requests. Die Zusammenfassung eines Laufs aus Log oder Health-Endpunkt enthält nur maskierte IBANs und Zähler und darf so geteilt werden. Sicherheitslücken bitte nicht öffentlich melden, sondern wie in [SECURITY.md](SECURITY.md) beschrieben.
+**No real IBANs, purpose texts, names, amounts, master passwords, API keys, certificates or host names** in issues, screenshots, logs or pull requests. The summary of a run from the log or the health endpoint contains only masked IBANs and counters and may be shared as it is. Please do not report security vulnerabilities in public, but as described in [SECURITY.md](SECURITY.md).
 
-## Ein Pull Request
+## A pull request
 
-1. **Fork und Branch.** Branches heißen nach dem Thema, etwa `quelle-camt-dateien`.
-2. **Test zuerst.** Jede Änderung beginnt mit einem Test, der ohne sie fehlschlägt, als eigener Commit vor dem Code. Kein bestehender Test wird abgeschwächt oder gelöscht, um grün zu werden. Die Abdeckung von Zeilen und Zweigen bleibt bei 100 %, im Connector und in den Modulen der App ohne Frappe.
-3. **Quelle nennen.** Jedes Verhalten von Hibiscus Server oder ERPNext, auf das sich Bankbote verlässt, braucht einen Beleg: die Stelle im Quelltext mit Commit oder die Dokumentation. Der Beleg steht in `docs/`, nicht nur im Pull Request.
-4. **Ein Thema pro Pull Request**, Dokumentation im selben Pull Request.
-5. **Lokal prüfen:** `./gradlew check` im Verzeichnis `connector/`, `pytest --cov` und `pre-commit run --all-files` im Wurzelverzeichnis; wer Frappe-Teile der App ändert, zusätzlich `bench --site <site> run-tests --app bankbote`, siehe [Entwicklung](docs/entwicklung.md).
-6. **Pull Request stellen.** Die Vorlage fragt nach Änderung, Quelle und Checkliste. Die CI muss grün sein.
-7. **Review.** Änderungen an Zuordnung, Idempotenz, vorgemerkten Umsätzen, TLS und Geheimnissen merged erst, wenn ein Maintainer sie geprüft hat.
+1. **Fork and branch.** Branches are named after the topic, such as `source-camt-files`.
+2. **Test first.** Every change starts with a test that fails without it, as a commit of its own before the code. No existing test is weakened or deleted to make it pass. Line and branch coverage stays at 100%, in the connector and in the app's modules without Frappe.
+3. **Name the source.** Every behaviour of Hibiscus Server or ERPNext that Bankbote relies on needs evidence: the place in the source code with its commit, or the documentation. The evidence goes in `docs/`, not only in the pull request.
+4. **One topic per pull request**, documentation in the same pull request.
+5. **Check locally:** `./gradlew check` in the directory `connector/`, `pytest --cov` and `pre-commit run --all-files` in the root directory; if you change Frappe parts of the app, also `bench --site <site> run-tests --app bankbote`, see [Development](docs/entwicklung.md).
+6. **Open the pull request.** The template asks for the change, the source and a checklist. The CI must be green.
+7. **Review.** Changes to mapping, idempotency, pending transactions, TLS and secrets are merged only after a maintainer has reviewed them.
 
-## Regeln im Code
+## Rules in the code
 
-- **Geld ist `BigDecimal`**, nie `double`. Beträge werden genau gelesen oder abgelehnt, nie gerundet.
-- **Schlägt geschlossen fehl.** Was sich nicht sicher lesen oder zuordnen lässt, wird nicht geliefert, sondern gezählt und gemeldet.
-- **Nichts Geheimes und nichts Persönliches** in Logs, Ausnahmen, `toString()` oder der Health-Ausgabe: keine Passwörter, Schlüssel, vollen IBANs, Beträge, Verwendungszwecke oder Namen.
-- **Englisch im Code**, deutsch in der Dokumentation. Begriffe von Hibiscus wie `umsatz`, `konto` oder `zweck` bleiben, wie die Schnittstelle sie nennt.
-- **Kommentare erklären das Warum**, nie das Was und nie die Geschichte einer Änderung.
-- **Keine neuen Abhängigkeiten ohne Grund.** Was dazukommt, wird exakt gepinnt und im Pull Request begründet.
-- **Kein fremder Code.** Andere Projekte dürfen inspirieren; Bankbote wird eigenständig geschrieben und spricht mit Hibiscus und ERPNext nur über ihre Schnittstellen.
-- **Stil:** im Connector google-java-format über Spotless, `javac` mit `-Xlint:all -Werror`; in der App `ruff` mit der Konfiguration in `pyproject.toml` (Tabs, 110 Zeichen, doppelte Anführungszeichen).
+- **Money is `BigDecimal`**, never `double`. Amounts are read exactly or rejected, never rounded.
+- **Fails closed.** What cannot be safely read or mapped is not delivered, but counted and reported.
+- **Nothing secret and nothing personal** in logs, exceptions, `toString()` or the health output: no passwords, keys, full IBANs, amounts, purpose texts or names.
+- **English in the code and in the documentation**; the German entry point is `README.de.md`, and the texts of the user interface are English in the source with a German translation in `bankbote/translations/de.csv`. Terms of Hibiscus such as `umsatz`, `konto` or `zweck` stay as the interface names them.
+- **Comments explain the why**, never the what and never the history of a change.
+- **No new dependencies without a reason.** Whatever is added is pinned exactly and justified in the pull request.
+- **No code from others.** Other projects may inspire; Bankbote is written independently and talks to Hibiscus and ERPNext only through their interfaces.
+- **Style:** in the connector, google-java-format through Spotless, `javac` with `-Xlint:all -Werror`; in the app, `ruff` with the configuration in `pyproject.toml` (tabs, 110 characters, double quotes).
 
 ## Commits
 
-Commit-Nachrichten sind englisch, im Imperativ und vervollständigen den Satz „If applied, this commit will …“: `test that a pending transaction is never delivered`, `read the flags of a transaction`. Keine Ticket-Präfixe, keine Fußzeilen. Eine Nachricht beschreibt, was sich ändert und warum, wenn das Warum nicht offensichtlich ist.
+Commit messages are in English, in the imperative, and complete the sentence "If applied, this commit will …": `test that a pending transaction is never delivered`, `read the flags of a transaction`. No ticket prefixes, no footers. A message describes what changes and, when the why is not obvious, why.
 
-## Umgangston
+## Code of conduct
 
-Wir gehen respektvoll miteinander um, nehmen Kritik an der Sache an und nicht persönlich, und gehen davon aus, dass alle ihr Bestes geben. Wer das nicht einhält, wird von den Maintainern angesprochen und notfalls ausgeschlossen.
+We treat each other with respect, take criticism of the work as being about the work and not personal, and assume that everyone is doing their best. Anyone who does not keep to this will be spoken to by the maintainers and, if necessary, excluded.
 
-## Lizenz der Beiträge
+## Licence of contributions
 
-Mit deinem Beitrag stimmst du zu, dass er unter der [AGPL-3.0-or-later](LICENSE) veröffentlicht wird, und bestätigst, dass du das Recht hast, ihn unter dieser Lizenz beizusteuern.
+By contributing, you agree that your contribution is published under the [AGPL-3.0-or-later](LICENSE), and you confirm that you have the right to contribute it under this licence.
