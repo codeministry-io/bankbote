@@ -96,7 +96,11 @@ class ErpNextPayPalIT {
             .balance("GBP", "0.00", "0.00", "0.00");
     paypal
         .transaction("1AB34567CD890123E", NOW.minus(Duration.ofDays(3)).toString(), "119.00", "EUR")
-        .fee("-3.79");
+        .fee("-3.79")
+        .items(
+            List.of(
+                Map.of("item_name", "Example mug", "item_quantity", "2"),
+                Map.of("item_name", "Example tea", "item_description", "Green, 100 g")));
     paypal
         .transaction("2AB34567CD890123E", NOW.minus(Duration.ofDays(2)).toString(), "-50.00", "EUR")
         .event("T1107")
@@ -239,17 +243,32 @@ class ErpNextPayPalIT {
     assertThat(gross.path("withdrawal").decimalValue()).isZero();
     assertThat(gross.path("date").asString())
         .isEqualTo(LocalDate.ofInstant(NOW.minus(Duration.ofDays(3)), BERLIN).toString());
-    assertThat(gross.path("reference_number").asString()).isEqualTo("INV-1AB34567CD890123E");
+    assertThat(gross.path("reference_number").asString()).isEqualTo("1AB34567CD890123E");
     assertThat(gross.path("bank_party_name").asString())
         .isEqualTo("Erika Example-1AB34567CD890123E");
     assertThat(gross.path("bank_party_account_number").asString()).isEqualTo("PAYERD890123E");
     assertThat(gross.path("description").asString())
-        .contains("\n")
-        .endsWith("PayPal 1AB34567CD890123E");
+        .isEqualTo(
+            String.join(
+                "\n",
+                "Express Checkout payment",
+                "Example order 1AB34567CD890123E",
+                "Example note 1AB34567CD890123E",
+                "Item: 2 x Example mug",
+                "Item: Example tea - Green, 100 g",
+                "E-mail: buyer-1ab34567cd890123e@example.com",
+                "Invoice: INV-1AB34567CD890123E",
+                "Custom: custom-1AB34567CD890123E",
+                "PayPal reference TXN REF1AB34567CD890123E",
+                "PayPal 1AB34567CD890123E"));
     assertThat(gross.path("transaction_id").asString()).matches("b1-p-[0-9a-f]{32}-1");
     assertThat(fee.path("transaction_type").asString()).isEqualTo("T0006-fee");
     assertThat(fee.path("withdrawal").decimalValue()).isEqualByComparingTo("3.79");
-    assertThat(fee.path("description").asString()).isEqualTo("PayPal fee 1AB34567CD890123E");
+    assertThat(fee.path("description").asString())
+        .isEqualTo(
+            "Express Checkout payment\nPayPal reference TXN REF1AB34567CD890123E\n"
+                + "PayPal fee 1AB34567CD890123E");
+    assertThat(fee.path("reference_number").asString()).isEqualTo("1AB34567CD890123E");
     assertThat(fee.path("bank_party_account_number").asString("")).isEmpty();
     assertThat(refund.path("transaction_type").asString()).isEqualTo("T1107");
     assertThat(refund.path("withdrawal").decimalValue()).isEqualByComparingTo("50.00");
