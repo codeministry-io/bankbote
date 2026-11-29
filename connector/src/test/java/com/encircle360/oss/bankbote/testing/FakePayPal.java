@@ -326,6 +326,32 @@ public final class FakePayPal implements AutoCloseable {
     return row;
   }
 
+  /**
+   * A hold for an open authorization as one real account showed it: {@code T1501}, status {@code
+   * P}, a negative amount and no fee.
+   */
+  public Row hold(String id, String initiated, String value, String currency) {
+    return transaction(id, initiated, value, currency).event("T1501").status("P");
+  }
+
+  /**
+   * The release of {@code hold} as one real account showed it: {@code T1105}, status {@code S}, the
+   * opposite amount in the same currency, and {@code paypal_reference_id} the id of the hold with
+   * type {@code TXN}.
+   */
+  public Row release(String id, String initiated, Row hold) {
+    Map<String, Object> amount = hold.money("transaction_amount");
+    String value = String.valueOf(amount.get("value"));
+    return transaction(
+            id,
+            initiated,
+            value.startsWith("-") ? value.substring(1) : "-" + value,
+            String.valueOf(amount.get("currency_code")))
+        .event("T1105")
+        .info("paypal_reference_id", hold.id())
+        .info("paypal_reference_id_type", "TXN");
+  }
+
   public FakePayPal remove(Row row) {
     rows.remove(row);
     return this;

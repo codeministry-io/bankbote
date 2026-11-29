@@ -945,6 +945,49 @@ class PayPalClientTest {
   }
 
   @Test
+  void theLookBackReadsOnePieceOf29DaysBeforeARangeWithOneDayMoreOnBothEnds() throws Exception {
+    paypal.transaction("1AA00000000000001", "2026-10-13T22:59:59Z", "1.00", "EUR");
+    paypal.transaction("1AA00000000000002", "2026-10-14T23:00:00Z", "2.00", "EUR");
+    paypal.transaction("1AA00000000000003", "2026-11-12T22:59:59Z", "3.00", "EUR");
+    paypal.transaction("1AA00000000000004", "2026-11-12T23:00:00Z", "4.00", "EUR");
+
+    PayPalTransactions result = client.lookBack(at("2026-11-12T23:00:00Z"), false);
+
+    assertThat(PayPalClient.LOOK_BACK).isEqualTo(Duration.ofDays(29));
+    assertThat(searches()).hasSize(1);
+    assertThat(query(searches().getFirst()))
+        .containsEntry("start_date", "2026-10-13T23:00:00Z")
+        .containsEntry("end_date", "2026-11-13T23:00:00Z");
+    assertThat(result.transactions())
+        .extracting(PayPalTransaction::transactionId)
+        .containsExactly("1AA00000000000002", "1AA00000000000003");
+    assertThat(result.piecesTotal()).isEqualTo(1);
+  }
+
+  @Test
+  void theLookBackChecksTheAccountNumberWhenAskedTo() throws Exception {
+    paypal.accountNumbers("ZZ9YXWVUTSRQP");
+
+    assertThat(client.lookBack(at("2026-11-12T23:00:00Z"), false).transactions()).isEmpty();
+    assertFails(
+        () -> client.lookBack(at("2026-11-12T23:00:00Z"), true),
+        Kind.WRONG_ACCOUNT,
+        another("ZZ…QP", 13));
+  }
+
+  @Test
+  void aLookBackBeforePayPalsHistoryReadsNothing() throws Exception {
+    Instant history = at("2023-11-28T09:00:00Z");
+
+    PayPalTransactions result = client.lookBack(history, true);
+
+    assertThat(result.transactions()).isEmpty();
+    assertThat(result.piecesTotal()).isZero();
+    assertThat(searches()).isEmpty();
+    assertThat(client.lookBack(history.plusSeconds(1), false).piecesTotal()).isEqualTo(1);
+  }
+
+  @Test
   void splitsALongRangeBackwardsIntoPiecesOfAtMost31Days() throws Exception {
     paypal.transaction("2AA00000000000001", "2026-08-01T00:00:00Z", "1.00", "EUR");
     paypal.transaction("2AA00000000000002", "2026-09-15T00:00:00Z", "2.00", "EUR");
