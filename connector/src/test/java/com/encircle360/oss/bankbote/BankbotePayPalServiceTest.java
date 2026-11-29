@@ -88,9 +88,9 @@ class BankbotePayPalServiceTest {
           "custom-",
           "PAYER",
           "119.00",
-          "3.79",
+          "63.79",
           "-50.00",
-          "1.45",
+          "61.45",
           "77.00",
           "4242.42",
           "1717.17",
@@ -128,14 +128,14 @@ class BankbotePayPalServiceTest {
             .balance("EUR", "4242.42", "4242.42", "0.00")
             .balance("USD", "1717.17", "1717.17", "0.00")
             .balance("GBP", "5.00", "5.00", "0.00");
-    paypalA.transaction("1AB34567CD890123E", at(45), "119.00", "EUR").fee("-3.79");
+    paypalA.transaction("1AB34567CD890123E", at(45), "119.00", "EUR").fee("-63.79");
     paypalA.transaction("2AB34567CD890123E", at(2), "20.00", "USD").fee("-1.00");
     pendingRow = paypalA.transaction("3AB34567CD890123E", at(1), "30.00", "EUR").status("P");
     paypalA
         .transaction("4AB34567CD890123E", at(3), "-50.00", "EUR")
         .event("T1107")
         .info("paypal_reference_id", "1AB34567CD890123E")
-        .fee("1.45");
+        .fee("61.45");
     paypalA.transaction("5AB34567CD890123E", at(4), "5.00", "GBP");
     paypalB =
         new FakePayPal(Files.createDirectory(dir.resolve("b")), CLIENT_B, SECRET_B)
@@ -325,13 +325,13 @@ class BankbotePayPalServiceTest {
         .endsWith("\nPayPal 1AB34567CD890123E");
     assertThat(gross.get("date").asString())
         .isEqualTo(LocalDate.ofInstant(Instant.parse(at(45)), BERLIN).toString());
-    assertThat(fee.get("withdrawal").decimalValue()).isEqualByComparingTo("3.79");
+    assertThat(fee.get("withdrawal").decimalValue()).isEqualByComparingTo("63.79");
     assertThat(fee.get("deposit").decimalValue()).isZero();
     assertThat(fee.get("description").asString()).isEqualTo("PayPal fee 1AB34567CD890123E");
     assertThat(fee.get("reference_number").asString()).isEqualTo("INV-1AB34567CD890123E");
     assertThat(fee.get("bank_party_name").asString()).isEmpty();
     assertThat(refund.get("withdrawal").decimalValue()).isEqualByComparingTo("50.00");
-    assertThat(refundedFee.get("deposit").decimalValue()).isEqualByComparingTo("1.45");
+    assertThat(refundedFee.get("deposit").decimalValue()).isEqualByComparingTo("61.45");
     assertThat(usd.get("currency").asString()).isEqualTo("USD");
     assertThat(erpA.transactions())
         .allSatisfy(doc ->
