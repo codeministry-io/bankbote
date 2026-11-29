@@ -11,7 +11,7 @@ Bankbote ist ein kleiner Spring-Boot-Dienst in Java 25, gebaut als natives Image
 | `tls` | `TlsContexts`: der Kontext mit genau einem gepinnten Zertifikat für den Hibiscus Server, der mit eigenen Zertifizierungsstellen und der des Systems für ERPNext |
 | `net` | `Failures`: beschreibt eine gescheiterte Verbindung mit Klasse und Meldung, ohne Inhalte |
 | `source` | die Schnittstelle `TransactionSource` mit `SourceAccount`, `SourceTransaction`, `SourceIdentity` und `SourceEntries`, unabhängig von Hibiscus |
-| `paypal` | `PayPalClient` liest Token, Umsatzsuche und Salden der Reporting-API je Händler, `PayPalValues` Beträge, Zeiten und Felder, `PayPalSource` macht daraus je Händler ein Konto je Währung mit Brutto- und Gebührenzeilen und gleicht den Saldo ab, siehe [PayPal](paypal.md) |
+| `paypal` | `PayPalClient` liest Token, Umsatzsuche und Salden der Reporting-API je Händler, `PayPalValues` Beträge, Zeiten und Felder, `PayPalDetails` die Angaben nur für die Beschreibung, `PayPalDescription` die Beschreibung einer Zeile mit den Namen aus `PayPalEventCodes`, `PayPalSource` macht daraus je Händler ein Konto je Währung mit Brutto- und Gebührenzeilen und gleicht den Saldo ab, siehe [PayPal](paypal.md) |
 | `hibiscus` | `HibiscusClient` liest die JSON-Beans, `HibiscusSource` macht daraus Konten und Umsätze, `HibiscusValues` liest Beträge, Daten, Flags und Referenzen, siehe [Hibiscus Server](hibiscus.md) |
 | `statements` | `StatementSource` mit `StatementDirectory`: liest die Kontoauszüge, die Hibiscus als Dateien ablegt, je Konto aus dem Ordner mit seiner IBAN, ohne symbolischen Links zu folgen; `Statement`, `StatementScan`, `UnmappedDirectory` |
 | `erpnext` | `ErpNextClient`: ein Client je Ziel für die REST-API mit dem Schlüssel dieses Ziels, ohne Weiterleitungen; `BankTransactionDocument`, `AttachedFile` und die Antworten |
@@ -252,6 +252,8 @@ Dubletten dieser Art betreffen höchstens das Fenster eines Laufs und stehen in 
 | `bank_party_name` | Name der Gegenseite | |
 | `bank_party_iban` | Konto der Gegenseite, wenn es eine gültige IBAN ist | normalisiert |
 | `bank_party_account_number` | Konto der Gegenseite, wenn es keine IBAN ist | |
+
+Die Felder einer Zeile von PayPal, auch ihre Beschreibung und `reference_number`, stehen unter [PayPal](paypal.md#felder-in-erpnext).
 
 Felder vom Typ Data werden auf die 140 Zeichen von Frappe gekürzt, `transaction_type` auf seine 50. Ein Betrag von 0 kommt auf beiden Seiten als 0 an; ERPNext nimmt ihn an und setzt den Status „Reconciled“.
 

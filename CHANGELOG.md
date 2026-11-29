@@ -2,6 +2,15 @@
 
 Alle nennenswerten Änderungen an Bankbote stehen in dieser Datei. Das Format folgt [Keep a Changelog](https://keepachangelog.com/de/1.1.0/), die Versionen [Semantic Versioning](https://semver.org/lang/de/). Ein Release bekommt einen Abschnitt `## [X.Y.Z] - JJJJ-MM-TT`; der Workflow Release übernimmt ihn in die Release-Notes.
 
+## [Unreleased]
+
+### Geändert
+
+- **PayPal: Zeilen sagen, was sie sind.** Die Beschreibung jeder Zeile von PayPal beginnt mit PayPals englischem Namen des Ereignisses aus einer Tabelle von 159 T-Codes, wörtlich von PayPals Seite T-codes, etwa `Reversal of general account hold`; ein Code, der nicht in der Tabelle steht, bekommt keinen Namen und wird wie bisher geliefert. Darunter steht in fester Reihenfolge, was PayPal zum Datensatz schickt, eine Angabe je Zeile mit englischer Bezeichnung: Betreff, Notiz, bis zu fünf Artikel des Warenkorbs, E-Mail-Adresse der Gegenseite, Rechnungsnummern, eigenes Feld, die Beträge von Steuer, Versand, Rabatt, Versicherung, Trinkgeld und Sonstigem, Zahlungsart, Instrument, Bankreferenz, Anschrift, ein abweichender Empfänger einer Lieferung, Laden, Auktion, der Datensatz, auf den sich die Zeile bezieht (`PayPal reference TXN …`, mit Ereignis und Gegenseite, wenn er in derselben Lesung steht), und zuletzt wie bisher `PayPal <transaction_id>`. Die Gebührenzeile trägt Ereignis, Referenz und `PayPal fee <transaction_id>`. Jeder Wert wird eine Zeile ohne Steuerzeichen und Umbrüche, jede Zeile höchstens 200 Zeichen, die Beschreibung höchstens 30 Zeilen. Anlass: In einer ersten echten Einrichtung ließen sich mehrere Zeilen ohne Anmeldung bei PayPal nicht verstehen. Siehe [PayPal](docs/paypal.md#beschreibung-einer-zeile).
+- **PayPal: `reference_number` ist immer PayPals `transaction_id`**, bei Brutto- und Gebührenzeile, auch wenn der Datensatz eine `invoice_id` trägt; die steht als `Invoice: …` in der Beschreibung. Der automatische Bankabgleich von ERPNext findet damit nur noch Belege, die PayPals ID als Referenz tragen, siehe [Referenz und Bankabgleich](docs/paypal.md#referenz-und-bankabgleich-in-erpnext).
+- **PayPal: Die Umsatzsuche fragt `fields=all`** statt `transaction_info,payer_info`. Damit gehen mehr persönliche Daten der Gegenseite in das ERPNext des Kontos, nie in Log oder Health-Ausgabe, siehe [Persönliche Daten in ERPNext](docs/paypal.md#persönliche-daten-in-erpnext).
+- Die Kennung `transaction_id` hängt an keinem dieser Texte: Zeilen, die 0.5.1 geliefert hat, werden erkannt und nicht noch einmal geliefert. Sie behalten ihren kürzeren Text und ihre bisherige Referenz, denn Bankbote ändert keine vorhandene Zeile.
+
 ## [0.5.1] - 2026-11-29
 
 ### Geändert
