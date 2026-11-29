@@ -1,5 +1,6 @@
 package com.encircle360.oss.bankbote.hibiscus;
 
+import com.encircle360.oss.bankbote.account.AccountKey;
 import com.encircle360.oss.bankbote.source.SourceAccount;
 import com.encircle360.oss.bankbote.source.SourceEntries;
 import com.encircle360.oss.bankbote.source.SourceEntries.Unreadable;
@@ -56,6 +57,12 @@ public final class HibiscusSource implements TransactionSource {
       accounts.add(new SourceAccount(text(node, "id"), text(node, "iban"), text(node, "waehrung")));
     }
     return accounts;
+  }
+
+  /** Hibiscus Server knows accounts by their IBAN; an account without one is never routed. */
+  @Override
+  public boolean mayHold(AccountKey key) {
+    return key.kind() == AccountKey.Kind.IBAN;
   }
 
   /**

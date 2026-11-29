@@ -41,7 +41,16 @@ class AccountNumberTest {
   @ParameterizedTest
   @NullAndEmptySource
   @ValueSource(
-      strings = {" ", "A|B", "WALLET::EUR", ":ABC", "ABC:", "ÄBC123", "A-B", "1234567890123456789012345678901"})
+      strings = {
+        " ",
+        "A|B",
+        "WALLET::EUR",
+        ":ABC",
+        "ABC:",
+        "ÄBC123",
+        "A-B",
+        "1234567890123456789012345678901"
+      })
   void rejectsWhatCannotBeAKeyWithoutRepeatingIt(String text) {
     assertThatThrownBy(() -> AccountNumber.parse(text))
         .isInstanceOf(IllegalArgumentException.class)

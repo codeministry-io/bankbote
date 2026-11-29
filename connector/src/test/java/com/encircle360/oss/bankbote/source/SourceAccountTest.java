@@ -80,8 +80,17 @@ class SourceAccountTest {
         .doesNotContain("7XY12345AB");
     assertThat(
             new SourceTransaction(
-                    "2", LocalDate.of(2026, 11, 20), null, BigDecimal.ONE, false, "", "", "", "",
-                    "", "")
+                    "2",
+                    LocalDate.of(2026, 11, 20),
+                    null,
+                    BigDecimal.ONE,
+                    false,
+                    "",
+                    "",
+                    "",
+                    "",
+                    "",
+                    "")
                 .identity())
         .isNull();
   }
