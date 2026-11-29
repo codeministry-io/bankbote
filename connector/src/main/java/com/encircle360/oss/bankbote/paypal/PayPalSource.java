@@ -366,7 +366,7 @@ public final class PayPalSource implements TransactionSource {
 
   /**
    * Whether two different records give the same identifier to a gross or a fee row, after the
-   * canonical form of the identifier ({@code docs/architektur.md}): PayPal's id in upper case
+   * canonical form of the identifier ({@code docs/architecture.md}): PayPal's id in upper case
    * without the underscore, the amount without trailing zeros.
    */
   private static boolean conflicting(Set<PayPalTransaction> records) {

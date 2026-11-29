@@ -7,12 +7,12 @@ import tools.jackson.databind.JsonNode;
 /**
  * The records the ERPNext suite needs, made through the REST API as the Administrator: the setup
  * wizard with a first company, further companies, a bank, bank accounts with ledger accounts, and
- * the service user of Bankbote with exactly the role that {@code docs/betrieb.md} names. Every
+ * the service user of Bankbote with exactly the role that {@code docs/operation.md} names. Every
  * value is invented.
  */
 public final class ErpNextFixtures {
 
-  /** The role of the service user and its permissions, as {@code docs/betrieb.md} names them. */
+  /** The role of the service user and its permissions, as {@code docs/operation.md} names them. */
   public static final String ROLE = "Bankbote";
 
   public static final Map<String, List<String>> PERMISSIONS =

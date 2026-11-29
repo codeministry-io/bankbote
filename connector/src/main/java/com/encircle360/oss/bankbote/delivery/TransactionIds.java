@@ -27,7 +27,7 @@ import java.util.regex.Pattern;
 /**
  * The {@code transaction_id} of a booked transaction, derived from the transaction itself and not
  * from the database of the source, so that a rebuilt source or another source with the same bank
- * data gives the same identifier. The canonical form is specified in {@code docs/architektur.md};
+ * data gives the same identifier. The canonical form is specified in {@code docs/architecture.md};
  * whatever changes it changes every identifier and needs a new scheme.
  *
  * <p>An identifier is {@code b1-<kind>-<hash>-<number>}: kind {@code p} when the source identifies
@@ -277,7 +277,7 @@ public final class TransactionIds {
     return date.toString();
   }
 
-  /** The canonical string that is hashed, as specified in {@code docs/architektur.md}. */
+  /** The canonical string that is hashed, as specified in {@code docs/architecture.md}. */
   static String canonical(String kind, String... fields) {
     return SCHEME + SEPARATOR + kind + SEPARATOR + String.join(SEPARATOR, fields);
   }

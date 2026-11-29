@@ -3,7 +3,7 @@ spring:
     name: bankbote
 
 # Bankbote listens on the loopback address only: the Hibiscus Server next to it in the same
-# network namespace notifies it, nothing else needs to reach it. See docs/sicherheit.md.
+# network namespace notifies it, nothing else needs to reach it. See docs/security.md.
 server:
   address: 127.0.0.1
   port: 8089
