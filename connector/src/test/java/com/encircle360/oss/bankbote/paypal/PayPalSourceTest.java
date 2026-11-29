@@ -1130,7 +1130,6 @@ class PayPalSourceTest {
             String.join(
                 "\n",
                 "Bank deposit to PayPal account",
-                "Item: 2 x Example cable",
                 "Bank reference: 1234567890123",
                 "PayPal reference TXN 1AB34567CD890123E: Preapproved payment from a user for a"
                     + " recurring bill",
