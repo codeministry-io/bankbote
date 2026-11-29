@@ -23,7 +23,7 @@ Der Einsatz von KI-Werkzeugen und Coding-Agenten ist in diesem Projekt ausdrück
 8. **Ein Pull Request, ein Thema.** Dokumentation im selben Pull Request. Kleine Schritte.
 9. **Nichts Ungeprüftes nach `main`.** Ein Maintainer prüft Zuordnung, Idempotenz, TLS und Umgang mit Geheimnissen vor dem Merge. Die CI muss grün sein.
 10. **Keine neuen Abhängigkeiten ohne Grund.** Was dazukommt, wird exakt gepinnt und begründet; Actions per Commit-SHA, Basis-Images per Digest.
-11. **Nichts Fremdes übernehmen oder nennen.** Andere Projekte dürfen inspirieren. Code wird eigenständig geschrieben; genannt werden nur Hibiscus, Hibiscus Server, Jameica, Frappe und ERPNext, die Bankbote nutzt, kein anderes Produkt.
+11. **Nichts Fremdes übernehmen oder nennen.** Andere Projekte dürfen inspirieren. Code wird eigenständig geschrieben; genannt werden nur Hibiscus, Hibiscus Server, Jameica, Frappe, ERPNext und PayPal, die Bankbote nutzt, kein anderes Produkt.
 12. **Kein Vermerk über KI.** Code, Dokumentation, Commits und Pull Requests nennen keine KI-Werkzeuge, Coding-Agenten oder Assistenten, die an einem Beitrag mitgearbeitet haben, auch nicht in Fußzeilen.
 13. **Kein natives Image lokal, wenn der Speicher knapp ist.** Das native Image baut die CI; lokal genügen `./gradlew check` in `connector/`, `pytest --cov` und `pre-commit run --all-files`.
 
