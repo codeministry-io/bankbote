@@ -11,9 +11,10 @@ import tools.jackson.databind.node.JsonNodeFactory;
 
 /**
  * What a record of the Transaction Search says beyond what Bankbote delivers in fields of their
- * own: the texts of the description only. Each value is read as the specification defines it (type,
- * length, pattern) and left out when it is not; nothing here can make a record unreadable, and
- * nothing here is part of the identifier of a row. Texts are cleaned ({@link
+ * own: the texts of the description only. A text is shown whenever it is a JSON string, whatever
+ * characters it holds, since PayPal's values do not keep to the patterns of the specification;
+ * amounts, country codes and times are read strictly. Nothing here can make a record unreadable,
+ * and nothing here is part of the identifier of a row. Texts are cleaned ({@link
  * PayPalDescription#clean}) and empty, never null.
  *
  * <p>{@link #toString()} shows nothing: names, addresses, e-mail addresses and amounts are personal
@@ -70,14 +71,7 @@ public record PayPalDetails(
     }
   }
 
-  /** The free text of the specification, {@code ^[a-zA-Z0-9_'\-., ":;\!?]*$}. */
-  static final Pattern TEXT = Pattern.compile("[a-zA-Z0-9_'\\-., \":;!?]+");
-
-  private static final Pattern WORD = Pattern.compile("[a-zA-Z0-9_]+");
-  private static final Pattern METHOD = Pattern.compile("[a-zA-Z0-9-]+");
-  private static final Pattern EMAIL = Pattern.compile(".+@[^\"\\-].+");
   private static final Pattern COUNTRY = Pattern.compile("[A-Z]{2}|C2");
-  private static final int ANY_LENGTH = Integer.MAX_VALUE;
   private static final JsonNode EMPTY = JsonNodeFactory.instance.objectNode();
 
   /** The amounts of {@code transaction_info} broken out of the gross amount, in this order. */
@@ -110,22 +104,22 @@ public record PayPalDetails(
     JsonNode store = object(detail, "store_info");
     JsonNode auction = object(detail, "auction_info");
     return new PayPalDetails(
-        value(payer, "email_address", 254, EMAIL),
-        place(object(payer, "address"), value(payer, "country_code", 2, COUNTRY)),
-        value(shipping, "name", 500, TEXT),
+        text(payer, "email_address"),
+        place(object(payer, "address"), country(payer)),
+        text(shipping, "name"),
         place(object(shipping, "address"), ""),
-        value(shipping, "method", 500, TEXT),
+        text(shipping, "method"),
         amounts(info),
-        value(info, "payment_method_type", 20, METHOD),
-        value(info, "instrument_type", 64, null),
-        value(info, "instrument_sub_type", 64, null),
-        value(info, "bank_reference_id", 127, WORD),
-        value(cart, "paypal_invoice_id", 127, TEXT),
+        text(info, "payment_method_type"),
+        text(info, "instrument_type"),
+        text(info, "instrument_sub_type"),
+        text(info, "bank_reference_id"),
+        text(cart, "paypal_invoice_id"),
         items(cart.get("item_details")),
-        value(store, "store_id", 100, TEXT),
-        value(store, "terminal_id", 60, TEXT),
-        value(auction, "auction_site", 200, TEXT),
-        value(auction, "auction_buyer_id", 500, TEXT),
+        text(store, "store_id"),
+        text(store, "terminal_id"),
+        text(auction, "auction_site"),
+        text(auction, "auction_buyer_id"),
         closing(auction.get("auction_closing_date")));
   }
 
@@ -134,37 +128,30 @@ public record PayPalDetails(
     return node.isObject() ? node : EMPTY;
   }
 
-  /**
-   * A string of at most {@code max} characters that matches {@code pattern} when there is one,
-   * cleaned; empty for anything else.
-   */
-  static String value(JsonNode parent, String field, int max, Pattern pattern) {
+  /** A string, cleaned; empty for anything else. */
+  static String text(JsonNode parent, String field) {
     JsonNode node = parent.get(field);
-    if (node == null || !node.isString()) {
-      return "";
-    }
-    String text = node.stringValue();
-    if (text.codePointCount(0, text.length()) > max
-        || (pattern != null && !pattern.matcher(text).matches())) {
-      return "";
-    }
-    return PayPalDescription.clean(text);
+    return node != null && node.isString() ? PayPalDescription.clean(node.stringValue()) : "";
+  }
+
+  /** A country code of the specification, {@code ^([A-Z]{2}|C2)$}; empty for anything else. */
+  private static String country(JsonNode parent) {
+    String code = text(parent, "country_code");
+    return COUNTRY.matcher(code).matches() ? code : "";
   }
 
   /** A postal address in one line: street, postal code and city, state, country. */
   private static String place(JsonNode address, String countryOfThePayer) {
-    String country = value(address, "country_code", 2, COUNTRY);
+    String country = country(address);
     String city =
-        Stream.of(
-                value(address, "postal_code", ANY_LENGTH, null),
-                value(address, "city", ANY_LENGTH, null))
+        Stream.of(text(address, "postal_code"), text(address, "city"))
             .filter(part -> !part.isEmpty())
             .collect(Collectors.joining(" "));
     return Stream.of(
-            value(address, "line1", ANY_LENGTH, null),
-            value(address, "line2", ANY_LENGTH, null),
+            text(address, "line1"),
+            text(address, "line2"),
             city,
-            value(address, "state", ANY_LENGTH, null),
+            text(address, "state"),
             country.isEmpty() ? countryOfThePayer : country)
         .filter(part -> !part.isEmpty())
         .collect(Collectors.joining(", "));
@@ -196,15 +183,15 @@ public record PayPalDetails(
       return items;
     }
     for (JsonNode item : details) {
-      String name = value(item, "item_name", 200, TEXT);
+      String name = text(item, "item_name");
       if (!name.isEmpty()) {
         items.add(
             new PayPalItem(
                 name,
-                value(item, "item_quantity", 4000, TEXT),
-                value(item, "item_code", 1000, TEXT),
-                value(item, "item_description", 2000, TEXT),
-                value(item, "invoice_number", 200, TEXT)));
+                text(item, "item_quantity"),
+                text(item, "item_code"),
+                text(item, "item_description"),
+                text(item, "invoice_number")));
       }
     }
     return items;

@@ -1,5 +1,6 @@
 package com.encircle360.oss.bankbote.paypal;
 
+import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -37,6 +38,7 @@ final class PayPalDescription {
   static final int MAX_LENGTH = MAX_LINES * (LINE_LENGTH + 1) - 1;
 
   private static final Pattern REFERENCE_ID = Pattern.compile("[a-zA-Z0-9_-]{1,24}");
+  private static final Pattern QUANTITY = Pattern.compile("[0-9]{1,9}([.][0-9]{1,9})?");
   private static final Set<String> REFERENCE_TYPES = Set.of("ODR", "TXN", "SUB", "PAP");
   private static final Pattern SPACES = Pattern.compile("\\s+", Pattern.UNICODE_CHARACTER_CLASS);
 
@@ -147,7 +149,8 @@ final class PayPalDescription {
     String invoice = clean(record.invoiceId());
     for (PayPalItem item : record.details().items()) {
       StringBuilder line = new StringBuilder("Item: ");
-      if (!item.quantity().isEmpty() && !item.quantity().equals("1")) {
+      if (QUANTITY.matcher(item.quantity()).matches()
+          && new BigDecimal(item.quantity()).compareTo(BigDecimal.ONE) != 0) {
         line.append(item.quantity()).append(" x ");
       }
       line.append(item.name());
@@ -188,17 +191,18 @@ final class PayPalDescription {
 
   /**
    * The related record PayPal names, when it is another one: its type as PayPal gives it, its id
-   * and, when it is in the same reading, its event and counterparty.
+   * and, when it is in the same reading, its event and counterparty. An id that does not look like
+   * PayPal's is shown as it is but never looked up.
    */
   private static String reference(
       PayPalTransaction record, Map<String, PayPalTransaction> related) {
-    String id = record.referenceId();
-    if (!REFERENCE_ID.matcher(id).matches() || id.equals(record.transactionId())) {
+    String id = clean(record.referenceId());
+    if (id.isEmpty() || id.equals(record.transactionId())) {
       return "";
     }
     String type = record.referenceIdType();
     String line = "PayPal reference " + (REFERENCE_TYPES.contains(type) ? type + " " : "") + id;
-    PayPalTransaction other = related.get(id);
+    PayPalTransaction other = REFERENCE_ID.matcher(id).matches() ? related.get(id) : null;
     String about = other == null ? "" : parts(", ", name(other), clean(other.payerName()));
     return about.isEmpty() ? line : line + ": " + about;
   }
