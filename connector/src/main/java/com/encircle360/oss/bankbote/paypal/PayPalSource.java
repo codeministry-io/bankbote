@@ -34,12 +34,15 @@ import java.util.stream.Stream;
  * bank_account_no}.
  *
  * <p>Each run begins with {@link #accounts()}, which checks that the balances belong to the
- * configured merchant and fails closed otherwise. The first account that asks for transactions
- * reads the whole window of the merchant in all currencies, once per run; the others take their
- * share of the same reading. Every record identifies itself by PayPal's {@code transaction_id}, the
- * UTC day of its initiation and the part, {@code m} for the gross row and {@code f} for the fee
- * row, so neither complete days nor a stable order are needed. The id of a row at the source is its
- * position in the reading, never PayPal's id, since it reaches logs.
+ * configured merchant and fails closed otherwise. An app without the scope of the balances is
+ * checked instead through {@code account_number} of every answer of the transaction search, before
+ * the reading is handed on; its accounts are then only the routed currencies, and the balance is
+ * not checked. The first account that asks for transactions reads the whole window of the merchant
+ * in all currencies, once per run; the others take their share of the same reading. Every record
+ * identifies itself by PayPal's {@code transaction_id}, the UTC day of its initiation and the part,
+ * {@code m} for the gross row and {@code f} for the fee row, so neither complete days nor a stable
+ * order are needed. The id of a row at the source is its position in the reading, never PayPal's
+ * id, since it reaches logs.
  */
 public final class PayPalSource implements TransactionSource {
 
@@ -47,6 +50,10 @@ public final class PayPalSource implements TransactionSource {
   public static final String KEY_PREFIX = "PAYPAL";
 
   private static final String UNKNOWN_STATUS = "transaction_status is none of S, P, D and V";
+  private static final String WITHOUT_BALANCES =
+      "the balances are not checked: the PayPal app lacks the scope "
+          + PayPalClient.BALANCES_SCOPE
+          + ", so the account_number of the transaction search identifies the account";
 
   /** How the check of the balance counts. */
   public enum BalanceCheck {
@@ -121,25 +128,44 @@ public final class PayPalSource implements TransactionSource {
   @Override
   public synchronized List<SourceAccount> accounts() throws SourceException {
     run = null;
-    PayPalBalances balances;
+    PayPalBalances balances = null;
     try {
-      balances = client.verifiedBalances();
+      if (client.balancesReadable()) {
+        balances = verifiedBalancesIfTheTokenStillHasTheScope();
+      }
     } catch (PayPalException e) {
       throw new SourceException(e.getMessage());
     }
-    run = new Run(balances);
+    run = new Run(balances, balances == null);
     Set<String> currencies = new TreeSet<>(routedCurrencies);
-    balances.balances().forEach(balance -> currencies.add(balance.currency()));
+    if (balances != null) {
+      balances.balances().forEach(balance -> currencies.add(balance.currency()));
+    }
     return currencies.stream()
         .map(currency -> SourceAccount.withNumber(currency, key(merchantId, currency), currency))
         .toList();
+  }
+
+  /**
+   * The checked balances, or null when the token PayPal renewed during the check lacks their scope;
+   * the merchant is then checked through the transaction search.
+   */
+  private PayPalBalances verifiedBalancesIfTheTokenStillHasTheScope() throws PayPalException {
+    try {
+      return client.verifiedBalances();
+    } catch (PayPalException e) {
+      if (e.kind() == PayPalException.Kind.MISSING_SCOPE) {
+        return null;
+      }
+      throw e;
+    }
   }
 
   @Override
   public synchronized SourceEntries transactions(SourceAccount account, LocalDate from)
       throws SourceException {
     if (run == null) {
-      run = new Run(null);
+      run = new Run(null, false);
     }
     PayPalTransactions reading = run.reading(from);
     String currency = account.currency();
@@ -180,11 +206,17 @@ public final class PayPalSource implements TransactionSource {
   /** How much of the range the run read, and whether PayPal's history cut it. */
   @Override
   public synchronized List<String> notes() {
-    if (run == null || run.reading == null) {
+    if (run == null) {
       return List.of();
     }
-    PayPalTransactions reading = run.reading;
     List<String> notes = new ArrayList<>();
+    if (run.withoutBalancesScope) {
+      notes.add(WITHOUT_BALANCES);
+    }
+    PayPalTransactions reading = run.reading;
+    if (reading == null) {
+      return notes;
+    }
     if (reading.piecesTotal() > 1) {
       notes.add(
           "read " + reading.piecesRead() + " of " + reading.piecesTotal() + " pieces of the range");
@@ -193,6 +225,19 @@ public final class PayPalSource implements TransactionSource {
       notes.add(
           "the range was cut to PayPal's history of three years and begins "
               + LocalDate.ofInstant(reading.readFrom(), zone));
+    }
+    if (run.withoutBalancesScope) {
+      Set<String> unrouted = new TreeSet<>();
+      reading.transactions().stream()
+          .map(record -> record.amount().currency())
+          .filter(currency -> !routedCurrencies.contains(currency))
+          .forEach(unrouted::add);
+      if (!unrouted.isEmpty()) {
+        notes.add(
+            "records in "
+                + String.join(", ", unrouted)
+                + " have no account in bankbote.accounts and are not delivered");
+      }
     }
     return notes;
   }
@@ -333,16 +378,21 @@ public final class PayPalSource implements TransactionSource {
     return "PayPalSource[merchant=" + client.maskedMerchantId() + "]";
   }
 
-  /** What one run read: the checked balances, the reading of the window, balances at instants. */
+  /**
+   * What one run read: the checked balances, the reading of the window, balances at instants.
+   * Without checked balances the reading checks the merchant through the transaction search.
+   */
   private final class Run {
     private final PayPalBalances current;
+    private final boolean withoutBalancesScope;
     private LocalDate from;
     private PayPalTransactions reading;
     private SourceException failure;
     private final Map<Instant, Optional<PayPalBalances>> balancesAt = new HashMap<>();
 
-    Run(PayPalBalances current) {
+    Run(PayPalBalances current, boolean withoutBalancesScope) {
       this.current = current;
+      this.withoutBalancesScope = withoutBalancesScope;
     }
 
     /**
@@ -360,7 +410,10 @@ public final class PayPalSource implements TransactionSource {
           reading = new PayPalTransactions(List.of(), List.of(), 0, 0, 0, start, false, null);
         } else {
           try {
-            reading = client.transactions(start, now);
+            reading =
+                current == null
+                    ? client.verifiedTransactions(start, now)
+                    : client.transactions(start, now);
           } catch (PayPalException e) {
             failure = new SourceException(e.getMessage());
           }
