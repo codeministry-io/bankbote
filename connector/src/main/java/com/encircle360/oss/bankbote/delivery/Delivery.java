@@ -149,6 +149,9 @@ public final class Delivery {
       List<ErpNextClient> targets,
       Clock clock,
       Statements statements) {
+    if (sources.isEmpty()) {
+      throw new IllegalArgumentException("a delivery needs at least one source");
+    }
     Set<String> names = new HashSet<>();
     for (Source source : sources) {
       if (!names.add(source.name())) {
