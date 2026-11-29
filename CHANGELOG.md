@@ -2,6 +2,13 @@
 
 Alle nennenswerten Änderungen an Bankbote stehen in dieser Datei. Das Format folgt [Keep a Changelog](https://keepachangelog.com/de/1.1.0/), die Versionen [Semantic Versioning](https://semver.org/lang/de/). Ein Release bekommt einen Abschnitt `## [X.Y.Z] - JJJJ-MM-TT`; der Workflow Release übernimmt ihn in die Release-Notes.
 
+## [Unreleased]
+
+### Behoben
+
+- **PayPal: Ein Token ohne nötigen Scope wird nicht mehr bis zu seinem Ablauf behalten.** Fehlte dem Token einer REST-App der Scope, den ein Aufruf braucht, nutzte Bankbote ihn bis kurz vor Ablauf von `expires_in` weiter; nach einer Korrektur der App bei PayPal scheiterte jeder Lauf weiter, bis der Token ablief oder der Dienst neu startete. Jetzt verwirft Bankbote einen solchen Token sofort, und der nächste Aufruf, also auch die einmalige Wiederholung des Laufs, holt einen neuen. Mehr als eine Anfrage nach einem Token je Lauf entsteht dadurch nicht; ein Token mit beiden Scopes wird weiter bis fünf Minuten vor Ablauf genutzt. Ob PayPal bis zum Ablauf denselben Token erneut ausgibt, sagen PayPals Unterlagen nicht; das kann Bankbote nicht verkürzen. Siehe [PayPal](docs/paypal.md#scopes-und-die-app-bei-paypal).
+- **PayPal: Die Meldung über einen fehlenden Scope nennt beide Scopes.** Sie nennt jeden der beiden Scopes, die Bankbote braucht und die dem Token fehlen, und sagt, welchen der beiden er hat, etwa `the PayPal app of merchant AB…MN lacks the scope https://uri.paypal.com/services/reporting/balances/read, which reading the balances and checking the account id need (it has https://uri.paypal.com/services/reporting/search/read)`. Andere Scopes des Tokens nennt sie nie.
+
 ## [0.5.0] - 2026-11-29
 
 ### Hinzugefügt

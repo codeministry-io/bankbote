@@ -148,6 +148,31 @@ class PayPalSourceTest {
   }
 
   @Test
+  void aMerchantWhoseAppGainsTheMissingScopeIsReadInTheNextRunWithoutWaitingForTheToken()
+      throws Exception {
+    paypal.balance("EUR", "0.00", "0.00", "0.00");
+    paypal.transaction("7XY12345AB678901C", "2026-11-20T10:15:30Z", "10.00", "EUR");
+    paypal.scopes(FakePayPal.SEARCH_SCOPE);
+    PayPalSource source = source("EUR");
+
+    assertThatThrownBy(source::accounts)
+        .isInstanceOf(SourceException.class)
+        .hasMessage(
+            "the PayPal app of merchant AB…MN lacks the scope"
+                + " https://uri.paypal.com/services/reporting/balances/read, which reading the"
+                + " balances and checking the account id need (it has"
+                + " https://uri.paypal.com/services/reporting/search/read)");
+    paypal.scopes(FakePayPal.SEARCH_SCOPE, FakePayPal.BALANCES_SCOPE);
+
+    assertThat(read(source, "EUR").transactions()).hasSize(1);
+    assertThat(
+            paypal.server().requests().stream()
+                .filter(request -> request.uri().getPath().equals("/v1/oauth2/token"))
+                .count())
+        .isEqualTo(2);
+  }
+
+  @Test
   void mayHoldOnlyTheAccountsOfItsMerchant() {
     PayPalSource source = source("EUR");
 

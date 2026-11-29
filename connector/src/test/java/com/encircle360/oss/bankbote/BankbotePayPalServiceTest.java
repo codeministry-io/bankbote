@@ -421,4 +421,52 @@ class BankbotePayPalServiceTest {
     assertNothingOfPayPal(output.getAll());
     assertThat(output.getAll()).doesNotContain("EF2GHJKLM3NPQ");
   }
+
+  private static long tokenRequests(String clientId) {
+    return front.server().requests().stream()
+        .filter(request -> request.uri().getPath().equals("/v1/oauth2/token"))
+        .map(request -> request.header("Authorization").substring("Basic ".length()))
+        .map(encoded ->
+            new String(
+                java.util.Base64.getDecoder().decode(encoded),
+                java.nio.charset.StandardCharsets.UTF_8))
+        .filter(credentials -> credentials.startsWith(clientId + ":"))
+        .count();
+  }
+
+  @Test
+  @Order(7)
+  void aTokenWithoutAScopeIsNotKeptSoTheRetryAndTheNextRunAskPayPalAgain(CapturedOutput output)
+      throws Exception {
+    paypalB.accountId(M2);
+    assertThat(run().sourceError()).isNull();
+    long before = tokenRequests(CLIENT_A);
+    paypalA.scopes(FakePayPal.SEARCH_SCOPE).expireTokenOnce();
+
+    RunReport missing = run();
+    RunReport retried = awaitRun(Optional.of(missing));
+    long afterRetry = tokenRequests(CLIENT_A);
+    paypalA.scopes(FakePayPal.SEARCH_SCOPE, FakePayPal.BALANCES_SCOPE);
+    RunReport fixed = run();
+    RunReport next = run();
+
+    String lacks =
+        "the PayPal app of merchant AB…MN lacks the scope"
+            + " https://uri.paypal.com/services/reporting/balances/read, which reading the"
+            + " balances and checking the account id need (it has"
+            + " https://uri.paypal.com/services/reporting/search/read)";
+    assertThat(missing.sources().get(1).error()).isEqualTo(lacks);
+    assertThat(retried.sources().get(1).error()).isEqualTo(lacks);
+    assertThat(account(missing, "PAYPAL:AB…MN:EUR").error())
+        .isEqualTo("the source paypal-AB…MN could not be read in this run");
+    assertThat(missing.sources().get(0).successful()).isTrue();
+    assertThat(missing.sources().get(2).successful()).isTrue();
+    assertThat(output.getAll()).contains("source paypal-AB…MN cannot be read: " + lacks);
+    assertThat(afterRetry - before).isEqualTo(2);
+    assertThat(fixed.sourceError()).isNull();
+    assertThat(next.sourceError()).isNull();
+    assertThat(tokenRequests(CLIENT_A) - before).isEqualTo(3);
+    assertNothingOfPayPal(output.getAll());
+    assertThat(output.getAll()).doesNotContain("A21AA");
+  }
 }

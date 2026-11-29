@@ -298,16 +298,33 @@ class PayPalClientTest {
     assertFails(client::scopes, Kind.UNAVAILABLE, "PayPal for merchant AB…MN answered HTTP 500");
   }
 
+  private static final String LACKS_SEARCH =
+      "the PayPal app of merchant AB…MN lacks the scope"
+          + " https://uri.paypal.com/services/reporting/search/read, which reading the"
+          + " transactions needs (it has https://uri.paypal.com/services/reporting/balances/read)";
+
+  private static final String LACKS_BALANCES =
+      "the PayPal app of merchant AB…MN lacks the scope"
+          + " https://uri.paypal.com/services/reporting/balances/read, which reading the"
+          + " balances and checking the account id need (it has"
+          + " https://uri.paypal.com/services/reporting/search/read)";
+
+  /** The message must never carry the token, which the stand-in begins with {@code A21AA}. */
+  private static void assertFailsWithoutToken(ThrowingCallable call, String message) {
+    assertThatThrownBy(call)
+        .isInstanceOfSatisfying(
+            PayPalException.class, e -> assertThat(e.kind()).isEqualTo(Kind.MISSING_SCOPE))
+        .hasMessage(message)
+        .satisfies(e -> assertThat(e.toString()).doesNotContain("A21AA"));
+  }
+
   @Test
   void failsWithAClearMessageWhenTheAppLacksTheSearchScope() {
     paypal.scopes(FakePayPal.BALANCES_SCOPE);
 
-    assertFails(
+    assertFailsWithoutToken(
         () -> client.transactions(at("2026-11-20T00:00:00Z"), at("2026-11-21T00:00:00Z")),
-        Kind.MISSING_SCOPE,
-        "the PayPal app of merchant AB…MN lacks the scope"
-            + " https://uri.paypal.com/services/reporting/search/read, which reading the"
-            + " transactions needs");
+        LACKS_SEARCH);
     assertThat(searches()).isEmpty();
   }
 
@@ -315,13 +332,88 @@ class PayPalClientTest {
   void failsWithAClearMessageWhenTheAppLacksTheBalancesScope() {
     paypal.scopes(FakePayPal.SEARCH_SCOPE);
 
-    assertFails(
-        client::verifiedBalances,
-        Kind.MISSING_SCOPE,
-        "the PayPal app of merchant AB…MN lacks the scope"
-            + " https://uri.paypal.com/services/reporting/balances/read, which reading the"
-            + " balances and checking the account id need");
+    assertFailsWithoutToken(client::verifiedBalances, LACKS_BALANCES);
     assertThat(requests("/v1/reporting/balances")).isEmpty();
+  }
+
+  @Test
+  void namesBothScopesWhenTheTokenHasNeitherAndNoOtherScopeOfTheToken() {
+    paypal.scopes("https://uri.paypal.com/services/invoicing", "openid");
+
+    assertFailsWithoutToken(
+        client::verifiedBalances,
+        "the PayPal app of merchant AB…MN lacks the scopes"
+            + " https://uri.paypal.com/services/reporting/balances/read, which reading the"
+            + " balances and checking the account id need, and"
+            + " https://uri.paypal.com/services/reporting/search/read, which reading the"
+            + " transactions needs");
+    assertFailsWithoutToken(
+        () -> client.transactions(at("2026-11-20T00:00:00Z"), at("2026-11-21T00:00:00Z")),
+        "the PayPal app of merchant AB…MN lacks the scopes"
+            + " https://uri.paypal.com/services/reporting/search/read, which reading the"
+            + " transactions needs, and https://uri.paypal.com/services/reporting/balances/read,"
+            + " which reading the balances and checking the account id need");
+    assertThat(requests("/v1/oauth2/token")).hasSize(2);
+    assertThat(requests("/v1/reporting/balances")).isEmpty();
+    assertThat(searches()).isEmpty();
+  }
+
+  @Test
+  void aTokenWithoutTheBalancesScopeIsNotKeptSoTheNextCallAsksPayPalAgain() throws Exception {
+    paypal.scopes(FakePayPal.SEARCH_SCOPE);
+    assertFailsWithoutToken(client::verifiedBalances, LACKS_BALANCES);
+    assertThat(requests("/v1/oauth2/token")).hasSize(1);
+
+    paypal.scopes(FakePayPal.SEARCH_SCOPE, FakePayPal.BALANCES_SCOPE);
+    assertThat(client.verifiedBalances().accountId()).isEqualTo(MERCHANT);
+    client.transactions(at("2026-11-20T00:00:00Z"), at("2026-11-21T00:00:00Z"));
+    client.verifiedBalances();
+
+    assertThat(requests("/v1/oauth2/token")).hasSize(2);
+  }
+
+  @Test
+  void aTokenWithoutTheSearchScopeIsNotKeptSoTheNextCallAsksPayPalAgain() throws Exception {
+    paypal.scopes(FakePayPal.BALANCES_SCOPE);
+    client.verifiedBalances();
+    assertFailsWithoutToken(
+        () -> client.transactions(at("2026-11-20T00:00:00Z"), at("2026-11-21T00:00:00Z")),
+        LACKS_SEARCH);
+    assertThat(requests("/v1/oauth2/token")).hasSize(1);
+
+    paypal.scopes(FakePayPal.SEARCH_SCOPE, FakePayPal.BALANCES_SCOPE);
+    client.transactions(at("2026-11-20T00:00:00Z"), at("2026-11-21T00:00:00Z"));
+    client.verifiedBalances();
+
+    assertThat(requests("/v1/oauth2/token")).hasSize(2);
+    assertThat(searches()).hasSize(1);
+  }
+
+  @Test
+  void aRenewedTokenWithoutTheScopeIsNeitherUsedNorKept() throws Exception {
+    client.verifiedBalances();
+    paypal.scopes(FakePayPal.SEARCH_SCOPE).expireTokenOnce();
+
+    assertFailsWithoutToken(client::verifiedBalances, LACKS_BALANCES);
+    assertThat(requests("/v1/oauth2/token")).hasSize(2);
+    assertThat(requests("/v1/reporting/balances")).hasSize(2);
+
+    paypal.scopes(FakePayPal.SEARCH_SCOPE, FakePayPal.BALANCES_SCOPE);
+    client.verifiedBalances();
+    assertThat(requests("/v1/oauth2/token")).hasSize(3);
+  }
+
+  @Test
+  void theScopesOfATokenThatLacksOneAreShownButTheTokenIsNotKept() throws Exception {
+    paypal.scopes(FakePayPal.SEARCH_SCOPE);
+    assertThat(client.scopes()).containsExactly(PayPalClient.SEARCH_SCOPE);
+
+    paypal.scopes(FakePayPal.SEARCH_SCOPE, FakePayPal.BALANCES_SCOPE);
+    assertThat(client.scopes())
+        .containsExactlyInAnyOrder(PayPalClient.SEARCH_SCOPE, PayPalClient.BALANCES_SCOPE);
+    client.scopes();
+
+    assertThat(requests("/v1/oauth2/token")).hasSize(2);
   }
 
   @Test
