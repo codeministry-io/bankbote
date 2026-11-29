@@ -354,8 +354,8 @@ class TransactionIdsTest {
   }
 
   /**
-   * The vectors of the kind p in docs/architecture.md, each computed a second way from its canonical
-   * form, for example {@code printf '%s'
+   * The vectors of the kind p in docs/architecture.md, each computed a second way from its
+   * canonical form, for example {@code printf '%s'
    * 'b1|p|WALLET:ABCDEFGHJKLMN:EUR|2026-11-20|-119|7XY12345AB678901C|m' | sha256sum | cut -c1-32}.
    */
   @Test
@@ -385,9 +385,9 @@ class TransactionIdsTest {
   }
 
   /**
-   * The vectors with a PayPal key in docs/architecture.md, computed a second way, for example {@code
-   * printf '%s' 'b1|p|PAYPAL:AB2CDEFGH3JMN:EUR|2026-11-20|119|1AB34567CD890123E|m' | sha256sum |
-   * cut -c1-32}.
+   * The vectors with a PayPal key in docs/architecture.md, computed a second way, for example
+   * {@code printf '%s' 'b1|p|PAYPAL:AB2CDEFGH3JMN:EUR|2026-11-20|119|1AB34567CD890123E|m' |
+   * sha256sum | cut -c1-32}.
    */
   @Test
   void derivesTheDocumentedVectorsOfAPayPalAccount() {

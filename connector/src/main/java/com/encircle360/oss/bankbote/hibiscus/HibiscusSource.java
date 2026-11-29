@@ -152,8 +152,8 @@ public final class HibiscusSource implements TransactionSource {
   }
 
   /**
-   * The columns of a booking that hold SEPA data of their own (docs/hibiscus.md, "Structured
-   * bank data"). Hibiscus fills {@code creditorid} from the creditor of a debit and the debtor of a
+   * The columns of a booking that hold SEPA data of their own (docs/hibiscus.md, "Structured bank
+   * data"). Hibiscus fills {@code creditorid} from the creditor of a debit and the debtor of a
    * credit in CAMT, and the JSON does not say which format a booking came in; only a debit, where
    * both formats name the creditor, delivers it.
    */
