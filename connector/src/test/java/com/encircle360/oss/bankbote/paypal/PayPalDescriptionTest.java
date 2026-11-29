@@ -597,7 +597,8 @@ class PayPalDescriptionTest {
     PayPalTransaction refundByName =
         new Detail("4CD34567EF890123G", "T1107")
             .info("paypal_reference_id", "2CD34567EF890123G")
-            .part("payer_info", Map.of("payer_name", Map.of("alternate_full_name", "Erika Example")))
+            .part(
+                "payer_info", Map.of("payer_name", Map.of("alternate_full_name", "Erika Example")))
             .record();
     PayPalTransaction refundById =
         new Detail("5CD34567EF890123G", "T1107")

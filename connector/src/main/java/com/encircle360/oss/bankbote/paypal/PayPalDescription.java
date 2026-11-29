@@ -191,8 +191,13 @@ final class PayPalDescription {
 
   /**
    * The related record PayPal names, when it is another one: its type as PayPal gives it, its id
-   * and, when it is in the same reading, its event and counterparty. An id that does not look like
-   * PayPal's is shown as it is but never looked up.
+   * and, when it is in the same reading, its event and, if the row has a counterparty of its own,
+   * the related record's counterparty. An id that does not look like PayPal's is shown as it is but
+   * never looked up.
+   *
+   * <p>ERPNext's party matching searches the description of a row without a party for the names of
+   * parties, so a row without a counterparty, such as a transfer from the holder's own bank
+   * account, must not carry another party's name.
    */
   private static String reference(
       PayPalTransaction record, Map<String, PayPalTransaction> related) {
@@ -203,8 +208,15 @@ final class PayPalDescription {
     String type = record.referenceIdType();
     String line = "PayPal reference " + (REFERENCE_TYPES.contains(type) ? type + " " : "") + id;
     PayPalTransaction other = REFERENCE_ID.matcher(id).matches() ? related.get(id) : null;
-    String about = other == null ? "" : parts(", ", name(other), clean(other.payerName()));
+    String about =
+        other == null
+            ? ""
+            : parts(", ", name(other), hasCounterparty(record) ? clean(other.payerName()) : "");
     return about.isEmpty() ? line : line + ": " + about;
+  }
+
+  private static boolean hasCounterparty(PayPalTransaction record) {
+    return !clean(record.payerName()).isEmpty() || !clean(record.counterpartyAccountId()).isEmpty();
   }
 
   private static void labelled(List<String> lines, String label, String value) {
