@@ -1,0 +1,558 @@
+package com.encircle360.oss.bankbote.paypal;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import com.encircle360.oss.bankbote.account.AccountNumber;
+import com.encircle360.oss.bankbote.account.Iban;
+import com.encircle360.oss.bankbote.secret.Secret;
+import com.encircle360.oss.bankbote.source.SourceAccount;
+import com.encircle360.oss.bankbote.source.SourceDetails;
+import com.encircle360.oss.bankbote.source.SourceDetails.Balance;
+import com.encircle360.oss.bankbote.source.SourceEntries;
+import com.encircle360.oss.bankbote.source.SourceEntries.Unreadable;
+import com.encircle360.oss.bankbote.source.SourceException;
+import com.encircle360.oss.bankbote.source.SourceIdentity;
+import com.encircle360.oss.bankbote.source.SourceTransaction;
+import com.encircle360.oss.bankbote.testing.FakePayPal;
+import com.encircle360.oss.bankbote.testing.FakePayPal.Row;
+import com.encircle360.oss.bankbote.tls.TlsContexts;
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.math.BigDecimal;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.time.ZoneId;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+/**
+ * A PayPal business account as a source, against the stand-in PayPal: accounts per currency, rows
+ * per record, one reading per run, and the check of the balance.
+ */
+class PayPalSourceTest {
+
+  private static final String MERCHANT = FakePayPal.MERCHANT;
+  private static final String CLIENT_ID = "test-client-id-Zq81";
+  private static final String CLIENT_SECRET = "test-client-secret-Kx42";
+  private static final Instant NOW = Instant.parse("2026-11-27T09:00:00Z");
+  private static final ZoneId BERLIN = ZoneId.of("Europe/Berlin");
+  private static final LocalDate FROM = LocalDate.of(2026, 11, 13);
+  private static final Clock CLOCK = Clock.fixed(NOW, BERLIN);
+
+  @TempDir Path dir;
+  private FakePayPal paypal;
+
+  @BeforeEach
+  void start() {
+    paypal = new FakePayPal(dir, CLIENT_ID, CLIENT_SECRET).clock(CLOCK);
+  }
+
+  @AfterEach
+  void stop() {
+    paypal.close();
+  }
+
+  private Secret secret(String name, String value) {
+    try {
+      return Secret.fromFile(Files.writeString(dir.resolve(name), value + "\n"));
+    } catch (IOException e) {
+      throw new UncheckedIOException(e);
+    }
+  }
+
+  private PayPalSource source(PayPalSource.BalanceCheck check, String... routed) {
+    PayPalClient client =
+        new PayPalClient(
+            MERCHANT,
+            paypal.server().uri(),
+            secret("client-id", CLIENT_ID),
+            secret("client-secret", CLIENT_SECRET),
+            TlsContexts.trustingAuthorities(paypal.certificate()),
+            Duration.ofSeconds(5),
+            Duration.ofSeconds(5),
+            Duration.ofSeconds(1),
+            CLOCK,
+            wait -> {},
+            1 << 25);
+    return new PayPalSource(client, MERCHANT, Set.of(routed), BERLIN, CLOCK, check);
+  }
+
+  private PayPalSource source(String... routed) {
+    return source(PayPalSource.BalanceCheck.ENFORCE, routed);
+  }
+
+  private static SourceAccount account(String currency) {
+    return SourceAccount.withNumber(currency, PayPalSource.key(MERCHANT, currency), currency);
+  }
+
+  private long searches() {
+    return paypal.server().requests().stream()
+        .filter(request -> request.uri().getPath().equals("/v1/reporting/transactions"))
+        .count();
+  }
+
+  private SourceEntries read(PayPalSource source, String currency) throws SourceException {
+    source.accounts();
+    return source.transactions(account(currency), FROM);
+  }
+
+  private static List<SourceTransaction> booked(SourceEntries entries) {
+    return entries.transactions().stream().filter(t -> !t.pending()).toList();
+  }
+
+  @Test
+  void hasAnAccountForEachCurrencyWithABalanceAndEachRoutedCurrency() throws Exception {
+    paypal.balance("EUR", "10.00", "10.00", "0.00").balance("USD", "0.00", "0.00", "0.00");
+
+    List<SourceAccount> accounts = source("GBP", "EUR").accounts();
+
+    assertThat(accounts).containsExactly(account("EUR"), account("GBP"), account("USD"));
+    assertThat(accounts.getFirst().key().orElseThrow().value())
+        .isEqualTo("PAYPAL:" + MERCHANT + ":EUR");
+    assertThat(accounts.getFirst().toString())
+        .isEqualTo("SourceAccount[id=EUR, account=PAYPAL:AB…MN:EUR]");
+  }
+
+  @Test
+  void theAccountIdOfTheBalancesIsTheMerchantIdAndAnotherFailsTheMerchantClosed() {
+    paypal.accountId("CD2EFGHJK3LMN");
+    PayPalSource source = source("EUR");
+
+    assertThatThrownBy(source::accounts)
+        .isInstanceOf(SourceException.class)
+        .hasMessageContaining("AB…MN")
+        .hasMessageContaining("another account")
+        .hasMessageNotContaining(MERCHANT)
+        .hasMessageNotContaining("CD2EFGHJK3LMN");
+  }
+
+  @Test
+  void withoutTheScopeOfTheBalancesTheMerchantFailsClosed() {
+    paypal.scopes(FakePayPal.SEARCH_SCOPE);
+
+    assertThatThrownBy(source("EUR")::accounts)
+        .isInstanceOf(SourceException.class)
+        .hasMessageContaining("AB…MN")
+        .hasMessageContaining("checking the account id");
+    assertThat(searches()).isZero();
+  }
+
+  @Test
+  void mayHoldOnlyTheAccountsOfItsMerchant() {
+    PayPalSource source = source("EUR");
+
+    assertThat(source.mayHold(PayPalSource.key(MERCHANT, "EUR"))).isTrue();
+    assertThat(source.mayHold(PayPalSource.key(MERCHANT, "USD"))).isTrue();
+    assertThat(source.mayHold(PayPalSource.key("CD2EFGHJK3LMN", "EUR"))).isFalse();
+    assertThat(source.mayHold(AccountNumber.parse("WALLET:" + MERCHANT + ":EUR"))).isFalse();
+    assertThat(source.mayHold(Iban.parse("DE17123456780000000001"))).isFalse();
+  }
+
+  @Test
+  void asksPayPalOncePerRunForEveryCurrencyAndAgainInTheNextRun() throws Exception {
+    paypal.balance("EUR", "0.00", "0.00", "0.00");
+    paypal.transaction("7XY12345AB678901C", "2026-11-20T10:15:30Z", "10.00", "EUR");
+    paypal.transaction("8XY12345AB678901C", "2026-11-21T10:15:30Z", "12.00", "USD");
+    PayPalSource source = source("EUR", "USD");
+
+    source.accounts();
+    SourceEntries eur = source.transactions(account("EUR"), FROM);
+    SourceEntries usd = source.transactions(account("USD"), FROM);
+    long firstRun = searches();
+    source.accounts();
+    source.transactions(account("USD"), FROM);
+
+    assertThat(eur.transactions()).hasSize(1);
+    assertThat(usd.transactions()).hasSize(1);
+    assertThat(eur.transactions().getFirst().amount()).isEqualByComparingTo("10.00");
+    assertThat(usd.transactions().getFirst().amount()).isEqualByComparingTo("12.00");
+    assertThat(firstRun).isPositive();
+    assertThat(searches()).isEqualTo(2 * firstRun);
+  }
+
+  @Test
+  void readsFromTheStartOfTheLocalDayOfTheWindowUntilNow() throws Exception {
+    paypal.balance("EUR", "0.00", "0.00", "0.00");
+    paypal.transaction("7XY12345AB678901C", "2026-11-12T22:59:59Z", "1.00", "EUR");
+    paypal.transaction("8XY12345AB678901C", "2026-11-12T23:00:00Z", "2.00", "EUR");
+
+    SourceEntries entries = read(source("EUR"), "EUR");
+
+    assertThat(entries.transactions())
+        .extracting(SourceTransaction::bookingDate)
+        .containsExactly(FROM);
+    assertThat(entries.details().outsideWindow()).isEqualTo(1);
+    assertThat(
+            paypal.server().requests().stream()
+                .filter(r -> r.uri().getPath().equals("/v1/reporting/transactions"))
+                .map(r -> r.uri().getQuery())
+                .toList())
+        .anySatisfy(query -> assertThat(query).contains("start_date=2026-11-11T23:00:00Z"))
+        .anySatisfy(query -> assertThat(query).contains("end_date=2026-11-27T09:00:00Z"));
+  }
+
+  @Test
+  void aReceivedPaymentBecomesAGrossRowAndAFeeRowThatIdentifyThemselves() throws Exception {
+    paypal.balance("EUR", "0.00", "0.00", "0.00");
+    paypal.transaction("7XY12345AB678901C", "2026-11-20T23:30:00Z", "119.00", "EUR").fee("-3.79");
+
+    List<SourceTransaction> rows = booked(read(source("EUR"), "EUR"));
+
+    assertThat(rows).hasSize(2);
+    SourceTransaction gross = rows.get(0);
+    SourceTransaction fee = rows.get(1);
+    assertThat(gross.bookingDate()).isEqualTo(LocalDate.of(2026, 11, 21));
+    assertThat(gross.valueDate()).isNull();
+    assertThat(gross.amount()).isEqualTo(new BigDecimal("119.00"));
+    assertThat(gross.purpose())
+        .isEqualTo(
+            "Example order 7XY12345AB678901C\nExample note 7XY12345AB678901C\n"
+                + "INV-7XY12345AB678901C\ncustom-7XY12345AB678901C\nPayPal 7XY12345AB678901C");
+    assertThat(gross.reference()).isEqualTo("INV-7XY12345AB678901C");
+    assertThat(gross.type()).isEqualTo("T0006");
+    assertThat(gross.counterpartyName()).isEqualTo("Erika Example-7XY12345AB678901C");
+    assertThat(gross.counterpartyAccount()).isEqualTo("PAYERB678901C");
+    assertThat(gross.bankId()).isEmpty();
+    assertThat(gross.identity())
+        .isEqualTo(new SourceIdentity(LocalDate.of(2026, 11, 20), "7XY12345AB678901C", "m"));
+    assertThat(fee.bookingDate()).isEqualTo(LocalDate.of(2026, 11, 21));
+    assertThat(fee.amount()).isEqualTo(new BigDecimal("-3.79"));
+    assertThat(fee.purpose()).isEqualTo("PayPal fee 7XY12345AB678901C");
+    assertThat(fee.reference()).isEqualTo("INV-7XY12345AB678901C");
+    assertThat(fee.type()).isEqualTo("T0006-fee");
+    assertThat(fee.counterpartyName()).isEmpty();
+    assertThat(fee.counterpartyAccount()).isEmpty();
+    assertThat(fee.identity())
+        .isEqualTo(new SourceIdentity(LocalDate.of(2026, 11, 20), "7XY12345AB678901C", "f"));
+    assertThat(rows).allSatisfy(row -> assertThat(row.id()).doesNotContain("7XY12345AB678901C"));
+    assertThat(gross.id()).isNotEqualTo(fee.id());
+  }
+
+  @Test
+  void withoutAnInvoiceTheReferenceIsTheTransactionIdAndEqualTextsAppearOnce() throws Exception {
+    paypal.balance("EUR", "0.00", "0.00", "0.00");
+    paypal
+        .transaction("7XY12345AB678901C", "2026-11-20T10:00:00Z", "5.00", "EUR")
+        .info("invoice_id", null)
+        .info("custom_field", null)
+        .info("transaction_note", "Example order 7XY12345AB678901C");
+
+    SourceTransaction gross = booked(read(source("EUR"), "EUR")).getFirst();
+
+    assertThat(gross.reference()).isEqualTo("7XY12345AB678901C");
+    assertThat(gross.purpose())
+        .isEqualTo("Example order 7XY12345AB678901C\nPayPal 7XY12345AB678901C");
+  }
+
+  @Test
+  void aChargedFeeIsNegativeAndARefundedFeePositiveInTheCurrencyOfTheTransaction()
+      throws Exception {
+    paypal.balance("EUR", "0.00", "0.00", "0.00");
+    paypal.transaction("7XY12345AB678901C", "2026-11-20T10:00:00Z", "100.00", "EUR").fee("-3.20");
+    paypal
+        .transaction("8XY12345AB678901C", "2026-11-21T10:00:00Z", "-100.00", "EUR")
+        .event("T1107")
+        .fee("2.90");
+
+    List<SourceTransaction> rows = booked(read(source("EUR"), "EUR"));
+
+    assertThat(rows)
+        .extracting(SourceTransaction::type, SourceTransaction::amount)
+        .containsExactly(
+            org.assertj.core.groups.Tuple.tuple("T0006", new BigDecimal("100.00")),
+            org.assertj.core.groups.Tuple.tuple("T0006-fee", new BigDecimal("-3.20")),
+            org.assertj.core.groups.Tuple.tuple("T1107", new BigDecimal("-100.00")),
+            org.assertj.core.groups.Tuple.tuple("T1107-fee", new BigDecimal("2.90")));
+  }
+
+  @Test
+  void aFeeOfZeroOrNoFeeGivesNoFeeRow() throws Exception {
+    paypal.balance("EUR", "0.00", "0.00", "0.00");
+    paypal.transaction("7XY12345AB678901C", "2026-11-20T10:00:00Z", "100.00", "EUR").fee("0.00");
+    paypal.transaction("8XY12345AB678901C", "2026-11-20T11:00:00Z", "100.00", "EUR");
+
+    assertThat(booked(read(source("EUR"), "EUR"))).hasSize(2);
+  }
+
+  @Test
+  void aRefundIsARecordOfItsOwnAndTheReversedOriginalStaysAMovement() throws Exception {
+    paypal.balance("EUR", "0.00", "0.00", "0.00");
+    paypal.transaction("7XY12345AB678901C", "2026-11-20T10:00:00Z", "50.00", "EUR").status("V");
+    paypal
+        .transaction("8XY12345AB678901C", "2026-11-22T10:00:00Z", "-50.00", "EUR")
+        .event("T1107")
+        .info("paypal_reference_id", "7XY12345AB678901C");
+
+    List<SourceTransaction> rows = booked(read(source("EUR"), "EUR"));
+
+    assertThat(rows)
+        .extracting(SourceTransaction::amount)
+        .containsExactly(new BigDecimal("50.00"), new BigDecimal("-50.00"));
+  }
+
+  @Test
+  void holdsReleasesAndConversionLegsAreRowsOfTheirOwnInTheirCurrency() throws Exception {
+    paypal.balance("EUR", "0.00", "0.00", "0.00");
+    paypal.transaction("1XY12345AB678901C", "2026-11-20T10:00:00Z", "-20.00", "EUR").event("T1110");
+    paypal.transaction("2XY12345AB678901C", "2026-11-21T10:00:00Z", "20.00", "EUR").event("T1111");
+    paypal.transaction("3XY12345AB678901C", "2026-11-22T10:00:00Z", "-10.00", "EUR").event("T0200");
+    paypal.transaction("4XY12345AB678901C", "2026-11-22T10:00:00Z", "11.50", "USD").event("T0200");
+
+    PayPalSource source = source("EUR", "USD");
+    SourceEntries eur = read(source, "EUR");
+    SourceEntries usd = source.transactions(account("USD"), FROM);
+
+    assertThat(eur.transactions())
+        .extracting(SourceTransaction::type)
+        .containsExactly("T1110", "T1111", "T0200");
+    assertThat(usd.transactions())
+        .extracting(SourceTransaction::amount)
+        .containsExactly(new BigDecimal("11.50"));
+  }
+
+  @Test
+  void pendingIsMarkedDeniedIsCountedAndAnUnknownStatusIsUnreadable() throws Exception {
+    paypal.balance("EUR", "0.00", "0.00", "0.00");
+    paypal.transaction("1XY12345AB678901C", "2026-11-20T10:00:00Z", "1.00", "EUR").status("P");
+    paypal.transaction("2XY12345AB678901C", "2026-11-20T11:00:00Z", "2.00", "EUR").status("D");
+    paypal.transaction("3XY12345AB678901C", "2026-11-20T12:00:00Z", "3.00", "EUR").status("X");
+    paypal.transaction("4XY12345AB678901C", "2026-11-20T13:00:00Z", "4.00", "EUR").fee("-0.40");
+
+    SourceEntries entries = read(source("EUR"), "EUR");
+
+    assertThat(entries.transactions()).filteredOn(SourceTransaction::pending).hasSize(1);
+    assertThat(booked(entries))
+        .extracting(SourceTransaction::amount)
+        .containsExactly(new BigDecimal("4.00"), new BigDecimal("-0.40"));
+    assertThat(entries.details().denied()).isEqualTo(1);
+    assertThat(entries.unreadable())
+        .containsExactly(new Unreadable("3", "transaction_status is none of S, P, D and V"));
+    assertThat(entries.details().balance()).isEqualTo(Balance.NOT_CHECKED);
+  }
+
+  @Test
+  void aRecordThatGoesFromPendingToSuccessKeepsItsIdAndInitiationAndSoItsIdentifier()
+      throws Exception {
+    paypal.balance("EUR", "0.00", "0.00", "0.00");
+    Row row = paypal.transaction("7XY12345AB678901C", "2026-11-20T10:00:00Z", "8.00", "EUR");
+    row.status("P");
+    PayPalSource source = source("EUR");
+
+    SourceEntries pending = read(source, "EUR");
+    row.status("S").updated("2026-11-22T10:00:00Z");
+    SourceEntries booked = read(source, "EUR");
+
+    assertThat(pending.transactions().getFirst().pending()).isTrue();
+    assertThat(booked.transactions().getFirst().identity())
+        .isEqualTo(new SourceIdentity(LocalDate.of(2026, 11, 20), "7XY12345AB678901C", "m"));
+  }
+
+  @Test
+  void aRecordPayPalCannotDescribeCountsAsUnreadableForEveryAccountOfTheMerchant()
+      throws Exception {
+    paypal.balance("EUR", "0.00", "0.00", "0.00");
+    paypal
+        .transaction("7XY12345AB678901C", "2026-11-20T10:00:00Z", "8.00", "EUR")
+        .info("transaction_amount", Map.of("currency_code", "EUR", "value", "8.001"));
+    PayPalSource source = source("EUR", "USD");
+
+    SourceEntries eur = read(source, "EUR");
+    SourceEntries usd = source.transactions(account("USD"), FROM);
+
+    assertThat(eur.unreadable()).hasSize(1);
+    assertThat(eur.unreadable().getFirst().id()).isEmpty();
+    assertThat(eur.unreadable().getFirst().reason()).contains("transaction_amount");
+    assertThat(usd.unreadable()).isEqualTo(eur.unreadable());
+    assertThat(eur.details().balance()).isEqualTo(Balance.NOT_CHECKED);
+  }
+
+  @Test
+  void aFailedReadingFailsEveryCurrencyOfTheMerchantWithoutAskingAgain() throws Exception {
+    paypal.balance("EUR", "0.00", "0.00", "0.00");
+    PayPalSource source = source("EUR", "USD");
+    source.accounts();
+    paypal.scopes(FakePayPal.BALANCES_SCOPE);
+    paypal.expireTokenOnce();
+
+    assertThatThrownBy(() -> source.transactions(account("EUR"), FROM))
+        .isInstanceOf(SourceException.class)
+        .hasMessageContaining("AB…MN");
+    long asked = paypal.server().requests().size();
+    assertThatThrownBy(() -> source.transactions(account("USD"), FROM))
+        .isInstanceOf(SourceException.class);
+    assertThat(paypal.server().requests()).hasSize((int) asked);
+  }
+
+  @Test
+  void transactionsBeforeTheAccountsStartARunWithoutABalanceCheck() throws Exception {
+    paypal.balance("EUR", "0.00", "0.00", "0.00");
+    paypal.transaction("7XY12345AB678901C", "2026-11-20T10:00:00Z", "8.00", "EUR");
+
+    SourceEntries entries = source("EUR").transactions(account("EUR"), FROM);
+
+    assertThat(entries.transactions()).hasSize(1);
+    assertThat(entries.details().balance()).isEqualTo(Balance.NOT_CHECKED);
+  }
+
+  @Test
+  void theBalanceCheckComparesWithTheTotalBalanceAndMatchesWhenTheBookedRowsExplainIt()
+      throws Exception {
+    paypal.balanceSince(Instant.MIN, "EUR", "100.00", "90.00", "10.00");
+    paypal.balanceSince(Instant.parse("2026-11-25T00:00:00Z"), "EUR", "186.80", "1.00", "0.00");
+    paypal.transaction("1XY12345AB678901C", "2026-11-20T10:00:00Z", "100.00", "EUR").fee("-3.20");
+    paypal.transaction("2XY12345AB678901C", "2026-11-21T10:00:00Z", "-10.00", "EUR").status("V");
+    paypal.transaction("3XY12345AB678901C", "2026-11-22T10:00:00Z", "50.00", "EUR").status("P");
+    paypal.transaction("4XY12345AB678901C", "2026-11-22T11:00:00Z", "20.00", "EUR").status("D");
+    paypal.transaction("5XY12345AB678901C", "2026-11-22T12:00:00Z", "7.00", "USD");
+
+    SourceEntries entries = read(source("EUR"), "EUR");
+
+    assertThat(entries.details()).isEqualTo(new SourceDetails(1, 0, Balance.MATCHES, true));
+    assertThat(
+            paypal.server().requests().stream()
+                .filter(r -> r.uri().getPath().equals("/v1/reporting/balances"))
+                .map(r -> String.valueOf(r.uri().getQuery()))
+                .toList())
+        .contains("as_of_time=2026-11-12T23:00:00Z", "as_of_time=2026-11-27T08:00:00Z");
+  }
+
+  @Test
+  void theBalanceCheckDiffersWhenTheRowsDoNotExplainTheBalance() throws Exception {
+    paypal.balanceSince(Instant.MIN, "EUR", "100.00", "90.00", "10.00");
+    paypal.balanceSince(Instant.parse("2026-11-25T00:00:00Z"), "EUR", "150.00", "1.00", "0.00");
+    paypal.transaction("1XY12345AB678901C", "2026-11-20T10:00:00Z", "100.00", "EUR");
+
+    assertThat(read(source("EUR"), "EUR").details())
+        .isEqualTo(new SourceDetails(0, 0, Balance.DIFFERS, true));
+    assertThat(read(source(PayPalSource.BalanceCheck.REPORT, "EUR"), "EUR").details())
+        .isEqualTo(new SourceDetails(0, 0, Balance.DIFFERS, false));
+    assertThat(read(source(PayPalSource.BalanceCheck.OFF, "EUR"), "EUR").details())
+        .isEqualTo(new SourceDetails(0, 0, Balance.NOT_CHECKED, false));
+  }
+
+  @Test
+  void rowsAfterTheLastRefreshAreLeftOutOfTheBalanceCheck() throws Exception {
+    paypal.lastRefreshed("2026-11-26T00:00:00Z");
+    paypal.balanceSince(Instant.MIN, "EUR", "100.00", "90.00", "10.00");
+    paypal.balanceSince(Instant.parse("2026-11-25T00:00:00Z"), "EUR", "110.00", "1.00", "0.00");
+    paypal.transaction("1XY12345AB678901C", "2026-11-20T10:00:00Z", "10.00", "EUR");
+    paypal.transaction("2XY12345AB678901C", "2026-11-26T10:00:00Z", "99.00", "EUR");
+
+    assertThat(read(source("EUR"), "EUR").details().balance()).isEqualTo(Balance.MATCHES);
+  }
+
+  @Test
+  void anExactDuplicateCountsOnceInTheBalanceCheck() throws Exception {
+    paypal.balanceSince(Instant.MIN, "EUR", "0.00", "0.00", "0.00");
+    paypal.balanceSince(Instant.parse("2026-11-25T00:00:00Z"), "EUR", "10.00", "1.00", "0.00");
+    paypal.transaction("1XY12345AB678901C", "2026-11-20T10:00:00Z", "10.00", "EUR");
+    paypal.transaction("1XY12345AB678901C", "2026-11-20T10:00:00Z", "10.00", "EUR");
+
+    SourceEntries entries = read(source("EUR"), "EUR");
+
+    assertThat(entries.transactions()).hasSize(2);
+    assertThat(entries.details().balance()).isEqualTo(Balance.MATCHES);
+  }
+
+  @Test
+  void twoDifferentRecordsUnderOneIdentifierLeaveTheBalanceUnchecked() throws Exception {
+    paypal.balanceSince(Instant.MIN, "EUR", "0.00", "0.00", "0.00");
+    paypal.balanceSince(Instant.parse("2026-11-25T00:00:00Z"), "EUR", "10.00", "1.00", "0.00");
+    paypal.transaction("1XY12345AB678901C", "2026-11-20T10:00:00Z", "10.00", "EUR");
+    paypal
+        .transaction("1XY12345AB678901C", "2026-11-20T11:00:00Z", "10.00", "EUR")
+        .info("transaction_subject", "another subject");
+    paypal.transaction("2XY12345AB678901C", "2026-11-21T11:00:00Z", "1.00", "EUR").fee("-0.10");
+    paypal.transaction("2XY12345AB678901C", "2026-11-21T12:00:00Z", "2.00", "EUR").fee("-0.10");
+
+    PayPalSource source = source("EUR");
+    assertThat(read(source, "EUR").details().balance()).isEqualTo(Balance.NOT_CHECKED);
+  }
+
+  @Test
+  void aBalanceMissingAtEitherInstantLeavesTheCheckUndone() throws Exception {
+    paypal.balanceSince(Instant.parse("2026-11-20T00:00:00Z"), "EUR", "10.00", "1.00", "0.00");
+    paypal.balanceSince(Instant.MIN, "USD", "10.00", "1.00", "0.00");
+    PayPalSource source = source("EUR", "GBP");
+
+    assertThat(read(source, "EUR").details().balance()).isEqualTo(Balance.NOT_CHECKED);
+    assertThat(source.transactions(account("GBP"), FROM).details().balance())
+        .isEqualTo(Balance.NOT_CHECKED);
+  }
+
+  @Test
+  void balancesThatCannotBeReadAtTheStartLeaveTheCheckUndoneAndDeliverAnyway() throws Exception {
+    paypal.balance("EUR", "0.00", "0.00", "0.00");
+    paypal.transaction("1XY12345AB678901C", "2026-11-20T10:00:00Z", "10.00", "EUR");
+    PayPalSource source = source("EUR");
+    source.accounts();
+    paypal.beforePage(1, () -> paypal.rateLimitOnce(""));
+
+    SourceEntries entries = source.transactions(account("EUR"), FROM);
+
+    assertThat(entries.transactions()).hasSize(1);
+    assertThat(entries.details().balance()).isEqualTo(Balance.NOT_CHECKED);
+  }
+
+  @Test
+  void notesHowMuchOfALongRangeWasReadAndWhenItWasCutAtThreeYears() throws Exception {
+    paypal.balance("EUR", "0.00", "0.00", "0.00");
+    PayPalSource source = source("EUR");
+
+    assertThat(source.notes()).isEmpty();
+    source.accounts();
+    source.transactions(account("EUR"), LocalDate.of(2026, 11, 26));
+    assertThat(source.notes()).isEmpty();
+    source.accounts();
+    source.transactions(account("EUR"), LocalDate.of(2026, 9, 1));
+    assertThat(source.notes()).containsExactly("read 3 of 3 pieces of the range");
+    source.accounts();
+    source.transactions(account("EUR"), LocalDate.of(2020, 1, 1));
+    assertThat(source.notes())
+        .hasSize(2)
+        .last()
+        .asString()
+        .startsWith("the range was cut to PayPal's history of three years and begins 2023-11-2");
+  }
+
+  @Test
+  void aWindowThatBeginsNowReadsNothing() throws Exception {
+    paypal.balance("EUR", "0.00", "0.00", "0.00");
+
+    SourceEntries entries = read(source("EUR"), "EUR");
+    PayPalSource source = source("EUR");
+    source.accounts();
+    SourceEntries future = source.transactions(account("EUR"), LocalDate.of(2026, 11, 28));
+
+    assertThat(entries.transactions()).isEmpty();
+    assertThat(future.transactions()).isEmpty();
+    assertThat(future.details().balance()).isEqualTo(Balance.NOT_CHECKED);
+  }
+
+  @Test
+  void theSettingIsReadByItsName() {
+    assertThat(PayPalSource.BalanceCheck.parse("enforce"))
+        .contains(PayPalSource.BalanceCheck.ENFORCE);
+    assertThat(PayPalSource.BalanceCheck.parse("report"))
+        .contains(PayPalSource.BalanceCheck.REPORT);
+    assertThat(PayPalSource.BalanceCheck.parse("off")).contains(PayPalSource.BalanceCheck.OFF);
+    assertThat(PayPalSource.BalanceCheck.parse("ENFORCE")).isEmpty();
+    assertThat(PayPalSource.BalanceCheck.parse(null)).isEmpty();
+    assertThat(PayPalSource.BalanceCheck.REPORT.value()).isEqualTo("report");
+  }
+
+  @Test
+  void showsNothingOfTheMerchantButItsMask() {
+    assertThat(source("EUR").toString()).isEqualTo("PayPalSource[merchant=AB…MN]");
+  }
+}

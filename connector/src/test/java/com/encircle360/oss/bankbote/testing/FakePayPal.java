@@ -162,6 +162,7 @@ public final class FakePayPal implements AutoCloseable {
   private final String clientSecret;
   private final List<Row> rows = new CopyOnWriteArrayList<>();
   private final List<Map<String, Object>> balances = new CopyOnWriteArrayList<>();
+  private final Map<Map<String, Object>, Instant> balanceSince = new java.util.IdentityHashMap<>();
   private final Map<String, Set<String>> tokens = new ConcurrentHashMap<>();
   private final ConcurrentLinkedQueue<String> rateLimits = new ConcurrentLinkedQueue<>();
   private final Map<Integer, Runnable> beforePage = new ConcurrentHashMap<>();
@@ -288,7 +289,20 @@ public final class FakePayPal implements AutoCloseable {
 
   /** A balance as {@code balance_detail}. */
   public FakePayPal balance(String currency, String total, String available, String withheld) {
+    return balanceSince(Instant.MIN, currency, total, available, withheld);
+  }
+
+  /**
+   * A balance as {@code balance_detail} from {@code since} on: an answer for {@code as_of_time}
+   * carries per currency the balance of the latest such entry at or before that time, and leaves a
+   * currency out that has none yet.
+   */
+  public FakePayPal balanceSince(
+      Instant since, String currency, String total, String available, String withheld) {
     Map<String, Object> balance = new LinkedHashMap<>();
+    synchronized (balanceSince) {
+      balanceSince.put(balance, since);
+    }
     balance.put("currency", currency);
     balance.put("primary", balances.isEmpty());
     balance.put("total_balance", Map.of("currency_code", currency, "value", total));
@@ -463,9 +477,20 @@ public final class FakePayPal implements AutoCloseable {
     } catch (IllegalArgumentException e) {
       return invalid("as_of_time", "INVALID_PARAMETER_SYNTAX");
     }
+    Map<String, Map<String, Object>> latest = new LinkedHashMap<>();
+    synchronized (balanceSince) {
+      for (Map<String, Object> balance : balances) {
+        Instant since = balanceSince.get(balance);
+        String currency = String.valueOf(balance.get("currency"));
+        Map<String, Object> before = latest.get(currency);
+        if (!since.isAfter(asOf) && (before == null || !balanceSince.get(before).isAfter(since))) {
+          latest.put(currency, balance);
+        }
+      }
+    }
     Map<String, Object> answer = new LinkedHashMap<>();
-    if (!balances.isEmpty()) {
-      answer.put("balances", balances);
+    if (!latest.isEmpty()) {
+      answer.put("balances", new ArrayList<>(latest.values()));
     }
     answer.put("account_id", accountId);
     answer.put("as_of_time", asOf.toString());
