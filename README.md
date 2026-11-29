@@ -173,7 +173,7 @@ Gegen ein **laufendes ERPNext 16.61** mit MariaDB und Redis in Containern, mit z
 
 ## Bekannte Grenzen
 
-- **Nur Hibiscus Server als Quelle.** Die Quelle ist eine Schnittstelle, eine zweite gibt es noch nicht.
+- **Nur Hibiscus Server als Quelle.** Der Kern liest mehrere Quellen in einem Lauf, jede für sich: Fällt eine aus, gehen die Konten der anderen trotzdem durch, und ein Konto, das zwei Quellen anbieten, geht an keine. Konten ohne IBAN findet er in ERPNext über die Kontonummer (`bank_account_no`). Mitgeliefert wird aber nur der Hibiscus Server; eine zweite Quelle gibt es noch nicht, siehe [Architektur](docs/architektur.md#quellen).
 - **Konten-IDs bis 9999 und Zeiträume bis 9996 Tage.** Mehr lassen die Pfade der JSON-Beans nicht zu: Sie nehmen höchstens 9999 Tage, und Bankbote fragt nach drei Tagen mehr als dem Fenster.
 - **Eine Instanz je Hibiscus Server.** Zwei Bankbote-Instanzen am selben Hibiscus Server und denselben Zielen könnten sich überholen und Dubletten anlegen; die Sperre gegen gleichzeitige Läufe gilt je Prozess.
 - **Die `transaction_id` folgt aus dem Umsatz.** Sie übersteht eine neu aufgebaute Datenbank des Hibiscus Servers, ein neu abgerufenes Konto und einen Wechsel der Quelle mit denselben Daten der Bank. Sie übersteht nicht, dass die Bank ihre Transaktions-ID neu oder nicht mehr liefert oder für Umsätze ohne ID andere Texte schickt: Dann wird das Fenster eines Laufs ein zweites Mal geliefert. Ändert eine Bank einen gebuchten Umsatz nachträglich, kommt er als neuer an. Kennungen von 0.1.x erkennt 0.2.0 nicht wieder, siehe [Updates](docs/betrieb.md#von-01x-auf-020). Einzelheiten: [Architektur](docs/architektur.md#die-kennung-transaction_id).

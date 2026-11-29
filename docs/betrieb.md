@@ -236,7 +236,9 @@ Bankbote schaut je Lauf `lookback-days` Tage zurück. Für ältere Umsätze, etw
 docker run … ghcr.io/encircle360-oss/bankbote-connector:<version> --bankbote.backfill-from=2026-01-01
 ```
 
-Jeder Lauf nach dem Start geht bis dorthin zurück, bis einer davon ganz durchgegangen ist: Die Quelle ließ sich lesen, und jedes Ziel und jedes Konto lief ohne Fehler bei den Umsätzen; [Kontoauszüge](#elektronische-kontoauszüge) zählen dafür nicht. Erst danach gilt wieder `lookback-days`, und das Log meldet einmal `the backfill from 2026-01-01 is complete; runs go back 14 days from now on`. Bis dahin nennt die Zeile am Ende jedes Laufs den Tag (`run from 2026-01-01 …`), und der Health-Endpunkt zeigt `backfillFrom`, siehe [Health und Log](#health-und-log).
+Jeder Lauf nach dem Start geht bis dorthin zurück, bis einer davon ganz durchgegangen ist: Jede Quelle ließ sich lesen, und jedes Ziel und jedes Konto lief ohne Fehler bei den Umsätzen; [Kontoauszüge](#elektronische-kontoauszüge) zählen dafür nicht. Erst danach gilt wieder `lookback-days`, und das Log meldet einmal `the backfill from 2026-01-01 is complete; runs go back 14 days from now on`. Bis dahin nennt die Zeile am Ende jedes Laufs den Tag (`run from 2026-01-01 …`), und der Health-Endpunkt zeigt `backfillFrom`, siehe [Health und Log](#health-und-log).
+
+Mit mehreren Quellen bleibt das Nachholen offen, bis ein Lauf ab `backfill-from` alle gelesen hat; die Konten einer Quelle, die gelesen wurde, bekommen ihre älteren Umsätze schon vorher, und was dann schon in ERPNext ist, überspringen die späteren Läufe.
 
 Neben einem Hibiscus Server, der noch startet, scheitert der erste Lauf oft, weil der Server noch nicht antwortet (siehe [Der Hibiscus Server](#der-hibiscus-server)). Das Nachholen übernimmt dann der wiederholte Lauf oder der nächste Lauf nach einer Benachrichtigung oder dem Zeitplan. Ebenso bekommt ein Ziel, das beim ersten Lauf nicht erreichbar war, die älteren Umsätze, sobald es wieder antwortet.
 
@@ -259,6 +261,7 @@ Ist das Nachholen fertig, den Schlüssel aus der Konfiguration entfernen. Sonst 
       "from": "2026-11-13",
       "successful": true,
       "sourceError": null,
+      "sources": [{"name": "hibiscus", "accounts": 5, "successful": true, "error": null}],
       "targets": [
         {
           "name": "unternehmen-a",
@@ -269,13 +272,13 @@ Ist das Nachholen fertig, den Schlüssel aus der Konfiguration entfernen. Sonst 
           ]
         }
       ],
-      "unmapped": [{"iban": "DE06…0005", "sourceId": "5", "found": 4}]
+      "unmapped": [{"iban": "DE06…0005", "source": "hibiscus", "sourceId": "5", "found": 4}]
     }
   }
 }
 ```
 
-`delivery` ist `DOWN`, wenn der letzte Lauf einen Fehler hatte, sonst `UP`; der Gesamtstatus folgt ihm. Solange ein [Nachholen](#nachholen) aussteht, steht neben `running` noch `"backfillFrom": "2026-01-01"` mit dem Tag aus `bankbote.backfill-from`; ohne Nachholen und sobald es fertig ist, fehlt der Eintrag. Dieser Endpunkt mit allen Einzelheiten ist nur auf `127.0.0.1:8089` erreichbar, also aus dem Namespace, in Kubernetes etwa mit `kubectl port-forward`.
+`delivery` ist `DOWN`, wenn der letzte Lauf einen Fehler hatte, sonst `UP`; der Gesamtstatus folgt ihm. `sources` nennt jede Quelle des Laufs mit der Zahl ihrer Konten und, wenn sie sich nicht lesen ließ, dem Fehler; `sourceError` fasst ihn zusammen, mit einer Quelle als deren Meldung wie bisher, mit mehreren jede mit ihrem Namen davor. Ein Konto mit IBAN steht mit `iban`, ein Konto mit Kontonummer statt IBAN mit `account`, etwa `"account": "WALLET:AB…MN:EUR"`, beide maskiert, siehe [Architektur](architektur.md#kontoschlüssel); ein Konto ohne Zuordnung nennt dazu seine Quelle (`source`). Solange ein [Nachholen](#nachholen) aussteht, steht neben `running` noch `"backfillFrom": "2026-01-01"` mit dem Tag aus `bankbote.backfill-from`; ohne Nachholen und sobald es fertig ist, fehlt der Eintrag. Dieser Endpunkt mit allen Einzelheiten ist nur auf `127.0.0.1:8089` erreichbar, also aus dem Namespace, in Kubernetes etwa mit `kubectl port-forward`.
 
 ### Proben
 
@@ -295,7 +298,11 @@ Der Probe-Port ist ein zweiter Listener desselben Servers. Er vergleicht Methode
 
 **Kein eigener Management-Server.** Spring Boots `management.server.port` und `management.server.address` lehnt Bankbote beim Start ab. Das native Image legt beim Bauen fest, ob der Actuator einen eigenen Server hat; gebaut ist es ohne. Bis 0.1.0 wurde `management.server.port` darum stillschweigend übergangen, und zusammen mit `management.server.address` brach der Start mit `Management-specific server address cannot be configured as the management server is not listening on a separate port` ab. Ein eigener Management-Server hätte außerdem den ganzen Health-Endpunkt mit dem letzten Lauf nach außen gegeben und ihn von Port 8089 genommen; der Probe-Port gibt nur die beiden Proben frei.
 
-Das Log hat je Lauf eine Zeile je Konto und Ziel, eine je Konto ohne Zuordnung und eine Schlusszeile:
+### Eine Quelle fällt aus
+
+Mit mehreren Quellen trifft der Ausfall einer Quelle nur die zugeordneten Konten, die sie halten kann; der Hibiscus Server hält nur Konten mit IBAN. Diese Konten stehen mit `the source <Name> could not be read in this run` im Bericht, die Konten der anderen Quellen gehen im selben Lauf durch. Der Lauf ist nicht erfolgreich (Health `DOWN`), wird einmal nach `bankbote.notify-delay` wiederholt und hält ein [Nachholen](#nachholen) offen. Lässt sich keine Quelle lesen, fragt der Lauf kein Ziel, wie mit einer Quelle allein. Bietet mehr als eine Quelle dasselbe Konto an, bekommt es nichts (`the sources … each have an account with this IBAN`); das ist ein Fehler der Einrichtung, den ein Mensch beheben muss.
+
+Das Log hat je Lauf eine Zeile je Konto und Ziel, eine je Konto ohne Zuordnung und eine Schlusszeile; mit mehreren Quellen vorneweg eine je Quelle, `source hibiscus: 5 account(s)` oder `source <Name> cannot be read: …`, und bei einem Konto ohne Zuordnung den Namen der Quelle (`id 5 at the source hibiscus`):
 
 ```text
 target unternehmen-a account DE17…0001: found 12, delivered 3, existing 8, pending 1, failed 0, with bank id 11
@@ -313,7 +320,7 @@ the statements of account DE06…0005 are mapped to no target; its 2 file(s) go 
 
 Im Health-Endpunkt steht dann je Konto `"statements": {"found": 4, "delivered": 1, "existing": 3, "skipped": 0, "failed": 0, "error": null}` und im Lauf `"unmappedStatements": [{"iban": "DE06…0005", "files": 2}]`, mit `none` für Dateien, die unter keinem Ordner mit gültiger IBAN liegen. `skipped` zählt Einträge, die kein Auszug sind (andere Endung, Link, keine reguläre Datei), und macht den Lauf nicht fehlerhaft; `failed` zählt Auszüge, die nicht geliefert wurden, und macht ihn fehlerhaft. Ohne Kontoauszüge fehlen diese Einträge ganz. Namen von Dateien, Pfade und Inhalte stehen nie im Log oder im Health-Endpunkt.
 
-`with bank id` (im Health-Endpunkt `withBankId`) zählt die gebuchten Umsätze, denen die Bank eine eigene Transaktions-ID gegeben hat; steht dort bei einem Konto immer 0, liefert die Bank keine, und die `transaction_id` folgt aus dem Inhalt, siehe [Architektur](architektur.md#die-kennung-transaction_id). Fehler stehen als `WARN` mit Grund, etwa `ERPNext unternehmen-b is unavailable (HTTP 503)`. Das Log enthält nie Geheimnisse, volle IBANs, Beträge, Verwendungszwecke oder Namen.
+`with bank id` (im Health-Endpunkt `withBankId`) zählt die gebuchten Umsätze, denen die Bank eine eigene Transaktions-ID gegeben hat; steht dort bei einem Konto immer 0, liefert die Bank keine, und die `transaction_id` folgt aus dem Inhalt, siehe [Architektur](architektur.md#die-kennung-transaction_id). Fehler stehen als `WARN` mit Grund, etwa `ERPNext unternehmen-b is unavailable (HTTP 503)`. Das Log enthält nie Geheimnisse, volle IBANs oder Kontonummern, Beträge, Verwendungszwecke, Namen oder IDs, die eine Quelle einem Umsatz gibt; ein Umsatz, der sich selbst kennzeichnet, steht dort nur mit seiner `transaction_id`.
 
 ## Kubernetes: neben dem Hibiscus Server
 
