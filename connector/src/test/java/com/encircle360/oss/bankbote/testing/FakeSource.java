@@ -45,6 +45,13 @@ public final class FakeSource implements TransactionSource {
     return this;
   }
 
+  /** Says the source may hold only the accounts with the keys given. */
+  public FakeSource holdingOnly(AccountKey... keys) {
+    java.util.Set<AccountKey> held = java.util.Set.of(keys);
+    holds = held::contains;
+    return this;
+  }
+
   /** A booked transaction that identifies itself by an invented id of the source and a part. */
   public FakeSource identified(
       String accountId, String id, String date, String amount, String sourceId, String part) {
