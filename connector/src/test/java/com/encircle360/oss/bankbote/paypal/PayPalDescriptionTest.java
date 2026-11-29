@@ -60,6 +60,11 @@ class PayPalDescriptionTest {
     return new Detail(ID, event);
   }
 
+  /** A payment with a counterparty of its own, which a row needs to carry item lines. */
+  private static Detail payment() {
+    return detail("T0006").info("paypal_account_id", "PAYERID000001");
+  }
+
   private static Map<String, Object> money(String currency, String value) {
     return Map.of("currency_code", currency, "value", value);
   }
@@ -267,7 +272,7 @@ class PayPalDescriptionTest {
     details.add("not an object");
     details.add(item("a".repeat(200)));
 
-    String description = detail("T0006").part("cart_info", Map.of("item_details", details)).gross();
+    String description = payment().part("cart_info", Map.of("item_details", details)).gross();
 
     assertThat(description.split("\n"))
         .containsExactly(
@@ -276,17 +281,17 @@ class PayPalDescriptionTest {
             "Item: " + "a".repeat(193) + "…",
             "Item: Example spoon (<b>) - " + "d".repeat(171) + "…",
             "PayPal " + ID);
-    assertThat(detail("T0006").part("cart_info", Map.of("item_details", "none")).gross())
+    assertThat(payment().part("cart_info", Map.of("item_details", "none")).gross())
         .isEqualTo("Express Checkout payment\nPayPal " + ID);
-    assertThat(detail("T0006").part("cart_info", "none").gross())
+    assertThat(payment().part("cart_info", "none").gross())
         .isEqualTo("Express Checkout payment\nPayPal " + ID);
-    assertThat(detail("T0006").part("cart_info", Map.of()).gross())
+    assertThat(payment().part("cart_info", Map.of()).gross())
         .isEqualTo("Express Checkout payment\nPayPal " + ID);
   }
 
   @Test
   void theQuantityIsShownOnlyWhenItIsANumberOtherThanOne() {
-    Detail record = detail("T0006");
+    Detail record = payment();
     record.items(
         List.of(
             Map.of("item_name", "Item a", "item_quantity", "3"),
@@ -308,7 +313,7 @@ class PayPalDescriptionTest {
 
   @Test
   void atMostFiveItemLinesAndThenOneLineThatCountsTheRestWithEqualItemsOnce() {
-    Detail six = detail("T0006");
+    Detail six = payment();
     six.items(
         List.of(
             item("Item one"),
@@ -318,7 +323,7 @@ class PayPalDescriptionTest {
             item("Item four"),
             item("Item five"),
             item("Item six")));
-    Detail eight = detail("T0006");
+    Detail eight = payment();
     eight.items(
         List.of(
             item("Item 1"),
@@ -346,7 +351,7 @@ class PayPalDescriptionTest {
   @Test
   void anItemNamesItsInvoiceNumberOnlyWhenNoInvoiceOfTheRecordCarriesIt() {
     String description =
-        detail("T0006")
+        payment()
             .info("invoice_id", "INV-1")
             .part(
                 "cart_info",
@@ -565,7 +570,7 @@ class PayPalDescriptionTest {
         .isEqualTo(
             "Bank deposit to PayPal account\nBank reference: 1234567890123\n"
                 + "PayPal reference TXN 2CD34567EF890123G: Preapproved payment from a user for a"
-                + " recurring bill, Example Shop\nPayPal "
+                + " recurring bill\nPayPal "
                 + ID);
     assertThat(PayPalDescription.gross(toUnnamed, related))
         .isEqualTo(
@@ -575,6 +580,91 @@ class PayPalDescriptionTest {
         .isEqualTo(
             "Bank deposit to PayPal account\nPayPal reference TXN 2CD34567EF890123G\nPayPal fee "
                 + ID);
+  }
+
+  @Test
+  void aRowWithoutACounterpartyOfItsOwnDoesNotNameTheCounterpartyOfTheRecordItRefersTo() {
+    PayPalTransaction payment =
+        new Detail("2CD34567EF890123G", "T0006")
+            .part("payer_info", Map.of("payer_name", Map.of("alternate_full_name", "Example Shop")))
+            .record();
+    PayPalTransaction deposit =
+        detail("T0300")
+            .info("paypal_reference_id", "2CD34567EF890123G")
+            .info("paypal_reference_id_type", "TXN")
+            .record();
+    PayPalTransaction blankName =
+        new Detail("3CD34567EF890123G", "T0400")
+            .info("paypal_reference_id", "2CD34567EF890123G")
+            .part("payer_info", Map.of("payer_name", Map.of("alternate_full_name", " \n ")))
+            .record();
+    PayPalTransaction refundByName =
+        new Detail("4CD34567EF890123G", "T1107")
+            .info("paypal_reference_id", "2CD34567EF890123G")
+            .part(
+                "payer_info", Map.of("payer_name", Map.of("alternate_full_name", "Erika Example")))
+            .record();
+    PayPalTransaction refundById =
+        new Detail("5CD34567EF890123G", "T1107")
+            .info("paypal_reference_id", "2CD34567EF890123G")
+            .info("paypal_account_id", "PAYERID00001")
+            .record();
+    Map<String, PayPalTransaction> related =
+        PayPalDescription.related(List.of(payment, deposit, blankName, refundByName, refundById));
+
+    assertThat(PayPalDescription.gross(deposit, related))
+        .isEqualTo(
+            "Bank deposit to PayPal account\n"
+                + "PayPal reference TXN 2CD34567EF890123G: Express Checkout payment\nPayPal "
+                + ID);
+    assertThat(PayPalDescription.gross(blankName, related))
+        .contains("\nPayPal reference 2CD34567EF890123G: Express Checkout payment\n")
+        .doesNotContain("Example Shop");
+    assertThat(PayPalDescription.gross(refundByName, related))
+        .contains("\nPayPal reference 2CD34567EF890123G: Express Checkout payment, Example Shop\n");
+    assertThat(PayPalDescription.gross(refundById, related))
+        .contains("\nPayPal reference 2CD34567EF890123G: Express Checkout payment, Example Shop\n");
+  }
+
+  @Test
+  void aRowWithoutACounterpartyOfItsOwnCarriesNoItemLinesWhileARowWithOneKeepsThem() {
+    List<Map<String, Object>> cart =
+        List.of(
+            item("Example Shop gift card"),
+            item("Item 2"),
+            item("Item 3"),
+            item("Item 4"),
+            item("Item 5"),
+            item("Item 6"));
+    Detail deposit =
+        detail("T0300")
+            .info("transaction_subject", "Example subject")
+            .info("transaction_note", "Example note")
+            .info("invoice_id", "INV-7")
+            .info("bank_reference_id", "1234567890123")
+            .info("paypal_reference_id", "2CD34567EF890123G")
+            .info("paypal_reference_id_type", "TXN")
+            .part("payer_info", Map.of("payer_name", Map.of("alternate_full_name", " ")))
+            .items(cart);
+
+    assertThat(deposit.gross())
+        .isEqualTo(
+            String.join(
+                "\n",
+                "Bank deposit to PayPal account",
+                "Example subject",
+                "Example note",
+                "Invoice: INV-7",
+                "Bank reference: 1234567890123",
+                "PayPal reference TXN 2CD34567EF890123G",
+                "PayPal " + ID));
+    assertThat(
+            detail("T0300")
+                .part("payer_info", Map.of("payer_name", Map.of("alternate_full_name", "Erika")))
+                .items(cart)
+                .gross())
+        .contains("\nItem: Example Shop gift card\n", "\n… and 1 more item\n");
+    assertThat(payment().items(cart).gross()).contains("\nItem: Item 5\n… and 1 more item\n");
   }
 
   @Test
@@ -636,6 +726,7 @@ class PayPalDescriptionTest {
     String text = "x".repeat(4000);
     Detail longest =
         new Detail("A".repeat(24), "T2122")
+            .info("paypal_account_id", "PAYERID000001")
             .info("transaction_subject", "s" + text)
             .info("transaction_note", "n" + text)
             .info("invoice_id", "i" + text)
