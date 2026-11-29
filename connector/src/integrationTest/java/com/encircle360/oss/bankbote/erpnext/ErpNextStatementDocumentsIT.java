@@ -632,7 +632,7 @@ class ErpNextStatementDocumentsIT {
             plain.bankId(),
             null,
             new StructuredData(
-                "E2E-0001", "MANDATE-0001", "DE00ZZZ00000000001", "105", "997", "GDDS", "", ""));
+                "E2E-1", "MANDATE-0001", "DE00ZZZ00000000001", "105", "997", "GDDS", "", ""));
     FakeSource source = new FakeSource().account("1", A1).booked("1", debit);
     Delivery transactions =
         new Delivery(
@@ -659,8 +659,8 @@ class ErpNextStatementDocumentsIT {
     assertThat(second.targets().getFirst().accounts().getFirst().existing()).isEqualTo(1);
     JsonNode stored = admin.get("Bank Transaction", row.path("name").asString());
     assertThat(stored.path("docstatus").asInt()).isEqualTo(1);
-    assertThat(stored.path("reference_number").asString()).isEqualTo("E2E-0001");
-    assertThat(stored.path(StructuredFields.END_TO_END_ID).asString()).isEqualTo("E2E-0001");
+    assertThat(stored.path("reference_number").asString()).isEqualTo("E2E-1");
+    assertThat(stored.path(StructuredFields.END_TO_END_ID).asString()).isEqualTo("E2E-1");
     assertThat(stored.path(StructuredFields.MANDATE_REFERENCE).asString())
         .isEqualTo("MANDATE-0001");
     assertThat(stored.path(StructuredFields.CREDITOR_ID).asString())
