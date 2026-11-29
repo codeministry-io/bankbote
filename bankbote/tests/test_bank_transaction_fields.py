@@ -38,7 +38,8 @@ class FieldsTest(TestCase):
 		for field in FIELDS:
 			with self.subTest(field=field["fieldname"]):
 				self.assertEqual(
-					(field["read_only"], field["permlevel"], field["no_copy"], field["module"]), (1, 0, 1, MODULE)
+					(field["read_only"], field["permlevel"], field["no_copy"], field["module"]),
+					(1, 0, 1, MODULE),
 				)
 				self.assertNotIn("reqd", field)
 				self.assertNotIn("allow_on_submit", field)
@@ -76,15 +77,22 @@ class CreateTest(TestCase):
 		self.assertEqual([f["fieldname"] for f in to_create({}, {"date", "excluded_fee"})], list(NAMES))
 
 	def test_the_fields_of_the_app_are_brought_up_to_date(self):
-		self.assertEqual([f["fieldname"] for f in to_create(dict.fromkeys(NAMES, MODULE), set())], list(NAMES))
+		self.assertEqual(
+			[f["fieldname"] for f in to_create(dict.fromkeys(NAMES, MODULE), set())], list(NAMES)
+		)
 
 	def test_a_field_of_that_name_made_by_hand_or_by_erpnext_stays_as_it_is(self):
 		created = to_create(
-			{"bankbote_mandate_reference": None, "bankbote_creditor_id": "Accounts"}, {"bankbote_purpose_code"}
+			{"bankbote_mandate_reference": None, "bankbote_creditor_id": "Accounts"},
+			{"bankbote_purpose_code"},
 		)
 		self.assertEqual(
 			[f["fieldname"] for f in created],
-			[n for n in NAMES if n not in {"bankbote_mandate_reference", "bankbote_creditor_id", "bankbote_purpose_code"}],
+			[
+				n
+				for n in NAMES
+				if n not in {"bankbote_mandate_reference", "bankbote_creditor_id", "bankbote_purpose_code"}
+			],
 		)
 
 	def test_the_definitions_are_copies(self):

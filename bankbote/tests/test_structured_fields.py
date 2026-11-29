@@ -138,5 +138,11 @@ class StructuredFieldsTest(IntegrationTestCase):
 			if field.fieldname in NAMES:
 				continue
 			with self.subTest(field=field.fieldname):
-				for key in ("fetch_from", "depends_on", "mandatory_depends_on", "read_only_depends_on", "options"):
+				for key in (
+					"fetch_from",
+					"depends_on",
+					"mandatory_depends_on",
+					"read_only_depends_on",
+					"options",
+				):
 					self.assertNotIn("bankbote_", field.get(key) or "")
