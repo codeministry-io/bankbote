@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Fails when the native program needs a shared library other than glibc's, or a glibc newer than the
-# documentation states. The documentation states the version as "glibc in Version **X.Y** oder
-# neuer"; the program names every glibc version it needs in its version needs (.gnu.version_r),
-# which the dynamic loader checks before the program starts.
+# documentation states. The documentation states the version as "glibc **X.Y** or newer"; the
+# program names every glibc version it needs in its version needs (.gnu.version_r), which the
+# dynamic loader checks before the program starts.
 #
 #   check-glibc.sh <program> <documentation.md>
 set -euo pipefail
@@ -33,8 +33,8 @@ while read -r version; do
 done <<< "$versions"
 required=$(sort -V <<< "$versions" | tail -n 1)
 
-stated=$(grep -o 'glibc in Version \*\*[0-9.]*\*\* oder neuer' "$documentation" | grep -o '[0-9][0-9.]*' | sort -u || true)
-[[ -n $stated ]] || fail "$documentation states no version as \"glibc in Version **X.Y** oder neuer\""
+stated=$(grep -o 'glibc \*\*[0-9.]*\*\* or newer' "$documentation" | grep -o '[0-9][0-9.]*' | sort -u || true)
+[[ -n $stated ]] || fail "$documentation states no version as \"glibc **X.Y** or newer\""
 [[ $(wc -l <<< "$stated") == 1 ]] || fail "$documentation states more than one version of glibc: $(paste -sd " " <<< "$stated")"
 
 echo "$program needs glibc $required (versions $(paste -sd " " <<< "$versions")); $documentation states $stated"
