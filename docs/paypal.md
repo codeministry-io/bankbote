@@ -122,7 +122,7 @@ Gelesen wurden nur Unterlagen von PayPal, abgerufen am 29.11.2026:
 - OAuth 2 mit Client Credentials: `POST /v1/oauth2/token`, HTTP Basic aus Client-ID und Secret, Inhalt `grant_type=client_credentials` als `application/x-www-form-urlencoded` (Authentication, „cURL“ und „Postman“).
 - Die Antwort trägt `scope`, `access_token`, `token_type` (`Bearer`), `app_id`, `expires_in` in Sekunden und `nonce` (Authentication, „Sample response“). `scope` ist eine Liste von URIs, getrennt durch Leerzeichen (ebenda). Danach geht der Token als `Authorization: Bearer <token>` mit (Authentication, „Step result“; API requests, „Authorization“).
 - „When your access token expires, call `/v1/oauth2/token` again“ (Authentication, „Step result“). PayPal bittet, Tokens zu speichern und wiederzuverwenden statt für jede Anfrage einen neuen zu holen (Rate limiting, „How to prepare for rate limiting“: „Cache OAuth 2.0 tokens“).
-- Bankbote hält je Händler einen Token nur im Speicher und nutzt ihn bis fünf Minuten vor Ablauf von `expires_in`. Antwortet PayPal mit HTTP 401, holt Bankbote genau einmal einen neuen Token und wiederholt die Anfrage; lehnt PayPal auch den ab, endet der Abruf des Händlers. HTTP 401 mit `AUTHENTICATION_FAILURE` bedeutet „Missing or expired access token“ (Handle API responses, Tabelle „HTTP status codes and error handling“; Spezifikation, `error_401`, Zeile 712).
+- Bankbote hält je Händler einen Token nur im Speicher und nutzt ihn bis fünf Minuten vor Ablauf von `expires_in`, solange er die beiden Scopes trägt; einen Token, dem ein Scope fehlt, behält Bankbote nicht (siehe [Scopes und die App bei PayPal](#scopes-und-die-app-bei-paypal)). Antwortet PayPal mit HTTP 401, holt Bankbote genau einmal einen neuen Token und wiederholt die Anfrage; lehnt PayPal auch den ab, endet der Abruf des Händlers. Auch der neue Token muss den Scope der Anfrage tragen. HTTP 401 mit `AUTHENTICATION_FAILURE` bedeutet „Missing or expired access token“ (Handle API responses, Tabelle „HTTP status codes and error handling“; Spezifikation, `error_401`, Zeile 712).
 - Eine Antwort ohne lesbaren Token (kein `access_token` aus druckbaren Zeichen, `token_type` nicht `Bearer`, `expires_in` keine positive ganze Zahl, `scope` kein Text) wird abgelehnt.
 - Falsche Zugangsdaten: HTTP 401 mit `{"error": "invalid_client", "error_description": "Client Authentication failed"}` (Responses, „Authorization errors“ und dessen Beispiel). Fehler der Anmeldung haben die Form `error`/`error_description`, alle anderen `name`/`message`/`debug_id`/`details` (Responses, „Examples“).
 
@@ -134,6 +134,17 @@ Gelesen wurden nur Unterlagen von PayPal, abgerufen am 29.11.2026:
 | `https://uri.paypal.com/services/reporting/balances/read` | `GET /v1/reporting/balances` | Spezifikation, Zeile 125 und Zeile 256 |
 
 Fehlt der erste Scope im Token, liest Bankbote keine Umsätze des Händlers und meldet, dass der App der Scope fehlt. Fehlt der zweite, kann Bankbote weder Salden lesen noch prüfen, ob die Zugangsdaten zum konfigurierten Händler gehören; auch das endet mit dieser Meldung. HTTP 403 `NOT_AUTHORIZED` bedeutet laut PayPal unter anderem „the client does not have the correct OAuth 2.0 scope“ (Responses, „Authorization errors“).
+
+Bankbote prüft den Scope am Feld `scope` der Antwort auf die Anfrage nach dem Token, bevor es den Endpunkt aufruft. Die Meldung nennt jeden der beiden Scopes, der dem Token fehlt, und sagt, welchen der beiden er hat; andere Scopes des Tokens nennt sie nicht, denn die Liste kann beliebig sein:
+
+```text
+the PayPal app of merchant AB…MN lacks the scope https://uri.paypal.com/services/reporting/balances/read, which reading the balances and checking the account id need (it has https://uri.paypal.com/services/reporting/search/read)
+the PayPal app of merchant AB…MN lacks the scopes https://uri.paypal.com/services/reporting/balances/read, which reading the balances and checking the account id need, and https://uri.paypal.com/services/reporting/search/read, which reading the transactions needs
+```
+
+Einen Token, dem der Scope eines Aufrufs fehlt, verwirft Bankbote sofort und schickt ihn nicht an den Endpunkt; der nächste Aufruf fragt PayPal nach einem neuen. Wer die App bei PayPal korrigiert hat, muss deshalb weder auf den Ablauf des Tokens warten noch den Dienst neu starten: Schon die einmalige Wiederholung des gescheiterten Laufs oder der nächste Lauf holt einen neuen Token. Eine Schleife gibt es nicht; innerhalb eines Aufrufs fragt Bankbote deswegen nicht erneut, und je Lauf und Händler entsteht deswegen höchstens eine Anfrage nach einem Token. Ein Token mit beiden Scopes wird wie oben bis fünf Minuten vor Ablauf genutzt. `PayPalClient.scopes()` behält einen Token ohne beide Scopes ebenfalls nicht.
+
+**Nicht bekannt:** Ob PayPal selbst Tokens zwischenspeichert und nach einer Änderung der App bis zum Ablauf des alten Tokens denselben Token oder einen mit den alten Scopes ausgibt, steht in keiner der gelesenen Unterlagen. Tut PayPal das, kann Bankbote die Wartezeit nicht verkürzen; der Lauf scheitert dann weiter mit derselben Meldung, bis PayPal einen Token mit dem Scope ausgibt.
 
 Eine App anlegen (Get started, „1. Get client ID and client secret“; Go live, „Manage REST API apps“):
 

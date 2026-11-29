@@ -250,9 +250,16 @@ public final class PayPalClient {
     return masked;
   }
 
-  /** The scopes of the token PayPal issues to the merchant's app. */
+  /**
+   * The scopes of the token PayPal issues to the merchant's app. A token that lacks one of the two
+   * scopes the client needs is not kept, so the next call asks PayPal again.
+   */
   public synchronized Set<String> scopes() throws PayPalException {
-    return token(new Budget(rateLimitWait)).scopes();
+    Set<String> scopes = token(new Budget(rateLimitWait)).scopes();
+    if (!scopes.contains(SEARCH_SCOPE) || !scopes.contains(BALANCES_SCOPE)) {
+      token = null;
+    }
+    return scopes;
   }
 
   /**
@@ -262,10 +269,9 @@ public final class PayPalClient {
    */
   public synchronized PayPalBalances balances(Instant asOfTime) throws PayPalException {
     Budget budget = new Budget(rateLimitWait);
-    require(
-        BALANCES_SCOPE, ", which reading the balances and checking the account id need", budget);
+    require(BALANCES_SCOPE, budget);
     String query = asOfTime == null ? "" : "as_of_time=" + QUERY_TIME.format(asOfTime);
-    JsonNode answer = get(BALANCES, query, budget);
+    JsonNode answer = get(BALANCES, query, BALANCES_SCOPE, budget);
     try {
       return PayPalValues.balances(answer);
     } catch (IllegalArgumentException e) {
@@ -305,7 +311,7 @@ public final class PayPalClient {
       throw new IllegalArgumentException("the range must begin before it ends");
     }
     Budget budget = new Budget(rateLimitWait);
-    require(SEARCH_SCOPE, ", which reading the transactions needs", budget);
+    require(SEARCH_SCOPE, budget);
     Instant now = clock.instant();
     Instant history =
         ceilToSeconds(now.atOffset(ZoneOffset.UTC).minusYears(3).toInstant().plus(MARGIN));
@@ -393,6 +399,7 @@ public final class PayPalClient {
                   + PAGE_SIZE
                   + "&page="
                   + page,
+              SEARCH_SCOPE,
               budget);
       JsonNode totalPages = answer.path("total_pages");
       if (!totalPages.isIntegralNumber()
@@ -423,12 +430,38 @@ public final class PayPalClient {
     return new Piece(rows, refreshed);
   }
 
-  private void require(String scope, String purpose, Budget budget) throws PayPalException {
-    if (!token(budget).scopes().contains(scope)) {
-      throw new PayPalException(
-          Kind.MISSING_SCOPE,
-          "the PayPal app of merchant " + masked + " lacks the scope " + scope + purpose);
+  /**
+   * The token, when it carries {@code scope}. A token without it is dropped, so that the next call
+   * asks PayPal again instead of failing with it until it expires. The message names only the two
+   * scopes the client knows, never the token's other scopes.
+   */
+  private Token require(String scope, Budget budget) throws PayPalException {
+    Token current = token(budget);
+    if (current.scopes().contains(scope)) {
+      return current;
     }
+    token = null;
+    String other = scope.equals(SEARCH_SCOPE) ? BALANCES_SCOPE : SEARCH_SCOPE;
+    String lacks = "the PayPal app of merchant " + masked + " lacks the scope";
+    throw new PayPalException(
+        Kind.MISSING_SCOPE,
+        current.scopes().contains(other)
+            ? lacks + " " + scope + ", " + purpose(scope) + " (it has " + other + ")"
+            : lacks
+                + "s "
+                + scope
+                + ", "
+                + purpose(scope)
+                + ", and "
+                + other
+                + ", "
+                + purpose(other));
+  }
+
+  private static String purpose(String scope) {
+    return scope.equals(SEARCH_SCOPE)
+        ? "which reading the transactions needs"
+        : "which reading the balances and checking the account id need";
   }
 
   private Token token(Budget budget) throws PayPalException {
@@ -480,11 +513,12 @@ public final class PayPalClient {
     return token;
   }
 
-  private JsonNode get(String path, String query, Budget budget) throws PayPalException {
+  private JsonNode get(String path, String query, String scope, Budget budget)
+      throws PayPalException {
     URI uri = base.resolve(query.isEmpty() ? path : path + "?" + query);
     boolean renewed = false;
     while (true) {
-      Token current = token(budget);
+      Token current = require(scope, budget);
       Answer answer =
           exchange(
               HttpRequest.newBuilder(uri)
