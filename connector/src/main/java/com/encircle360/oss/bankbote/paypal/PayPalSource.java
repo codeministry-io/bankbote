@@ -19,6 +19,7 @@ import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
@@ -154,12 +155,16 @@ public final class PayPalSource implements TransactionSource {
       run = new Run(null, false);
     }
     PayPalTransactions reading = run.reading(from);
+    PayPalHolds pairs = run.holds;
     String currency = account.currency();
     List<SourceTransaction> transactions = new ArrayList<>();
     List<Unreadable> unreadable = new ArrayList<>();
     reading.unreadable().forEach(entry -> unreadable.add(new Unreadable("", entry.reason())));
     int denied = 0;
     boolean unknown = false;
+    Set<PayPalTransaction> holds = new HashSet<>();
+    Set<PayPalTransaction> releases = new HashSet<>();
+    Set<PayPalTransaction> unresolved = new HashSet<>();
     List<PayPalTransaction> records = reading.transactions();
     for (int i = 0; i < records.size(); i++) {
       PayPalTransaction record = records.get(i);
@@ -168,8 +173,16 @@ public final class PayPalSource implements TransactionSource {
       }
       String position = Integer.toString(i + 1);
       PayPalStatus status = record.status();
-      if (status.deliverable()) {
+      String why = pairs.unresolved(record);
+      if (pairs.isRelease(record)) {
+        releases.add(record);
+      } else if (why != null) {
+        unresolved.add(record);
+        unreadable.add(new Unreadable(position, why));
+      } else if (status.deliverable()) {
         rows(record, position, transactions);
+      } else if (pairs.isHold(record)) {
+        holds.add(record);
       } else if (status == PayPalStatus.PENDING) {
         transactions.add(pending(position));
       } else if (status == PayPalStatus.DENIED) {
@@ -180,13 +193,20 @@ public final class PayPalSource implements TransactionSource {
       }
     }
     Balance balance =
-        unknown || !reading.unreadable().isEmpty()
+        unknown || !reading.unreadable().isEmpty() || !unresolved.isEmpty()
             ? Balance.NOT_CHECKED
-            : balance(reading, currency);
+            : balance(reading, currency, pairs);
     return new SourceEntries(
         transactions,
         unreadable,
-        new SourceDetails(denied, reading.outsideRange(), balance, check == BalanceCheck.ENFORCE));
+        new SourceDetails(
+            denied,
+            holds.size(),
+            releases.size(),
+            unresolved.size(),
+            reading.outsideRange(),
+            balance,
+            check == BalanceCheck.ENFORCE));
   }
 
   /** How much of the range the run read, and whether PayPal's history cut it. */
@@ -288,12 +308,14 @@ public final class PayPalSource implements TransactionSource {
   }
 
   /**
-   * Whether the balance at the start of the range plus every booked row of the currency up to the
-   * last refresh gives the balance at the last refresh. Pending and denied records are not part of
-   * the sum; copies of a record count once; two different records under one identifier leave the
-   * balance unchecked, since the core delivers neither.
+   * Whether the total balance at the start of the range plus every record of the currency that
+   * moves it, up to the last refresh, gives the total balance at the last refresh. A record moves
+   * it with its amount and fee when it is delivered, pending (holds included) or the release of a
+   * hold, as the total balance of one real account moved; denied records do not. Copies of a record
+   * count once; two different delivered records under one identifier leave the balance unchecked,
+   * since the core delivers neither.
    */
-  private Balance balance(PayPalTransactions reading, String currency) {
+  private Balance balance(PayPalTransactions reading, String currency, PayPalHolds pairs) {
     if (check == BalanceCheck.OFF || run.current == null) {
       return Balance.NOT_CHECKED;
     }
@@ -306,8 +328,14 @@ public final class PayPalSource implements TransactionSource {
       return Balance.NOT_CHECKED;
     }
     Set<PayPalTransaction> booked = new LinkedHashSet<>();
+    Set<PayPalTransaction> moving = new LinkedHashSet<>();
     for (PayPalTransaction record : reading.transactions()) {
-      if (record.deliverable() && record.amount().currency().equals(currency)) {
+      if (!record.amount().currency().equals(currency)) {
+        continue;
+      }
+      if (pairs.isRelease(record) || record.status() == PayPalStatus.PENDING) {
+        moving.add(record);
+      } else if (record.deliverable()) {
         booked.add(record);
       }
     }
@@ -320,8 +348,9 @@ public final class PayPalSource implements TransactionSource {
       return Balance.NOT_CHECKED;
     }
     Instant until = end;
+    moving.addAll(booked);
     BigDecimal sum =
-        booked.stream()
+        moving.stream()
             .filter(record -> record.initiated().isBefore(until))
             .map(record ->
                 record.hasFee()
@@ -373,6 +402,7 @@ public final class PayPalSource implements TransactionSource {
     private final boolean balancesRefused;
     private LocalDate from;
     private PayPalTransactions reading;
+    private PayPalHolds holds;
     private SourceException failure;
     private final Map<Instant, Optional<PayPalBalances>> balancesAt = new HashMap<>();
 
@@ -382,24 +412,34 @@ public final class PayPalSource implements TransactionSource {
     }
 
     /**
-     * The records from the start of the local day {@code from} until now, read once per run; a
+     * The records from the start of the local day {@code from} until now, read once per run with
+     * their holds and releases; when a record references a transaction the reading does not hold,
+     * the {@link PayPalClient#LOOK_BACK} before it is read as well, only to resolve references. A
      * failure is kept as well, so the other currencies of the merchant do not ask PayPal again.
      */
     PayPalTransactions reading(LocalDate from) throws SourceException {
       if (!from.equals(this.from)) {
         this.from = from;
         this.reading = null;
+        this.holds = null;
         this.failure = null;
         Instant start = from.atStartOfDay(zone).toInstant();
         Instant now = clock.instant();
         if (!start.isBefore(now)) {
           reading = new PayPalTransactions(List.of(), List.of(), 0, 0, 0, start, false, null);
+          holds = new PayPalHolds(List.of(), List.of());
         } else {
           try {
-            reading =
+            PayPalTransactions read =
                 current == null
                     ? client.verifiedTransactions(start, now)
                     : client.transactions(start, now);
+            List<PayPalTransaction> earlier =
+                PayPalHolds.needsLookBack(read.transactions())
+                    ? client.lookBack(read.readFrom(), current == null).transactions()
+                    : List.of();
+            holds = new PayPalHolds(read.transactions(), earlier);
+            reading = read;
           } catch (PayPalException e) {
             failure = new SourceException(e.getMessage());
           }

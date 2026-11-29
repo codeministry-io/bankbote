@@ -255,7 +255,7 @@ class DeliveryHealthIndicatorTest {
                             0,
                             null,
                             null,
-                            new SourceDetails(2, 1, SourceDetails.Balance.DIFFERS, true))),
+                            new SourceDetails(2, 3, 4, 5, 1, SourceDetails.Balance.DIFFERS, true))),
                     null)),
             List.of(),
             null);
@@ -267,6 +267,8 @@ class DeliveryHealthIndicatorTest {
         .contains(
             "{name=wallet, accounts=1, successful=true, error=null, notes=[read 3 of 3 pieces of"
                 + " the range]}")
-        .contains("withBankId=0, error=null, denied=2, outsideWindow=1, balance=differs}");
+        .contains(
+            "withBankId=0, error=null, denied=2, holds=3, releases=4, unresolvedReleases=5,"
+                + " outsideWindow=1, balance=differs}");
   }
 }

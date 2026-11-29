@@ -78,6 +78,13 @@ class BankbotePayPalServiceTest {
           "6AB34567CD890123E",
           "7AB34567CD890123E",
           "8AB34567CD890123E",
+          "1HD34567CD890123E",
+          "2HD34567CD890123E",
+          "3HD34567CD890123E",
+          "4HD34567CD890123E",
+          "5HD34567CD890123E",
+          "33.33",
+          "44.44",
           "Erika",
           "Example-",
           "buyer-",
@@ -537,6 +544,63 @@ class BankbotePayPalServiceTest {
     assertThat(account(read, "PAYPAL:CD…MN:EUR").details().balance().value())
         .isNotEqualTo("not checked");
     assertThat(balanceRequests(paypalB)).isGreaterThan(afterRemembered);
+    assertNothingOfPayPal(output.getAll());
+    assertNothingOfPayPal(health.body());
+  }
+
+  @Test
+  @Order(10)
+  void aReleasedHoldBecomesNoRowAndAReleaseWithoutItsHoldFailsTheAccount(CapturedOutput output)
+      throws Exception {
+    int before = rows(erpA, "PayPal EUR - A").size();
+    Row hold = paypalA.hold("1HD34567CD890123E", at(2), "-33.33", "EUR");
+    paypalA.release("2HD34567CD890123E", at(1), hold);
+    paypalA.transaction("3HD34567CD890123E", at(1), "-33.33", "EUR").event("T0500");
+    Row orphan =
+        paypalA
+            .transaction("4HD34567CD890123E", at(1), "44.44", "EUR")
+            .event("T1105")
+            .info("paypal_reference_id", "5HD34567CD890123E");
+
+    RunReport withOrphan = run();
+    HttpResponse<String> health = call("GET", "/actuator/health");
+    paypalA.remove(orphan);
+    RunReport next = run();
+    RunReport again = run();
+
+    AccountReport eur = account(withOrphan, "PAYPAL:AB…MN:EUR");
+    assertThat(eur.delivered()).isEqualTo(1);
+    assertThat(eur.failed()).isEqualTo(1);
+    assertThat(eur.error()).isEqualTo("1 transaction(s) cannot be read at the source");
+    assertThat(eur.details().holds()).isEqualTo(1);
+    assertThat(eur.details().releases()).isEqualTo(1);
+    assertThat(eur.details().unresolvedReleases()).isEqualTo(1);
+    assertThat(eur.successful()).isFalse();
+    assertThat(rows(erpA, "PayPal EUR - A")).hasSize(before + 1);
+    assertThat(row(erpA, "PayPal EUR - A", "T0500").get("withdrawal").decimalValue())
+        .isEqualByComparingTo("33.33");
+    assertThat(rows(erpA, "PayPal EUR - A"))
+        .noneSatisfy(
+            doc -> assertThat(doc.get("transaction_type").asString()).isIn("T1501", "T1105"));
+    AccountReport fixed = account(next, "PAYPAL:AB…MN:EUR");
+    assertThat(fixed.delivered()).isZero();
+    assertThat(fixed.successful()).isTrue();
+    assertThat(fixed.details().unresolvedReleases()).isZero();
+    assertThat(account(again, "PAYPAL:AB…MN:EUR").delivered()).isZero();
+    assertThat(rows(erpA, "PayPal EUR - A")).hasSize(before + 1);
+    JsonNode reported =
+        JsonMapper.builder()
+            .build()
+            .readTree(health.body())
+            .at("/components/delivery/details/lastRun/targets/0/accounts/1");
+    assertThat(reported.at("/holds").asInt()).isEqualTo(1);
+    assertThat(reported.at("/releases").asInt()).isEqualTo(1);
+    assertThat(reported.at("/unresolvedReleases").asInt()).isEqualTo(1);
+    assertThat(output.getAll())
+        .contains("holds 1, releases 1, unresolved releases 1, outside window")
+        .contains(
+            "cannot be read: the record releases a hold that is neither in the reading nor in the"
+                + " 29 days before it");
     assertNothingOfPayPal(output.getAll());
     assertNothingOfPayPal(health.body());
   }
