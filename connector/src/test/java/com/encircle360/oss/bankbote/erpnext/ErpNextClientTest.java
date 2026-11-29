@@ -95,7 +95,7 @@ class ErpNextClientTest {
     assertThat(erp.requests()).hasSize(3);
     assertThat(erp.requests().getFirst().uri().getQuery())
         .contains("filters=[[\"is_company_account\",\"=\",1]]")
-        .contains("fields=[\"name\",\"iban\"]")
+        .contains("fields=[\"name\",\"iban\",\"bank_account_no\"]")
         .contains("limit_start=0");
   }
 
@@ -298,6 +298,17 @@ class ErpNextClientTest {
         .containsExactly(new CompanyBankAccount("A", ""), new CompanyBankAccount("B", ""));
     assertThat(new CompanyBankAccount("A", "DE17123456780000000001").toString())
         .isEqualTo("CompanyBankAccount[name=A]");
+  }
+
+  @Test
+  void readsTheAccountNumberOfACompanyBankAccountAsErpNextHoldsIt() throws ErpNextException {
+    erp.bankAccountNo("Wallet - A", " wallet:abcdefghjklmn:eur", true);
+
+    assertThat(client.companyBankAccounts())
+        .containsExactly(new CompanyBankAccount("Wallet - A", "", " wallet:abcdefghjklmn:eur"));
+    assertThat(new CompanyBankAccount("A", "", "WALLET:ABCDEFGHJKLMN:EUR").toString())
+        .isEqualTo("CompanyBankAccount[name=A]");
+    assertThat(new CompanyBankAccount("A", "DE17123456780000000001").bankAccountNo()).isEmpty();
   }
 
   @Test
