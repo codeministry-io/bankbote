@@ -23,6 +23,7 @@ import java.util.Deque;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Optional;
 import java.util.Set;
 import java.util.regex.Pattern;
 import javax.net.ssl.SSLContext;
@@ -50,7 +51,10 @@ public final class PayPalClient {
   /** The scope of {@code GET /v1/reporting/transactions}. */
   public static final String SEARCH_SCOPE = "https://uri.paypal.com/services/reporting/search/read";
 
-  /** The scope of {@code GET /v1/reporting/balances}. */
+  /**
+   * The scope the specification names for {@code GET /v1/reporting/balances}. The client does not
+   * decide on it: PayPal answered the balances to a token without it in one real account.
+   */
   public static final String BALANCES_SCOPE =
       "https://uri.paypal.com/services/reporting/balances/read";
 
@@ -82,6 +86,7 @@ public final class PayPalClient {
   private static final String TRANSACTIONS = "v1/reporting/transactions";
   private static final String BALANCES = "v1/reporting/balances";
   private static final String RESULTSET_TOO_LARGE = "RESULTSET_TOO_LARGE";
+  private static final String NOT_AUTHORIZED = "NOT_AUTHORIZED";
   private static final Pattern ERROR_NAME = Pattern.compile("[A-Za-z_]{1,64}");
   private static final Pattern DEBUG_ID = Pattern.compile("[A-Za-z0-9]{1,64}");
   private static final Pattern TOKEN_VALUE = Pattern.compile("[\\x21-\\x7E]{1,8192}");
@@ -101,6 +106,7 @@ public final class PayPalClient {
     private final String authorization;
     private final Instant reuseUntil;
     private final Set<String> scopes;
+    private boolean balancesRefused;
 
     Token(String authorization, Instant reuseUntil, Set<String> scopes) {
       this.authorization = authorization;
@@ -265,24 +271,19 @@ public final class PayPalClient {
   }
 
   /**
-   * Whether the token carries the optional {@link #BALANCES_SCOPE}; fails as {@link #transactions}
-   * does when it lacks {@link #SEARCH_SCOPE}. A token without the optional scope is kept until it
-   * is renewed before its end, so an app that gains the scope is seen with the next token.
-   */
-  public synchronized boolean balancesReadable() throws PayPalException {
-    return require(SEARCH_SCOPE, new Budget(rateLimitWait)).scopes().contains(BALANCES_SCOPE);
-  }
-
-  /**
-   * The balances of the account, now or at a time.
+   * The balances of the account, now or at a time, whatever the token's {@code scope} says about
+   * them; the token must carry {@link #SEARCH_SCOPE}, without which no reading works.
    *
    * @param asOfTime the time to list the balances at, or null for the last refreshed balances
    */
   public synchronized PayPalBalances balances(Instant asOfTime) throws PayPalException {
-    Budget budget = new Budget(rateLimitWait);
-    require(BALANCES_SCOPE, budget);
+    return balances(asOfTime, new Budget(rateLimitWait));
+  }
+
+  private PayPalBalances balances(Instant asOfTime, Budget budget) throws PayPalException {
+    requireSearchScope(budget);
     String query = asOfTime == null ? "" : "as_of_time=" + QUERY_TIME.format(asOfTime);
-    JsonNode answer = get(BALANCES, query, BALANCES_SCOPE, budget);
+    JsonNode answer = get(BALANCES, query, false, budget);
     try {
       return PayPalValues.balances(answer);
     } catch (IllegalArgumentException e) {
@@ -297,7 +298,35 @@ public final class PayPalClient {
    * otherwise, so a swapped secret never delivers one company's PayPal into another's ERPNext.
    */
   public synchronized PayPalBalances verifiedBalances() throws PayPalException {
-    PayPalBalances balances = balances(null);
+    return verified(balances(null));
+  }
+
+  /**
+   * The checked current balances, or empty when PayPal refuses them to the app with HTTP 403 {@code
+   * NOT_AUTHORIZED}, the error the specification documents for insufficient permissions. A refusal
+   * is remembered with the token, so the balances are asked for once per token and not in every run
+   * while PayPal refuses them; the next token asks again. Every other failure stays one.
+   */
+  public synchronized Optional<PayPalBalances> verifiedBalancesUnlessRefused()
+      throws PayPalException {
+    Budget budget = new Budget(rateLimitWait);
+    if (requireSearchScope(budget).balancesRefused) {
+      return Optional.empty();
+    }
+    PayPalBalances balances;
+    try {
+      balances = balances(null, budget);
+    } catch (PayPalException e) {
+      if (e.kind() != Kind.NOT_AUTHORIZED) {
+        throw e;
+      }
+      token.balancesRefused = true;
+      return Optional.empty();
+    }
+    return Optional.of(verified(balances));
+  }
+
+  private PayPalBalances verified(PayPalBalances balances) throws PayPalException {
     if (!merchantId.equals(balances.accountId())) {
       throw new PayPalException(
           Kind.WRONG_ACCOUNT,
@@ -323,8 +352,8 @@ public final class PayPalClient {
 
   /**
    * The records of {@link #transactions}, returned only when every answer of the whole range names
-   * the configured merchant as {@code account_number}; the check for an app without {@link
-   * #BALANCES_SCOPE}. Fails closed when an answer names no account, when the answers name different
+   * the configured merchant as {@code account_number}; the check for an app whose balances PayPal
+   * refuses. Fails closed when an answer names no account, when the answers name different
    * accounts, when the one they name is another than the merchant, and when no answer was read.
    */
   public synchronized PayPalTransactions verifiedTransactions(Instant from, Instant to)
@@ -335,9 +364,8 @@ public final class PayPalClient {
       throw new PayPalException(
           Kind.UNVERIFIED_ACCOUNT,
           prefix()
-              + " named no account_number in the transaction search, and the app lacks the scope "
-              + BALANCES_SCOPE
-              + " to check the account id through the balances");
+              + " named no account_number in the transaction search, and without the balances"
+              + " nothing else identifies the account");
     }
     if (named.size() > 1) {
       throw new PayPalException(
@@ -373,7 +401,7 @@ public final class PayPalClient {
       throw new IllegalArgumentException("the range must begin before it ends");
     }
     Budget budget = new Budget(rateLimitWait);
-    require(SEARCH_SCOPE, budget);
+    requireSearchScope(budget);
     Instant now = clock.instant();
     Instant history =
         ceilToSeconds(now.atOffset(ZoneOffset.UTC).minusYears(3).toInstant().plus(MARGIN));
@@ -462,7 +490,7 @@ public final class PayPalClient {
                   + PAGE_SIZE
                   + "&page="
                   + page,
-              SEARCH_SCOPE,
+              true,
               budget);
       JsonNode totalPages = answer.path("total_pages");
       if (!totalPages.isIntegralNumber()
@@ -497,34 +525,24 @@ public final class PayPalClient {
   }
 
   /**
-   * The token, when it carries {@code scope}. A token without {@link #SEARCH_SCOPE}, which every
-   * reading needs, is dropped, so that the next call asks PayPal again instead of failing with it
-   * until it expires; one that lacks only the optional {@link #BALANCES_SCOPE} is kept. The message
-   * names only the two scopes the client knows, never the token's other scopes.
+   * The token, when it carries {@link #SEARCH_SCOPE}, which every reading needs. A token without it
+   * is dropped, so that the next call asks PayPal again instead of failing with it until it
+   * expires. The message names only that scope: what else the token lists is not shown, and a
+   * missing {@link #BALANCES_SCOPE} means nothing, since PayPal may answer the balances anyway.
    */
-  private Token require(String scope, Budget budget) throws PayPalException {
+  private Token requireSearchScope(Budget budget) throws PayPalException {
     Token current = token(budget);
-    if (current.scopes().contains(scope)) {
+    if (current.scopes().contains(SEARCH_SCOPE)) {
       return current;
     }
-    if (!current.scopes().contains(SEARCH_SCOPE)) {
-      token = null;
-    }
-    String other = scope.equals(SEARCH_SCOPE) ? BALANCES_SCOPE : SEARCH_SCOPE;
-    String lacks = "the PayPal app of merchant " + masked + " lacks the scope";
+    token = null;
     throw new PayPalException(
         Kind.MISSING_SCOPE,
-        current.scopes().contains(other)
-            ? lacks + " " + scope + ", " + purpose(scope) + " (it has " + other + ")"
-            : lacks
-                + "s "
-                + scope
-                + ", "
-                + purpose(scope)
-                + ", and "
-                + other
-                + ", "
-                + purpose(other));
+        "the PayPal app of merchant "
+            + masked
+            + " lacks the scope "
+            + SEARCH_SCOPE
+            + ", which reading the transactions needs");
   }
 
   /** {@code account_number} of a search answer as specified, or the empty text without one. */
@@ -536,12 +554,6 @@ public final class PayPalClient {
       throw invalid("with an account_number that is not as specified");
     }
     return value.stringValue();
-  }
-
-  private static String purpose(String scope) {
-    return scope.equals(SEARCH_SCOPE)
-        ? "which reading the transactions needs"
-        : "which reading the balances and checking the account id need";
   }
 
   private Token token(Budget budget) throws PayPalException {
@@ -593,12 +605,16 @@ public final class PayPalClient {
     return token;
   }
 
-  private JsonNode get(String path, String query, String scope, Budget budget)
+  /**
+   * @param searchScope whether a token renewed on the way must carry {@link #SEARCH_SCOPE} too; the
+   *     balances take any token PayPal issues, and the next reading checks it
+   */
+  private JsonNode get(String path, String query, boolean searchScope, Budget budget)
       throws PayPalException {
     URI uri = base.resolve(query.isEmpty() ? path : path + "?" + query);
     boolean renewed = false;
     while (true) {
-      Token current = require(scope, budget);
+      Token current = searchScope ? requireSearchScope(budget) : token(budget);
       Answer answer =
           exchange(
               HttpRequest.newBuilder(uri)
@@ -685,7 +701,7 @@ public final class PayPalClient {
       return new PayPalException(
           Kind.UNAVAILABLE, text + ", a redirect, which Bankbote does not follow", status);
     }
-    if (status == 403) {
+    if (status == 403 && name.equals(" " + NOT_AUTHORIZED)) {
       return new PayPalException(
           Kind.NOT_AUTHORIZED,
           text + "; the app may lack the feature or the account may not allow it",
