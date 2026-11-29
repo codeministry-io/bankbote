@@ -2,6 +2,13 @@
 
 Alle nennenswerten Änderungen an Bankbote stehen in dieser Datei. Das Format folgt [Keep a Changelog](https://keepachangelog.com/de/1.1.0/), die Versionen [Semantic Versioning](https://semver.org/lang/de/). Ein Release bekommt einen Abschnitt `## [X.Y.Z] - JJJJ-MM-TT`; der Workflow Release übernimmt ihn in die Release-Notes.
 
+## [Unreleased]
+
+### Geändert
+
+- **PayPal: Die Salden werden gelesen, wenn PayPal sie gibt, gleich was der Token über Scopes sagt.** Bisher las Bankbote die Salden nur, wenn `scope` des Tokens `https://uri.paypal.com/services/reporting/balances/read` nannte. In einem echten Geschäftskonto gab PayPal die Salden aber auch einem Token ohne diesen Scope heraus, und `account_id` war die Händler-ID; die Quelle ließ so Prüfung und Abgleich des Saldos aus, die möglich waren. Jetzt fragt jeder Lauf die Salden einmal an. Mit HTTP 200 gilt die Prüfung an `account_id` und der Abgleich wie konfiguriert. Nur HTTP 403 `NOT_AUTHORIZED`, PayPals dokumentierte Antwort auf fehlende Rechte, gilt als Verweigerung: dann wie bisher ohne Scope Prüfung an `account_number` der Umsatzsuche, `not checked` mit dem Hinweis `the balances are not checked: PayPal refuses the balances to the app (HTTP 403 NOT_AUTHORIZED), so the account_number of the transaction search identifies the account`. Die Verweigerung merkt sich Bankbote mit dem Token, so dass höchstens eine solche Anfrage je Token entsteht und nicht eine je Lauf. Jeder andere Fehler der Salden, auch ein HTTP 403 unter anderem Namen, bleibt ein Fehler der Quelle, und der Händler bekommt in diesem Lauf nichts. Siehe [PayPal](docs/paypal.md#scopes-und-die-app-bei-paypal).
+- **PayPal: Die Meldung über einen fehlenden Scope nennt nur den Scope der Umsatzsuche**, etwa `the PayPal app of merchant AB…MN lacks the scope https://uri.paypal.com/services/reporting/search/read, which reading the transactions needs`. Den Scope der Salden nennt sie nicht mehr, denn sein Fehlen in der Liste sagt nichts darüber, ob PayPal die Salden gibt. Ohne Salden heißt die Meldung über eine Umsatzsuche ohne `account_number` jetzt `… named no account_number in the transaction search, and without the balances nothing else identifies the account`.
+
 ## [0.5.1] - 2026-11-29
 
 ### Geändert

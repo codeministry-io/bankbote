@@ -33,16 +33,16 @@ import java.util.stream.Stream;
  * {@code PAYPAL:<MERCHANTID>:<CUR>}, which a company Bank Account of ERPNext holds in {@code
  * bank_account_no}.
  *
- * <p>Each run begins with {@link #accounts()}, which checks that the balances belong to the
- * configured merchant and fails closed otherwise. An app without the scope of the balances is
- * checked instead through {@code account_number} of every answer of the transaction search, before
- * the reading is handed on; its accounts are then only the routed currencies, and the balance is
- * not checked. The first account that asks for transactions reads the whole window of the merchant
- * in all currencies, once per run; the others take their share of the same reading. Every record
- * identifies itself by PayPal's {@code transaction_id}, the UTC day of its initiation and the part,
- * {@code m} for the gross row and {@code f} for the fee row, so neither complete days nor a stable
- * order are needed. The id of a row at the source is its position in the reading, never PayPal's
- * id, since it reaches logs.
+ * <p>Each run begins with {@link #accounts()}, which asks for the balances, whatever the token's
+ * scopes say, checks that they belong to the configured merchant and fails closed otherwise. When
+ * PayPal refuses the balances to the app, the merchant is checked instead through {@code
+ * account_number} of every answer of the transaction search, before the reading is handed on; its
+ * accounts are then only the routed currencies, and the balance is not checked. The first account
+ * that asks for transactions reads the whole window of the merchant in all currencies, once per
+ * run; the others take their share of the same reading. Every record identifies itself by PayPal's
+ * {@code transaction_id}, the UTC day of its initiation and the part, {@code m} for the gross row
+ * and {@code f} for the fee row, so neither complete days nor a stable order are needed. The id of
+ * a row at the source is its position in the reading, never PayPal's id, since it reaches logs.
  */
 public final class PayPalSource implements TransactionSource {
 
@@ -51,9 +51,9 @@ public final class PayPalSource implements TransactionSource {
 
   private static final String UNKNOWN_STATUS = "transaction_status is none of S, P, D and V";
   private static final String WITHOUT_BALANCES =
-      "the balances are not checked: the PayPal app lacks the scope "
-          + PayPalClient.BALANCES_SCOPE
-          + ", so the account_number of the transaction search identifies the account";
+      "the balances are not checked: PayPal refuses the balances to the app (HTTP 403"
+          + " NOT_AUTHORIZED), so the account_number of the transaction search identifies the"
+          + " account";
 
   /** How the check of the balance counts. */
   public enum BalanceCheck {
@@ -124,15 +124,16 @@ public final class PayPalSource implements TransactionSource {
         && key.value().startsWith(KEY_PREFIX + ":" + merchantId + ":");
   }
 
-  /** Begins a run: the balances of the merchant, checked, and one account per currency. */
+  /**
+   * Begins a run: the balances of the merchant, checked, and one account per currency; without
+   * them, when PayPal refuses them, the routed currencies.
+   */
   @Override
   public synchronized List<SourceAccount> accounts() throws SourceException {
     run = null;
-    PayPalBalances balances = null;
+    PayPalBalances balances;
     try {
-      if (client.balancesReadable()) {
-        balances = verifiedBalancesIfTheTokenStillHasTheScope();
-      }
+      balances = client.verifiedBalancesUnlessRefused().orElse(null);
     } catch (PayPalException e) {
       throw new SourceException(e.getMessage());
     }
@@ -144,21 +145,6 @@ public final class PayPalSource implements TransactionSource {
     return currencies.stream()
         .map(currency -> SourceAccount.withNumber(currency, key(merchantId, currency), currency))
         .toList();
-  }
-
-  /**
-   * The checked balances, or null when the token PayPal renewed during the check lacks their scope;
-   * the merchant is then checked through the transaction search.
-   */
-  private PayPalBalances verifiedBalancesIfTheTokenStillHasTheScope() throws PayPalException {
-    try {
-      return client.verifiedBalances();
-    } catch (PayPalException e) {
-      if (e.kind() == PayPalException.Kind.MISSING_SCOPE) {
-        return null;
-      }
-      throw e;
-    }
   }
 
   @Override
@@ -210,7 +196,7 @@ public final class PayPalSource implements TransactionSource {
       return List.of();
     }
     List<String> notes = new ArrayList<>();
-    if (run.withoutBalancesScope) {
+    if (run.balancesRefused) {
       notes.add(WITHOUT_BALANCES);
     }
     PayPalTransactions reading = run.reading;
@@ -226,7 +212,7 @@ public final class PayPalSource implements TransactionSource {
           "the range was cut to PayPal's history of three years and begins "
               + LocalDate.ofInstant(reading.readFrom(), zone));
     }
-    if (run.withoutBalancesScope) {
+    if (run.balancesRefused) {
       Set<String> unrouted = new TreeSet<>();
       reading.transactions().stream()
           .map(record -> record.amount().currency())
@@ -384,15 +370,15 @@ public final class PayPalSource implements TransactionSource {
    */
   private final class Run {
     private final PayPalBalances current;
-    private final boolean withoutBalancesScope;
+    private final boolean balancesRefused;
     private LocalDate from;
     private PayPalTransactions reading;
     private SourceException failure;
     private final Map<Instant, Optional<PayPalBalances>> balancesAt = new HashMap<>();
 
-    Run(PayPalBalances current, boolean withoutBalancesScope) {
+    Run(PayPalBalances current, boolean balancesRefused) {
       this.current = current;
-      this.withoutBalancesScope = withoutBalancesScope;
+      this.balancesRefused = balancesRefused;
     }
 
     /**

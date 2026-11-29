@@ -137,9 +137,9 @@ class PayPalSourceTest {
   }
 
   private static final String WITHOUT_BALANCES =
-      "the balances are not checked: the PayPal app lacks the scope"
-          + " https://uri.paypal.com/services/reporting/balances/read, so the account_number of the"
-          + " transaction search identifies the account";
+      "the balances are not checked: PayPal refuses the balances to the app (HTTP 403"
+          + " NOT_AUTHORIZED), so the account_number of the transaction search identifies the"
+          + " account";
 
   private long tokenRequests() {
     return paypal.server().requests().stream()
@@ -154,7 +154,7 @@ class PayPalSourceTest {
   }
 
   @Test
-  void withoutTheScopeOfTheBalancesTheSearchChecksTheMerchantAndTheBalanceIsNotChecked()
+  void whenPayPalRefusesTheBalancesTheSearchChecksTheMerchantAndTheBalanceIsNotChecked()
       throws Exception {
     paypal.scopes(FakePayPal.SEARCH_SCOPE);
     paypal.balance("EUR", "0.00", "0.00", "0.00").balance("USD", "0.00", "0.00", "0.00");
@@ -176,12 +176,50 @@ class PayPalSourceTest {
         .containsExactly(
             WITHOUT_BALANCES,
             "records in CHF, GBP have no account in bankbote.accounts and are not delivered");
-    assertThat(balanceRequests()).isZero();
+    assertThat(balanceRequests()).isEqualTo(1);
     assertThat(tokenRequests()).isEqualTo(1);
   }
 
   @Test
-  void withoutTheScopeOfTheBalancesAnotherAccountNumberFailsEveryCurrencyBeforeAnyRecordIsHandedOn()
+  void theBalancesAreReadWhenPayPalAnswersThemAlthoughTheTokenLacksTheirScope() throws Exception {
+    paypal.scopes(FakePayPal.SEARCH_SCOPE).balancesWithoutScope().accountNumbers("CD2EFGHJK3LMN");
+    paypal.balanceSince(Instant.MIN, "EUR", "100.00", "100.00", "0.00");
+    paypal.balanceSince(Instant.parse("2026-11-25T00:00:00Z"), "EUR", "110.00", "110.00", "0.00");
+    paypal.balance("USD", "0.00", "0.00", "0.00");
+    paypal.transaction("7XY12345AB678901C", "2026-11-20T10:15:30Z", "10.00", "EUR");
+    PayPalSource source = source("EUR");
+
+    assertThat(source.accounts()).containsExactly(account("EUR"), account("USD"));
+    SourceEntries eur = source.transactions(account("EUR"), FROM);
+
+    assertThat(booked(eur)).hasSize(1);
+    assertThat(eur.details().balance()).isEqualTo(Balance.MATCHES);
+    assertThat(source.notes()).isEmpty();
+  }
+
+  @Test
+  void anotherFailureOfTheBalancesFailsTheMerchantAndIsNoRefusal() throws Exception {
+    paypal.balance("EUR", "0.00", "0.00", "0.00");
+    var real = paypal.handlerForTests();
+    paypal
+        .server()
+        .handler(request ->
+            request.uri().getPath().equals("/v1/reporting/balances")
+                ? com.encircle360.oss.bankbote.testing.FakeHttpServer.Response.json(
+                    403, "{\"name\":\"PERMISSION_DENIED\"}")
+                : real.handle(request));
+    PayPalSource source = source("EUR");
+
+    assertThatThrownBy(source::accounts)
+        .isInstanceOf(SourceException.class)
+        .hasMessage("PayPal for merchant AB…MN answered HTTP 403 PERMISSION_DENIED");
+    assertThatThrownBy(source::accounts).isInstanceOf(SourceException.class);
+    assertThat(balanceRequests()).isEqualTo(2);
+    assertThat(source.notes()).isEmpty();
+  }
+
+  @Test
+  void withoutTheBalancesAnotherAccountNumberFailsEveryCurrencyBeforeAnyRecordIsHandedOn()
       throws Exception {
     paypal.scopes(FakePayPal.SEARCH_SCOPE).accountNumbers("CD2EFGHJK3LMN");
     paypal.transaction("7XY12345AB678901C", "2026-11-20T10:15:30Z", "10.00", "EUR");
@@ -204,7 +242,7 @@ class PayPalSourceTest {
   }
 
   @Test
-  void withoutTheScopeOfTheBalancesASearchThatNamesNoAccountFailsClosed() throws Exception {
+  void withoutTheBalancesASearchThatNamesNoAccountFailsClosed() throws Exception {
     paypal.scopes(FakePayPal.SEARCH_SCOPE).accountNumbers((String) null);
     paypal.transaction("7XY12345AB678901C", "2026-11-20T10:15:30Z", "10.00", "EUR");
     PayPalSource source = source("EUR");
@@ -213,13 +251,12 @@ class PayPalSourceTest {
     assertThatThrownBy(() -> source.transactions(account("EUR"), FROM))
         .isInstanceOf(SourceException.class)
         .hasMessage(
-            "PayPal for merchant AB…MN named no account_number in the transaction search, and the"
-                + " app lacks the scope https://uri.paypal.com/services/reporting/balances/read to"
-                + " check the account id through the balances");
+            "PayPal for merchant AB…MN named no account_number in the transaction search, and"
+                + " without the balances nothing else identifies the account");
   }
 
   @Test
-  void aTokenRenewedWithoutTheScopeOfTheBalancesDuringTheCheckReadsThroughTheSearch()
+  void aTokenRenewedDuringTheCheckWhoseBalancesPayPalRefusesReadsThroughTheSearch()
       throws Exception {
     paypal.balance("EUR", "0.00", "0.00", "0.00");
     paypal.transaction("7XY12345AB678901C", "2026-11-20T10:15:30Z", "10.00", "EUR");
@@ -233,7 +270,7 @@ class PayPalSourceTest {
   }
 
   @Test
-  void withTheScopeOfTheBalancesTheAccountNumberOfTheSearchIsNotConsulted() throws Exception {
+  void withTheBalancesTheAccountNumberOfTheSearchIsNotConsulted() throws Exception {
     paypal.balance("EUR", "0.00", "0.00", "0.00").accountNumbers("CD2EFGHJK3LMN");
     paypal.transaction("7XY12345AB678901C", "2026-11-20T10:15:30Z", "10.00", "EUR");
 
@@ -264,8 +301,7 @@ class PayPalSourceTest {
         .hasMessage(
             "the PayPal app of merchant AB…MN lacks the scope"
                 + " https://uri.paypal.com/services/reporting/search/read, which reading the"
-                + " transactions needs (it has"
-                + " https://uri.paypal.com/services/reporting/balances/read)");
+                + " transactions needs");
     paypal.scopes(FakePayPal.SEARCH_SCOPE, FakePayPal.BALANCES_SCOPE);
 
     assertThat(read(source, "EUR").transactions()).hasSize(1);

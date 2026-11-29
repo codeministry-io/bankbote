@@ -454,8 +454,7 @@ class BankbotePayPalServiceTest {
     String lacks =
         "the PayPal app of merchant AB…MN lacks the scope"
             + " https://uri.paypal.com/services/reporting/search/read, which reading the"
-            + " transactions needs (it has"
-            + " https://uri.paypal.com/services/reporting/balances/read)";
+            + " transactions needs";
     assertThat(reading.sourceError()).isNull();
     assertThat(account(reading, "PAYPAL:AB…MN:EUR").error()).isEqualTo(lacks);
     assertThat(account(reading, "PAYPAL:AB…MN:USD").error()).isEqualTo(lacks);
@@ -476,7 +475,7 @@ class BankbotePayPalServiceTest {
 
   @Test
   @Order(8)
-  void anAppWithOnlyTheSearchScopeIsCheckedThroughTheSearchAndItsBalanceIsNotChecked(
+  void anAppWhoseBalancesPayPalRefusesIsCheckedThroughTheSearchAndItsBalanceIsNotChecked(
       CapturedOutput output) throws Exception {
     int delivered = rows(erpB, "PayPal EUR - B").size();
     paypalB.scopes(FakePayPal.SEARCH_SCOPE).expireTokenOnce();
@@ -491,9 +490,9 @@ class BankbotePayPalServiceTest {
     paypalB.accountNumbers();
 
     String note =
-        "the balances are not checked: the PayPal app lacks the scope"
-            + " https://uri.paypal.com/services/reporting/balances/read, so the account_number of the"
-            + " transaction search identifies the account";
+        "the balances are not checked: PayPal refuses the balances to the app (HTTP 403"
+            + " NOT_AUTHORIZED), so the account_number of the transaction search identifies the"
+            + " account";
     assertThat(read.sourceError()).isNull();
     assertThat(read.sources().get(2).notes())
         .containsExactly(
@@ -516,5 +515,36 @@ class BankbotePayPalServiceTest {
           .doesNotContain(
               "9AB34567CD890123E", "9BB34567CD890123E", "9CB34567CD890123E", "EF2GHJKLM3NPQ");
     }
+  }
+
+  @Test
+  @Order(9)
+  void balancesThatPayPalAnswersWithoutTheScopeAreReadWithTheNextToken(CapturedOutput output)
+      throws Exception {
+    paypalB.balancesWithoutScope().expireTokenOnce();
+    long balancesBefore = balanceRequests(paypalB);
+
+    RunReport remembered = run();
+    long afterRemembered = balanceRequests(paypalB);
+    RunReport read = run();
+    HttpResponse<String> health = call("GET", "/actuator/health");
+
+    assertThat(remembered.sources().get(2).notes()).isNotEmpty();
+    assertThat(afterRemembered).isEqualTo(balancesBefore);
+    assertThat(read.sourceError()).isNull();
+    assertThat(read.sources().get(2).notes()).isEmpty();
+    assertThat(read.sources().get(2).accounts()).isEqualTo(1);
+    assertThat(account(read, "PAYPAL:CD…MN:EUR").details().balance().value())
+        .isNotEqualTo("not checked");
+    assertThat(balanceRequests(paypalB)).isGreaterThan(afterRemembered);
+    assertNothingOfPayPal(output.getAll());
+    assertNothingOfPayPal(health.body());
+  }
+
+  private static long balanceRequests(FakePayPal paypal) {
+    return front.server().requests().stream()
+        .filter(request -> request.uri().getPath().equals("/v1/reporting/balances"))
+        .filter(request -> front.accountOf(request) == paypal)
+        .count();
   }
 }
