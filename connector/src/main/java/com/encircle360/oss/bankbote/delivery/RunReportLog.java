@@ -1,7 +1,9 @@
 package com.encircle360.oss.bankbote.delivery;
 
+import com.encircle360.oss.bankbote.source.SourceDetails;
 import com.encircle360.oss.bankbote.statements.UnmappedDirectory;
 import java.time.Duration;
+import java.util.stream.Collectors;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -17,10 +19,15 @@ public final class RunReportLog {
 
   public static void log(RunReport report) {
     boolean severalSources = report.sources().size() > 1;
-    if (severalSources) {
+    boolean notes = report.sources().stream().anyMatch(source -> !source.notes().isEmpty());
+    if (severalSources || notes) {
       for (SourceReport source : report.sources()) {
         if (source.successful()) {
-          LOG.info("source {}: {} account(s)", source.name(), source.accounts());
+          LOG.info(
+              "source {}: {} account(s){}",
+              source.name(),
+              source.accounts(),
+              source.notes().stream().map(note -> "; " + note).collect(Collectors.joining()));
         } else {
           LOG.error("source {} cannot be read: {}", source.name(), source.error());
         }
@@ -38,7 +45,7 @@ public final class RunReportLog {
       for (AccountReport account : target.accounts()) {
         String line =
             "target {} account {}: found {}, delivered {}, existing {}, pending {}, failed {},"
-                + " with bank id {}{}{}";
+                + " with bank id {}{}{}{}";
         Object[] values = {
           target.name(),
           account.account(),
@@ -48,6 +55,7 @@ public final class RunReportLog {
           account.pending(),
           account.failed(),
           account.withBankId(),
+          details(account.details()),
           account.error() == null ? "" : " (" + account.error() + ")",
           statements(account.statements(), target.statementMode())
         };
@@ -89,6 +97,18 @@ public final class RunReportLog {
         report.startedAt() == null || report.finishedAt() == null
             ? 0
             : Duration.between(report.startedAt(), report.finishedAt()).toMillis());
+  }
+
+  private static String details(SourceDetails details) {
+    if (details == null) {
+      return "";
+    }
+    return "; denied "
+        + details.denied()
+        + ", outside window "
+        + details.outsideWindow()
+        + ", balance "
+        + details.balance().value();
   }
 
   private static String statements(StatementReport statements, String mode) {

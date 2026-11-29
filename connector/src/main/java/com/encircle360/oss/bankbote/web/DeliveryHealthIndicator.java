@@ -8,6 +8,7 @@ import com.encircle360.oss.bankbote.delivery.SourceReport;
 import com.encircle360.oss.bankbote.delivery.StatementReport;
 import com.encircle360.oss.bankbote.delivery.TargetReport;
 import com.encircle360.oss.bankbote.delivery.UnmappedAccount;
+import com.encircle360.oss.bankbote.source.SourceDetails;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -76,6 +77,9 @@ public class DeliveryHealthIndicator implements HealthIndicator {
     details.put("accounts", source.accounts());
     details.put("successful", source.successful());
     details.put("error", source.error());
+    if (!source.notes().isEmpty()) {
+      details.put("notes", source.notes());
+    }
     return details;
   }
 
@@ -110,6 +114,12 @@ public class DeliveryHealthIndicator implements HealthIndicator {
     details.put("failed", account.failed());
     details.put("withBankId", account.withBankId());
     details.put("error", account.error());
+    SourceDetails source = account.details();
+    if (source != null) {
+      details.put("denied", source.denied());
+      details.put("outsideWindow", source.outsideWindow());
+      details.put("balance", source.balance().value());
+    }
     StatementReport statements = account.statements();
     if (statements != null) {
       Map<String, Object> counts = new LinkedHashMap<>();

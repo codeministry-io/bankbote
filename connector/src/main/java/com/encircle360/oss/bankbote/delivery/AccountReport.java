@@ -1,6 +1,7 @@
 package com.encircle360.oss.bankbote.delivery;
 
 import com.encircle360.oss.bankbote.account.AccountKey;
+import com.encircle360.oss.bankbote.source.SourceDetails;
 
 /**
  * What a run did with one account. It holds counts and the masked key, never a purpose text or a
@@ -16,6 +17,7 @@ import com.encircle360.oss.bankbote.account.AccountKey;
  * @param withBankId the booked transactions found that carry an id the bank gave them
  * @param error the last error, or null
  * @param statements what happened to the electronic statements, or null when they are not delivered
+ * @param details what the source says about the account beyond its transactions, or null
  */
 public record AccountReport(
     String account,
@@ -27,7 +29,34 @@ public record AccountReport(
     int failed,
     int withBankId,
     String error,
-    StatementReport statements) {
+    StatementReport statements,
+    SourceDetails details) {
+
+  /** The report of an account without details of its source. */
+  public AccountReport(
+      String account,
+      AccountKey.Kind kind,
+      int found,
+      int delivered,
+      int existing,
+      int pending,
+      int failed,
+      int withBankId,
+      String error,
+      StatementReport statements) {
+    this(
+        account,
+        kind,
+        found,
+        delivered,
+        existing,
+        pending,
+        failed,
+        withBankId,
+        error,
+        statements,
+        null);
+  }
 
   /** The report of an account known by its IBAN. */
   public AccountReport(
@@ -76,13 +105,28 @@ public record AccountReport(
     return failed == 0 && error == null;
   }
 
-  /** Whether the transactions and the statements went through without a failure. */
+  /**
+   * Whether the transactions and the statements went through without a failure and no balance check
+   * that counts found a difference.
+   */
   public boolean successful() {
-    return transactionsSuccessful() && (statements == null || statements.successful());
+    return transactionsSuccessful()
+        && (statements == null || statements.successful())
+        && (details == null || !details.failsTheRun());
   }
 
   AccountReport withStatements(StatementReport report) {
     return new AccountReport(
-        account, kind, found, delivered, existing, pending, failed, withBankId, error, report);
+        account,
+        kind,
+        found,
+        delivered,
+        existing,
+        pending,
+        failed,
+        withBankId,
+        error,
+        report,
+        details);
   }
 }

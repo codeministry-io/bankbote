@@ -239,8 +239,7 @@ class DeliveryHealthIndicatorTest {
             LocalDate.of(2026, 11, 13),
             null,
             List.of(
-                new SourceReport(
-                    "wallet", 1, null, List.of("read 3 of 3 pieces of the range"))),
+                new SourceReport("wallet", 1, null, List.of("read 3 of 3 pieces of the range"))),
             List.of(
                 new TargetReport(
                     "company-b",
@@ -256,8 +255,7 @@ class DeliveryHealthIndicatorTest {
                             0,
                             null,
                             null,
-                            new SourceDetails(
-                                2, 1, SourceDetails.Balance.DIFFERS, true))),
+                            new SourceDetails(2, 1, SourceDetails.Balance.DIFFERS, true))),
                     null)),
             List.of(),
             null);

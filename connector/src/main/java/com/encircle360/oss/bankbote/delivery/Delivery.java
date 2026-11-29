@@ -12,6 +12,7 @@ import com.encircle360.oss.bankbote.erpnext.ExistingTransaction;
 import com.encircle360.oss.bankbote.erpnext.InsertedTransaction;
 import com.encircle360.oss.bankbote.erpnext.StatementDocument;
 import com.encircle360.oss.bankbote.source.SourceAccount;
+import com.encircle360.oss.bankbote.source.SourceDetails;
 import com.encircle360.oss.bankbote.source.SourceEntries;
 import com.encircle360.oss.bankbote.source.SourceEntries.Unreadable;
 import com.encircle360.oss.bankbote.source.SourceException;
@@ -223,10 +224,25 @@ public final class Delivery {
         clock.instant(),
         from,
         sourceError,
-        read,
+        withNotes(read, listed.keySet()),
         reports,
         unmapped,
         statements == null ? null : unmappedStatements());
+  }
+
+  /** The reports of the sources, each read one with the notes it has on this run. */
+  private static List<SourceReport> withNotes(List<SourceReport> read, Set<Source> listed) {
+    List<SourceReport> reports = new ArrayList<>();
+    for (SourceReport report : read) {
+      List<String> notes =
+          listed.stream()
+              .filter(source -> source.name().equals(report.name()))
+              .findFirst()
+              .map(source -> source.source().notes())
+              .orElse(List.of());
+      reports.add(new SourceReport(report.name(), report.accounts(), report.error(), notes));
+    }
+    return reports;
   }
 
   /**
@@ -590,6 +606,7 @@ public final class Delivery {
       } catch (SourceException e) {
         return tally.error(e.getMessage());
       }
+      tally.details = entries.details();
       tally.found = entries.transactions().size() + entries.unreadable().size();
       tally.failed = entries.unreadable().size();
       entries
@@ -824,6 +841,7 @@ public final class Delivery {
     private int failed;
     private int withBankId;
     private String error;
+    private SourceDetails details;
 
     Tally(AccountKey key) {
       this.key = key;
@@ -845,7 +863,8 @@ public final class Delivery {
           failed,
           withBankId,
           error,
-          null);
+          null,
+          details);
     }
   }
 }
