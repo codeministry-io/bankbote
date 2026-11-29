@@ -255,6 +255,38 @@ Dubletten dieser Art betreffen höchstens das Fenster eines Laufs und stehen in 
 
 Die Felder einer Zeile von PayPal, auch ihre Beschreibung und `reference_number`, stehen unter [PayPal](paypal.md#felder-in-erpnext).
 
+### Strukturierte Bankdaten
+
+Hat die Site des Ziels die App Bankbote, trägt ein neuer Bankumsatz zusätzlich die Felder der App ([App](app.md#strukturierte-bankdaten)). Sie sind Angaben der Quelle für Menschen: Keines gehört zur `transaction_id`, keines entscheidet, ob ein Umsatz schon in ERPNext ist, und nichts in ERPNext hängt an ihnen.
+
+| Feld der App | Hibiscus Server | PayPal |
+|---|---|---|
+| `bankbote_end_to_end_id` | `endtoendid`, ohne `NOTPROVIDED` und `NONREF` | leer |
+| `bankbote_mandate_reference` | `mandateid`, ebenso | leer |
+| `bankbote_creditor_id` | `creditorid`, ebenso, nur bei einer Belastung | leer |
+| `bankbote_transaction_code` | `gvcode` | leer |
+| `bankbote_transaction_code_addition` | `addkey` | leer |
+| `bankbote_purpose_code` | `purposecode` | leer |
+| `bankbote_paypal_bank_reference_id` | leer | `bank_reference_id`, nur in der Bruttozeile |
+| `bankbote_paypal_reference_id` | leer | `paypal_reference_id` vom Typ `TXN`, wenn nicht die eigene ID; Brutto- und Gebührenzeile |
+| `bankbote_original_currency`, `bankbote_original_amount` | leer: keine Spalte, siehe [Hibiscus Server](hibiscus.md#strukturierte-bankdaten) | leer: kein Originalbetrag eines Datensatzes, siehe [PayPal](paypal.md#felder-in-erpnext) |
+
+Jeder Wert ist beschnitten, wie die Quelle ihn hat; ein leerer Wert wird nicht gesendet, und ebenso einer über 140 Zeichen, denn eine gekürzte Kennung wäre eine andere. Die Ende-zu-Ende-Referenz steht weiter auch in `reference_number`. Warum Bankbote den Zweck nicht selbst nach `EREF+` und anderen Kennzeichen durchsucht und die Gläubiger-ID nur bei Belastungen liefert, steht unter [Hibiscus Server](hibiscus.md#strukturierte-bankdaten).
+
+**Nur an Ziele, die die Felder haben.** ERPNext übergeht bei einem Anlegen über die REST-API jedes Feld, das der DocType nicht hat, ohne Fehler und mit HTTP 200 (beobachtet an einem echten ERPNext 16 am 29.11.2026; `ErpNextIT` belegt es gegen ERPNext 16.61). Vor dem ersten neuen Umsatz oder Kontoauszug als Dokument fragt Bankbote deshalb je Ziel und Lauf einmal `bankbote.api.ping` und sendet nur die Felder, die die App unter `bank_transaction_fields` nennt:
+
+| Antwort auf `ping` | Umsätze | Bericht des Ziels |
+|---|---|---|
+| App mit API 1 und allen Feldern | mit den Feldern | nichts |
+| App mit API 1, die nur einen Teil der Felder nennt | mit diesen Feldern | `structured bank data is not stored in <Felder>: its Bankbote app does not name them` |
+| keine App (HTTP 417) | wie bisher, ohne die Felder | `structured bank data is not stored there: it has no Bankbote app` |
+| App ohne `bank_transaction_fields`, also vor dieser Version | ebenso | `… there: its Bankbote app is older and has none` |
+| andere API als 1 | ebenso | `… there: its Bankbote app speaks API 2` |
+| unlesbar, auch eine Liste, die keine Liste von Texten ist | ebenso | `… there: its Bankbote app answered the ping with something Bankbote cannot read` bzw. `… names them in a way Bankbote cannot read` |
+| nicht erreichbar, HTTP 5xx, Weiterleitung, Schlüssel abgelehnt | keine: das Ziel ist für den Rest des Laufs angehalten, wie bei jeder anderen Anfrage | der Fehler des Ziels |
+
+Der Hinweis ist kein Fehler: Lauf und Ziel bleiben erfolgreich, nichts wird deshalb wiederholt. Die Antwort gilt für den ganzen Lauf, auch für die Kontoauszüge im Modus `document`, die dieselbe Antwort prüfen. Ein Ziel, das in einem Lauf nichts Neues bekommt, wird nicht gefragt. Eine Einstellung je Ziel gibt es dafür nicht: Was die App eines Ziels hat, weiß nur sie, und ein Schalter könnte nur Felder an ein Ziel senden, das sie übergeht, oder Angaben zurückhalten, die nichts in ERPNext verändern.
+
 Felder vom Typ Data werden auf die 140 Zeichen von Frappe gekürzt, `transaction_type` auf seine 50. Ein Betrag von 0 kommt auf beiden Seiten als 0 an; ERPNext nimmt ihn an und setzt den Status „Reconciled“.
 
 **Warum die Ende-zu-Ende-Referenz `reference_number` wird:** Der Bankabgleich von ERPNext vergleicht `reference_number` mit der Referenz von Zahlungen. Die Ende-zu-Ende-Referenz einer SEPA-Zahlung legt der Zahler fest, oft mit der Rechnungsnummer; sie ist für den Abgleich die nützlichste. Die Kundenreferenz ist der Ersatz, wenn die Bank keine Ende-zu-Ende-Referenz liefert. Die Primanota ist eine interne Nummer der Bank, mit der in ERPNext nichts zu vergleichen ist; sie wird nicht übertragen.
@@ -272,13 +304,14 @@ Felder vom Typ Data werden auf die 140 Zeichen von Frappe gekürzt, `transaction
 
 ## Die App in ERPNext
 
-Neben dem Connector hält das Repository die Frappe-App `bankbote` ([App](app.md)). Sie läuft in ERPNext, nicht neben dem Hibiscus Server, und kennt den Connector nur über ihre API: `bankbote.api.ping` sagt, ob die App da ist und welche Version der API sie spricht, `bankbote.api.deliver_statement` legt einen Kontoauszug als private Datei an einem neuen `Bank Statement` an, in einer Transaktion und je Bankkonto und SHA-256 des Inhalts nur einmal. Was ein Bankkonto schon hält, liest der Connector über die REST-API von Frappe.
+Neben dem Connector hält das Repository die Frappe-App `bankbote` ([App](app.md)). Sie läuft in ERPNext, nicht neben dem Hibiscus Server, und kennt den Connector nur über ihre API: `bankbote.api.ping` sagt, ob die App da ist, welche Version der API sie spricht und welche Felder der strukturierten Bankdaten die Site hat, `bankbote.api.deliver_statement` legt einen Kontoauszug als private Datei an einem neuen `Bank Statement` an, in einer Transaktion und je Bankkonto und SHA-256 des Inhalts nur einmal. Was ein Bankkonto schon hält, liest der Connector über die REST-API von Frappe.
 
 | Modul | Aufgabe |
 |---|---|
 | `bankbote/rules.py` | Jahr, Nummer, Dateiname, Pfad an der Quelle, Inhalt, SHA-256 und Titel eines Auszugs, ohne Frappe |
 | `bankbote/api.py` | die beiden Methoden der API |
 | `bankbote/bankbote/doctype/bank_statement/` | der DocType mit Controller und eindeutigem Index |
-| `bankbote/install.py` | die Rechte der Rolle `Bankbote` bei Installation und Migrate; beim Entfernen der Kasten „Über Bankbote“ |
+| `bankbote/bank_transaction_fields.py` | die Felder der strukturierten Bankdaten an Bank Transaction und welche davon die App anlegt und nennt, ohne Frappe |
+| `bankbote/install.py` | die Rechte der Rolle `Bankbote` und die Felder an Bank Transaction bei Installation und Migrate; beim Entfernen der Kasten „Über Bankbote“ |
 | `bankbote/dashboard.py` | die Kontoauszüge in den Verbindungen eines Bankkontos |
 | `bankbote/about.py`, `bankbote/about_block.py` | der Kasten „Über Bankbote“ im Arbeitsbereich |

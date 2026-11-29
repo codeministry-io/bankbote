@@ -7,7 +7,7 @@ import json
 from pathlib import Path
 from unittest import TestCase
 
-from bankbote import about, rules
+from bankbote import about, bank_transaction_fields, rules
 
 APP = Path(__file__).resolve().parents[1]
 TRANSLATIONS = APP / "translations" / "de.csv"
@@ -56,6 +56,9 @@ class TranslationsTest(TestCase):
 
 	def test_every_label_and_description_of_the_doctype(self):
 		self.assertEqual(sorted(doctype_texts() - self.german.keys()), [])
+
+	def test_every_label_and_description_of_the_custom_fields_on_bank_transaction(self):
+		self.assertEqual(sorted(set(bank_transaction_fields.TEXTS) - self.german.keys()), [])
 
 	def test_every_message(self):
 		texts = set(rules.MESSAGES) | set(about.TEXTS)

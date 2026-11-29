@@ -178,6 +178,31 @@ class DeliveryHealthIndicatorTest {
   }
 
   @Test
+  void showsWhatATargetDoesNotStoreOfTheStructuredBankDataWithoutMakingItDown()
+      throws InterruptedException {
+    AccountReport account = new AccountReport("DE17…0001", 1, 1, 0, 0, 0, 0, null);
+    String note = "structured bank data is not stored there: it has no Bankbote app";
+    RunReport report =
+        new RunReport(
+            null,
+            null,
+            LocalDate.of(2026, 11, 13),
+            null,
+            List.of(
+                new TargetReport("company-a", List.of(account), null),
+                new TargetReport("company-b", List.of(account), null, null, note)),
+            List.of(),
+            List.of());
+
+    Health health = healthAfter(report);
+
+    assertThat(health.getStatus()).isEqualTo(Status.UP);
+    assertThat(health.getDetails().get("lastRun").toString())
+        .contains("name=company-b, successful=true, error=null, note=" + note)
+        .containsOnlyOnce("note=");
+  }
+
+  @Test
   void showsEverySourceAndAnAccountWithoutIbanByItsMaskedAccountNumber()
       throws InterruptedException {
     RunReport report =

@@ -1,6 +1,6 @@
 # Die App für ERPNext
 
-Die Frappe-App `bankbote` liegt an der Wurzel des Repositories, neben dem Dienst unter `connector/`. Sie gibt ERPNext 16 einen eigenen Beleg für elektronische Kontoauszüge, die Rolle des Dienstbenutzers und eine Methode, über die der Bankbote Connector einen Auszug liefert. Ohne die App liefert der Connector wie bisher: Umsätze über die REST-API, Kontoauszüge als private Anhänge am Bankkonto ([Betrieb](betrieb.md#elektronische-kontoauszüge)).
+Die Frappe-App `bankbote` liegt an der Wurzel des Repositories, neben dem Dienst unter `connector/`. Sie gibt ERPNext 16 einen eigenen Beleg für elektronische Kontoauszüge, die Rolle des Dienstbenutzers, Felder für strukturierte Bankdaten an Bank Transaction und eine Methode, über die der Bankbote Connector einen Auszug liefert. Ohne die App liefert der Connector wie bisher: Umsätze über die REST-API ohne die strukturierten Bankdaten, Kontoauszüge als private Anhänge am Bankkonto ([Betrieb](betrieb.md#elektronische-kontoauszüge)).
 
 ## Was die App mitbringt
 
@@ -9,12 +9,13 @@ Die Frappe-App `bankbote` liegt an der Wurzel des Repositories, neben dem Dienst
 | Modul | Bankbote | hält DocType, Arbeitsbereich und Seitenleiste |
 | DocType | `Bank Statement` (Kontoauszug) | ein Auszug als private PDF-Datei an einem Bankkonto des Unternehmens |
 | Rolle | `Bankbote` | die Rolle des Dienstbenutzers, siehe [Die Rolle Bankbote](#die-rolle-bankbote) |
+| Felder an Bank Transaction | Abschnitt „Strukturierte Bankdaten“ | SEPA-Referenzen, Codes der Bank und Referenzen von PayPal, siehe [Strukturierte Bankdaten](#strukturierte-bankdaten) |
 | API | `bankbote.api.ping`, `bankbote.api.deliver_statement` | siehe [API](#api) |
 | Verbindungen am Bankkonto | Gruppe „Kontoauszüge“ | die Auszüge eines Bankkontos im Formular des Bankkontos, neben dem, was ERPNext dort zeigt |
 | Arbeitsbereich | Bankbote | Kontoauszüge, Banktransaktionen und Bankkonten, darunter der Kasten „Über Bankbote“ mit der installierten Version |
 | Seitenleiste | Bankbote | dieselben drei Listen und der Arbeitsbereich, je mit Symbol, erreichbar über einen Eintrag in der Leiste von ERPNext |
 
-Sonst ändert die App nichts, was ein Benutzer sieht: keine Felder an Dokumenten von ERPNext, keine Skripte in deren Formularen, keine geplanten Aufgaben, keine E-Mails. Die Seitenleisten und Arbeitsbereiche von ERPNext bleiben unverändert; die App bringt ihre eigenen, damit ein Update von ERPNext sie nicht überschreibt.
+Sonst ändert die App nichts, was ein Benutzer sieht: keine weiteren Felder an Dokumenten von ERPNext, keine Skripte in deren Formularen, keine geplanten Aufgaben, keine E-Mails. Die Seitenleisten und Arbeitsbereiche von ERPNext bleiben unverändert; die App bringt ihre eigenen, damit ein Update von ERPNext sie nicht überschreibt.
 
 ## Installation
 
@@ -44,6 +45,32 @@ Die Rechte auf den DocTypes von ERPNext setzt die App über dieselbe Schnittstel
 
 - **Eine Rolle von Hand:** Gibt es die Rolle `Bankbote` schon mit genau diesen Rechten, wie die Anleitung des Connectors sie bisher anlegen ließ, ändert die Installation nichts daran. Der Role Permissions Manager gibt einer neuen Regel zusätzlich Export; eine so angelegte Rolle behält es. Legt die App die Regel selbst an, hat sie genau die Rechte der Tabelle. Fehlt ihr ein Recht, kommt es dazu. Rechte darüber hinaus, etwa Write auf geteilte Bankkonten, bleiben; die App nimmt nie ein Recht weg.
 - **Ein zweiter `bench migrate`** schreibt nichts, wenn nichts fehlt.
+
+## Strukturierte Bankdaten
+
+Die App legt an Bank Transaction einen eigenen, zugeklappten Abschnitt „Strukturierte Bankdaten“ (`bankbote_structured_data_section`) hinter dem letzten Feld von ERPNext (`excluded_fee`) an, mit diesen Feldern:
+
+| Feld | Typ | Bezeichnung | Inhalt |
+|---|---|---|---|
+| `bankbote_end_to_end_id` | Data (140) | Ende-zu-Ende-Referenz | die SEPA-Ende-zu-Ende-Referenz des Zahlers |
+| `bankbote_mandate_reference` | Data (140) | Mandatsreferenz | die Mandatsreferenz einer SEPA-Lastschrift |
+| `bankbote_creditor_id` | Data (140) | Gläubiger-ID | die Gläubiger-Identifikationsnummer einer SEPA-Lastschrift |
+| `bankbote_transaction_code` | Data (140) | Geschäftsvorfallcode | der dreistellige Geschäftsvorfallcode der Bank (GVC) |
+| `bankbote_transaction_code_addition` | Data (140) | Textschlüsselergänzung | was die Bank zum Geschäftsvorfallcode ergänzt |
+| `bankbote_purpose_code` | Data (140) | Purpose Code | der Purpose Code der Zahlung nach ISO 20022 |
+| `bankbote_paypal_bank_reference_id` | Data (140) | Bankreferenz von PayPal | PayPals `bank_reference_id` einer Einzahlung auf das oder Auszahlung vom PayPal-Guthaben, der Wert, der auch im Text der passenden Zeile am Bankkonto steht |
+| `bankbote_paypal_reference_id` | Data (140) | Zugehörige PayPal-Transaktion | die ID des PayPal-Datensatzes, auf den sich die Zeile bezieht (`paypal_reference_id` vom Typ `TXN`) |
+| `bankbote_original_currency` | Link auf Currency | Originalwährung | die Währung des Originalbetrags |
+| `bankbote_original_amount` | Currency in `bankbote_original_currency` | Originalbetrag | der Betrag in seiner Originalwährung, ohne Vorzeichen |
+
+Woher jeder Wert kommt und welche Felder eine Quelle heute leer lässt, steht unter [Architektur](architektur.md#strukturierte-bankdaten). Originalwährung und Originalbetrag füllt heute keine Quelle; die Felder sind da, damit eine Quelle, die einen eindeutigen Originalbetrag nennt, sie füllen kann, ohne dass die App sich ändert.
+
+- **Namen:** Jedes Feld beginnt mit `bankbote_`, dem Namen der App; so kann kein Feld von ERPNext oder einer anderen App denselben Namen haben. Andere Projekte dürfen sich auf genau diese Namen verlassen.
+- **Länge:** Data-Felder haben die 140 Zeichen, die Frappe vorgibt. Keine Quelle gibt längere Werte (Hibiscus hält höchstens 100), und eine engere Spalte ließe ERPNext einen ganzen Bankumsatz wegen einer Angabe ablehnen; der Connector sendet einen längeren Wert gar nicht, statt ihn zu kürzen.
+- **Eigenschaften:** schreibgeschützt im Formular, Berechtigungsstufe 0 (wer den Bankumsatz lesen darf, liest sie, die Rolle Bankbote kann sie beim Anlegen setzen), `no_copy` (eine Kopie übernimmt sie nicht), nicht übersetzbar, nicht Pflicht. Ende-zu-Ende-Referenz, Mandatsreferenz, Gläubiger-ID und die beiden Referenzen von PayPal haben einen Index der Datenbank, damit die Suche nach ihnen in der Liste schnell ist. Leere Felder zeigt der Desk nicht, wie jedes schreibgeschützte leere Feld.
+- **Nur Angaben:** Nichts in ERPNext hängt an diesen Feldern, kein Feld holt Werte aus ihnen, und der Bankabgleich nutzt weiter `reference_number`, wo die Ende-zu-Ende-Referenz auch steht.
+- **Anlegen:** bei `install-app` und bei jedem `bench migrate` über Frappes eigene Schnittstelle für Custom Fields (`frappe.custom.doctype.custom_field.custom_field.create_custom_fields`); sie legt an, was fehlt, und speichert ein Feld nur, wenn sich seine Definition geändert hat, so dass ein zweiter Migrate nichts schreibt. Jedes Feld trägt das Modul Bankbote und `is_system_generated`.
+- **Ein Feld dieses Namens von Hand:** Hat eine Site schon ein Custom Field mit einem dieser Namen, das nicht zum Modul Bankbote gehört, oder hat ERPNext selbst ein Feld dieses Namens, lässt die App es, wie es ist, und nennt es nicht in `ping`; der Connector sendet dann diesen einen Wert nicht.
 
 ## Der Kontoauszug
 
@@ -82,10 +109,15 @@ Beide Methoden brauchen einen angemeldeten Benutzer, für den Connector API-Schl
 ### `GET /api/method/bankbote.api.ping`
 
 ```json
-{"message": {"app": "bankbote", "version": "0.4.0", "api": 1}}
+{"message": {"app": "bankbote", "version": "0.6.1", "api": 1,
+             "bank_transaction_fields": ["bankbote_end_to_end_id", "bankbote_mandate_reference",
+                                         "bankbote_creditor_id", "bankbote_transaction_code",
+                                         "bankbote_transaction_code_addition", "bankbote_purpose_code",
+                                         "bankbote_paypal_bank_reference_id", "bankbote_paypal_reference_id",
+                                         "bankbote_original_currency", "bankbote_original_amount"]}}
 ```
 
-`version` ist die installierte Version der App, während der Entwicklung etwa `0.4.0.dev0`. `api` ändert sich nur mit einer inkompatiblen Änderung der Methoden. Nur `GET`; jeder angemeldete Benutzer bekommt die Antwort.
+`version` ist die installierte Version der App, während der Entwicklung etwa `0.6.1.dev0`. `api` ändert sich nur mit einer inkompatiblen Änderung der Methoden. `bank_transaction_fields` nennt in dieser Reihenfolge die Felder der [strukturierten Bankdaten](#strukturierte-bankdaten), die die Site als Felder der App hat, ohne den Abschnitt; ein Feld gleichen Namens von Hand fehlt darin. Die Liste ist eine kompatible Ergänzung: `api` bleibt 1, und eine App ohne sie ist älter. Der Connector sendet einen Wert nur in ein Feld, das diese Liste nennt ([Architektur](architektur.md#strukturierte-bankdaten)). Nur `GET`; jeder angemeldete Benutzer bekommt die Antwort.
 
 ### `POST /api/method/bankbote.api.deliver_statement`
 
@@ -155,14 +187,15 @@ Das Recht Read der Rolle genügt.
 bench --site <site> uninstall-app bankbote
 ```
 
-Frappe löscht das Modul mit dem DocType Bank Statement, seiner Tabelle, dem Arbeitsbereich und der Seitenleiste. Die App löscht danach, was kein Modul hat: ihren Eintrag in der Leiste von ERPNext (Dock) mit allen Zeilen, die auf die Seitenleiste zeigen, und den Kasten „Über Bankbote“. Frappe löscht die Seitenleiste beim Entfernen ohne deren `on_trash` (`frappe/installer.py`, `_delete_linked_documents`), das sonst die Zeilen der Leiste mitnähme.
+Frappe löscht das Modul mit dem DocType Bank Statement, seiner Tabelle, dem Arbeitsbereich, der Seitenleiste und den Feldern der strukturierten Bankdaten an Bank Transaction, denn sie tragen das Modul. Die App löscht danach, was kein Modul hat: ihren Eintrag in der Leiste von ERPNext (Dock) mit allen Zeilen, die auf die Seitenleiste zeigen, und den Kasten „Über Bankbote“. Frappe löscht die Seitenleiste beim Entfernen ohne deren `on_trash` (`frappe/installer.py`, `_delete_linked_documents`), das sonst die Zeilen der Leiste mitnähme.
 
 **Was bleibt:**
 
 - **Die Dateien der Kontoauszüge**, als private Dateien, die nur noch der Administrator und der Dienstbenutzer öffnen können. Wer sie behalten will, lädt sie vorher herunter oder hängt sie im Dateimanager an das Bankkonto.
+- **Die Spalten der strukturierten Bankdaten in der Tabelle von Bank Transaction**, mit den Werten der gelieferten Umsätze. Frappe löscht beim Entfernen eines Custom Fields nie dessen Spalte; der Desk zeigt die Werte nicht mehr, ein erneutes Installieren der App zeigt sie wieder.
 - **Die Rolle `Bankbote` und ihre Rechte auf Bank Transaction und Bank Account.** Ein Connector, der weiter Umsätze liefert, arbeitet ohne die App weiter. Wer die Rolle nicht mehr braucht, entfernt ihre Regeln im Role Permissions Manager und die Rolle.
 
-Die Suite prüft das in der CI: Nach `uninstall-app` gibt es DocType, Tabelle, Modul, Arbeitsbereich, Seitenleiste, Kasten und Eintrag in der Leiste nicht mehr, Rolle und Rechte stehen, die Verbindungen eines Bankkontos zeigen, was ERPNext zeigt, die Dateien sind privat und für einen Accounts User nicht lesbar, und ein weiterer `bench migrate` läuft durch.
+Die Suite prüft das in der CI: Nach `uninstall-app` gibt es DocType, Tabelle, Modul, Arbeitsbereich, Seitenleiste, Kasten, Eintrag in der Leiste und die Felder an Bank Transaction nicht mehr, ihre Spalten stehen noch, Rolle und Rechte stehen, die Verbindungen eines Bankkontos zeigen, was ERPNext zeigt, die Dateien sind privat und für einen Accounts User nicht lesbar, und ein weiterer `bench migrate` läuft durch.
 
 ## Was belegt ist
 
@@ -177,6 +210,8 @@ Die Suite prüft das in der CI: Nach `uninstall-app` gibt es DocType, Tabelle, M
 | Rechte der Rolle, Standardrechte der anderen Rollen, Rolle von Hand, zweiter Migrate | `test_role.py`; in der CI dazu eine Site, auf der die Rolle vor der Installation von Hand angelegt wird, und zwei `bench migrate` ohne Änderung an einer Regel |
 | Verbindungen am Bankkonto ergänzen die von ERPNext | `test_desk.py`; die Gruppen von ERPNext stehen in `erpnext/accounts/doctype/bank_account/bank_account.json` (`links`), Frappe ruft den Hook danach auf (`frappe/model/meta.py`, `get_dashboard_data`) |
 | Arbeitsbereich, Seitenleiste, Eintrag in der Leiste, Kasten mit der installierten Version | `test_menu.py` und `test_about_files.py` ohne Bench, `test_desk.py` in einer Site |
+| Felder der strukturierten Bankdaten: Namen, Typen, Eigenschaften, Reihenfolge, ein Feld von Hand, deutsche Bezeichnungen | `test_bank_transaction_fields.py` und `test_translations.py` ohne Bench; `test_structured_fields.py` in einer Site: nach Installation und Migrate da, ein zweiter Migrate ändert nichts, ein Feld von Hand bleibt und fehlt in `ping`, der Dienstbenutzer legt über die REST-API einen eingereichten Bankumsatz mit allen Feldern an |
+| `ping` nennt die Felder | `test_api.py`, `test_structured_fields.py`; gegen den Connector `ErpNextStatementDocumentsIT` |
 | Entfernen | der Job `frappe` in `.github/workflows/app.yml` |
 
 Gegen ein produktives ERPNext und gegen den Connector im Dokument-Modus ist die App noch nicht gelaufen.

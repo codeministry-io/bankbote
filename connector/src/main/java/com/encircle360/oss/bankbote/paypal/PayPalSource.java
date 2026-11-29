@@ -10,6 +10,7 @@ import com.encircle360.oss.bankbote.source.SourceEntries.Unreadable;
 import com.encircle360.oss.bankbote.source.SourceException;
 import com.encircle360.oss.bankbote.source.SourceIdentity;
 import com.encircle360.oss.bankbote.source.SourceTransaction;
+import com.encircle360.oss.bankbote.source.StructuredData;
 import com.encircle360.oss.bankbote.source.TransactionSource;
 import java.math.BigDecimal;
 import java.time.Clock;
@@ -273,7 +274,9 @@ public final class PayPalSource implements TransactionSource {
             record.eventCode(),
             id,
             "",
-            new SourceIdentity(day, id, "m")));
+            new SourceIdentity(day, id, "m"),
+            StructuredData.payPal(
+                PayPalDescription.clean(record.details().bankReferenceId()), related(record))));
     if (record.hasFee()) {
       rows.add(
           new SourceTransaction(
@@ -288,8 +291,18 @@ public final class PayPalSource implements TransactionSource {
               record.eventCode() + "-fee",
               id,
               "",
-              new SourceIdentity(day, id, "f")));
+              new SourceIdentity(day, id, "f"),
+              StructuredData.payPal("", related(record))));
     }
+  }
+
+  /**
+   * The id of the transaction a record relates to: its {@code paypal_reference_id} of type {@code
+   * TXN}, cleaned like the description, unless it is the record's own id.
+   */
+  private static String related(PayPalTransaction record) {
+    String id = PayPalDescription.clean(record.referenceId());
+    return "TXN".equals(record.referenceIdType()) && !id.equals(record.transactionId()) ? id : "";
   }
 
   /** A pending record carries nothing but its position: it is never delivered. */

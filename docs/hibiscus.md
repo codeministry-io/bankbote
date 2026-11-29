@@ -76,9 +76,38 @@ Das Lesen ist ein eigener kleiner Client über `java.net.http` mit dem Baummodel
 | `empfaenger_konto` | Konto der Gegenseite | eine gültige IBAN wird `bank_party_iban`, alles andere `bank_party_account_number` |
 | `art` | Art des Umsatzes | wie die Bank sie nennt |
 | `endtoendid`, `customerref` | Referenz | siehe [Architektur](architektur.md#felder) |
+| `endtoendid`, `mandateid`, `creditorid`, `gvcode`, `addkey`, `purposecode` | strukturierte Bankdaten | siehe [Strukturierte Bankdaten](#strukturierte-bankdaten) |
 | `waehrung` des Kontos | Währung | ISO 4217 mit festen Nachkommastellen, sonst wird das Konto nicht geliefert |
 
 Ein Umsatz, der sich nicht sicher lesen lässt, wird nie geliefert und in der Zusammenfassung als fehlgeschlagen gezählt; der Grund steht im Log, ohne Inhalt des Umsatzes.
+
+## Strukturierte Bankdaten
+
+Ziele mit der App Bankbote bekommen zu jedem Umsatz eigene Felder für SEPA-Referenzen und Codes der Bank ([App](app.md#strukturierte-bankdaten)). Gelesen in Hibiscus 2.12.4 (`2f610866`), Hibiscus Server 2.12.4 (`7ca698ef`), hbci4java 4.1.10 (`67e401f1`) und datasource (`e5a9a48`, im Image als `de_willuhn_ds.jar` 2.8.1, Build 221; `BeanUtil.getProperties` im Bytecode des Jars verglichen). An den Stellen unten unterscheiden sich die Stände `e8866490` (Hibiscus) und `a8a1cfbd` (Hibiscus Server) nicht von 2.12.4. Das Schema in `plugins/hibiscus/sql/` des Images der Integrationstests ist Byte für Byte das von Hibiscus 2.12.4.
+
+**Die Schlüssel im JSON sind die Spalten der Tabelle.** `JsonUtil.java` (Hibiscus Server, Zeilen 72–89) schreibt jedes Attribut aus `BeanUtil.getProperties`, und das sind bei einem `GenericObject` die Namen der Spalten aus den Metadaten von JDBC, in Kleinbuchstaben (datasource, `BeanUtil.java` Zeilen 44–48, `db/AbstractDBObject.java` Zeilen 140 und 180–187). Ein Umsatz hat also genau die Schlüssel `endtoendid`, `mandateid`, `creditorid`, `purposecode`, `gvcode`, `addkey`, `primanota`; abgeleitete Werte wie `EREF` oder `SVWZ`, die `UmsatzImpl.getAttribute` (Zeilen 457–539) kennt, sind keine Spalten und stehen nie im JSON. Eine leere Spalte fehlt.
+
+| Spalte | Typ (`sql/mysql-create.sql`) | Getter (`server/UmsatzImpl.java`) | aus CAMT (hbci4java, `ParseCamt05200108.java`) | aus MT940 (hbci4java, `GV_Result/GVRKUms.java`) | Bankbote |
+|---|---|---|---|---|---|
+| `endtoendid` | `varchar(100)`, Zeile 311 | `getEndToEndId`, Zeilen 844–846 | `TxDtls/Refs/EndToEndId`, beschnitten (Zeile 256) | nur über das Kennzeichen `EREF+` im Zweck, das Hibiscus zerlegt (`Converter.java` Zeilen 133–139) | Ende-zu-Ende-Referenz |
+| `mandateid` | `varchar(100)`, Zeile 312 | `getMandateId`, Zeilen 862–864 | `TxDtls/Refs/MndtId` (Zeile 257) | nur über `MREF+` (`Converter.java` Zeilen 143–149) | Mandatsreferenz |
+| `creditorid` | `varchar(35)`, Zeile 314 | `getCreditorId`, Zeilen 898–900 | `RltdPties/Cdtr/Pty/Id/PrvtId/Othr/Id` bei einer Belastung, `RltdPties/Dbtr/…` bei einer Gutschrift, bei Rückgaben getauscht (Zeilen 232–234, 266–279); **nicht** `CdtrSchmeId` | nur über `CRED+` (`Converter.java` Zeilen 153–160, höchstens 35 Zeichen) | Gläubiger-ID, **nur bei einer Belastung** |
+| `gvcode` | `varchar(3)`, Zeile 307 | `getGvCode`, Zeilen 736–738 | aus `TxDtls/BkTxCd/Prtry/Cd`, an `+` geteilt: bei vier Teilen (etwa `NTRF+166+9310+997`) der zweite, bei drei der erste (Zeilen 315–330); der Code nach ISO 20022 (`Domn`) nie | die ersten drei Zeichen von Feld 86 (Zeile 679) | Geschäftsvorfallcode |
+| `addkey` | `varchar(3)`, Zeile 308 | `getAddKey`, Zeilen 752–754 | derselbe Code, der letzte Teil | Feld 86, `?34` (Zeile 728) | Textschlüsselergänzung |
+| `purposecode` | `varchar(10)`, Zeile 310 | `getPurposeCode`, Zeilen 826–828 | `TxDtls/Purp/Cd` (Zeilen 336–337) | nie | Purpose Code |
+| `primanota` | `varchar(100)`, Zeile 300 | `getPrimanota`, Zeilen 345–346 | derselbe Code, der dritte bzw. zweite Teil | Feld 86, `?10` (Zeile 685) | nicht übertragen, siehe [Architektur](architektur.md#felder) |
+
+`Converter.java` (`HBCIUmsatz2HibiscusUmsatz`, Zeilen 56–238) übernimmt die Werte von hbci4java: `gvcode` nur, wenn er nicht `999` ist und höchstens drei Zeichen hat (Zeilen 99–100, `HBCIProperties.java` Zeile 131), `addkey` mit einem bis drei Zeichen (Zeilen 102–103, `HBCIProperties.java` Zeile 136). Hat ein Eintrag in CAMT keine `NtryDtls`, bleiben alle diese Spalten leer (`ParseCamt05200108.java` Zeilen 210–214). In camt.052.001.02 (`ParseCamt05200102.java`) sind die Stellen dieselben, mit anderen Zeilen; dort wird der Code nur mit vier Teilen gelesen.
+
+**SEPA-Kennzeichen im Zweck:** Nur bei MT940 und nur, wenn die Spalte noch leer ist, zerlegt Hibiscus `EREF+`, `MREF+` und `CRED+` aus dem Verwendungszweck in die Spalten (`Converter.java` Zeilen 131–160, `VerwendungszweckUtil.getTag` Zeilen 162–190); der Zweck selbst bleibt unverändert. Die Liste der Kennzeichen (`VerwendungszweckUtil.java` Zeilen 47–104) ist `EREF`, `KREF`, `MREF`, `CRED`, `DBET`, `SVWZ`, `ABWA`, `IBAN`, `BIC`, `TAN1`, `TAN`. Ein Wert endet erst an einem `+` hinter einem bekannten Kennzeichen (Zeilen 237–295); ein Kennzeichen, das nicht in der Liste steht, wie `COAM+` oder `OAMT+`, wird Teil des Werts davor. Mit dem `hibiscus.jar` des Images nachgeprüft: Aus den Zeilen `CRED+` mit einer erfundenen Gläubiger-ID von 18 Zeichen, `COAM+0,00OAMT+12,50` und `SVWZ+Rechnung 4711` wird für `CRED` die ganze Zeichenkette ab der ID bis zum Ende des Zwecks; sie ist länger als 35 Zeichen, und `creditorid` bleibt leer. Diese Stellen sind in den Spalten also nicht immer sauber, wenn eine Bank solche Kennzeichen schickt; Bankbote nimmt die Spalten, wie sie sind, und zerlegt den Zweck nicht selbst, denn eine Regel, die Hibiscus nicht hat, käme zu anderen Werten als der Server.
+
+**Platzhalter:** Weder Hibiscus noch hbci4java setzen `NOTPROVIDED` oder `NONREF` beim Abruf auf leer; `NOTPROVIDED` kommt in hbci4java nur beim Erzeugen eigener Aufträge vor (`AbstractSEPAGV.java` Zeile 34), `NONREF` in Hibiscus nur beim Export (`io/MT940UmsatzExporter.java` Zeile 150). Bankbote nimmt Ende-zu-Ende-Referenz, Mandatsreferenz und Gläubiger-ID beschnitten und lässt `NOTPROVIDED` und `NONREF` leer, wie bei `reference_number`; Codes nimmt es beschnitten.
+
+**Die Gläubiger-ID nur bei einer Belastung:** In CAMT schreibt Hibiscus in `creditorid` bei einer Gutschrift die ID des Zahlers, also keine Gläubiger-ID, und das JSON sagt nicht, aus welchem Format ein Umsatz kam. Bei einer Belastung nennen beide Formate den Gläubiger. Bankbote liefert `creditorid` deshalb nur bei einem negativen Betrag. Damit fehlt sie bei einer Gutschrift auch dann, wenn MT940 mit `CRED+` die eigene Gläubiger-ID einer eingezogenen Lastschrift trägt.
+
+**Originalbetrag und Originalwährung:** Keine Spalte. hbci4java liest einen Originalbetrag (`UmsLine.orig_value`, `GVRKUms.java` Zeilen 69–75) aus `/OCMT/` in Feld 61 bei MT940 (Zeilen 638–674) und bei CAMT nur für Rückgaben aus `TxDtls/AmtDtls/InstdAmt/Amt` (`ParseCamt05200108.java` Zeilen 232–243); `Converter.java` übernimmt ihn nie. Die beiden Felder bleiben für den Hibiscus Server leer.
+
+**Transaktions-ID und Kundenreferenz** stehen schon unter [Stabile IDs](#stabile-ids) und [Werte](#werte); `txid` bleibt bei MT940 leer.
 
 ## Vorgemerkte Umsätze
 
@@ -185,5 +214,6 @@ Die Suite `hibiscusTest` (siehe [Entwicklung](entwicklung.md#integrationstests))
 | Konto, das es nicht gibt | HTTP 500, Bankbote meldet es als Fehler des Kontos |
 | Zertifikat | CN aus `HIBISCUS_CERT_HOSTNAME`, `O=Jameica Certificate`, ohne subjectAlternativeName; der Server legt genau das Zertifikat des Eintrags `jameica` in `/data/cfg/jameica.keystore` vor. Web-Admin zeigt seinen Fingerabdruck **nicht**, siehe [Betrieb](betrieb.md#das-zertifikat-des-hibiscus-servers) |
 | Passwörter im Log des Servers | keines |
+| Spalten mit SEPA-Daten | **bestätigt:** `endtoendid`, `mandateid`, `creditorid`, `gvcode`, `addkey`, `purposecode` und `primanota` kommen unter diesen Namen und unverändert, Leerzeichen am Rand eingeschlossen; leere Spalten fehlen. Bankbote liest sie wie unter [Strukturierte Bankdaten](#strukturierte-bankdaten): beschnitten, `NOTPROVIDED` leer, die Gläubiger-ID nur bei einer Belastung (`HibiscusServerIT`) |
 
 Ein weiterer Test startet den ganzen Dienst Bankbote gegen diesen Server und zwei nachgebaute ERPNext: Jedes Konto geht an sein Ziel, vorgemerkte Umsätze und Konten ohne Zuordnung gehen nirgendwohin, zwei gleiche Umsätze eines Tages kommen als `…-1` und `…-2` an, eine Benachrichtigung über `/notify` löst einen Lauf aus, der nichts doppelt liefert, nach Löschen und neuem Einfügen aller Umsätze des Kontos mit neuen IDs in anderer Reihenfolge liefert ein weiterer Lauf ebenfalls nichts, und das Log enthält weder Passwort noch IBAN, Zweck oder Namen.

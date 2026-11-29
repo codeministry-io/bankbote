@@ -195,9 +195,12 @@ class StatementDocumentDeliveryTest {
     assertNoAttachment(a);
     assertThat(a.transactions()).hasSize(2);
     List<String> paths =
-        a.requests().stream().map(r -> r.method() + " " + r.uri().getPath()).toList();
+        a.requests().stream().map(r -> r.method() + " " + r.uri().getRawPath()).toList();
+    assertThat(paths.indexOf("GET /api/method/bankbote.api.ping"))
+        .isNotNegative()
+        .isLessThan(paths.indexOf("POST /api/resource/Bank%20Transaction"));
     assertThat(paths.lastIndexOf("POST /api/resource/Bank%20Transaction"))
-        .isLessThan(paths.indexOf("GET /api/method/bankbote.api.ping"));
+        .isLessThan(paths.indexOf("POST /api/method/bankbote.api.deliver_statement"));
   }
 
   @Test
@@ -247,17 +250,7 @@ class StatementDocumentDeliveryTest {
                                 ? Response.json(200, "{\"message\":\"pong\"}")
                                 : null),
             "ERPNext a answered the ping of the Bankbote app with something Bankbote cannot"
-                + " read"),
-        Arguments.of(
-            "unavailable",
-            (UnaryOperator<FakeErpNext>)
-                erp ->
-                    erp.withApp()
-                        .override(request ->
-                            request.uri().getPath().endsWith("ping")
-                                ? Response.json(503, "{}")
-                                : null),
-            "ERPNext a is unavailable (HTTP 503)"));
+                + " read"));
   }
 
   @ParameterizedTest(name = "{0}")
@@ -273,6 +266,27 @@ class StatementDocumentDeliveryTest {
     assertThat(account(report, "a", A1).statements())
         .isEqualTo(new StatementReport(1, 0, 0, 0, 1, message));
     assertThat(account(report, "a", A1).delivered()).isEqualTo(1);
+    assertThat(deliveries(a)).isZero();
+    assertNoAttachment(a);
+  }
+
+  @Test
+  void anUnavailablePingStopsTheTargetForTheRunAsAnyOtherRequestWould() {
+    FakeErpNext a = erp("a").withApp().bankAccount("Main - A", A1, true);
+    a.override(
+        request -> request.uri().getPath().endsWith("ping") ? Response.json(503, "{}") : null);
+    source.account("1", A1).booked("1", "11", "2026-11-20", "-10.00");
+    statements.statement(A1, "2026/2026-001.pdf", pdf("A1"));
+
+    RunReport report = delivery(List.of(route(A1, "a")), client("a", a)).run(FROM);
+
+    String message = "ERPNext a is unavailable (HTTP 503)";
+    assertThat(report.targets().getFirst().error()).isEqualTo(message);
+    assertThat(account(report, "a", A1).failed()).isEqualTo(1);
+    assertThat(account(report, "a", A1).statements())
+        .isEqualTo(new StatementReport(1, 0, 0, 0, 1, message));
+    assertThat(a.transactions()).isEmpty();
+    assertThat(pings(a)).isEqualTo(1);
     assertThat(deliveries(a)).isZero();
     assertNoAttachment(a);
   }
@@ -576,7 +590,7 @@ class StatementDocumentDeliveryTest {
   }
 
   @Test
-  void aStoppedTargetGetsNoPingAndNoStatements() {
+  void aStoppedTargetPingsNoMoreAndGetsNoStatements() {
     FakeErpNext a = erp("a").withApp().bankAccount("Main - A", A1, true);
     a.override(request ->
         request.method().equals("POST") && request.uri().getRawPath().contains("Bank%20Transaction")
@@ -589,7 +603,7 @@ class StatementDocumentDeliveryTest {
 
     assertThat(account(report, "a", A1).statements())
         .isEqualTo(new StatementReport(1, 0, 0, 0, 1, "ERPNext a is unavailable (HTTP 503)"));
-    assertThat(pings(a)).isZero();
+    assertThat(pings(a)).isEqualTo(1);
   }
 
   @Test

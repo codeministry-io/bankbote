@@ -1,4 +1,5 @@
-"""The role Bankbote of the service user and what installing, migrating and removing the app do with it.
+"""The role Bankbote of the service user, the custom fields of structured bank data on Bank Transaction, and what
+installing, migrating and removing the app do with them.
 
 The rights on the stock DocTypes go through Frappe's own permission API, the one the Role Permissions Manager
 uses: the first change to a DocType copies its standard permissions into Custom DocPerm
@@ -9,8 +10,10 @@ the role holds beyond these are left too: an administrator may have given them o
 import frappe
 from frappe.core.doctype.custom_docperm.custom_docperm import update_custom_docperm
 from frappe.core.doctype.doctype.doctype import validate_permissions_for_doctype
+from frappe.custom.doctype.custom_field.custom_field import create_custom_fields
 from frappe.permissions import add_permission
 
+from bankbote import bank_transaction_fields as fields
 from bankbote.about import BLOCK
 
 ROLE = "Bankbote"
@@ -40,10 +43,12 @@ RIGHTS = {
 
 def after_install():
 	grant_rights()
+	ensure_fields()
 
 
 def after_migrate():
 	grant_rights()
+	ensure_fields()
 
 
 def after_uninstall():
@@ -56,6 +61,28 @@ def after_uninstall():
 		frappe.delete_doc("Dock", dock, ignore_permissions=True, force=True)
 	if frappe.db.exists("Custom HTML Block", BLOCK):
 		frappe.delete_doc("Custom HTML Block", BLOCK, ignore_permissions=True, force=True)
+	frappe.clear_cache(doctype=fields.DOCTYPE)
+
+
+def ensure_fields():
+	standard = set(frappe.get_all("DocField", filters={"parent": fields.DOCTYPE}, pluck="fieldname"))
+	create_custom_fields({fields.DOCTYPE: fields.to_create(_custom_modules(), standard)}, update=True)
+
+
+def provided_fields() -> list[str]:
+	"""The value fields of structured bank data that the site holds as fields of the app."""
+	return fields.provided(_custom_modules())
+
+
+def _custom_modules() -> dict[str, str | None]:
+	return {
+		row.fieldname: row.module
+		for row in frappe.get_all(
+			"Custom Field",
+			filters={"dt": fields.DOCTYPE, "fieldname": ["in", list(fields.NAMES)]},
+			fields=["fieldname", "module"],
+		)
+	}
 
 
 def grant_rights():

@@ -14,6 +14,7 @@ import com.encircle360.oss.bankbote.source.SourceEntries.Unreadable;
 import com.encircle360.oss.bankbote.source.SourceException;
 import com.encircle360.oss.bankbote.source.SourceIdentity;
 import com.encircle360.oss.bankbote.source.SourceTransaction;
+import com.encircle360.oss.bankbote.source.StructuredData;
 import com.encircle360.oss.bankbote.testing.FakePayPal;
 import com.encircle360.oss.bankbote.testing.FakePayPal.Row;
 import com.encircle360.oss.bankbote.tls.TlsContexts;
@@ -1139,6 +1140,41 @@ class PayPalSourceTest {
         .isEqualTo(
             "General currency conversion\nPayPal reference TXN 9AB34567CD890123E\n"
                 + "PayPal 3AB34567CD890123E");
+  }
+
+  @Test
+  void aRowCarriesThePayPalBankReferenceAndTheTransactionItRelatesToInFieldsOfTheirOwn()
+      throws Exception {
+    paypal.balance("EUR", "0.00", "0.00", "0.00");
+    bare("1AB34567CD890123E", "2026-11-20T10:00:00Z", "-25.00", "T0003");
+    bare("2AB34567CD890123E", "2026-11-20T10:00:01Z", "25.00", "T0300")
+        .info("paypal_reference_id", " 1AB34567CD890123E\n")
+        .info("paypal_reference_id_type", "TXN")
+        .info("bank_reference_id", "1234567890123")
+        .fee("-0.35");
+    bare("3AB34567CD890123E", "2026-11-20T10:00:02Z", "-25.00", "T0400")
+        .info("bank_reference_id", " 9876543210 ");
+    bare("4AB34567CD890123E", "2026-11-20T10:00:03Z", "5.00", "T0006")
+        .info("paypal_reference_id", "O-1AB23456CD789012E")
+        .info("paypal_reference_id_type", "ODR");
+    bare("5AB34567CD890123E", "2026-11-20T10:00:04Z", "6.00", "T0006")
+        .info("paypal_reference_id", "5AB34567CD890123E")
+        .info("paypal_reference_id_type", "TXN");
+
+    List<SourceTransaction> rows = booked(read(source("EUR"), "EUR"));
+
+    assertThat(ofType(rows, "T0300").structured())
+        .isEqualTo(StructuredData.payPal("1234567890123", "1AB34567CD890123E"));
+    assertThat(ofType(rows, "T0300-fee").structured())
+        .isEqualTo(StructuredData.payPal("", "1AB34567CD890123E"));
+    assertThat(ofType(rows, "T0400").structured())
+        .isEqualTo(StructuredData.payPal("9876543210", ""));
+    assertThat(ofType(rows, "T0003").structured()).isEqualTo(StructuredData.NONE);
+    assertThat(rows.stream().filter(row -> row.type().equals("T0006")))
+        .extracting(SourceTransaction::structured)
+        .containsOnly(StructuredData.NONE);
+    assertThat(ofType(rows, "T0300").purpose())
+        .contains("Bank reference: 1234567890123", "PayPal reference TXN 1AB34567CD890123E");
   }
 
   @Test

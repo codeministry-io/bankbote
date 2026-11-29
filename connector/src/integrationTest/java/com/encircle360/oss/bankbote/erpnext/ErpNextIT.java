@@ -396,4 +396,38 @@ class ErpNextIT {
         .isEqualTo(403);
     assertThat(admin.get("Bank Transaction", mine.name()).path("docstatus").asInt()).isEqualTo(1);
   }
+
+  @Test
+  void dropsACustomFieldItDoesNotHaveFromARestInsertWithoutAWordAndHasNoAppToSaySo()
+      throws Exception {
+    BankTransactionDocument plain = document(accountA1, "b1-c-structured-1");
+    BankTransactionDocument structured =
+        new BankTransactionDocument(
+            plain.date(),
+            plain.bankAccount(),
+            plain.currency(),
+            plain.description(),
+            plain.referenceNumber(),
+            plain.transactionId(),
+            plain.deposit(),
+            plain.withdrawal(),
+            plain.transactionType(),
+            plain.bankPartyName(),
+            plain.bankPartyIban(),
+            plain.bankPartyAccountNumber(),
+            Map.of(
+                StructuredFields.END_TO_END_ID, "E2E-42",
+                StructuredFields.MANDATE_REFERENCE, "MANDATE-0001"));
+
+    InsertedTransaction inserted = client().insertSubmitted(structured);
+
+    assertThat(inserted.docstatus()).isEqualTo(1);
+    JsonNode stored = admin.get("Bank Transaction", inserted.name());
+    assertThat(stored.path("transaction_id").asString()).isEqualTo("b1-c-structured-1");
+    assertThat(stored.has(StructuredFields.END_TO_END_ID)).isFalse();
+    assertThat(stored.has(StructuredFields.MANDATE_REFERENCE)).isFalse();
+    BankboteApp app = client().ping();
+    assertThat(app.bankTransactionFields()).isEmpty();
+    assertThat(app.withoutFields()).isEqualTo("it has no Bankbote app");
+  }
 }

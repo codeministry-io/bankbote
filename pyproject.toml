@@ -66,12 +66,13 @@ testpaths = [
     "bankbote/tests/test_doctype_files.py",
     "bankbote/tests/test_menu.py",
     "bankbote/tests/test_translations.py",
+    "bankbote/tests/test_bank_transaction_fields.py",
 ]
 addopts = "--strict-markers"
 
 [tool.coverage.run]
 # The modules without a Frappe import, which the tests without a bench reach completely.
-source = ["bankbote.rules", "bankbote.about"]
+source = ["bankbote.rules", "bankbote.about", "bankbote.bank_transaction_fields"]
 branch = true
 
 [tool.coverage.report]

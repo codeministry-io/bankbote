@@ -51,6 +51,8 @@ Verwendungszwecke, Namen der Gegenseite und Beträge sind persönliche Daten. Ba
 
 Ein Test des ganzen Dienstes prüft, dass Log und Health-Ausgabe weder Geheimnisse noch volle IBANs, Zwecke oder Namen enthalten; der Rauchtest der CI prüft das Log des nativen Images.
 
+**Strukturierte Bankdaten** ([App](app.md#strukturierte-bankdaten)) gehen nur in das eine ERPNext des Kontos und nur, wenn dessen App die Felder hat: Ende-zu-Ende-Referenz, Mandatsreferenz, Gläubiger-ID, Geschäftsvorfallcode, Textschlüsselergänzung, Purpose Code und zwei Referenzen von PayPal. Für ein Unternehmen sind Mandatsreferenz und Gläubiger-ID Geschäftsdaten. Ist die Gegenseite eine Person, sind sie persönliche Daten: Die Mandatsreferenz verbindet eine Lastschrift mit einem Mandat dieser Person, die Gläubiger-ID kann einer Person gehören, die selbst einzieht, und die Ende-zu-Ende-Referenz kann einen Namen oder eine Kundennummer tragen. Gespeichert wird in ERPNext genau, was der Hibiscus Server in den Spalten hält; dieselben Angaben stehen meist ohnehin im Verwendungszweck. Wer den Bankumsatz lesen darf, sieht sie. In Log, Ausnahmen, `toString()` und Health-Ausgabe erscheinen sie nie; `StructuredData` zeigt in `toString()` nichts, und `BankboteServiceTest` prüft Log und Health mit Mandatsreferenz, Gläubiger-ID und Ende-zu-Ende-Referenz.
+
 ## Kontoauszüge
 
 Nur, wenn `bankbote.statements.directory` gesetzt ist ([Betrieb](betrieb.md#elektronische-kontoauszüge)).

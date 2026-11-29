@@ -56,6 +56,12 @@ public final class HibiscusFixtures {
     private Integer flags;
     private LocalDate valueDate;
     private String bankId;
+    private String mandateId;
+    private String creditorId;
+    private String transactionCode;
+    private String transactionCodeAddition;
+    private String purposeCode;
+    private String primanota;
 
     private Row(String accountId, LocalDate date, double amount) {
       this.accountId = accountId;
@@ -104,6 +110,25 @@ public final class HibiscusFixtures {
       return this;
     }
 
+    /** The columns {@code mandateid} and {@code creditorid} of a SEPA direct debit. */
+    public Row directDebit(String mandate, String creditor) {
+      this.mandateId = mandate;
+      this.creditorId = creditor;
+      return this;
+    }
+
+    /**
+     * The columns {@code gvcode}, {@code addkey}, {@code purposecode} and {@code primanota}, as
+     * Hibiscus fills them from {@code BkTxCd/Prtry/Cd}, {@code Purp/Cd} or the field 86.
+     */
+    public Row codes(String gvcode, String addkey, String purposecode, String primanota) {
+      this.transactionCode = gvcode;
+      this.transactionCodeAddition = addkey;
+      this.purposeCode = purposecode;
+      this.primanota = primanota;
+      return this;
+    }
+
     /** The column {@code flags}; {@code Umsatz.FLAG_NOTBOOKED} is 2. Null leaves it empty. */
     public Row flags(Integer value) {
       this.flags = value;
@@ -143,7 +168,8 @@ public final class HibiscusFixtures {
     return connection.prepareStatement(
         "INSERT INTO umsatz (konto_id, datum, valuta, betrag, zweck, zweck2, zweck3,"
             + " empfaenger_name, empfaenger_name2, empfaenger_konto, art, customerref, endtoendid,"
-            + " flags, txid) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            + " flags, txid, mandateid, creditorid, gvcode, addkey, purposecode, primanota)"
+            + " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         Statement.RETURN_GENERATED_KEYS);
   }
 
@@ -167,6 +193,12 @@ public final class HibiscusFixtures {
       insert.setInt(14, row.flags);
     }
     insert.setString(15, row.bankId);
+    insert.setString(16, row.mandateId);
+    insert.setString(17, row.creditorId);
+    insert.setString(18, row.transactionCode);
+    insert.setString(19, row.transactionCodeAddition);
+    insert.setString(20, row.purposeCode);
+    insert.setString(21, row.primanota);
   }
 
   /** Deletes every transaction of an account, as when the account is removed and fetched again. */

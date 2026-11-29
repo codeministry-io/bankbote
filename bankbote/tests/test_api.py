@@ -9,6 +9,7 @@ from frappe.tests import IntegrationTestCase
 from frappe.utils.file_manager import get_file_path
 
 from bankbote import __version__, rules
+from bankbote.bank_transaction_fields import VALUE_FIELDS
 from bankbote.tests import helpers
 from bankbote.tests.helpers import DELIVER, deliver, delivery, make_pdf, parallel, raw_delivery, request
 
@@ -76,7 +77,15 @@ class ApiTest(IntegrationTestCase):
 	def test_ping_names_the_app_its_version_and_the_api(self):
 		response = request("GET", PING, self.service)
 		self.assertEqual(response.status, 200, response.text)
-		self.assertEqual(response.message, {"app": "bankbote", "version": __version__, "api": 1})
+		self.assertEqual(
+			response.message,
+			{
+				"app": "bankbote",
+				"version": __version__,
+				"api": 1,
+				"bank_transaction_fields": list(VALUE_FIELDS),
+			},
+		)
 		self.assertIs(type(response.message["api"]), int)
 
 	def test_ping_answers_any_user_but_no_guest_and_only_get(self):

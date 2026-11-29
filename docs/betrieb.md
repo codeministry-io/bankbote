@@ -188,6 +188,20 @@ Hibiscus kann die elektronischen Kontoauszüge (PDF) eines Kontos abrufen und le
 - **Rechte:** Anhängen braucht Write auf das Bankkonto, siehe [Rechte für Kontoauszüge](#rechte-für-kontoauszüge).
 - Frappe liest jede PDF-Datei beim Hochladen; eine Datei, die keine gültige PDF ist, lehnt es ab (HTTP 500 mit `PdfReadError` oder `PdfStreamError`). Bankbote zählt sie als fehlgeschlagen und liefert die übrigen weiter. Laut Quelltext lehnt Frappe außerdem Dateien über seiner eigenen Grenze ab (System Settings, „Max File Size“, ohne Eintrag 25 MB; `frappe/core/api/file.py`, `get_max_file_size`); `bankbote.statements.max-size` sollte darunter bleiben.
 
+### Strukturierte Bankdaten
+
+Mit der App Bankbote in der Site trägt jeder neue Bankumsatz zusätzlich Ende-zu-Ende-Referenz, Mandatsreferenz, Gläubiger-ID, Geschäftsvorfallcode, Textschlüsselergänzung und Purpose Code vom Hibiscus Server und die Bankreferenz und den zugehörigen Datensatz von PayPal, in eigenen Feldern im zugeklappten Abschnitt „Strukturierte Bankdaten“ ([App](app.md#strukturierte-bankdaten), Quellen in [Architektur](architektur.md#strukturierte-bankdaten)). Die Rolle braucht dafür kein weiteres Recht.
+
+**Ein Ziel ohne die App** bekommt seine Umsätze wie bisher, mit allen Feldern von ERPNext und ohne die strukturierten Bankdaten; die Ende-zu-Ende-Referenz steht dort wie immer in `reference_number`. Das ist kein Fehler. Bankbote fragt die App einmal je Ziel und Lauf, bevor es den ersten neuen Umsatz anlegt, und sendet die Felder nur, wenn sie sie nennt; ERPNext würde sie sonst ohne Fehler übergehen. Im Log steht dann einmal je Lauf eine Zeile wie
+
+```text
+target unternehmen-a: structured bank data is not stored there: it has no Bankbote app
+```
+
+und in der Health-Ausgabe beim Ziel `"note": "structured bank data is not stored there: it has no Bankbote app"`. Andere Gründe sind eine ältere App (`its Bankbote app is older and has none`), eine andere API (`its Bankbote app speaks API 2`) oder eine Antwort, die Bankbote nicht lesen kann. Ist die App da und nennt sie nur einen Teil der Felder, etwa weil ein Feld gleichen Namens von Hand angelegt war, nennt der Hinweis die fehlenden Felder. Antwortet `ping` gar nicht, mit HTTP 5xx oder einer Weiterleitung, hält das Ziel für diesen Lauf an wie bei jeder anderen Anfrage.
+
+**Umsätze, die schon in ERPNext sind**, bekommen die Felder nicht nachträglich: Bankbote ändert keine vorhandene Zeile, und ob ein Umsatz da ist, entscheidet nur `transaction_id`. Nach dem Installieren der App tragen also nur die Umsätze, die danach neu ankommen, strukturierte Bankdaten. Wer sie auf früher gelieferten Zeilen braucht, etwa auf einem Testsystem, kann diese Bankumsätze in ERPNext stornieren und löschen; der nächste Lauf liefert sie, soweit sie im Fenster liegen (`lookback-days`, sonst einmal mit `backfill-from`), neu mit den Feldern. Abgeglichene Zeilen müssen dafür erst aus dem Abgleich gelöst werden; in einem produktiven System mit Buchungen ist das meist nicht ratsam.
+
 ### Anhang oder Dokument
 
 Je Ziel wählt `bankbote.targets[n].statement-mode`, wie die Auszüge ankommen ([Konfiguration](konfiguration.md#ziele)):
@@ -201,7 +215,7 @@ Je Ziel wählt `bankbote.targets[n].statement-mode`, wie die Auszüge ankommen (
 | Ordner im Dateimanager | wird angelegt, wenn er fehlt | keiner |
 | wer ihn sieht | wer das Bankkonto lesen darf | wer Bank Statement lesen darf: Accounts User, Accounts Manager, Auditor, System Manager und die Rolle Bankbote (DocType der App); eine User Permission auf Company beschränkt das |
 
-**Im Modus `document`** fragt Bankbote je Ziel und Lauf vor dem ersten Auszug die App (`bankbote.api.ping`). Fehlt sie, hat sie eine andere Version der Schnittstelle als 1 oder antwortet sie unlesbar, bekommt das Ziel in diesem Lauf keine Auszüge, und die Zusammenfassung nennt den Grund, etwa `ERPNext unternehmen-a has no Bankbote app: its ping answered HTTP 417; install the app there or use the statement mode attachment`. Die Umsätze sind dann schon geliefert. Bankbote hängt in diesem Fall nie ersatzweise Dateien an. Dann liest es die Bank Statements des Bankkontos (Name und `content_sha256`) und übergibt jeden fehlenden Auszug mit `bankbote.api.deliver_statement`: Bankkonto, Datei mit ihrem Namen an der Quelle (etwa `2026-010.pdf`), Pfad unter dem Ordner des Kontos (`source_path`, etwa `2026/2026-010.pdf`) und Jahr und Nummer nur, wenn der Pfad der Vorgabe von Hibiscus folgt ([Hibiscus Server](hibiscus.md#elektronische-kontoauszüge)). Jede Antwort wird geprüft: richtiges Bankkonto, der gesendete SHA-256, eine private Datei unter `/private/files/`. Sonst bekommt das Ziel in diesem Lauf keine Auszüge mehr.
+**Im Modus `document`** fragt Bankbote je Ziel und Lauf vor dem ersten Auszug die App (`bankbote.api.ping`), wenn es sie nicht schon für die Umsätze dieses Laufs gefragt hat. Fehlt sie, hat sie eine andere Version der Schnittstelle als 1 oder antwortet sie unlesbar, bekommt das Ziel in diesem Lauf keine Auszüge, und die Zusammenfassung nennt den Grund, etwa `ERPNext unternehmen-a has no Bankbote app: its ping answered HTTP 417; install the app there or use the statement mode attachment`. Die Umsätze sind dann schon geliefert. Bankbote hängt in diesem Fall nie ersatzweise Dateien an. Dann liest es die Bank Statements des Bankkontos (Name und `content_sha256`) und übergibt jeden fehlenden Auszug mit `bankbote.api.deliver_statement`: Bankkonto, Datei mit ihrem Namen an der Quelle (etwa `2026-010.pdf`), Pfad unter dem Ordner des Kontos (`source_path`, etwa `2026/2026-010.pdf`) und Jahr und Nummer nur, wenn der Pfad der Vorgabe von Hibiscus folgt ([Hibiscus Server](hibiscus.md#elektronische-kontoauszüge)). Jede Antwort wird geprüft: richtiges Bankkonto, der gesendete SHA-256, eine private Datei unter `/private/files/`. Sonst bekommt das Ziel in diesem Lauf keine Auszüge mehr.
 
 | Antwort der App | Folge |
 |---|---|
@@ -217,7 +231,8 @@ Ein gelöschtes Bank Statement kommt beim nächsten Lauf wieder, wie eine gelös
 **Was die Suite `erpnextTest` (`ErpNextStatementDocumentsIT`) in einem echten ERPNext 16.61 mit der App aus diesem Repository belegt:**
 
 - Eine Site ohne die App beantwortet `bankbote.api.ping` mit HTTP 417 und `ValidationError` (Frappe 16, `frappe/handler.py`, `execute_cmd`, und `frappe/__init__.py`, `get_attr`) und die Liste `Bank Statement` mit 403, weil Frappe das Recht vor dem DocType prüft; Bankbote fragt sie nur nach einem erfolgreichen `ping` und liefert ohne App keine Auszüge.
-- Mit der App antwortet `ping` auf GET mit `app`, der Version der App und `api` 1, auf POST mit 403.
+- Mit der App antwortet `ping` auf GET mit `app`, der Version der App, `api` 1 und den Feldern der strukturierten Bankdaten (`bank_transaction_fields`), genau denen, die der nachgebaute ERPNext der Unit-Tests nennt, auf POST mit 403.
+- Mit der Rolle der App allein legt Bankbote einen eingereichten Bankumsatz mit Ende-zu-Ende-Referenz, Mandatsreferenz, Gläubiger-ID, Geschäftsvorfallcode, Textschlüsselergänzung und Purpose Code an; ein zweiter Lauf findet ihn und ändert ihn nicht. Ohne die App übergeht ERPNext dieselben Felder beim Anlegen mit HTTP 200 (`ErpNextIT`).
 - Die Rolle „Bankbote“ der App allein genügt: Bankbote liest die Bankkonten und Bank Statements und legt Auszüge an, ohne dass ein Bankkonto mit dem Dienstbenutzer geteilt ist und ohne Ordner im Dateimanager. Ein Bankkonto ändern kann der Schlüssel nicht (403).
 - Ein Bank Statement hat einen zufälligen Namen aus zehn Zeichen, das Unternehmen des Bankkontos, Jahr und Nummer aus dem Pfad oder 0, den Titel `<Bankkonto> <Jahr>/<Nummer>` oder `<Bankkonto> <Dateiname>`, und eine private Datei, die an ihm im Feld `file` hängt. Ein Dateiname mit Umlauten kommt über `filename*` unverändert an.
 - Ein Benutzer mit nur der Rolle Accounts User liest Liste, Dokument und Datei und bekommt 403 beim Anlegen, Ändern und Löschen.
@@ -303,6 +318,7 @@ Ist das Nachholen fertig, den Schlüssel aus der Konfiguration entfernen. Sonst 
           "name": "unternehmen-a",
           "successful": true,
           "error": null,
+          "note": "structured bank data is not stored there: it has no Bankbote app",
           "accounts": [
             {"iban": "DE17…0001", "found": 12, "delivered": 3, "existing": 8, "pending": 1, "failed": 0, "withBankId": 11, "error": null}
           ]
@@ -314,7 +330,7 @@ Ist das Nachholen fertig, den Schlüssel aus der Konfiguration entfernen. Sonst 
 }
 ```
 
-`delivery` ist `DOWN`, wenn der letzte Lauf einen Fehler hatte, sonst `UP`; der Gesamtstatus folgt ihm. `sources` nennt jede Quelle des Laufs mit der Zahl ihrer Konten und, wenn sie sich nicht lesen ließ, dem Fehler; `sourceError` fasst ihn zusammen, mit einer Quelle als deren Meldung wie bisher, mit mehreren jede mit ihrem Namen davor. Ein Konto mit IBAN steht mit `iban`, ein Konto mit Kontonummer statt IBAN mit `account`, etwa `"account": "WALLET:AB…MN:EUR"`, beide maskiert, siehe [Architektur](architektur.md#kontoschlüssel); ein Konto ohne Zuordnung nennt dazu seine Quelle (`source`). Solange ein [Nachholen](#nachholen) aussteht, steht neben `running` noch `"backfillFrom": "2026-01-01"` mit dem Tag aus `bankbote.backfill-from`; ohne Nachholen und sobald es fertig ist, fehlt der Eintrag. Dieser Endpunkt mit allen Einzelheiten ist nur auf `127.0.0.1:8089` erreichbar, also aus dem Namespace, in Kubernetes etwa mit `kubectl port-forward`.
+`delivery` ist `DOWN`, wenn der letzte Lauf einen Fehler hatte, sonst `UP`; der Gesamtstatus folgt ihm. `sources` nennt jede Quelle des Laufs mit der Zahl ihrer Konten und, wenn sie sich nicht lesen ließ, dem Fehler; `sourceError` fasst ihn zusammen, mit einer Quelle als deren Meldung wie bisher, mit mehreren jede mit ihrem Namen davor. `note` steht bei einem Ziel nur, wenn es nicht alle [strukturierten Bankdaten](#strukturierte-bankdaten) speichert; es macht das Ziel nicht `DOWN`. Ein Konto mit IBAN steht mit `iban`, ein Konto mit Kontonummer statt IBAN mit `account`, etwa `"account": "WALLET:AB…MN:EUR"`, beide maskiert, siehe [Architektur](architektur.md#kontoschlüssel); ein Konto ohne Zuordnung nennt dazu seine Quelle (`source`). Solange ein [Nachholen](#nachholen) aussteht, steht neben `running` noch `"backfillFrom": "2026-01-01"` mit dem Tag aus `bankbote.backfill-from`; ohne Nachholen und sobald es fertig ist, fehlt der Eintrag. Dieser Endpunkt mit allen Einzelheiten ist nur auf `127.0.0.1:8089` erreichbar, also aus dem Namespace, in Kubernetes etwa mit `kubectl port-forward`.
 
 ### Proben
 
@@ -539,6 +555,10 @@ Ein neues Image ersetzt das alte; Bankbote hat keinen Zustand außer dem Bericht
 Nur eine Instanz je Hibiscus Server betreiben, siehe [Architektur](architektur.md#idempotenz).
 
 Ohne Container ersetzt die neue Datei die alte, siehe [Ohne Container betreiben](ohne-container.md#updates).
+
+### Strukturierte Bankdaten nach einem Update
+
+Ein Connector mit strukturierten Bankdaten arbeitet auch mit einer älteren App oder ohne App; er sendet die Felder erst, wenn die App sie nennt. Die App zuerst oder danach zu aktualisieren, ist gleich gut. Nach `bench migrate` mit der neuen App haben die Bankumsätze, die von da an kommen, die Felder; ältere Zeilen behalten, was sie haben, siehe [Strukturierte Bankdaten](#strukturierte-bankdaten).
 
 ### Von 0.3.x auf 0.4.0: neuer Name des Images
 

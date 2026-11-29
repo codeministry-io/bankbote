@@ -4,8 +4,14 @@ Alle nennenswerten Änderungen an Bankbote stehen in dieser Datei. Das Format fo
 
 ## [Unreleased]
 
+### Hinzugefügt
+
+- **Strukturierte Bankdaten an Bank Transaction.** Die App legt an Bank Transaction einen zugeklappten Abschnitt „Strukturierte Bankdaten“ mit schreibgeschützten Feldern an, bei `install-app` und jedem `bench migrate` über Frappes Schnittstelle für Custom Fields, und entfernt sie mit der App: `bankbote_end_to_end_id`, `bankbote_mandate_reference`, `bankbote_creditor_id`, `bankbote_transaction_code`, `bankbote_transaction_code_addition`, `bankbote_purpose_code`, `bankbote_paypal_bank_reference_id`, `bankbote_paypal_reference_id` (Data, 140 Zeichen), `bankbote_original_currency` (Link auf Currency) und `bankbote_original_amount` (Currency). Ein Feld gleichen Namens, das eine Site schon von Hand hat, bleibt unverändert. Der Connector füllt sie vom Hibiscus Server aus den Spalten `endtoendid`, `mandateid`, `creditorid` (nur bei Belastungen), `gvcode`, `addkey` und `purposecode`, von PayPal aus `bank_reference_id` und `paypal_reference_id` vom Typ `TXN`. Originalwährung und Originalbetrag gibt keine der beiden Quellen eindeutig her; sie bleiben leer. Nichts in ERPNext hängt an den Feldern, `reference_number` bleibt, wie es war. Siehe [App](docs/app.md#strukturierte-bankdaten) und [Architektur](docs/architektur.md#strukturierte-bankdaten).
+- **`bankbote.api.ping` nennt die Felder**, die die Site hat, in `bank_transaction_fields`. Die Ergänzung ist kompatibel; `api` bleibt 1.
+
 ### Geändert
 
+- **Der Connector fragt jedes Ziel einmal je Lauf nach seiner App**, vor dem ersten neuen Umsatz oder Kontoauszug als Dokument, nicht mehr nur im Modus `document`. Die strukturierten Bankdaten gehen nur in die Felder, die die App nennt, denn ERPNext übergeht unbekannte Felder beim Anlegen ohne Fehler. Ein Ziel ohne App, mit einer älteren App oder einer unlesbaren Antwort bekommt seine Umsätze wie bisher, und Log und Health-Ausgabe nennen das einmal beim Ziel, etwa `target unternehmen-a: structured bank data is not stored there: it has no Bankbote app` und `"note"`; der Lauf bleibt erfolgreich. Antwortet `ping` mit HTTP 5xx, einer Weiterleitung oder ist ERPNext nicht erreichbar, hält das Ziel für den Lauf an, wie bei jeder anderen Anfrage; bisher scheiterten dann nur seine Kontoauszüge. Bankumsätze, die schon in ERPNext sind, bekommen die Felder nicht; die `transaction_id` hängt an keinem von ihnen. Siehe [Betrieb](docs/betrieb.md#strukturierte-bankdaten).
 - **Build: Die Gradle-Plugins kommen zuerst von Maven Central**, das Gradle Plugin Portal bleibt als zweite Quelle (`connector/settings.gradle.kts`). Ein Ausfall des Portals hält damit weder einen Build noch ein Release auf; zweimal war ein Lauf daran gescheitert, dass das Portal ein Plugin nicht auslieferte.
 
 ## [0.6.0] - 2026-11-29

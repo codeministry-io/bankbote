@@ -53,6 +53,17 @@ def check_the_site_without_the_app():
 	assert not frappe.db.exists("Dock Item", {"link_type": "Sidebar", "link_to": "Bankbote"})
 	assert not frappe.db.exists("Dock", {"app": "bankbote"})
 
+	# The custom fields of structured bank data are gone from Bank Transaction; their columns stay, as Frappe keeps
+	# the column of every custom field it deletes, so a Bank Transaction keeps what was delivered into them.
+	from bankbote.bank_transaction_fields import DOCTYPE, NAMES, VALUE_FIELDS
+
+	frappe.clear_cache(doctype=DOCTYPE)
+	assert not frappe.get_all("Custom Field", filters={"dt": DOCTYPE, "fieldname": ["in", list(NAMES)]})
+	meta = frappe.get_meta(DOCTYPE)
+	assert not [name for name in NAMES if meta.get_field(name)]
+	assert all(frappe.db.has_column(DOCTYPE, name) for name in VALUE_FIELDS)
+	frappe.get_doc(DOCTYPE, frappe.get_all(DOCTYPE, pluck="name", limit=1)[0]).run_method("onload")
+
 	# The role and its rights on the stock DocTypes stay, so a connector that delivers transactions keeps working.
 	assert frappe.db.exists("Role", ROLE)
 	for doctype, rights in BY_HAND.items():
