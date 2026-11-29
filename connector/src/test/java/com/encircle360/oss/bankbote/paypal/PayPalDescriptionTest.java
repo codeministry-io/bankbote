@@ -439,12 +439,12 @@ class PayPalDescriptionTest {
                 + ID);
     assertThat(
             detail("T0006")
-                .info("instrument_sub_type", "Visa")
+                .info("instrument_sub_type", "Debit Card")
                 .part("store_info", Map.of("terminal_id", "T-1"))
                 .part("auction_info", Map.of("auction_buyer_id", "buyer-1"))
                 .gross())
         .isEqualTo(
-            "Express Checkout payment\nInstrument: Visa\nStore: terminal T-1\n"
+            "Express Checkout payment\nInstrument: Debit Card\nStore: terminal T-1\n"
                 + "Auction: buyer buyer-1\nPayPal "
                 + ID);
   }
