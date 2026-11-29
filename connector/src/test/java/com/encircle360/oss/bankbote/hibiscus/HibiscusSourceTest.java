@@ -10,6 +10,7 @@ import com.encircle360.oss.bankbote.source.SourceAccount;
 import com.encircle360.oss.bankbote.source.SourceEntries;
 import com.encircle360.oss.bankbote.source.SourceException;
 import com.encircle360.oss.bankbote.source.SourceTransaction;
+import com.encircle360.oss.bankbote.source.StructuredData;
 import com.encircle360.oss.bankbote.testing.FakeHibiscus;
 import com.encircle360.oss.bankbote.testing.FakeHttpServer;
 import com.encircle360.oss.bankbote.testing.FakeHttpServer.Response;
@@ -147,7 +148,9 @@ class HibiscusSourceTest {
                 "DE87123456780000000002",
                 "SEPA transfer",
                 "E2E-1",
-                "TX-2026-0041"));
+                "TX-2026-0041",
+                null,
+                StructuredData.sepa("E2E-1", "", "", "", "", "")));
   }
 
   @Test
@@ -537,5 +540,61 @@ class HibiscusSourceTest {
     assertThatThrownBy(() -> source.accounts())
         .isInstanceOf(SourceException.class)
         .hasMessageStartingWith("Hibiscus Server cannot be reached: ");
+  }
+
+  @Test
+  void readsTheSepaColumnsOfABookingAsTheyAreWithoutPlaceholders() throws SourceException {
+    server.handler(request ->
+        Response.json(
+            200,
+            "["
+                + transaction(
+                    ",\"endtoendid\":\" E2E-2026-0042 \",\"mandateid\":\"MANDATE-0001\","
+                        + "\"creditorid\":\"DE00ZZZ00000000001\",\"gvcode\":\"105\","
+                        + "\"addkey\":\"997\",\"purposecode\":\"GDDS\","
+                        + "\"primanota\":\"9310\",\"customerref\":\"REF-1\"")
+                + ",{\"id\":\"42\",\"konto_id\":\"3\",\"datum\":\"2026-11-25\","
+                + "\"betrag\":\"-1.0\",\"endtoendid\":\"NOTPROVIDED\",\"mandateid\":\"nonref\","
+                + "\"creditorid\":\" NOTPROVIDED \"}"
+                + ",{\"id\":\"43\",\"konto_id\":\"3\",\"datum\":\"2026-11-25\","
+                + "\"betrag\":\"1.0\"}"
+                + "]"));
+
+    SourceEntries entries = source.transactions(ACCOUNT, LocalDate.of(2026, 11, 20));
+
+    assertThat(entries.transactions())
+        .extracting(SourceTransaction::structured)
+        .containsExactly(
+            StructuredData.sepa(
+                "E2E-2026-0042", "MANDATE-0001", "DE00ZZZ00000000001", "105", "997", "GDDS"),
+            StructuredData.NONE,
+            StructuredData.NONE);
+    assertThat(entries.transactions().getFirst().reference()).isEqualTo("E2E-2026-0042");
+  }
+
+  @Test
+  void deliversTheCreditorIdOnlyOnADebitWhereHibiscusNamesTheCreditorInEveryFormat()
+      throws SourceException {
+    server.handler(request ->
+        Response.json(
+            200,
+            "[{\"id\":\"41\",\"konto_id\":\"3\",\"datum\":\"2026-11-25\",\"betrag\":\"25.0\","
+                + "\"mandateid\":\"MANDATE-0001\",\"creditorid\":\"DE00ZZZ00000000001\"}]"));
+
+    SourceEntries entries = source.transactions(ACCOUNT, LocalDate.of(2026, 11, 20));
+
+    assertThat(entries.transactions().getFirst().structured())
+        .isEqualTo(StructuredData.sepa("", "MANDATE-0001", "", "", "", ""));
+  }
+
+  @Test
+  void aPendingTransactionCarriesNoStructuredData() throws SourceException {
+    server.handler(request ->
+        Response.json(
+            200, "[" + transaction(",\"flags\":\"2\",\"mandateid\":\"MANDATE-0001\"") + "]"));
+
+    SourceEntries entries = source.transactions(ACCOUNT, LocalDate.of(2026, 11, 20));
+
+    assertThat(entries.transactions().getFirst().structured()).isEqualTo(StructuredData.NONE);
   }
 }

@@ -98,7 +98,7 @@ class StructuredFieldsTest(IntegrationTestCase):
 		values = {
 			"bankbote_end_to_end_id": "E2E-2026-0042",
 			"bankbote_mandate_reference": "MANDATE-0001",
-			"bankbote_creditor_id": "DE98ZZZ09999999999",
+			"bankbote_creditor_id": "DE00ZZZ00000000001",
 			"bankbote_transaction_code": "105",
 			"bankbote_transaction_code_addition": "997",
 			"bankbote_purpose_code": "GDDS",

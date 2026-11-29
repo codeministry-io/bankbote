@@ -12,6 +12,7 @@ import com.encircle360.oss.bankbote.source.SourceAccount;
 import com.encircle360.oss.bankbote.source.SourceEntries;
 import com.encircle360.oss.bankbote.source.SourceException;
 import com.encircle360.oss.bankbote.source.SourceTransaction;
+import com.encircle360.oss.bankbote.source.StructuredData;
 import com.encircle360.oss.bankbote.tls.TlsContexts;
 import java.io.IOException;
 import java.math.BigDecimal;
@@ -273,6 +274,54 @@ class HibiscusServerIT {
     assertThat(read.get(withId).bankId()).isEqualTo("TX-2026-0001");
     assertThat(read.get(withoutId).valueDate()).isEqualTo(today());
     assertThat(read.get(withoutId).bankId()).isEmpty();
+  }
+
+  @Test
+  void givesTheSepaColumnsOfABookingUnderTheirNamesAndLeavesEmptyOnesOut() throws Exception {
+    String account = fixtures.account(A1, "EUR");
+    String debit =
+        fixtures.insert(
+            row(account, today(), -49.9)
+                .references(" E2E-2026-0042 ", "REF-0001")
+                .directDebit("MANDATE-0001", "DE00ZZZ00000000001")
+                .codes("105", "997", "GDDS", "9310"));
+    String credit =
+        fixtures.insert(
+            row(account, today(), 12.5)
+                .references("NOTPROVIDED", null)
+                .directDebit("MANDATE-0002", "DE00ZZZ00000000002"));
+    String plain = fixtures.insert(row(account, today(), 1));
+
+    Map<String, JsonNode> raw = rawById(account, 3);
+    Map<String, SourceTransaction> read =
+        source().transactions(account(account), today().minusDays(3)).transactions().stream()
+            .collect(Collectors.toMap(SourceTransaction::id, Function.identity()));
+
+    JsonNode columns = raw.get(debit);
+    assertThat(columns.get("endtoendid").asString()).isEqualTo(" E2E-2026-0042 ");
+    assertThat(columns.get("mandateid").asString()).isEqualTo("MANDATE-0001");
+    assertThat(columns.get("creditorid").asString()).isEqualTo("DE00ZZZ00000000001");
+    assertThat(columns.get("gvcode").asString()).isEqualTo("105");
+    assertThat(columns.get("addkey").asString()).isEqualTo("997");
+    assertThat(columns.get("purposecode").asString()).isEqualTo("GDDS");
+    assertThat(columns.get("primanota").asString()).isEqualTo("9310");
+    assertThat(raw.get(plain).propertyNames())
+        .doesNotContain(
+            "endtoendid",
+            "mandateid",
+            "creditorid",
+            "gvcode",
+            "addkey",
+            "purposecode",
+            "primanota");
+    assertThat(read.get(debit).structured())
+        .isEqualTo(
+            StructuredData.sepa(
+                "E2E-2026-0042", "MANDATE-0001", "DE00ZZZ00000000001", "105", "997", "GDDS"));
+    assertThat(read.get(debit).reference()).isEqualTo("E2E-2026-0042");
+    assertThat(read.get(credit).structured())
+        .isEqualTo(StructuredData.sepa("", "MANDATE-0002", "", "", "", ""));
+    assertThat(read.get(plain).structured()).isEqualTo(StructuredData.NONE);
   }
 
   @Test

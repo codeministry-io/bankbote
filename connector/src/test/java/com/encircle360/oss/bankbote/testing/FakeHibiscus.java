@@ -91,6 +91,20 @@ public final class FakeHibiscus implements AutoCloseable {
         "E2E-" + id);
   }
 
+  /**
+   * A booked debit with the SEPA columns of a direct debit as Hibiscus holds them: mandate and
+   * creditor, business transaction code, its addition and the purpose code, all invented.
+   */
+  public FakeHibiscus bookedWithSepaData(String accountId, String id, String date, String amount) {
+    Map<String, String> transaction = new HashMap<>(row(accountId, id, date, amount));
+    transaction.put("mandateid", "MANDATE-" + id);
+    transaction.put("creditorid", "DE00ZZZ00000000" + id);
+    transaction.put("gvcode", "105");
+    transaction.put("addkey", "997");
+    transaction.put("purposecode", "GDDS");
+    return add(accountId, transaction);
+  }
+
   /** A booked transaction that carries an id of the bank in {@code txid}. */
   public FakeHibiscus bookedWithBankId(
       String accountId, String id, String date, String amount, String bankId) {

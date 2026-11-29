@@ -19,10 +19,13 @@ import com.encircle360.oss.bankbote.integration.ServerLogOnFailure;
 import com.encircle360.oss.bankbote.secret.Secret;
 import com.encircle360.oss.bankbote.source.SourceAccount;
 import com.encircle360.oss.bankbote.source.SourceEntries;
+import com.encircle360.oss.bankbote.source.SourceTransaction;
+import com.encircle360.oss.bankbote.source.StructuredData;
 import com.encircle360.oss.bankbote.source.TransactionSource;
 import com.encircle360.oss.bankbote.statements.StatementDirectory;
 import com.encircle360.oss.bankbote.statements.StatementNumber;
 import com.encircle360.oss.bankbote.testing.FakeErpNext;
+import com.encircle360.oss.bankbote.testing.FakeSource;
 import com.encircle360.oss.bankbote.tls.TlsContexts;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -291,6 +294,14 @@ class ErpNextStatementDocumentsIT {
     assertThat(ping.body().path("message").path("version").asString()).isEqualTo(version.group(1));
     assertThat(ping.body().path("message").path("api").isInt()).isTrue();
     assertThat(ping.body().path("message").path("api").asInt()).isEqualTo(1);
+    // The fake of the unit tests names the same custom fields of Bank Transaction as the real app.
+    List<String> fields = new ArrayList<>();
+    ping.body()
+        .path("message")
+        .path("bank_transaction_fields")
+        .forEach(f -> fields.add(f.asString()));
+    assertThat(fields).isEqualTo(FakeErpNext.APP_FIELDS);
+    assertThat(client(key).ping().bankTransactionFields()).isEqualTo(FakeErpNext.APP_FIELDS);
     assertThat(send(key, "POST", "/api/method/bankbote.api.ping", null, null).status())
         .isEqualTo(403);
   }
@@ -597,5 +608,66 @@ class ErpNextStatementDocumentsIT {
         .extracting(DeliveredStatement::created)
         .containsExactlyInAnyOrder(true, false);
     assertThat(answers.get(0).name()).isEqualTo(answers.get(1).name());
+  }
+
+  @Test
+  @Order(10)
+  void theServiceUserStoresTheStructuredBankDataOfANewRowAndASecondRunChangesNothing()
+      throws Exception {
+    SourceTransaction plain =
+        FakeSource.transaction(
+            "1", LocalDate.now(CLOCK).minusDays(1).toString(), "-49.90", "Lastschrift 0001", "");
+    SourceTransaction debit =
+        new SourceTransaction(
+            plain.id(),
+            plain.bookingDate(),
+            plain.valueDate(),
+            plain.amount(),
+            false,
+            plain.purpose(),
+            plain.counterpartyName(),
+            plain.counterpartyAccount(),
+            plain.type(),
+            plain.reference(),
+            plain.bankId(),
+            null,
+            new StructuredData(
+                "E2E-0001", "MANDATE-0001", "DE00ZZZ00000000001", "105", "997", "GDDS", "", ""));
+    FakeSource source = new FakeSource().account("1", A1).booked("1", debit);
+    Delivery transactions =
+        new Delivery(
+            source, List.of(new Route(Iban.parse(A1), "company-a")), List.of(client(key)), CLOCK);
+
+    RunReport first = transactions.run(LocalDate.now(CLOCK).minusDays(14));
+
+    assertThat(first.successful()).isTrue();
+    assertThat(first.targets().getFirst().note()).isNull();
+    assertThat(first.targets().getFirst().accounts().getFirst().delivered()).isEqualTo(1);
+    JsonNode row =
+        admin
+            .call(
+                "frappe.client.get_list",
+                Map.of(
+                    "doctype",
+                    "Bank Transaction",
+                    "filters",
+                    Map.of("bank_account", accountA1),
+                    "fields",
+                    List.of("name", "reference_number", "modified", "creation")))
+            .get(0);
+    RunReport second = transactions.run(LocalDate.now(CLOCK).minusDays(14));
+    assertThat(second.targets().getFirst().accounts().getFirst().existing()).isEqualTo(1);
+    JsonNode stored = admin.get("Bank Transaction", row.path("name").asString());
+    assertThat(stored.path("docstatus").asInt()).isEqualTo(1);
+    assertThat(stored.path("reference_number").asString()).isEqualTo("E2E-0001");
+    assertThat(stored.path(StructuredFields.END_TO_END_ID).asString()).isEqualTo("E2E-0001");
+    assertThat(stored.path(StructuredFields.MANDATE_REFERENCE).asString())
+        .isEqualTo("MANDATE-0001");
+    assertThat(stored.path(StructuredFields.CREDITOR_ID).asString())
+        .isEqualTo("DE00ZZZ00000000001");
+    assertThat(stored.path(StructuredFields.TRANSACTION_CODE).asString()).isEqualTo("105");
+    assertThat(stored.path(StructuredFields.TRANSACTION_CODE_ADDITION).asString()).isEqualTo("997");
+    assertThat(stored.path(StructuredFields.PURPOSE_CODE).asString()).isEqualTo("GDDS");
+    assertThat(stored.path("modified").asString()).isEqualTo(row.path("modified").asString());
   }
 }
