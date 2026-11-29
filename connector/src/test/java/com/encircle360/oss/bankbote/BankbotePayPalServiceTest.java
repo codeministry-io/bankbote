@@ -91,6 +91,14 @@ class BankbotePayPalServiceTest {
           "@example.com",
           "Example order",
           "Example note",
+          "Example mug",
+          "Examplestreet",
+          "Example City",
+          "Max Example",
+          "Otherstreet",
+          "BANKREFQ7Z",
+          "store-Q9",
+          "1DD34567CD890123E",
           "INV-",
           "custom-",
           "PAYER",
@@ -135,7 +143,20 @@ class BankbotePayPalServiceTest {
             .balance("EUR", "4242.42", "4242.42", "0.00")
             .balance("USD", "1717.17", "1717.17", "0.00")
             .balance("GBP", "5.00", "5.00", "0.00");
-    paypalA.transaction("1AB34567CD890123E", at(45), "119.00", "EUR").fee("-63.79");
+    paypalA
+        .transaction("1AB34567CD890123E", at(45), "119.00", "EUR")
+        .fee("-63.79")
+        .info("bank_reference_id", "BANKREFQ7Z")
+        .payer(
+            "address",
+            java.util.Map.of(
+                "line1", "Examplestreet 1", "city", "Example City", "country_code", "DE"))
+        .part(
+            "shipping_info",
+            java.util.Map.of(
+                "name", "Max Example", "address", java.util.Map.of("line1", "Otherstreet 2")))
+        .part("store_info", java.util.Map.of("store_id", "store-Q9"))
+        .items(List.of(java.util.Map.of("item_name", "Example mug", "item_quantity", "2")));
     paypalA.transaction("2AB34567CD890123E", at(2), "20.00", "USD").fee("-1.00");
     pendingRow = paypalA.transaction("3AB34567CD890123E", at(1), "30.00", "EUR").status("P");
     paypalA
@@ -322,22 +343,46 @@ class BankbotePayPalServiceTest {
     assertThat(gross.get("deposit").decimalValue()).isEqualByComparingTo("119.00");
     assertThat(gross.get("withdrawal").decimalValue()).isZero();
     assertThat(gross.get("currency").asString()).isEqualTo("EUR");
-    assertThat(gross.get("reference_number").asString()).isEqualTo("INV-1AB34567CD890123E");
+    assertThat(gross.get("reference_number").asString()).isEqualTo("1AB34567CD890123E");
     assertThat(gross.get("bank_party_name").asString())
         .isEqualTo("Erika Example-1AB34567CD890123E");
     assertThat(gross.get("bank_party_account_number").asString()).isEqualTo("PAYERD890123E");
     assertThat(gross.get("bank_party_iban").asString()).isEmpty();
     assertThat(gross.get("description").asString())
-        .startsWith("Example order 1AB34567CD890123E\n")
-        .endsWith("\nPayPal 1AB34567CD890123E");
+        .isEqualTo(
+            String.join(
+                "\n",
+                "Express Checkout payment",
+                "Example order 1AB34567CD890123E",
+                "Example note 1AB34567CD890123E",
+                "Item: 2 x Example mug",
+                "E-mail: buyer-1ab34567cd890123e@example.com",
+                "Invoice: INV-1AB34567CD890123E",
+                "Custom: custom-1AB34567CD890123E",
+                "Bank reference: BANKREFQ7Z",
+                "Address: Examplestreet 1, Example City, DE",
+                "Ship to: Max Example, Otherstreet 2",
+                "Store: store-Q9",
+                "PayPal reference TXN REF1AB34567CD890123E",
+                "PayPal 1AB34567CD890123E"));
     assertThat(gross.get("date").asString())
         .isEqualTo(LocalDate.ofInstant(Instant.parse(at(45)), BERLIN).toString());
     assertThat(fee.get("withdrawal").decimalValue()).isEqualByComparingTo("63.79");
     assertThat(fee.get("deposit").decimalValue()).isZero();
-    assertThat(fee.get("description").asString()).isEqualTo("PayPal fee 1AB34567CD890123E");
-    assertThat(fee.get("reference_number").asString()).isEqualTo("INV-1AB34567CD890123E");
+    assertThat(fee.get("description").asString())
+        .isEqualTo(
+            "Express Checkout payment\nPayPal reference TXN REF1AB34567CD890123E\n"
+                + "PayPal fee 1AB34567CD890123E");
+    assertThat(fee.get("reference_number").asString()).isEqualTo("1AB34567CD890123E");
     assertThat(fee.get("bank_party_name").asString()).isEmpty();
     assertThat(refund.get("withdrawal").decimalValue()).isEqualByComparingTo("50.00");
+    assertThat(refund.get("reference_number").asString()).isEqualTo("4AB34567CD890123E");
+    assertThat(refund.get("description").asString())
+        .startsWith("Payment refund\n")
+        .contains(
+            "\nPayPal reference TXN 1AB34567CD890123E: Express Checkout payment, Erika"
+                + " Example-1AB34567CD890123E\n")
+        .endsWith("\nPayPal 4AB34567CD890123E");
     assertThat(refundedFee.get("deposit").decimalValue()).isEqualByComparingTo("61.45");
     assertThat(usd.get("currency").asString()).isEqualTo("USD");
     assertThat(erpA.transactions())
@@ -610,5 +655,57 @@ class BankbotePayPalServiceTest {
         .filter(request -> request.uri().getPath().equals("/v1/reporting/balances"))
         .filter(request -> front.accountOf(request) == paypal)
         .count();
+  }
+
+  /** The identifier of kind p from its canonical form, computed apart from the code. */
+  private static String identifier(String canonical) throws Exception {
+    byte[] hash =
+        java.security.MessageDigest.getInstance("SHA-256")
+            .digest(canonical.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+    return "b1-p-" + java.util.HexFormat.of().formatHex(hash).substring(0, 32) + "-1";
+  }
+
+  @Test
+  @Order(11)
+  void rowsThatAnEarlierVersionDeliveredWithShorterTextsAreRecognisedAndNeverChanged(
+      CapturedOutput output) throws Exception {
+    String day = LocalDate.ofInstant(Instant.parse(at(2)), java.time.ZoneOffset.UTC).toString();
+    String key = "b1|p|PAYPAL:" + M1 + ":EUR|" + day + "|";
+    erpA.existing(
+            identifier(key + "42|1DD34567CD890123E|m"),
+            "PayPal EUR - A",
+            1,
+            java.util.Map.of(
+                "description",
+                "Example order 1DD34567CD890123E\nINV-1DD34567CD890123E\nPayPal 1DD34567CD890123E",
+                "reference_number",
+                "INV-1DD34567CD890123E",
+                "transaction_type",
+                "T0006"))
+        .existing(
+            identifier(key + "-1.5|1DD34567CD890123E|f"),
+            "PayPal EUR - A",
+            1,
+            java.util.Map.of(
+                "description",
+                "PayPal fee 1DD34567CD890123E",
+                "reference_number",
+                "INV-1DD34567CD890123E",
+                "transaction_type",
+                "T0006-fee"));
+    List<JsonNode> before =
+        erpA.transactions().stream().map(doc -> (JsonNode) doc.deepCopy()).toList();
+    paypalA
+        .transaction("1DD34567CD890123E", at(2), "42.00", "EUR")
+        .fee("-1.50")
+        .info("bank_reference_id", "BANKREFQ7Z")
+        .items(List.of(java.util.Map.of("item_name", "Example mug")));
+
+    RunReport report = run();
+
+    assertThat(account(report, "PAYPAL:AB…MN:EUR").delivered()).isZero();
+    assertThat(account(report, "PAYPAL:AB…MN:EUR").failed()).isZero();
+    assertThat(erpA.transactions()).isEqualTo(before);
+    assertNothingOfPayPal(output.getAll());
   }
 }

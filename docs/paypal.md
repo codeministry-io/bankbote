@@ -1,6 +1,6 @@
 # PayPal
 
-Diese Seite hält fest, was der Bankbote Connector über die Reporting-API von PayPal weiß, mit der Stelle in PayPals eigenen Unterlagen, und wie ein PayPal-Geschäftskonto als Quelle eingerichtet wird: [Konfiguration](#konfiguration), [Einrichten in ERPNext](#einrichten-in-erpnext), [Felder](#felder-in-erpnext), [Abgleich des Saldos](#abgleich-des-saldos), [Grenzen und Fehler](#grenzen-und-fehler-der-quelle). Den Client beschreibt der Rest der Seite: Paket `paypal/`, `PayPalClient`; die Quelle darauf ist `PayPalSource`.
+Diese Seite hält fest, was der Bankbote Connector über die Reporting-API von PayPal weiß, mit der Stelle in PayPals eigenen Unterlagen, und wie ein PayPal-Geschäftskonto als Quelle eingerichtet wird: [Konfiguration](#konfiguration), [Einrichten in ERPNext](#einrichten-in-erpnext), [Felder](#felder-in-erpnext), [Abgleich des Saldos](#abgleich-des-saldos), [Grenzen und Fehler](#grenzen-und-fehler-der-quelle). Den Client beschreibt der Rest der Seite: Paket `paypal/`, `PayPalClient`; die Quelle darauf ist `PayPalSource`, die Beschreibung einer Zeile baut `PayPalDescription` ([Beschreibung einer Zeile](#beschreibung-einer-zeile)).
 
 > **Die PayPal-Quelle ist nie gegen ein echtes PayPal-Konto gelaufen**, auch nicht gegen die Sandbox. Geprüft ist sie nur gegen den nachgebauten Server `testing/FakePayPal`, der PayPals Unterlagen folgt, und mit ihm gegen ein laufendes ERPNext 16. Ein lesender Blick auf die Antworten eines echten Geschäftskontos am 29.11.2026, nur Zählungen und Ja/Nein, ohne Inhalte, hat einige Annahmen bestätigt und andere widerlegt; was er zeigte, steht getrennt von PayPals Unterlagen unter [In einem echten Konto beobachtet](#in-einem-echten-konto-beobachtet). Was offen bleibt, steht unter [Nicht gegen ein echtes PayPal-Konto geprüft](#nicht-gegen-ein-echtes-paypal-konto-geprüft); bevor die Quelle echte Umsätze liefert, die [Prüfliste](#prüfliste-vor-dem-ersten-echten-lauf) an einer Kopie der Site durchgehen.
 
@@ -46,14 +46,107 @@ Aus jedem Datensatz mit Status `S` oder `V`, der nicht die Freigabe eines Einbeh
 | `date` | Tag von `transaction_initiation_date` in `bankbote.time-zone` | ebenso |
 | `deposit` / `withdrawal` | `transaction_amount`, positiv als Eingang, negativ als Ausgang | `fee_amount`: eine berechnete Gebühr (negativ) als Ausgang, eine erstattete (positiv) als Eingang |
 | `currency` | die Währung des Kontos; jede Zeile hat sie, denn ein Händler wird nach der Währung des Betrags auf seine Konten verteilt | ebenso |
-| `description` | Zeilen: `transaction_subject`, `transaction_note` (wenn anders), `invoice_id`, `custom_field`, `PayPal <transaction_id>`; leere fallen weg | `PayPal fee <transaction_id>` |
-| `reference_number` | `invoice_id`, sonst `transaction_id` (Small Text, ungekürzt) | wie die Bruttozeile |
+| `description` | alles, was PayPal zum Datensatz schickt, eine Angabe je Zeile, zuletzt `PayPal <transaction_id>`, siehe [Beschreibung einer Zeile](#beschreibung-einer-zeile) | Name des Ereignisses, Referenz, `PayPal fee <transaction_id>` |
+| `reference_number` | immer `transaction_id`, die ID, unter der der Datensatz bei PayPal zu finden ist (Small Text, ungekürzt) | ebenso |
 | `transaction_type` | T-Code, etwa `T0006` | T-Code mit `-fee`, etwa `T0006-fee` |
 | `bank_party_name` | Name des Zahlers | leer |
 | `bank_party_account_number` | PayPal-ID der Gegenseite (`paypal_account_id`, sonst `payer_info.account_id`); nie im Feld der IBAN | leer |
 | `transaction_id` | Kennung der Art `p` mit Teil `m`, siehe [Architektur](architektur.md#art-p-der-umsatz-kennzeichnet-sich-selbst) | Kennung der Art `p` mit Teil `f` |
 
 Data-Felder kürzt Bankbote wie bei jeder Quelle auf 140 Zeichen, `transaction_type` auf seine 50; die Kennung hängt an keinem gekürzten Feld. ERPNexts eigenes Feld `included_fee` bleibt ungenutzt.
+
+### Beschreibung einer Zeile
+
+`PayPalDescription` schreibt in `description` alles, was PayPal zu einem Datensatz schickt, eine Angabe je Zeile, immer in dieser Reihenfolge. Oben steht, was ein Mensch zuerst braucht, ganz unten PayPals ID:
+
+| # | Zeile | aus |
+|---|---|---|
+| 1 | Name des Ereignisses, etwa `Bank deposit to PayPal account` | `transaction_event_code` nach der [Tabelle der T-Codes](#t-codes) |
+| 2 | Betreff, ohne Bezeichnung | `transaction_subject` |
+| 3 | Notiz, ohne Bezeichnung | `transaction_note` |
+| 4 | je Artikel `Item: <Menge> x <Name> (<Code>) - <Beschreibung>, invoice <Nummer>`, höchstens 5, dann `… and n more items` | `cart_info.item_details[]`: `item_name`; `item_quantity` nur, wenn nicht `1`; `item_code` und `item_description` nur, wenn sie anders sind als der Name; `invoice_number` nur, wenn anders als `invoice_id` und `paypal_invoice_id` |
+| 5 | `E-mail: …` | `payer_info.email_address` |
+| 6 | `Invoice: …` | `invoice_id` |
+| 7 | `PayPal invoice: …` | `cart_info.paypal_invoice_id`, wenn anders als `invoice_id` |
+| 8 | `Custom: …` | `custom_field` |
+| 9 | je Betrag ungleich 0 `Sales tax:`, `Shipping:`, `Shipping discount:`, `Shipping tax:`, `Discount:`, `Insurance:`, `Tip:`, `Other amount:` mit Betrag und Währung, etwa `Sales tax: 19.00 EUR` | `sales_tax_amount`, `shipping_amount`, `shipping_discount_amount`, `shipping_tax_amount`, `discount_amount`, `insurance_amount`, `tip_amount`, `other_amount` |
+| 10 | `Payment method: …` | `payment_method_type` |
+| 11 | `Instrument: <Typ> / <Untertyp>` | `instrument_type`, `instrument_sub_type` |
+| 12 | `Bank reference: …` | `bank_reference_id` |
+| 13 | `Address: <Straße>, <Zusatz>, <PLZ> <Ort>, <Region>, <Land>` | `payer_info.address`; ohne Land darin `payer_info.country_code` |
+| 14 | `Ship to: <Name>, <Anschrift>, method <Versandart>` | `shipping_info`, nur wenn Name oder Anschrift anders sind als die der Gegenseite, dann nur, was anders ist |
+| 15 | `Store: <Laden>, terminal <Kasse>` | `store_info` |
+| 16 | `Auction: <Seite>, buyer <Käufer>, closes <Zeitpunkt>` | `auction_info` |
+| 17 | `PayPal reference <Typ> <ID>`; ist der Datensatz mit dieser ID in derselben Lesung, dahinter `: <Ereignis>, <Gegenseite>` | `paypal_reference_id`, `paypal_reference_id_type`, nur wenn anders als `transaction_id` |
+| 18 | `PayPal <transaction_id>` | immer, als letzte Zeile |
+
+Die **Gebührenzeile** trägt nur den Namen des Ereignisses, die Zeile `PayPal reference …` ohne Zusatz und `PayPal fee <transaction_id>`, nichts Persönliches.
+
+- **Bezeichnungen** sind englisch wie `PayPal <transaction_id>`; Betreff und Notiz stehen ohne, wie bisher. Die Namen der Ereignisse stehen so, wie PayPal sie schreibt.
+- **Bereinigt:** Jeder Wert wird eine Zeile: Steuerzeichen, Formatzeichen (Unicode `Cf`) und Zeilen- oder Absatztrenner werden Leerzeichen, Folgen von Leerraum ein Leerzeichen, Anfang und Ende fallen weg. Kein Wert kann so eine eigene Zeile vortäuschen, etwa eine zweite `PayPal …`. Bis 0.5.1 blieb ein Zeilenumbruch in einem Wert stehen.
+- **Leeres und Gleiches:** Leere Zeilen fallen weg, gleiche Zeilen erscheinen einmal (etwa eine Notiz, die dem Betreff gleicht, oder zwei gleiche Artikel).
+- **Grenzen:** Eine Zeile hat höchstens 200 Zeichen (Unicode-Codepunkte); eine längere endet nach 199 mit `…`. Eine Beschreibung hat höchstens 30 Zeilen, eine je Eintrag der Tabelle, also höchstens 6029 Zeichen; Zeilen fallen deshalb nie wegen der Länge weg. ERPNext speichert `description` als Small Text, in MariaDB eine Spalte `text` mit 65 535 Bytes (`bank_transaction.json`; Frappe `frappe/database/mariadb/database.py`, Typ `Small Text`, Zweig `version-16`).
+- **Bereinigt, nicht gefiltert:** Ein Text, der nur in die Beschreibung geht, steht dort, sobald er ein JSON-String ist, mit welchen Zeichen auch immer; kein Muster und keine Länge der Spezifikation lässt ihn wegfallen; einen langen Text kürzt die Grenze der Zeile. Streng gelesen wird nur, was Bankbote als Wert benutzt: Beträge mit Währung, Ländercodes, Zeiten, die Menge eines Artikels und die ID, die es in der Lesung nachschlägt (siehe [Felder eines Umsatzes](#felder-eines-umsatzes)). Kein Wert der Beschreibung macht einen Datensatz unlesbar oder ändert, ob er geliefert wird; ein T-Code, der nicht in der Tabelle steht, ergibt nur keine Zeile 1.
+- **Beobachtung:** In einem echten Konto hielten sich die Werte am 29.11.2026 nicht an die Muster der Spezifikation: Namen und Beschreibungen von Artikeln, Empfänger von Lieferungen, Anschriften, Betreff, Rechnungsnummern, eigenes Feld und Namen von Unternehmen enthielten Umlaute, Klammern, Schrägstriche, Sternchen, eckige und geschweifte Klammern und Buchstaben außerhalb des lateinischen Alphabets. Deshalb bereinigt Bankbote solche Texte, filtert sie aber nicht.
+- **Die Referenz** verbindet eine Rückzahlung, eine Einzahlung oder eine Umrechnung mit der Zeile des Datensatzes, auf den sie sich bezieht und dessen Beschreibung mit `PayPal <transaction_id>` endet. Den Zusatz mit Ereignis und Gegenseite schreibt Bankbote nur, wenn genau ein Datensatz mit dieser ID in derselben Lesung steht (gleiche Kopien zählen als einer, alle Währungen des Händlers); sonst steht nur die Referenz da. Nachgeschlagen wird in den Datensätzen, die der Lauf ohnehin liest: der Lesung des Fensters und, wenn PayPal einen Verweis dorthin verlangt, dem [Rückblick](#einbehalte-und-ihre-freigaben). Ein Datensatz, der nur nachgeschlagen wird, etwa ein Einbehalt, eine Freigabe oder ein Datensatz des Rückblicks, wird dadurch keine Zeile; fehlt er, steht nur die Referenz da. Einbehalte und ihre Freigaben selbst sind keine Zeilen und haben deshalb keine Beschreibung.
+- **Das Instrument** steht, sobald PayPal es schickt, auch wenn es auf jeder Zeile gleich ist: In einem echten Konto war es am 29.11.2026 auf jedem Datensatz dasselbe Paar, bei Karten oder Bankeinzug in anderen Konten kann es anders sein.
+- **Nicht in der Kennung:** Keine dieser Zeilen gehört zur `transaction_id` (Art `p`: Kontoschlüssel, UTC-Tag, Betrag, PayPals ID, Teil). Eine Zeile, die eine ältere Version geliefert hat, wird deshalb erkannt und nicht noch einmal geliefert (`BankbotePayPalServiceTest.rowsThatAnEarlierVersionDeliveredWithShorterTextsAreRecognisedAndNeverChanged`, `PayPalSourceTest.theIdentifierOfARowDependsOnNoTextSoRowsDeliveredBefore051AreRecognised`). Sie behält ihren kürzeren Text und als `reference_number` ihre `invoice_id`, denn Bankbote ändert eine vorhandene Zeile nie. Wer die neuen Texte haben will, storniert und löscht die alten Zeilen (etwa auf einem Testsystem); der nächste Lauf im Fenster liefert sie neu.
+
+Anlass: In der ersten echten Einrichtung kamen die Zeilen richtig an, ließen sich in ERPNext aber oft nicht verstehen; einige trugen nur `PayPal <transaction_id>` und den T-Code, und welche Zahlung eine Freigabe oder Einzahlung betraf, war ohne Anmeldung bei PayPal nicht zu sehen.
+
+Beispiele mit erfundenen Werten. Eine Zahlung, die das Konto geleistet hat (`T0003`):
+
+```text
+Preapproved payment from a user for a recurring bill
+Item: 2 x Example cable - USB cable, 2 m
+Item: Example adapter
+E-mail: shop@example.com
+Invoice: 4711-0815-42
+Instrument: PayPal / PayPal Wallet
+PayPal reference PAP B-1AB23456CD7890123
+PayPal 1AB34567CD890123E
+```
+
+Die Einzahlung von der Bank, die diese Zahlung deckt (`T0300`), mit den Artikeln, die PayPal ihr mitgibt:
+
+```text
+Bank deposit to PayPal account
+Item: 2 x Example cable
+Bank reference: 1234567890123
+PayPal reference TXN 1AB34567CD890123E: Preapproved payment from a user for a recurring bill, Example Shop GmbH
+PayPal 2AB34567CD890123E
+```
+
+Eine Rückzahlung (`T1107`), deren Zahlung vor dem Fenster begann und im Rückblick steht, und ein Bonus (`T0801`), zu dem PayPal nichts weiter schickt:
+
+```text
+Payment refund
+PayPal reference TXN 3AB34567CD890123E: Express Checkout payment, Erika Example
+PayPal 4AB34567CD890123E
+```
+
+```text
+Debit card cash back bonus
+Instrument: PayPal / PayPal Wallet
+PayPal 1AB34567CD890123E
+```
+
+### Persönliche Daten in ERPNext
+
+Mit `fields=all` überträgt die Quelle mehr persönliche Daten der Gegenseite nach ERPNext als bis 0.5.1, und nur dorthin, in das eine Ziel des Kontos: den Namen (`bank_party_name`), PayPals ID ihres Kontos (`bank_party_account_number`) und in der Beschreibung ihre E-Mail-Adresse, ihre Anschrift mit Land, Name und Anschrift eines anderen Empfängers einer Lieferung, die Käufer-ID einer Auktion sowie Betreff, Notiz und Artikel, die sie geschrieben hat. Nicht gelesen werden Telefonnummern, `payer_status`, `address_status`, `secondary_shipping_address`, `payment_tracking_id`, `protection_eligibility`, `incentive_info` und die Salden eines Datensatzes. Nichts davon erscheint in Log, Ausnahmen, `toString()` oder Health-Ausgabe; `BankbotePayPalServiceTest` prüft das mit Namen, E-Mail-Adresse, Anschriften, Artikel und Bankreferenz.
+
+### Referenz und Bankabgleich in ERPNext
+
+`reference_number` ist bei Brutto- und Gebührenzeile immer PayPals `transaction_id`, auch wenn der Datensatz eine `invoice_id` trägt; die steht als `Invoice: …` in der Beschreibung. Bis 0.5.1 war es die `invoice_id`, sonst die `transaction_id`: Bei Zahlungen, die das Konto selbst leistet, ist die `invoice_id` die Bestell- oder Rechnungsnummer der anderen Seite, und die Zeile ließ sich bei PayPal unter ihrer Referenz nicht finden. In Bankbote liest nichts `reference_number`: Ob eine Zeile vorhanden ist, entscheidet nur `transaction_id` (`ErpNextClient.existing`), siehe [Idempotenz](architektur.md#idempotenz).
+
+Was ERPNext mit `reference_number` macht (Quelltext von ERPNext, Zweig `version-16`, Commit `d770a3a`, `erpnext/accounts/doctype/bank_reconciliation_tool/bank_reconciliation_tool.py`):
+
+- **Vorschläge im Bankabgleich:** `check_matching` und die Abfragen `get_pe_matching_query`, `get_je_matching_query` und `get_si_matching_query` geben einem Beleg einen Punkt mehr im Rang, wenn `reference_no` der Payment Entry, `cheque_no` der Journal Entry oder `reference_no` der Zahlung einer Sales Invoice gleich `reference_number` ist; Betrag und Partei geben je einen weiteren. `get_bt_matching_query` macht dasselbe mit `reference_number` anderer Bankumsätze desselben Bankkontos mit umgekehrtem Vorzeichen.
+- **Automatischer Abgleich:** `auto_reconcile_vouchers` und `start_auto_reconcile` setzen `frappe.flags.auto_reconcile_vouchers`; dann nehmen dieselben Abfragen nur Belege, deren Referenz gleich `reference_number` ist.
+- **Belege aus dem Bankabgleich:** `create_payment_entry_bts` schreibt `reference_number` in `reference_no` der neuen Payment Entry, `create_journal_entry_bts` in `cheque_no`; die Sammelfunktionen (`create_bulk_payment_entry_and_reconcile`, `create_bulk_bank_entry_and_reconcile`, `create_bulk_internal_transfer`) nehmen `reference_number`, sonst `description`, gekürzt auf 140 Zeichen.
+- `description` vergleicht keine dieser Abfragen; `bank_transaction.py` nutzt `reference_number` nicht.
+
+Was sich damit ändert: Der automatische Abgleich findet für eine PayPal-Zeile nur noch Belege, die PayPals `transaction_id` als Referenz tragen, und keine mehr, die die Rechnungs- oder Bestellnummer tragen; im Abgleich von Hand zählt eine gleiche Rechnungsnummer nicht mehr für den Rang, Betrag und Partei weiter. Wer Zahlungen automatisch abgleichen will, gibt der Payment Entry PayPals `transaction_id` als Referenz; legt der Bankabgleich die Payment Entry aus der Zeile an, geschieht das von selbst. Brutto- und Gebührenzeile eines Datensatzes tragen dieselbe Referenz und bekommen deshalb gegenseitig den Punkt in `get_bt_matching_query`, wie bis 0.5.1. Gegen ein echtes ERPNext geprüft ist nur, dass die Felder ankommen (`ErpNextPayPalIT`), nicht der Abgleich.
 
 **Gebührenzeilen buchen:** Die Gebühr ist ein eigener Umsatz auf demselben Bankkonto. Im Bankabgleich gegen ein Aufwandskonto für Zahlungsverkehrsgebühren buchen, etwa mit einer *Journal Entry* oder einer Regel des Abgleichs; die Bruttozeile wird wie jeder Zahlungseingang gegen die Rechnung abgeglichen. Brutto und Gebühr zusammen ergeben, was PayPal dem Konto gutschreibt.
 
@@ -138,7 +231,8 @@ An einer **Kopie** der Site, mit einem echten Geschäftskonto und `bankbote.payp
 5. Einen vorgemerkten Umsatz (etwa eine eCheck-Zahlung) beobachten, bis er gebucht ist: Er kommt genau einmal an.
 6. Eine Zahlung mit der Debitkarte von PayPal beobachten: Erst steht ein Einbehalt unter `pending`, nach der Freigabe stehen beide unter `holds` und `releases`, in ERPNext erscheint nur die Zahlung (`T0500`) als Ausgang, nie ein Eingang `T1105`. Zeilen `T1105`, die 0.5.1 geliefert hat, vorher wie unter [Zeilen von 0.5.1 entfernen](#einbehalte-und-ihre-freigaben) löschen. Steht `unresolved releases` über 0, die Meldung im Log lesen.
 7. `balance` je Konto ansehen. `matches` bestätigt die Annahme zu `total_balance`; `differs` ohne fehlenden Umsatz widerlegt sie, dann bei `report` bleiben und es melden. Verweigert PayPal die Salden, steht hier immer `not checked`; dann die Umsätze eines Monats von Hand gegen den Saldo bei PayPal prüfen und auf den Hinweis `records in … have no account in bankbote.accounts` achten.
-8. Log und Health-Ausgabe durchsehen: keine Namen, E-Mail-Adressen, Beträge oder IDs von PayPal, die Händler-ID nur maskiert.
+8. Log und Health-Ausgabe durchsehen: keine Namen, E-Mail-Adressen, Anschriften, Artikel, Beträge oder IDs von PayPal, die Händler-ID nur maskiert.
+9. Einige Zeilen jeder Art in ERPNext lesen: Sagt die [Beschreibung](#beschreibung-einer-zeile), was die Zeile ist und auf welche Zahlung sie sich bezieht?
 
 
 Gelesen wurden nur Unterlagen von PayPal, abgerufen am 29.11.2026:
@@ -155,7 +249,7 @@ Gelesen wurden nur Unterlagen von PayPal, abgerufen am 29.11.2026:
 | **Rate limiting** | [developer.paypal.com/api/rate-limiting](https://developer.paypal.com/api/rate-limiting) und [developer.paypal.com/api/rest/reference/rate-limiting](https://developer.paypal.com/api/rest/reference/rate-limiting/) |
 | **Go live** | [developer.paypal.com/api/rest/production](https://developer.paypal.com/api/rest/production/) |
 | **Currency codes** | [developer.paypal.com/reference/currency-codes](https://developer.paypal.com/reference/currency-codes/) |
-| **T-codes** | [developer.paypal.com/reports/reference/t-codes](https://developer.paypal.com/reports/reference/t-codes) |
+| **T-codes** | [developer.paypal.com/reports/reference/t-codes](https://developer.paypal.com/reports/reference/t-codes), Quelle der [Tabelle der T-Codes](#t-codes) |
 
 ## Hosts und TLS
 
@@ -217,13 +311,15 @@ Die App sollte nichts dürfen, was Bankbote nicht braucht; Bankbote ruft nur die
 | Parameter | Wert | Beleg |
 |---|---|---|
 | `start_date`, `end_date` | RFC 3339 in UTC mit Sekunden, z. B. `2026-11-09T00:00:00Z`; Pflicht; höchstens 31 Tage auseinander | Zeilen 1870–1896, „The maximum supported range is 31 days“ Zeile 1890 |
-| `fields` | `transaction_info,payer_info` | Zeilen 1921–1963, Vorgabe `transaction_info` |
+| `fields` | `all` | Zeilen 1921–1963, Vorgabe `transaction_info`; „To include all fields in the response, specify `fields=all`“ Zeilen 1927–1928 |
 | `page_size` | `500`, das Höchste | Zeilen 1975–1985 |
 | `page` | ab `1` | Zeilen 1986–1996, `minimum: 1` |
 
 Bankbote schickt `balance_affecting_records_only` nicht mit; die Vorgabe `Y` liefert nur Umsätze, die den Saldo ändern (Zeilen 1964–1974). Auch `transaction_currency` bleibt weg: Ein Händler wird einmal je Lauf in allen Währungen gelesen. Jede Anfrage trägt `PayPal-Enforce-ISO8601-Format: true` (Zeilen 1798–1809), damit PayPal Zeiten im Format der Spezifikation schreibt.
 
-`fields`: Ohne den Parameter kommt nur `transaction_info` (Zeile 1926). Name und Konto-ID des Zahlers stehen in `payer_info` (Zeilen 1326–1372), deshalb genau diese beiden Teile und nicht `all`; Versand, Warenkorb, Laden, Auktion und Anreize braucht Bankbote nicht.
+`fields`: Ohne den Parameter kommt nur `transaction_info` (Zeile 1926). Bankbote fragt `all`, damit eine Zeile so viel sagt, wie PayPal weiß: dazu `payer_info` (Zeilen 1326–1372), `shipping_info` (Zeilen 1457–1479), `cart_info` (Zeilen 476–493), `store_info` (Zeilen 1480–1497), `auction_info` (Zeilen 366–392) und `incentive_info` (Zeilen 1073–1079), alle Teile von `transaction_detail` (Zeilen 1514–1539). `incentive_info` liest Bankbote nicht. Bis 0.5.1 fragte es `transaction_info,payer_info`.
+
+Was `all` laut Spezifikation ändert: Der Parameter sagt nur, welche Teile in der Antwort stehen (Zeilen 1921–1963). `page_size` zählt Einträge von `transaction_details` (Zeilen 1975–1985: „The number of items to return“; höchstens 500 je Seite, Zeilen 1540–1546), nicht ihre Größe; `RESULTSET_TOO_LARGE` spricht von „more items than the maximum limit“ (Zeilen 2061–2065) und nennt `fields` nicht. Dass mehr Teile die Grenze früher erreichen, steht nirgends; Bankbote halbiert wie bisher. Jede Antwort wird größer; Bankbote liest höchstens 32 MiB je Antwort (`PayPalClient.DEFAULT_MAX_BYTES`), eine größere ist ein Fehler dieses Händlers. `ending_balance` ist laut Spezifikation leer, sobald ein optionaler Parameter wie `fields` mitgeht (Zeilen 22–25 und 1704–1708); das galt schon bis 0.5.1, und Bankbote liest es nicht. In einem echten Konto trug am 29.11.2026 jeder Datensatz `ending_balance` und `available_balance`, mit `fields=all` wie mit `fields=transaction_info`; Bankbote nutzt beides weiter nicht.
 
 Die Antwort `search_response` (Zeilen 1416–1456) trägt `transaction_details` (je Seite 1 bis 500 Einträge, Zeilen 1540–1546; der Nachbau lässt die Liste bei einer leeren Seite weg), `account_number`, `start_date`, `end_date`, `last_refreshed_datetime`, `page`, `total_items` und `total_pages`. Bankbote liest die Seiten 1 bis `total_pages` nacheinander.
 
@@ -253,7 +349,29 @@ Aus `transaction_info` (Zeilen 1547–1796) und `payer_info` liest Bankbote in `
 | `paypal_account_id` (Zeile 1552), sonst `payer_info.account_id` (Zeile 1331) | `counterpartyAccountId` | Text |
 | `payer_info.payer_name` (Zeile 1357, Schema `name` Zeilen 1275–1314) | `payerName` | `full_name`, sonst `alternate_full_name` (der Name eines Unternehmens), sonst Vor-, zweiter und Nachname |
 
+Nur für die [Beschreibung](#beschreibung-einer-zeile) liest Bankbote in `PayPalDetails` und `PayPalItem`. „Text“ heißt: jeder JSON-String, bereinigt wie jede Zeile, ohne Muster und Länge der Spezifikation; was kein String ist, fällt weg. Was nicht passt, macht den Datensatz nie unlesbar:
+
+| Feld bei PayPal | in Bankbote | Prüfung |
+|---|---|---|
+| `payer_info.email_address` (Zeile 1337, Schema `email_address` Zeilen 671–683) | `email` | Text |
+| `payer_info.country_code` (Zeile 1360), `payer_info.address` (Zeile 1370, Schema `address` Zeilen 322–365: `line1`, `line2`, `city`, `state`, `country_code`, `postal_code`) | `payerPlace` | Text; `country_code` streng nach `^([A-Z]{2}\|C2)$` (Schema `country_code`, Zeilen 533–545) |
+| `shipping_info.name`, `method`, `address` (Zeilen 1462, 1468, 1474) | `shippingName`, `shippingMethod`, `shippingPlace` | Text; Anschrift wie oben |
+| `sales_tax_amount`, `shipping_amount`, `shipping_discount_amount`, `shipping_tax_amount`, `discount_amount`, `insurance_amount`, `tip_amount`, `other_amount` (Zeilen 1630–1657) | `amounts` | Betrag wie unten, mit eigener Währung; 0 fällt weg; nie Teil von `deposit` oder `withdrawal` |
+| `payment_method_type` (Zeile 1756) | `paymentMethodType` | Text |
+| `instrument_type`, `instrument_sub_type` (Zeilen 1767, 1779) | `instrumentType`, `instrumentSubType` | Text (siehe [Ungereimtheiten](#ungereimtheiten-in-paypals-unterlagen)) |
+| `bank_reference_id` (Zeile 1697): „The bank provides this value for an ACH transaction.“ | `bankReferenceId` | Text; in einem echten Konto 23 von 23 Werten nach `^[a-zA-Z0-9_]*$` |
+| `cart_info.paypal_invoice_id` (Zeile 488) | `paypalInvoiceId` | Text |
+| `cart_info.item_details[]` (Zeile 481, Schema `item_detail` Zeilen 1080–1164): `item_name` (1091), `item_quantity` (1110), `item_code` (1085), `item_description` (1097), `invoice_number` (1156) | `items` | Text; ein Artikel ohne Namen fällt weg. Die Menge steht vor dem Namen nur, wenn sie eine Zahl nach `^[0-9]{1,9}([.][0-9]{1,9})?$` und nicht 1 ist. Beträge eines Artikels liest Bankbote nicht |
+| `store_info.store_id`, `terminal_id` (Zeilen 1485, 1491) | `storeId`, `terminalId` | Text |
+| `auction_info.auction_site`, `auction_buyer_id`, `auction_closing_date` (Zeilen 371, 383, 390) | `auctionSite`, `auctionBuyerId`, `auctionClosing` | Text; Zeit streng wie unten |
+
+`paypal_reference_id` steht bereinigt in der Beschreibung, wenn sie nicht leer und nicht die eigene `transaction_id` ist. In der Lesung nachgeschlagen wird sie nur, wenn sie dem Muster `^[a-zA-Z0-9_-]*$` mit 1 bis 24 Zeichen folgt (Zeilen 1565–1571); eine andere ID steht ohne Zusatz da. `paypal_reference_id_type` steht nur, wenn er einer von `ODR`, `TXN`, `SUB`, `PAP` ist (Zeilen 1572–1599); sonst bleibt die ID allein.
+
 `ending_balance` und `available_balance` eines Umsatzes liest Bankbote nicht, und nichts hängt an ihnen. Laut Spezifikation ist `ending_balance` leer, sobald ein optionaler Parameter wie `fields` mitgeht (Zeilen 22–25 und 1704–1708); im beobachteten Konto trug trotzdem jeder Datensatz beide, und sie bewegten sich je Datensatz genau um dessen Betrag (siehe [In einem echten Konto beobachtet](#in-einem-echten-konto-beobachtet)). Als zweite Prüfung je Datensatz taugen sie deshalb nicht: Die Spezifikation erlaubt, dass sie fehlen, die Reihenfolge, in der sie sich fortschreiben, ist nicht dokumentiert, und der Abgleich über `total_balance` prüft die Vollständigkeit schon je Fenster und Währung.
+
+### T-Codes
+
+`PayPalEventCodes` hält 159 T-Codes mit PayPals englischer Beschreibung, wörtlich von der Seite T-codes übernommen, abgerufen am 29.11.2026 von https://developer.paypal.com/reports/reference/t-codes. Die Seite ordnet die Codes nach Kategorien („Authorizations“, „Chargeback“, „Deposits and credits“ und weiteren), nicht nach den zwei Ziffern der Gruppe („a 2-digit general accounting event group“); einen Namen für eine Gruppe wie `T11nn` nennt sie nicht. Ein Code, der nicht in der Tabelle steht, bekommt deshalb keinen Namen und wird wie jeder andere geliefert. `PayPalEventCodesTest` prüft die Form jedes Eintrags und dass dieser Absatz Quelle, Datum und Größe der Tabelle nennt. Zum Erneuern die Zeilen der Seite neu übernehmen und `PayPalEventCodes.RETRIEVED` und das Datum hier ändern. In einem echten Konto kamen am 29.11.2026 `T0003`, `T0006`, `T0200`, `T0300`, `T0500`, `T0801`, `T1105` und `T1501` vor; alle stehen in der Tabelle.
 
 ### Werte
 
@@ -313,6 +431,8 @@ Jeder Fehler beendet nur den Abruf dieses Händlers. Die Meldung nennt den Händ
 - `page` heißt im Parameter „zero-relative start index“, hat aber `minimum: 1` und das Beispiel `page=1` für die ersten Einträge (Zeilen 1986–1996); in der Antwort heißt `page` „A zero-relative index of transactions“ mit `minimum: 0` (Zeilen 1438–1442). Bankbote beginnt bei 1.
 - Die Seite Rate limiting guidelines nennt „429 Unprocessable Entity“, die Seite Responses „429 Too Many Requests“.
 - `RESULTSET_TOO_LARGE` rät zu weiteren Parametern, nicht ausdrücklich zu einem kürzeren Zeitraum; welcher HTTP-Status dazu gehört, steht nirgends.
+- `instrument_type` hat das Muster `^[a-zA-Z0-9-]*$`, die Beschreibung sagt aber „The pattern is not provided because the value is defined by an external party“ und nennt Beispiele mit Leerzeichen wie „Credit Card“ (Zeilen 1767–1778).
+- Die Texte von Artikeln, Versand, Laden, Auktion, Betreff, Notiz und Rechnungsnummer haben das Muster `^[a-zA-Z0-9_'\-., ":;\!?]*$`, das keine Umlaute, Klammern, Schrägstriche und keine Buchstaben außerhalb von ASCII erlaubt. Ein echtes Konto schrieb am 29.11.2026 all das; Bankbote zeigt solche Texte deshalb und prüft für sie kein Muster.
 - Das Muster von `date_time` erlaubt als Trenner `T`, `t` oder ein Komma (`[T,t]`, Zeile 624); RFC 3339 kennt nur `T` und `t`. Bankbote nimmt nur diese beiden an.
 - Für `ending_balance` steht die Leere bei optionalen Parametern in der Spezifikation (Zeilen 22–25, 1706–1708), für `available_balance` nicht.
 - Die Spezifikation nennt für `GET /v1/reporting/balances` den Scope der Salden (Zeilen 123–125); in einem echten Konto beantwortete PayPal den Endpunkt einem Token ohne diesen Scope (siehe [In einem echten Konto beobachtet](#in-einem-echten-konto-beobachtet)).
@@ -328,6 +448,8 @@ Ein lesender Blick auf die Antworten der Reporting-API für ein echtes Geschäft
 - Es kamen nur die T-Codes `T0003`, `T0006`, `T0200`, `T0300`, `T0500`, `T0801` und `T1105` vor, alle mit Status `S`, und `T1501` („Account hold for open authorization“), jeder mit Status `P`. Kein Datensatz trug `fee_amount`; jede `transaction_id` kam einmal vor.
 - Nach `transaction_initiation_date` geordnet, ebenso nach `transaction_updated_date`, bewegten sich `ending_balance` und `available_balance` jedes Datensatzes gegenüber dem vorigen genau um dessen `transaction_amount`, auch bei den Einbehalten mit `P` und ihren Freigaben.
 - Jede Freigabe `T1105` nannte mit `paypal_reference_id` (Typ `TXN`) einen Einbehalt `T1501` derselben Lesung; die Beträge hoben sich genau auf, und der Einbehalt behielt den Status `P`. Ein Einbehalt hatte noch keine Freigabe. Eine Zahlung mit der Debitkarte erschien so als `T1501` (negativ, `P`), später `T1105` (positiv, `S`) und `T0500` (negativ, `S`). Darauf beruht die Regel unter [Einbehalte und ihre Freigaben](#einbehalte-und-ihre-freigaben) (`PayPalSourceTest.aReleasedHoldIsAssumedToReferenceItsHoldAndCancelItSoNeitherIsDelivered`).
+- Texte hielten sich nicht an die Muster der Spezifikation: Namen und Beschreibungen von Artikeln, Empfänger von Lieferungen, Anschriften, Betreff, Rechnungsnummern, eigenes Feld und Namen von Unternehmen enthielten Umlaute, Klammern, Schrägstriche, Sternchen, eckige und geschweifte Klammern und Buchstaben außerhalb des lateinischen Alphabets; `bank_reference_id` passte in jedem Fall zu ihrem Muster. Darauf beruht, dass Bankbote Texte der Beschreibung bereinigt, aber nicht filtert (`PayPalDescriptionTest.textsOutsideTheSpecificationsPatternAreShownAndOnlyStructuralValuesAreStrict`).
+- `paypal_reference_id` einer Einzahlung `T0300` oder Umrechnung `T0200` nannte die Zahlung, die sie deckte oder umrechnete, in derselben Lesung; die Zahlungen des Kontos (`T0003`, `T0006`) nannten Datensätze außerhalb der Lesung.
 - Die Änderung von `total_balance` und von `available_balance` zwischen zwei Zeitpunkten 30 Tage auseinander war gleich der Summe **aller** dazwischen begonnenen Datensätze mit `S` oder `P`, und keiner der anderen Summen (nur `S`; `S` ohne `T1105`; `S` und `P` ohne Einbehalte und Freigaben; `S` und die offenen Einbehalte). `withheld_balance` änderte sich nicht. Darauf beruht die Formel des [Abgleichs](#abgleich-des-saldos) (`PayPalSourceTest.theBalanceCountsDeliveredRowsPendingRecordsAndReleasesAsPayPalsTotalBalanceWasObservedTo`).
 
 ## Nicht gegen ein echtes PayPal-Konto geprüft
@@ -343,6 +465,8 @@ Jede dieser Annahmen hat einen Test, dessen Name sie nennt (`PayPalClientTest`, 
 - Verweigert PayPal die Salden, antwortet es mit HTTP 403 `NOT_AUTHORIZED`, wie die Spezifikation es für fehlende Rechte nennt; eine Verweigerung hat Bankbote nie gesehen. Kommt sie anders, ist sie ein Fehler der Quelle und der Händler bekommt nichts (`PayPalClientTest.onlyTheDocumentedRefusalCountsAsRefusedAndEveryOtherFailureOfTheBalancesStaysOne`).
 - Nach welchem Datum `start_date` und `end_date` filtern, ist unbekannt; Bankbote fragt einen Tag mehr an beiden Enden ab, filtert selbst nach dem Beginn und zählt den Rest.
 - Ob die Summe der Umsätze zu `total_balance` oder `available_balance` passt, ist unbekannt; der [Abgleich](#abgleich-des-saldos) vergleicht mit `total_balance`.
+- Welche der Felder der [Beschreibung](#beschreibung-einer-zeile) PayPal bei welcher Art Datensatz füllt, ist nur für die Arten bekannt, die ein echtes Konto am 29.11.2026 zeigte, und nur nach Form und Anzahl, nicht nach Inhalt; dass Texte sich nicht an die Muster der Spezifikation halten, zeigte dasselbe Konto (siehe [Beschreibung einer Zeile](#beschreibung-einer-zeile)). Ob die Beträge von Steuer, Versand und Rabatt das Vorzeichen des Bruttobetrags tragen, ist unbekannt. Nichts davon ändert, was geliefert wird (`PayPalDescriptionTest`, `PayPalSourceTest`).
+- `paypal_reference_id` einer Einzahlung (`T0300`), Umrechnung (`T0200`) oder Freigabe (`T1105`) zeigt auf den Datensatz, den sie deckt, umrechnet oder freigibt; so war es in einem echten Konto am 29.11.2026, als Regel steht es in PayPals Unterlagen nicht (`PayPalSourceTest.aBankDepositNamesItsBankReferenceAndThePaymentOfTheSameReadingItFunds`; für Einbehalte und Freigaben siehe oben).
 
 Dazu nimmt die Quelle an:
 

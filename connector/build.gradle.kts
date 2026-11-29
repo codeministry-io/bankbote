@@ -67,6 +67,10 @@ tasks.test {
     useJUnitPlatform()
     // The tests write temporary key stores with keytool and start local HTTP servers; nothing leaves the machine.
     systemProperty("java.net.preferIPv4Stack", "true")
+    // The test of PayPal's T-codes compares the table with the statement of its source in docs/paypal.md.
+    val docs = rootDir.parentFile.resolve("docs")
+    inputs.dir(docs)
+    systemProperty("bankbote.docs", docs.absolutePath)
     finalizedBy(tasks.jacocoTestReport)
 }
 

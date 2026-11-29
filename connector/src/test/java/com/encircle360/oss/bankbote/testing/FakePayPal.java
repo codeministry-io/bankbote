@@ -40,7 +40,10 @@ import tools.jackson.databind.json.JsonMapper;
  *   <li>{@code GET /v1/reporting/transactions}: the parameters and {@code search_response} of the
  *       Transaction Search v1 OpenAPI document ({@code paths./v1/reporting/transactions}, {@code
  *       components.parameters}, {@code components.schemas.search_response}, {@code
- *       transaction_detail}, {@code transaction_info}, {@code payer_info}, {@code money}); {@code
+ *       transaction_detail}, {@code transaction_info}, {@code payer_info}, {@code shipping_info},
+ *       {@code cart_info}, {@code store_info}, {@code auction_info}, {@code money}); each part
+ *       other than {@code transaction_info} only when {@code fields} names it or is {@code all}
+ *       ({@code components.parameters.fields}, default {@code transaction_info}); {@code
  *       transaction_details} is left out when a page is empty, as the list has {@code minItems: 1};
  *       {@code RESULTSET_TOO_LARGE} with the message of {@code x-errors}.
  *   <li>{@code GET /v1/reporting/balances}: {@code balances_response} and {@code balance_detail} of
@@ -78,6 +81,7 @@ public final class FakePayPal implements AutoCloseable {
   public static final class Row {
     private final Map<String, Object> info = new LinkedHashMap<>();
     private final Map<String, Object> payer = new LinkedHashMap<>();
+    private final Map<String, Object> parts = new LinkedHashMap<>();
     private final Instant initiated;
     private volatile Instant updated;
 
@@ -104,6 +108,25 @@ public final class FakePayPal implements AutoCloseable {
         payer.put(field, value);
       }
       return this;
+    }
+
+    /**
+     * Sets a part of {@code transaction_detail} other than {@code transaction_info} and {@code
+     * payer_info}, such as {@code cart_info}, which the server sends only when {@code fields} asks
+     * for it; null removes it.
+     */
+    public synchronized Row part(String name, Object value) {
+      if (value == null) {
+        parts.remove(name);
+      } else {
+        parts.put(name, value);
+      }
+      return this;
+    }
+
+    /** Sets {@code cart_info.item_details}, one map of fields per item. */
+    public Row items(List<Map<String, Object>> items) {
+      return part("cart_info", Map.of("item_details", items));
     }
 
     public Row status(String code) {
@@ -149,13 +172,23 @@ public final class FakePayPal implements AutoCloseable {
       return String.valueOf(info.get("transaction_id"));
     }
 
-    synchronized Map<String, Object> json(boolean withPayer) {
+    /** The record with the parts {@code fields} names; {@code all} names every part. */
+    synchronized Map<String, Object> json(Set<String> fields) {
       Map<String, Object> detail = new LinkedHashMap<>();
       detail.put("transaction_info", new LinkedHashMap<>(info));
-      if (withPayer && !payer.isEmpty()) {
+      if (asked(fields, "payer_info") && !payer.isEmpty()) {
         detail.put("payer_info", new LinkedHashMap<>(payer));
       }
+      parts.forEach((name, value) -> {
+        if (asked(fields, name)) {
+          detail.put(name, value);
+        }
+      });
       return detail;
+    }
+
+    private static boolean asked(Set<String> fields, String part) {
+      return fields.contains(part) || fields.contains("all");
     }
   }
 
@@ -501,9 +534,7 @@ public final class FakePayPal implements AutoCloseable {
     if (hook != null) {
       hook.run();
     }
-    boolean withPayer =
-        List.of(query.getOrDefault("fields", "transaction_info").split(",")).stream()
-            .anyMatch(field -> field.equals("payer_info") || field.equals("all"));
+    Set<String> fields = Set.of(query.getOrDefault("fields", "transaction_info").split(","));
     List<Row> selected = new ArrayList<>();
     for (Row row : rows) {
       Instant at = filterOnUpdate ? row.updatedOrInitiated() : row.initiated();
@@ -526,7 +557,7 @@ public final class FakePayPal implements AutoCloseable {
     Map<String, Object> answer = new LinkedHashMap<>();
     List<Map<String, Object>> details = new ArrayList<>();
     for (Row row : selected.subList(from, to)) {
-      details.add(row.json(withPayer));
+      details.add(row.json(fields));
     }
     if (!details.isEmpty()) {
       answer.put("transaction_details", details);

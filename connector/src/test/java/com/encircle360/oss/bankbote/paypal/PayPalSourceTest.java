@@ -377,9 +377,17 @@ class PayPalSourceTest {
     assertThat(gross.amount()).isEqualTo(new BigDecimal("119.00"));
     assertThat(gross.purpose())
         .isEqualTo(
-            "Example order 7XY12345AB678901C\nExample note 7XY12345AB678901C\n"
-                + "INV-7XY12345AB678901C\ncustom-7XY12345AB678901C\nPayPal 7XY12345AB678901C");
-    assertThat(gross.reference()).isEqualTo("INV-7XY12345AB678901C");
+            String.join(
+                "\n",
+                "Express Checkout payment",
+                "Example order 7XY12345AB678901C",
+                "Example note 7XY12345AB678901C",
+                "E-mail: buyer-7xy12345ab678901c@example.com",
+                "Invoice: INV-7XY12345AB678901C",
+                "Custom: custom-7XY12345AB678901C",
+                "PayPal reference TXN REF7XY12345AB678901C",
+                "PayPal 7XY12345AB678901C"));
+    assertThat(gross.reference()).isEqualTo("7XY12345AB678901C");
     assertThat(gross.type()).isEqualTo("T0006");
     assertThat(gross.counterpartyName()).isEqualTo("Erika Example-7XY12345AB678901C");
     assertThat(gross.counterpartyAccount()).isEqualTo("PAYERB678901C");
@@ -388,8 +396,11 @@ class PayPalSourceTest {
         .isEqualTo(new SourceIdentity(LocalDate.of(2026, 11, 20), "7XY12345AB678901C", "m"));
     assertThat(fee.bookingDate()).isEqualTo(LocalDate.of(2026, 11, 21));
     assertThat(fee.amount()).isEqualTo(new BigDecimal("-3.79"));
-    assertThat(fee.purpose()).isEqualTo("PayPal fee 7XY12345AB678901C");
-    assertThat(fee.reference()).isEqualTo("INV-7XY12345AB678901C");
+    assertThat(fee.purpose())
+        .isEqualTo(
+            "Express Checkout payment\nPayPal reference TXN REF7XY12345AB678901C\n"
+                + "PayPal fee 7XY12345AB678901C");
+    assertThat(fee.reference()).isEqualTo("7XY12345AB678901C");
     assertThat(fee.type()).isEqualTo("T0006-fee");
     assertThat(fee.counterpartyName()).isEmpty();
     assertThat(fee.counterpartyAccount()).isEmpty();
@@ -400,7 +411,7 @@ class PayPalSourceTest {
   }
 
   @Test
-  void withoutAnInvoiceTheReferenceIsTheTransactionIdAndEqualTextsAppearOnce() throws Exception {
+  void theReferenceIsPayPalsIdWithOrWithoutAnInvoiceAndEqualTextsAppearOnce() throws Exception {
     paypal.balance("EUR", "0.00", "0.00", "0.00");
     paypal
         .transaction("7XY12345AB678901C", "2026-11-20T10:00:00Z", "5.00", "EUR")
@@ -412,7 +423,10 @@ class PayPalSourceTest {
 
     assertThat(gross.reference()).isEqualTo("7XY12345AB678901C");
     assertThat(gross.purpose())
-        .isEqualTo("Example order 7XY12345AB678901C\nPayPal 7XY12345AB678901C");
+        .isEqualTo(
+            "Express Checkout payment\nExample order 7XY12345AB678901C\n"
+                + "E-mail: buyer-7xy12345ab678901c@example.com\n"
+                + "PayPal reference TXN REF7XY12345AB678901C\nPayPal 7XY12345AB678901C");
   }
 
   @Test
@@ -1026,6 +1040,209 @@ class PayPalSourceTest {
     assertThat(PayPalSource.BalanceCheck.parse("ENFORCE")).isEmpty();
     assertThat(PayPalSource.BalanceCheck.parse(null)).isEmpty();
     assertThat(PayPalSource.BalanceCheck.REPORT.value()).isEqualTo("report");
+  }
+
+  /** A record with nothing but what PayPal sends for every record: id, code, dates, amount. */
+  private Row bare(String id, String initiated, String value, String event) {
+    return paypal
+        .transaction(id, initiated, value, "EUR")
+        .event(event)
+        .info("paypal_account_id", null)
+        .info("paypal_reference_id", null)
+        .info("paypal_reference_id_type", null)
+        .info("transaction_subject", null)
+        .info("transaction_note", null)
+        .info("invoice_id", null)
+        .info("custom_field", null)
+        .payer("account_id", null)
+        .payer("email_address", null)
+        .payer("payer_name", null);
+  }
+
+  private static SourceTransaction ofType(List<SourceTransaction> rows, String type) {
+    return rows.stream().filter(row -> row.type().equals(type)).findFirst().orElseThrow();
+  }
+
+  @Test
+  void aPaymentTheAccountMadeNamesWhatWasBoughtWhileItsReferenceStaysPayPalsId() throws Exception {
+    paypal.balance("EUR", "0.00", "0.00", "0.00");
+    bare("1AB34567CD890123E", "2026-11-20T10:00:00Z", "-25.00", "T0003")
+        .info("paypal_account_id", "SHOPID0000001")
+        .info("paypal_reference_id", "B-1AB23456CD7890123")
+        .info("paypal_reference_id_type", "PAP")
+        .info("invoice_id", "4711-0815-42")
+        .info("instrument_type", "PayPal")
+        .info("instrument_sub_type", "PayPal Wallet")
+        .payer("payer_name", Map.of("alternate_full_name", "Example Shop GmbH"))
+        .payer("email_address", "shop@example.com")
+        .items(
+            List.of(
+                Map.of(
+                    "item_name",
+                    "Example cable",
+                    "item_quantity",
+                    "2",
+                    "item_description",
+                    "USB cable, 2 m",
+                    "invoice_number",
+                    "4711-0815-42"),
+                Map.of("item_quantity", "1", "item_name", "Example adapter")));
+
+    SourceTransaction row = booked(read(source("EUR"), "EUR")).getFirst();
+
+    assertThat(row.purpose())
+        .isEqualTo(
+            String.join(
+                "\n",
+                "Preapproved payment from a user for a recurring bill",
+                "Item: 2 x Example cable - USB cable, 2 m",
+                "Item: Example adapter",
+                "E-mail: shop@example.com",
+                "Invoice: 4711-0815-42",
+                "Instrument: PayPal / PayPal Wallet",
+                "PayPal reference PAP B-1AB23456CD7890123",
+                "PayPal 1AB34567CD890123E"));
+    assertThat(row.reference()).isEqualTo("1AB34567CD890123E");
+    assertThat(row.type()).isEqualTo("T0003");
+    assertThat(row.counterpartyName()).isEqualTo("Example Shop GmbH");
+    assertThat(row.counterpartyAccount()).isEqualTo("SHOPID0000001");
+  }
+
+  @Test
+  void aBankDepositNamesItsBankReferenceAndThePaymentOfTheSameReadingItFunds() throws Exception {
+    paypal.balance("EUR", "0.00", "0.00", "0.00");
+    bare("1AB34567CD890123E", "2026-11-20T10:00:00Z", "-25.00", "T0003")
+        .payer("payer_name", Map.of("alternate_full_name", "Example Shop GmbH"));
+    bare("2AB34567CD890123E", "2026-11-20T10:00:01Z", "25.00", "T0300")
+        .info("paypal_reference_id", "1AB34567CD890123E")
+        .info("paypal_reference_id_type", "TXN")
+        .info("bank_reference_id", "1234567890123")
+        .items(List.of(Map.of("item_name", "Example cable", "item_quantity", "2")));
+    bare("3AB34567CD890123E", "2026-11-20T10:00:02Z", "5.00", "T0200")
+        .info("paypal_reference_id", "9AB34567CD890123E")
+        .info("paypal_reference_id_type", "TXN");
+
+    List<SourceTransaction> rows = booked(read(source("EUR"), "EUR"));
+
+    assertThat(ofType(rows, "T0300").purpose())
+        .isEqualTo(
+            String.join(
+                "\n",
+                "Bank deposit to PayPal account",
+                "Item: 2 x Example cable",
+                "Bank reference: 1234567890123",
+                "PayPal reference TXN 1AB34567CD890123E: Preapproved payment from a user for a"
+                    + " recurring bill, Example Shop GmbH",
+                "PayPal 2AB34567CD890123E"));
+    assertThat(ofType(rows, "T0300").counterpartyName()).isEmpty();
+    assertThat(ofType(rows, "T0200").purpose())
+        .isEqualTo(
+            "General currency conversion\nPayPal reference TXN 9AB34567CD890123E\n"
+                + "PayPal 3AB34567CD890123E");
+  }
+
+  @Test
+  void aCashBackBonusWithNothingButItsCodeSaysWhatItIs() throws Exception {
+    paypal.balance("EUR", "0.00", "0.00", "0.00");
+    bare("1AB34567CD890123E", "2026-11-20T10:00:00Z", "0.42", "T0801")
+        .info("instrument_type", "PayPal")
+        .info("instrument_sub_type", "PayPal Wallet");
+
+    SourceTransaction row = booked(read(source("EUR"), "EUR")).getFirst();
+
+    assertThat(row.purpose())
+        .isEqualTo(
+            "Debit card cash back bonus\nInstrument: PayPal / PayPal Wallet\n"
+                + "PayPal 1AB34567CD890123E");
+    assertThat(row.type()).isEqualTo("T0801");
+    assertThat(row.reference()).isEqualTo("1AB34567CD890123E");
+  }
+
+  @Test
+  void aReleasedHoldStaysNoRowWhileARefundNamesItsPaymentFromTheLookBackOrStandsAlone()
+      throws Exception {
+    paypal.balance("EUR", "0.00", "0.00", "0.00");
+    bare("1AB34567CD890123E", "2026-11-20T10:00:00Z", "-30.00", "T1501")
+        .status("P")
+        .info("paypal_reference_id", "5AB34567CD890123E")
+        .info("paypal_reference_id_type", "TXN");
+    bare("2AB34567CD890123E", "2026-11-21T10:00:00Z", "30.00", "T1105")
+        .info("paypal_reference_id", "1AB34567CD890123E")
+        .info("paypal_reference_id_type", "TXN");
+    bare("3AB34567CD890123E", "2026-11-01T10:00:00Z", "40.00", "T0006")
+        .payer("payer_name", Map.of("full_name", "Erika Example"));
+    bare("4AB34567CD890123E", "2026-11-22T10:00:00Z", "-40.00", "T1107")
+        .info("paypal_reference_id", "3AB34567CD890123E")
+        .info("paypal_reference_id_type", "TXN");
+    bare("6AB34567CD890123E", "2026-11-23T10:00:00Z", "-5.00", "T1107")
+        .info("paypal_reference_id", "7AB34567CD890123E")
+        .info("paypal_reference_id_type", "TXN");
+
+    SourceEntries entries = read(source("EUR"), "EUR");
+
+    assertThat(booked(entries))
+        .extracting(SourceTransaction::purpose)
+        .containsExactly(
+            "Payment refund\nPayPal reference TXN 3AB34567CD890123E: Express Checkout payment,"
+                + " Erika Example\nPayPal 4AB34567CD890123E",
+            "Payment refund\nPayPal reference TXN 7AB34567CD890123E\nPayPal 6AB34567CD890123E");
+    assertThat(entries.details().holds()).isEqualTo(1);
+    assertThat(entries.details().releases()).isEqualTo(1);
+    assertThat(entries.unreadable()).isEmpty();
+  }
+
+  @Test
+  void aCodeThatPayPalsPageDoesNotListIsDeliveredWithoutANameLine() throws Exception {
+    paypal.balance("EUR", "0.00", "0.00", "0.00");
+    bare("1AB34567CD890123E", "2026-11-20T10:00:00Z", "1.00", "T1199").fee("-0.10");
+
+    List<SourceTransaction> rows = booked(read(source("EUR"), "EUR"));
+
+    assertThat(rows)
+        .extracting(SourceTransaction::type, SourceTransaction::purpose)
+        .containsExactly(
+            org.assertj.core.groups.Tuple.tuple("T1199", "PayPal 1AB34567CD890123E"),
+            org.assertj.core.groups.Tuple.tuple("T1199-fee", "PayPal fee 1AB34567CD890123E"));
+  }
+
+  @Test
+  void theIdentifierOfARowDependsOnNoTextSoRowsDeliveredBefore051AreRecognised() throws Exception {
+    paypal.balance("EUR", "0.00", "0.00", "0.00");
+    Row record =
+        paypal
+            .transaction("1AB34567CD890123E", "2026-11-20T10:00:00Z", "119.00", "EUR")
+            .fee("-3.79")
+            .info("bank_reference_id", "1234567890123")
+            .info("sales_tax_amount", Map.of("currency_code", "EUR", "value", "19.00"))
+            .items(List.of(Map.of("item_name", "Example mug", "item_quantity", "3")));
+    AccountNumber key = PayPalSource.key(MERCHANT, "EUR");
+
+    List<SourceTransaction> rich = booked(read(source("EUR"), "EUR"));
+    record
+        .info("transaction_subject", null)
+        .info("transaction_note", null)
+        .info("invoice_id", null)
+        .info("custom_field", null)
+        .info("bank_reference_id", null)
+        .info("sales_tax_amount", null)
+        .info("paypal_reference_id", null)
+        .event("T9876")
+        .part("cart_info", null)
+        .payer("email_address", null)
+        .payer("payer_name", null);
+    List<SourceTransaction> bareRows = booked(read(source("EUR"), "EUR"));
+
+    assertThat(rich.getFirst().purpose()).isNotEqualTo(bareRows.getFirst().purpose());
+    for (List<SourceTransaction> rows : List.of(rich, bareRows)) {
+      assertThat(
+              rows.stream()
+                  .map(row ->
+                      com.encircle360.oss.bankbote.delivery.TransactionIds.transactionId(
+                          key, row, 1))
+                  .toList())
+          .containsExactly(
+              "b1-p-587057dd27568ab7edebbbb36c64f48f-1", "b1-p-602e97d7a39594ed46f70cfd2788f530-1");
+    }
   }
 
   @Test

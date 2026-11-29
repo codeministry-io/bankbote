@@ -901,7 +901,7 @@ class PayPalClientTest {
   // Transactions
 
   @Test
-  void queriesTheRangeWithOneDayMoreOnBothEndsAndOnlyTheFieldsItNeeds() throws Exception {
+  void queriesTheRangeWithOneDayMoreOnBothEndsAndEveryPartOfARecord() throws Exception {
     PayPalTransactions result =
         client.transactions(at("2026-11-10T00:00:00Z"), at("2026-11-20T00:00:00Z"));
 
@@ -912,7 +912,7 @@ class PayPalClientTest {
             Map.of(
                 "start_date", "2026-11-09T00:00:00Z",
                 "end_date", "2026-11-21T00:00:00Z",
-                "fields", "transaction_info,payer_info",
+                "fields", "all",
                 "page_size", "500",
                 "page", "1"));
     assertThat(result.transactions()).isEmpty();
@@ -921,6 +921,67 @@ class PayPalClientTest {
     assertThat(result.readFrom()).isEqualTo(at("2026-11-10T00:00:00Z"));
     assertThat(result.cutAtHistory()).isFalse();
     assertThat(result.lastRefreshed()).isNull();
+  }
+
+  @Test
+  void readsThePartsOfARecordThatPayPalSendsForAllAndOnlyThose() throws Exception {
+    paypal
+        .transaction("5TY05013RG002845M", "2026-11-15T10:00:00Z", "119.00", "EUR")
+        .info("bank_reference_id", "1234567890123")
+        .part(
+            "cart_info",
+            Map.of(
+                "paypal_invoice_id",
+                "INV2-1",
+                "item_details",
+                List.of(Map.of("item_name", "Example mug", "item_quantity", "2"))))
+        .part("shipping_info", Map.of("name", "Max Example"))
+        .part("store_info", Map.of("store_id", "store-1"))
+        .part("auction_info", Map.of("auction_site", "Example auctions"))
+        .part("incentive_info", Map.of("incentive_details", List.of()));
+
+    PayPalDetails details =
+        client
+            .transactions(at("2026-11-10T00:00:00Z"), at("2026-11-20T00:00:00Z"))
+            .transactions()
+            .getFirst()
+            .details();
+
+    assertThat(details.email()).isEqualTo("buyer-5ty05013rg002845m@example.com");
+    assertThat(details.bankReferenceId()).isEqualTo("1234567890123");
+    assertThat(details.paypalInvoiceId()).isEqualTo("INV2-1");
+    assertThat(details.items()).containsExactly(new PayPalItem("Example mug", "2", "", "", ""));
+    assertThat(details.shippingName()).isEqualTo("Max Example");
+    assertThat(details.storeId()).isEqualTo("store-1");
+    assertThat(details.auctionSite()).isEqualTo("Example auctions");
+  }
+
+  @Test
+  void theStandInSendsAPartOnlyWhenFieldsAsksForIt() throws Exception {
+    paypal
+        .transaction("5TY05013RG002845M", "2026-11-15T10:00:00Z", "119.00", "EUR")
+        .items(List.of(Map.of("item_name", "Example mug")));
+    FakeHttpServer.Handler real = paypal.handlerForTests();
+    paypal
+        .server()
+        .handler(request ->
+            real.handle(
+                new FakeHttpServer.Request(
+                    request.method(),
+                    URI.create(
+                        request.uri().toString().replace("fields=all", "fields=transaction_info")),
+                    request.headers(),
+                    request.body(),
+                    request.bytes())));
+
+    PayPalTransaction record =
+        client
+            .transactions(at("2026-11-10T00:00:00Z"), at("2026-11-20T00:00:00Z"))
+            .transactions()
+            .getFirst();
+
+    assertThat(record.details()).isEqualTo(PayPalDetails.NONE);
+    assertThat(record.payerName()).isEmpty();
   }
 
   @Test

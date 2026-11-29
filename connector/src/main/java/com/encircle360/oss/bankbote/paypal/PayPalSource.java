@@ -180,7 +180,7 @@ public final class PayPalSource implements TransactionSource {
         unresolved.add(record);
         unreadable.add(new Unreadable(position, why));
       } else if (status.deliverable()) {
-        rows(record, position, transactions);
+        rows(record, position, run.related, transactions);
       } else if (pairs.isHold(record)) {
         holds.add(record);
       } else if (status == PayPalStatus.PENDING) {
@@ -248,12 +248,18 @@ public final class PayPalSource implements TransactionSource {
     return notes;
   }
 
-  /** The gross row and, when PayPal charged or refunded a fee, the fee row of a booked record. */
-  private void rows(PayPalTransaction record, String position, List<SourceTransaction> rows) {
+  /**
+   * The gross row and, when PayPal charged or refunded a fee, the fee row of a booked record. The
+   * reference of both is PayPal's id of the record, the id a person searches for at PayPal.
+   */
+  private void rows(
+      PayPalTransaction record,
+      String position,
+      Map<String, PayPalTransaction> related,
+      List<SourceTransaction> rows) {
     LocalDate booked = LocalDate.ofInstant(record.initiated(), zone);
     LocalDate day = LocalDate.ofInstant(record.initiated(), ZoneOffset.UTC);
     String id = record.transactionId();
-    String reference = record.invoiceId().isEmpty() ? id : record.invoiceId();
     rows.add(
         new SourceTransaction(
             position,
@@ -261,11 +267,11 @@ public final class PayPalSource implements TransactionSource {
             null,
             record.amount().value(),
             false,
-            description(record),
+            PayPalDescription.gross(record, related),
             record.payerName(),
             record.counterpartyAccountId(),
             record.eventCode(),
-            reference,
+            id,
             "",
             new SourceIdentity(day, id, "m")));
     if (record.hasFee()) {
@@ -276,11 +282,11 @@ public final class PayPalSource implements TransactionSource {
               null,
               record.fee().value(),
               false,
-              "PayPal fee " + id,
+              PayPalDescription.fee(record),
               "",
               "",
               record.eventCode() + "-fee",
-              reference,
+              id,
               "",
               new SourceIdentity(day, id, "f")));
     }
@@ -290,21 +296,6 @@ public final class PayPalSource implements TransactionSource {
   private static SourceTransaction pending(String position) {
     return new SourceTransaction(
         position, null, null, BigDecimal.ZERO, true, "", "", "", "", "", "");
-  }
-
-  /** Subject, a note that differs from it, invoice, custom field and PayPal's id, one per line. */
-  private static String description(PayPalTransaction record) {
-    Set<String> lines = new LinkedHashSet<>();
-    Stream.of(
-            record.subject(),
-            record.note(),
-            record.invoiceId(),
-            record.customField(),
-            "PayPal " + record.transactionId())
-        .map(String::strip)
-        .filter(line -> !line.isEmpty())
-        .forEach(lines::add);
-    return String.join("\n", lines);
   }
 
   /**
@@ -403,6 +394,7 @@ public final class PayPalSource implements TransactionSource {
     private LocalDate from;
     private PayPalTransactions reading;
     private PayPalHolds holds;
+    private Map<String, PayPalTransaction> related = Map.of();
     private SourceException failure;
     private final Map<Instant, Optional<PayPalBalances>> balancesAt = new HashMap<>();
 
@@ -414,14 +406,16 @@ public final class PayPalSource implements TransactionSource {
     /**
      * The records from the start of the local day {@code from} until now, read once per run with
      * their holds and releases; when a record references a transaction the reading does not hold,
-     * the {@link PayPalClient#LOOK_BACK} before it is read as well, only to resolve references. A
-     * failure is kept as well, so the other currencies of the merchant do not ask PayPal again.
+     * the {@link PayPalClient#LOOK_BACK} before it is read as well, only to resolve references,
+     * which also name the records the descriptions refer to. A failure is kept as well, so the
+     * other currencies of the merchant do not ask PayPal again.
      */
     PayPalTransactions reading(LocalDate from) throws SourceException {
       if (!from.equals(this.from)) {
         this.from = from;
         this.reading = null;
         this.holds = null;
+        this.related = Map.of();
         this.failure = null;
         Instant start = from.atStartOfDay(zone).toInstant();
         Instant now = clock.instant();
@@ -439,6 +433,9 @@ public final class PayPalSource implements TransactionSource {
                     ? client.lookBack(read.readFrom(), current == null).transactions()
                     : List.of();
             holds = new PayPalHolds(read.transactions(), earlier);
+            List<PayPalTransaction> known = new ArrayList<>(read.transactions());
+            known.addAll(earlier);
+            related = PayPalDescription.related(known);
             reading = read;
           } catch (PayPalException e) {
             failure = new SourceException(e.getMessage());

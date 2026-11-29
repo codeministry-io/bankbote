@@ -241,6 +241,17 @@ public final class FakeErpNext implements AutoCloseable {
     return this;
   }
 
+  /**
+   * Adds a bank transaction as it would stand in the database, with further fields such as the
+   * {@code description} an earlier version of Bankbote wrote.
+   */
+  public FakeErpNext existing(
+      String transactionId, String bankAccount, int docstatus, Map<String, String> fields) {
+    existing(transactionId, bankAccount, docstatus);
+    fields.forEach(transactions.getLast()::put);
+    return this;
+  }
+
   /** Adds a bank transaction as it would stand in the database. */
   public FakeErpNext existing(String transactionId, String bankAccount, int docstatus) {
     ObjectNode doc = JSON.createObjectNode();

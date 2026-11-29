@@ -82,8 +82,11 @@ public final class PayPalClient {
   /** How long before its end a token is no longer used. */
   static final Duration TOKEN_RENEWAL = Duration.ofMinutes(5);
 
-  /** The least data that carries the payer's name and account id along with the transaction. */
-  static final String FIELDS = "transaction_info,payer_info";
+  /**
+   * Every part of a record, so that a row says as much as PayPal knows: payer, shipping, cart,
+   * store and auction beside the transaction itself.
+   */
+  static final String FIELDS = "all";
 
   /** The largest answer read; 500 records fit many times over. */
   static final int DEFAULT_MAX_BYTES = 32 * 1024 * 1024;
