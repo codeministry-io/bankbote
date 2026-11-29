@@ -158,6 +158,28 @@ class ErpNextIT {
             new CompanyBankAccount(accountB1, B1));
   }
 
+  /**
+   * {@code bank_account_no} has no permission level of its own in ERPNext 16 (bank_account.json),
+   * so the read right of the role on Bank Account covers it. The account is made a company account
+   * only for this test, so that the list above stays as it is.
+   */
+  @Test
+  void readsTheAccountNumberOfACompanyBankAccountWithoutIbanWithTheNarrowKey() throws Exception {
+    String wallet =
+        new ErpNextFixtures(admin).bankAccount(COMPANY_B, "ZG", "Wallet", "Beispielbank", "", true);
+    try {
+      admin.update("Bank Account", wallet, Map.of("bank_account_no", "wallet: abcdefghjklmn:eur"));
+
+      List<CompanyBankAccount> accounts = client().companyBankAccounts();
+
+      assertThat(accounts)
+          .contains(new CompanyBankAccount(wallet, "", "wallet: abcdefghjklmn:eur"))
+          .contains(new CompanyBankAccount(accountA1, A1));
+    } finally {
+      admin.update("Bank Account", wallet, Map.of("is_company_account", 0));
+    }
+  }
+
   @Test
   void insertsSubmittedInOneRequestWithTheTransactionIdAndTheCompanyOfTheBankAccount()
       throws Exception {
