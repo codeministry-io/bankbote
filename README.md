@@ -165,7 +165,7 @@ Gegen ein **laufendes ERPNext 16.61** mit MariaDB und Redis in Containern, mit z
 - Kontoauszüge als private Dateien an Bankkonten: welches Recht das Anhängen braucht (Write auf das Bankkonto, am kleinsten durch Teilen einzelner Bankkonten) und was es sonst erlaubt, wer die Dateien sieht, `content_hash` als MD5, Umbenennen bei gleichem Namen, gleiche Inhalte für zwei Konten, ein zweiter Lauf ohne Hochladen, eine gelöschte Datei, die wiederkommt, und Dateien, die keine gültige PDF sind;
 - Kontoauszüge als Dokumente „Bank Statement“ der App Bankbote aus diesem Repository, auf einer eigenen Site mit der App: dass die Rolle der App allein genügt, ohne geteiltes Bankkonto, wer die Dokumente und ihre Dateien sieht, die Antworten und Statuscodes der App, ein zweiter Lauf ohne Lieferung, gelöschte Dokumente, die wiederkommen, und derselbe Auszug für zwei Konten;
 - die ganze Kette: laufender Hibiscus Server mit Fixtures → Bankbote → laufendes ERPNext;
-- PayPal über den nachgebauten Server in Bankkonten ohne IBAN, gefunden über `bank_account_no`, mit Sachkonten in EUR und USD: Brutto- und Gebührenzeilen mit Vorzeichen, Datum, Referenz, Art und Gegenseite, eingereicht; eine Zeile in ein Sachkonto anderer Währung lehnt ERPNext ab, Bankbote zählt sie als fehlgeschlagen; ein zweiter Lauf liefert nichts.
+- PayPal über den nachgebauten Server in Bankkonten ohne IBAN, gefunden über `bank_account_no`, mit Sachkonten in EUR und USD: Brutto- und Gebührenzeilen mit Vorzeichen, Datum, Referenz, Art und Gegenseite, eingereicht; ein Einbehalt und seine Freigabe werden keine Zeile, die Kartenzahlung danach eine; eine Zeile in ein Sachkonto anderer Währung lehnt ERPNext ab, Bankbote zählt sie als fehlgeschlagen; ein zweiter Lauf liefert nichts.
 
 Gegen **PayPal** nur mit dem nachgebauten Server `FakePayPal`, der PayPals Unterlagen folgt; was PayPal wirklich liefert, ist ungeprüft, siehe [PayPal](docs/paypal.md#nicht-gegen-ein-echtes-paypal-konto-geprüft).
 
@@ -175,7 +175,7 @@ Gegen **PayPal** nur mit dem nachgebauten Server `FakePayPal`, der PayPals Unter
 - die Benachrichtigung `notify.url` nach einer echten Synchronisierung;
 - ein ERPNext mit echten Daten, eigenen Rechten, User Permissions auf Unternehmen, weiteren Apps oder einem Reverse Proxy davor; ERPNext-Versionen außer 16.61;
 - Kontoauszüge, die ein Hibiscus Server wirklich von einer Bank abruft, und das Einhängen ihres Ordners als `subPath` in einem echten Cluster;
-- ein echtes PayPal-Konto, auch die Sandbox: Statuswechsel, Rückzahlungen, Einbehalte, Gebühren, `account_id` der Salden und `account_number` der Umsatzsuche und der Abgleich des Saldos mit echten Daten; die automatische Zuordnung der Gegenseite in ERPNext über die PayPal-ID.
+- ein echtes PayPal-Konto, auch die Sandbox: Statuswechsel, Rückzahlungen, Einbehalte, Gebühren und der Abgleich des Saldos mit echten Daten; die automatische Zuordnung der Gegenseite in ERPNext über die PayPal-ID. Ein lesender Blick auf ein echtes Geschäftskonto zeigte, dass PayPal die Salden auch einem Token ohne ihren Scope gibt und dass `account_id` der Salden und `account_number` der Umsatzsuche dort die Händler-ID waren, siehe [PayPal](docs/paypal.md#in-einem-echten-konto-beobachtet).
 
 ## Bekannte Grenzen
 

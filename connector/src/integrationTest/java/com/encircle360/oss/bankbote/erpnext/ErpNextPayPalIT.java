@@ -110,6 +110,12 @@ class ErpNextPayPalIT {
         .fee("-1.10");
     paypal.transaction(
         "4AB34567CD890123E", NOW.minus(Duration.ofDays(1)).toString(), "5.00", "GBP");
+    FakePayPal.Row hold =
+        paypal.hold("5AB34567CD890123E", NOW.minus(Duration.ofDays(3)).toString(), "-8.00", "USD");
+    paypal.release("6AB34567CD890123E", NOW.minus(Duration.ofDays(2)).toString(), hold);
+    paypal
+        .transaction("7AB34567CD890123E", NOW.minus(Duration.ofDays(2)).toString(), "-8.00", "USD")
+        .event("T0500");
   }
 
   @AfterAll
@@ -216,13 +222,15 @@ class ErpNextPayPalIT {
     RunReport second = delivery().run(from);
 
     assertThat(account(first, "EUR").delivered()).isEqualTo(4);
-    assertThat(account(first, "USD").delivered()).isEqualTo(2);
+    assertThat(account(first, "USD").delivered()).isEqualTo(3);
+    assertThat(account(first, "USD").details().holds()).isEqualTo(1);
+    assertThat(account(first, "USD").details().releases()).isEqualTo(1);
     assertThat(account(first, "GBP").delivered()).isZero();
     assertThat(account(first, "GBP").failed()).isEqualTo(1);
     assertThat(account(first, "GBP").error())
         .startsWith("ERPNext company-a rejected the request (HTTP 417");
     assertThat(account(second, "EUR").existing()).isEqualTo(4);
-    assertThat(account(second, "USD").existing()).isEqualTo(2);
+    assertThat(account(second, "USD").existing()).isEqualTo(3);
     assertThat(account(second, "EUR").delivered()).isZero();
 
     List<JsonNode> inEur = transactions(eur);
@@ -276,7 +284,7 @@ class ErpNextPayPalIT {
     assertThat(refundedFee.path("deposit").decimalValue()).isEqualByComparingTo("1.45");
 
     List<JsonNode> inUsd = transactions(usd);
-    assertThat(inUsd).hasSize(2);
+    assertThat(inUsd).hasSize(3);
     assertThat(inUsd)
         .allSatisfy(row -> {
           assertThat(row.path("docstatus").asInt()).isEqualTo(1);
@@ -284,6 +292,8 @@ class ErpNextPayPalIT {
         });
     assertThat(inUsd.get(0).path("deposit").decimalValue()).isEqualByComparingTo("20.00");
     assertThat(inUsd.get(1).path("withdrawal").decimalValue()).isEqualByComparingTo("1.10");
+    assertThat(inUsd.get(2).path("transaction_type").asString()).isEqualTo("T0500");
+    assertThat(inUsd.get(2).path("withdrawal").decimalValue()).isEqualByComparingTo("8.00");
     assertThat(transactions(gbp)).isEmpty();
   }
 }

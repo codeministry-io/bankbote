@@ -71,13 +71,13 @@ Je Geschäftskonto bei PayPal ein Händler (`merchants[n]`); jeder ist eine Quel
 |---|---|---|
 | `bankbote.paypal.url` | `https://api-m.paypal.com` | Adresse von PayPal; `https://api-m.sandbox.paypal.com` für die Sandbox. Nur `https`, ohne Benutzer, Pfad, Abfrage oder Fragment. Eine andere Adresse als diese beiden nur mit `certificate-authorities` |
 | `bankbote.paypal.certificate-authorities` | – | PEM-Datei mit Zertifizierungsstellen statt denen des Systems, etwa für einen Proxy mit eigener Stelle. Für PayPal selbst nicht nötig |
-| `bankbote.paypal.merchants[n].merchant-id` | – | Händler-ID (Payer-ID) des Geschäftskontos, 13 Zeichen aus `A`–`Z` ohne `I` und `O` und `2`–`9`, wie PayPal sie in den Kontoeinstellungen zeigt; eindeutig. Jeder Lauf prüft, dass die Salden zu ihr gehören, ohne den Scope der Salden, dass `account_number` jeder Antwort der Umsatzsuche sie nennt ([PayPal](paypal.md#die-händler-id-ohne-salden)) |
+| `bankbote.paypal.merchants[n].merchant-id` | – | Händler-ID (Payer-ID) des Geschäftskontos, 13 Zeichen aus `A`–`Z` ohne `I` und `O` und `2`–`9`, wie PayPal sie in den Kontoeinstellungen zeigt; eindeutig. Jeder Lauf prüft, dass die Salden zu ihr gehören, und, wenn PayPal die Salden verweigert, dass `account_number` jeder Antwort der Umsatzsuche sie nennt ([PayPal](paypal.md#die-händler-id-ohne-salden)) |
 | `bankbote.paypal.merchants[n].client-id-file` | – | Datei mit der Client-ID der REST-App des Kontos, eine Zeile |
 | `bankbote.paypal.merchants[n].client-secret-file` | – | Datei mit dem Secret dieser App, eine Zeile |
 | `bankbote.paypal.connect-timeout` | `10s` | Zeitlimit für den Verbindungsaufbau, positiv |
 | `bankbote.paypal.request-timeout` | `60s` | Zeitlimit für eine Antwort, positiv |
 | `bankbote.paypal.rate-limit-wait` | `60s` | wie lange ein Aufruf bei HTTP 429 insgesamt auf PayPal wartet, nicht negativ; danach endet der Abruf des Händlers für diesen Lauf |
-| `bankbote.paypal.balance-check` | `enforce` | Abgleich des Saldos, siehe [PayPal](paypal.md#abgleich-des-saldos): `enforce` (ein Unterschied macht den Lauf nicht erfolgreich), `report` (nur im Bericht) oder `off`. Fehlt der App der Scope der Salden, ist jedes Konto des Händlers `not checked`, mit einem Hinweis bei der Quelle; der Lauf bleibt dann auch mit `enforce` erfolgreich |
+| `bankbote.paypal.balance-check` | `enforce` | Abgleich des Saldos, siehe [PayPal](paypal.md#abgleich-des-saldos): `enforce` (ein Unterschied macht den Lauf nicht erfolgreich), `report` (nur im Bericht) oder `off`. Verweigert PayPal der App die Salden (HTTP 403 `NOT_AUTHORIZED`), ist jedes Konto des Händlers `not checked`, mit einem Hinweis bei der Quelle; der Lauf bleibt dann auch mit `enforce` erfolgreich. Ob die App den Scope der Salden in ihrer Liste hat, spielt keine Rolle, siehe [Scopes](paypal.md#scopes-und-die-app-bei-paypal) |
 
 Ein Händler ohne Konto unter `bankbote.accounts` verhindert den Start (`bankbote.paypal.merchants[0] (AB…MN) has no account in bankbote.accounts`). Die Händler sind eine Liste wie die Ziele und kommen ganz aus einer Quelle der Konfiguration, als Umgebungsvariablen etwa:
 

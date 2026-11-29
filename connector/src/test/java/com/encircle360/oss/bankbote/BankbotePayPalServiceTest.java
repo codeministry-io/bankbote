@@ -78,6 +78,13 @@ class BankbotePayPalServiceTest {
           "6AB34567CD890123E",
           "7AB34567CD890123E",
           "8AB34567CD890123E",
+          "1HD34567CD890123E",
+          "2HD34567CD890123E",
+          "3HD34567CD890123E",
+          "4HD34567CD890123E",
+          "5HD34567CD890123E",
+          "33.33",
+          "44.44",
           "Erika",
           "Example-",
           "buyer-",
@@ -499,8 +506,7 @@ class BankbotePayPalServiceTest {
     String lacks =
         "the PayPal app of merchant AB…MN lacks the scope"
             + " https://uri.paypal.com/services/reporting/search/read, which reading the"
-            + " transactions needs (it has"
-            + " https://uri.paypal.com/services/reporting/balances/read)";
+            + " transactions needs";
     assertThat(reading.sourceError()).isNull();
     assertThat(account(reading, "PAYPAL:AB…MN:EUR").error()).isEqualTo(lacks);
     assertThat(account(reading, "PAYPAL:AB…MN:USD").error()).isEqualTo(lacks);
@@ -521,7 +527,7 @@ class BankbotePayPalServiceTest {
 
   @Test
   @Order(8)
-  void anAppWithOnlyTheSearchScopeIsCheckedThroughTheSearchAndItsBalanceIsNotChecked(
+  void anAppWhoseBalancesPayPalRefusesIsCheckedThroughTheSearchAndItsBalanceIsNotChecked(
       CapturedOutput output) throws Exception {
     int delivered = rows(erpB, "PayPal EUR - B").size();
     paypalB.scopes(FakePayPal.SEARCH_SCOPE).expireTokenOnce();
@@ -536,9 +542,9 @@ class BankbotePayPalServiceTest {
     paypalB.accountNumbers();
 
     String note =
-        "the balances are not checked: the PayPal app lacks the scope"
-            + " https://uri.paypal.com/services/reporting/balances/read, so the account_number of the"
-            + " transaction search identifies the account";
+        "the balances are not checked: PayPal refuses the balances to the app (HTTP 403"
+            + " NOT_AUTHORIZED), so the account_number of the transaction search identifies the"
+            + " account";
     assertThat(read.sourceError()).isNull();
     assertThat(read.sources().get(2).notes())
         .containsExactly(
@@ -563,6 +569,94 @@ class BankbotePayPalServiceTest {
     }
   }
 
+  @Test
+  @Order(9)
+  void balancesThatPayPalAnswersWithoutTheScopeAreReadWithTheNextToken(CapturedOutput output)
+      throws Exception {
+    paypalB.balancesWithoutScope().expireTokenOnce();
+    long balancesBefore = balanceRequests(paypalB);
+
+    RunReport remembered = run();
+    long afterRemembered = balanceRequests(paypalB);
+    RunReport read = run();
+    HttpResponse<String> health = call("GET", "/actuator/health");
+
+    assertThat(remembered.sources().get(2).notes()).isNotEmpty();
+    assertThat(afterRemembered).isEqualTo(balancesBefore);
+    assertThat(read.sourceError()).isNull();
+    assertThat(read.sources().get(2).notes()).isEmpty();
+    assertThat(read.sources().get(2).accounts()).isEqualTo(1);
+    assertThat(account(read, "PAYPAL:CD…MN:EUR").details().balance().value())
+        .isNotEqualTo("not checked");
+    assertThat(balanceRequests(paypalB)).isGreaterThan(afterRemembered);
+    assertNothingOfPayPal(output.getAll());
+    assertNothingOfPayPal(health.body());
+  }
+
+  @Test
+  @Order(10)
+  void aReleasedHoldBecomesNoRowAndAReleaseWithoutItsHoldFailsTheAccount(CapturedOutput output)
+      throws Exception {
+    int before = rows(erpA, "PayPal EUR - A").size();
+    Row hold = paypalA.hold("1HD34567CD890123E", at(2), "-33.33", "EUR");
+    paypalA.release("2HD34567CD890123E", at(1), hold);
+    paypalA.transaction("3HD34567CD890123E", at(1), "-33.33", "EUR").event("T0500");
+    Row orphan =
+        paypalA
+            .transaction("4HD34567CD890123E", at(1), "44.44", "EUR")
+            .event("T1105")
+            .info("paypal_reference_id", "5HD34567CD890123E");
+
+    RunReport withOrphan = run();
+    HttpResponse<String> health = call("GET", "/actuator/health");
+    paypalA.remove(orphan);
+    RunReport next = run();
+    RunReport again = run();
+
+    AccountReport eur = account(withOrphan, "PAYPAL:AB…MN:EUR");
+    assertThat(eur.delivered()).isEqualTo(1);
+    assertThat(eur.failed()).isEqualTo(1);
+    assertThat(eur.error()).isEqualTo("1 transaction(s) cannot be read at the source");
+    assertThat(eur.details().holds()).isEqualTo(1);
+    assertThat(eur.details().releases()).isEqualTo(1);
+    assertThat(eur.details().unresolvedReleases()).isEqualTo(1);
+    assertThat(eur.successful()).isFalse();
+    assertThat(rows(erpA, "PayPal EUR - A")).hasSize(before + 1);
+    assertThat(row(erpA, "PayPal EUR - A", "T0500").get("withdrawal").decimalValue())
+        .isEqualByComparingTo("33.33");
+    assertThat(rows(erpA, "PayPal EUR - A"))
+        .noneSatisfy(
+            doc -> assertThat(doc.get("transaction_type").asString()).isIn("T1501", "T1105"));
+    AccountReport fixed = account(next, "PAYPAL:AB…MN:EUR");
+    assertThat(fixed.delivered()).isZero();
+    assertThat(fixed.successful()).isTrue();
+    assertThat(fixed.details().unresolvedReleases()).isZero();
+    assertThat(account(again, "PAYPAL:AB…MN:EUR").delivered()).isZero();
+    assertThat(rows(erpA, "PayPal EUR - A")).hasSize(before + 1);
+    JsonNode reported =
+        JsonMapper.builder()
+            .build()
+            .readTree(health.body())
+            .at("/components/delivery/details/lastRun/targets/0/accounts/1");
+    assertThat(reported.at("/holds").asInt()).isEqualTo(1);
+    assertThat(reported.at("/releases").asInt()).isEqualTo(1);
+    assertThat(reported.at("/unresolvedReleases").asInt()).isEqualTo(1);
+    assertThat(output.getAll())
+        .contains("holds 1, releases 1, unresolved releases 1, outside window")
+        .contains(
+            "cannot be read: the record releases a hold that is neither in the reading nor in the"
+                + " 29 days before it");
+    assertNothingOfPayPal(output.getAll());
+    assertNothingOfPayPal(health.body());
+  }
+
+  private static long balanceRequests(FakePayPal paypal) {
+    return front.server().requests().stream()
+        .filter(request -> request.uri().getPath().equals("/v1/reporting/balances"))
+        .filter(request -> front.accountOf(request) == paypal)
+        .count();
+  }
+
   /** The identifier of kind p from its canonical form, computed apart from the code. */
   private static String identifier(String canonical) throws Exception {
     byte[] hash =
@@ -572,7 +666,7 @@ class BankbotePayPalServiceTest {
   }
 
   @Test
-  @Order(9)
+  @Order(11)
   void rowsThatAnEarlierVersionDeliveredWithShorterTextsAreRecognisedAndNeverChanged(
       CapturedOutput output) throws Exception {
     String day = LocalDate.ofInstant(Instant.parse(at(2)), java.time.ZoneOffset.UTC).toString();

@@ -243,10 +243,24 @@ Im Log steht je Lauf eine Zeile je Quelle und je Konto, etwa:
 
 ```text
 source paypal-AB…MN: 2 account(s); read 2 of 2 pieces of the range
-target unternehmen-a account PAYPAL:AB…MN:EUR: found 6, delivered 5, existing 0, pending 1, failed 0, with bank id 0; denied 0, outside window 0, balance matches
+target unternehmen-a account PAYPAL:AB…MN:EUR: found 6, delivered 5, existing 0, pending 1, failed 0, with bank id 0; denied 0, holds 2, releases 2, unresolved releases 0, outside window 0, balance matches
 ```
 
-Im Health-Endpunkt steht bei einem PayPal-Konto `"account": "PAYPAL:AB…MN:EUR"` statt `iban`, dazu `"denied"`, `"outsideWindow"` und `"balance"` (`matches`, `differs` oder `not checked`), bei der Quelle `"notes"` mit den Hinweisen zum Zeitraum. Ein Abgleich mit `differs` macht `delivery` bei `bankbote.paypal.balance-check: enforce` zu `DOWN`, siehe [Abgleich des Saldos](paypal.md#abgleich-des-saldos).
+Die Zähler nach dem Semikolon sagt die PayPal-Quelle; keiner von ihnen ist in `found` enthalten, außer den ungeklärten Freigaben, die zugleich unter `found` und `failed` zählen:
+
+| Zähler | Bedeutung |
+|---|---|
+| `pending` | vorgemerkte Datensätze (`P`), die später noch gebucht werden können, auch ein Einbehalt, dessen Freigabe noch nicht gelesen ist; nie geliefert |
+| `denied` | abgelehnte Datensätze (`D`); nie geliefert |
+| `holds` | Einbehalte (`P`), deren Freigabe in derselben Lesung steht; nie geliefert und nicht mehr unter `pending` |
+| `releases` | Freigaben eines Einbehalts, der in der Lesung oder den 29 Tagen davor steht; nie geliefert |
+| `unresolved releases` | Datensätze, die wie eine Freigabe aussehen, aber keinem Einbehalt zuzuordnen sind; nie geliefert, zählen auch als `failed`, das Konto ist nicht erfolgreich |
+| `outside window` | Datensätze, die PayPal für das erweiterte Fenster lieferte, die aber außerhalb des Fensters begannen |
+| `balance` | Abgleich des Saldos: `matches`, `differs` oder `not checked` |
+
+Was als Einbehalt und Freigabe gilt: [Einbehalte und ihre Freigaben](paypal.md#einbehalte-und-ihre-freigaben).
+
+Im Health-Endpunkt steht bei einem PayPal-Konto `"account": "PAYPAL:AB…MN:EUR"` statt `iban`, dazu `"denied"`, `"holds"`, `"releases"`, `"unresolvedReleases"`, `"outsideWindow"` und `"balance"` (`matches`, `differs` oder `not checked`), bei der Quelle `"notes"` mit den Hinweisen zum Zeitraum. Ein Abgleich mit `differs` macht `delivery` bei `bankbote.paypal.balance-check: enforce` zu `DOWN`, siehe [Abgleich des Saldos](paypal.md#abgleich-des-saldos).
 
 Fällt PayPal aus oder passen die Zugangsdaten nicht zur Händler-ID, bekommt nur dieser Händler nichts, siehe [Eine Quelle fällt aus](#eine-quelle-fällt-aus); die Meldung nennt den Händler maskiert, den HTTP-Status und den Namen des Fehlers bei PayPal.
 

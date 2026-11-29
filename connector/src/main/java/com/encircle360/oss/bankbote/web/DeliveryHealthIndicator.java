@@ -117,6 +117,9 @@ public class DeliveryHealthIndicator implements HealthIndicator {
     SourceDetails source = account.details();
     if (source != null) {
       details.put("denied", source.denied());
+      details.put("holds", source.holds());
+      details.put("releases", source.releases());
+      details.put("unresolvedReleases", source.unresolvedReleases());
       details.put("outsideWindow", source.outsideWindow());
       details.put("balance", source.balance().value());
     }
