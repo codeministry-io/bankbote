@@ -24,6 +24,8 @@ bankbote:
       target: unternehmen-a
 ```
 
+Die REST-App braucht den Scope der Umsatzsuche; der Scope der Salden ist optional. Ohne ihn prüft Bankbote die Händler-ID an `account_number` der Umsatzsuche statt an den Salden, gleicht den Saldo nicht ab und kennt nur die Währungen, die unter `bankbote.accounts` stehen, siehe [Scopes und die App bei PayPal](#scopes-und-die-app-bei-paypal).
+
 Ohne `bankbote.paypal` ist alles aus. `bankbote.hibiscus` darf fehlen, wenn ein Händler konfiguriert ist. In Berichten, Log und Health-Ausgabe heißt die Quelle eines Händlers `paypal-` und seine maskierte ID, etwa `paypal-AB…MN`; teilen zwei Händler die Maske, bekommt der spätere zusätzlich seine Stelle in der Liste, etwa `paypal-AB…MN-3`. Ein Konto heißt dort `PAYPAL:AB…MN:EUR`.
 
 ## Einrichten in ERPNext
@@ -67,7 +69,13 @@ Je Währung rechnet Bankbote: `total_balance` zu Beginn des gelesenen Zeitraums 
 
 - `matches`: Die Zeilen erklären den Saldo.
 - `differs`: Sie erklären ihn nicht. Mit `bankbote.paypal.balance-check: enforce` (Vorgabe) ist der Lauf dann nicht erfolgreich (Health `DOWN`), hält aber kein Nachholen offen und liefert trotzdem alles; mit `report` steht es nur im Bericht.
-- `not checked`: nicht geprüft, weil ein Saldo an einem der beiden Zeitpunkte fehlt oder nicht lesbar ist, weil Umsätze unlesbar waren oder zwei verschiedene dieselbe Kennung hätten, weil ein Zeitpunkt fehlt oder mit `off`.
+- `not checked`: nicht geprüft, weil ein Saldo an einem der beiden Zeitpunkte fehlt oder nicht lesbar ist, weil Umsätze unlesbar waren oder zwei verschiedene dieselbe Kennung hätten, weil ein Zeitpunkt fehlt, mit `off`, oder weil der App der Scope der Salden fehlt. Wie jedes `not checked` lässt das den Lauf auch mit `enforce` erfolgreich; nur `differs` macht ihn nicht erfolgreich.
+
+Ohne den Scope der Salden steht `not checked` bei jedem Konto des Händlers, und die Quelle nennt den Grund als Hinweis in Bericht, Log und Health-Ausgabe:
+
+```text
+the balances are not checked: the PayPal app lacks the scope https://uri.paypal.com/services/reporting/balances/read, so the account_number of the transaction search identifies the account
+```
 
 Beträge stehen nirgends, nur das Ergebnis.
 
@@ -79,19 +87,20 @@ Beträge stehen nirgends, nur das Ergebnis.
 - **Verzögerung:** PayPal zeigt Umsätze bis zu drei Stunden später an; der nächste Lauf nach dem Zeitplan holt sie.
 - **Drei Jahre:** Ein Nachholen über mehr als drei Jahre wird bei drei Jahren abgeschnitten; die Quelle nennt das als Hinweis im Bericht (`the range was cut to PayPal's history of three years and begins …`). Ein Nachholen über mehr als 31 Tage liest PayPal in Stücken; der Hinweis `read k of n pieces of the range` zeigt, wie viele.
 - **Rate:** PayPal veröffentlicht keine Grenzen. Bei HTTP 429 wartet Bankbote höchstens `bankbote.paypal.rate-limit-wait` je Aufruf; danach endet der Abruf dieses Händlers für den Lauf.
-- **Fehler:** Jeder Fehler beim Prüfen der Salden beendet den Lauf dieses Händlers, bevor ein Umsatz gelesen ist: Seine Konten stehen mit `the source paypal-AB…MN could not be read in this run` im Bericht, die anderen Händler und der Hibiscus Server laufen weiter, der Lauf wird einmal wiederholt und hält ein Nachholen offen. Ein Fehler beim Lesen der Umsätze trifft alle Währungen dieses Händlers, ohne PayPal je Währung erneut zu fragen. Ein unlesbarer Datensatz zählt bei jedem Konto des Händlers als fehlgeschlagen, denn seine Währung ist nicht bekannt; ebenso steht die Zahl der Datensätze außerhalb des Fensters (`outsideWindow`) bei jedem Konto des Händlers.
+- **Ohne Scope der Salden:** Die Konten des Händlers sind nur die Währungen unter `bankbote.accounts`; eine Währung, die dort fehlt, fällt erst an ihren Umsätzen auf. Die Quelle nennt sie dann als Hinweis, etwa `records in GBP have no account in bankbote.accounts and are not delivered`; ohne Umsatz in ihr fällt sie gar nicht auf.
+- **Fehler:** Jeder Fehler beim Prüfen der Salden beendet den Lauf dieses Händlers, bevor ein Umsatz gelesen ist: Seine Konten stehen mit `the source paypal-AB…MN could not be read in this run` im Bericht, die anderen Händler und der Hibiscus Server laufen weiter, der Lauf wird einmal wiederholt und hält ein Nachholen offen. Ein Fehler beim Lesen der Umsätze trifft alle Währungen dieses Händlers, ohne PayPal je Währung erneut zu fragen; dazu gehört ohne Scope der Salden auch die Prüfung der Händler-ID an `account_number`. Ein solcher Fehler steht bei jedem Konto des Händlers mit der Meldung, hält ein Nachholen offen und lässt den Lauf nicht wiederholen, denn die Quelle selbst ließ sich lesen. Ein unlesbarer Datensatz zählt bei jedem Konto des Händlers als fehlgeschlagen, denn seine Währung ist nicht bekannt; ebenso steht die Zahl der Datensätze außerhalb des Fensters (`outsideWindow`) bei jedem Konto des Händlers.
 - **Nichts wird geändert:** Eine Zeile, die in ERPNext ist, ändert Bankbote nie, auch nicht, wenn PayPal den Datensatz später ändert.
 
 ## Prüfliste vor dem ersten echten Lauf
 
 An einer **Kopie** der Site, mit einem echten Geschäftskonto und `bankbote.paypal.balance-check: report`:
 
-1. Händler-ID in den Kontoeinstellungen von PayPal nachsehen und eintragen; der erste Lauf darf nicht mit „another account“ scheitern.
+1. Händler-ID in den Kontoeinstellungen von PayPal nachsehen und eintragen; der erste Lauf darf nicht mit „another account“ scheitern. Ohne Scope der Salden prüft das `account_number` der Umsatzsuche; nennt die Meldung dann `account_number` mit einer anderen Maske oder Länge als die Händler-ID (13 Zeichen), schreibt PayPal dort eine andere Nummer: nichts wird geliefert, bitte im Issue-Tracker melden, nur mit Maske und Länge.
 2. Bankkonten und Sachkonten je Währung wie oben anlegen; der Bericht darf kein `has no company bank account with this account number` zeigen.
 3. Einen Lauf über einen Monat mit bekannten Umsätzen machen und in ERPNext prüfen: je Zahlung eine Bruttozeile und eine Gebührenzeile mit richtigem Vorzeichen, Datum, Betrag und Referenz; eine Rückzahlung als eigene Zeile; nichts doppelt.
 4. Einen zweiten Lauf machen: `delivered 0`.
 5. Einen vorgemerkten Umsatz (etwa eine eCheck-Zahlung) beobachten, bis er gebucht ist: Er kommt genau einmal an.
-6. `balance` je Konto ansehen. `matches` bestätigt die Annahme zu `total_balance`; `differs` ohne fehlenden Umsatz widerlegt sie, dann bei `report` bleiben und es melden.
+6. `balance` je Konto ansehen. `matches` bestätigt die Annahme zu `total_balance`; `differs` ohne fehlenden Umsatz widerlegt sie, dann bei `report` bleiben und es melden. Ohne Scope der Salden steht hier immer `not checked`; dann die Umsätze eines Monats von Hand gegen den Saldo bei PayPal prüfen und auf den Hinweis `records in … have no account in bankbote.accounts` achten.
 7. Log und Health-Ausgabe durchsehen: keine Namen, E-Mail-Adressen, Beträge oder IDs von PayPal, die Händler-ID nur maskiert.
 
 
@@ -122,27 +131,27 @@ Gelesen wurden nur Unterlagen von PayPal, abgerufen am 29.11.2026:
 - OAuth 2 mit Client Credentials: `POST /v1/oauth2/token`, HTTP Basic aus Client-ID und Secret, Inhalt `grant_type=client_credentials` als `application/x-www-form-urlencoded` (Authentication, „cURL“ und „Postman“).
 - Die Antwort trägt `scope`, `access_token`, `token_type` (`Bearer`), `app_id`, `expires_in` in Sekunden und `nonce` (Authentication, „Sample response“). `scope` ist eine Liste von URIs, getrennt durch Leerzeichen (ebenda). Danach geht der Token als `Authorization: Bearer <token>` mit (Authentication, „Step result“; API requests, „Authorization“).
 - „When your access token expires, call `/v1/oauth2/token` again“ (Authentication, „Step result“). PayPal bittet, Tokens zu speichern und wiederzuverwenden statt für jede Anfrage einen neuen zu holen (Rate limiting, „How to prepare for rate limiting“: „Cache OAuth 2.0 tokens“).
-- Bankbote hält je Händler einen Token nur im Speicher und nutzt ihn bis fünf Minuten vor Ablauf von `expires_in`, solange er die beiden Scopes trägt; einen Token, dem ein Scope fehlt, behält Bankbote nicht (siehe [Scopes und die App bei PayPal](#scopes-und-die-app-bei-paypal)). Antwortet PayPal mit HTTP 401, holt Bankbote genau einmal einen neuen Token und wiederholt die Anfrage; lehnt PayPal auch den ab, endet der Abruf des Händlers. Auch der neue Token muss den Scope der Anfrage tragen. HTTP 401 mit `AUTHENTICATION_FAILURE` bedeutet „Missing or expired access token“ (Handle API responses, Tabelle „HTTP status codes and error handling“; Spezifikation, `error_401`, Zeile 712).
+- Bankbote hält je Händler einen Token nur im Speicher und nutzt ihn bis fünf Minuten vor Ablauf von `expires_in`, solange er den Scope der Umsatzsuche trägt; einen Token ohne ihn behält Bankbote nicht (siehe [Scopes und die App bei PayPal](#scopes-und-die-app-bei-paypal)). Antwortet PayPal mit HTTP 401, holt Bankbote genau einmal einen neuen Token und wiederholt die Anfrage; lehnt PayPal auch den ab, endet der Abruf des Händlers. Auch der neue Token muss den Scope der Anfrage tragen. HTTP 401 mit `AUTHENTICATION_FAILURE` bedeutet „Missing or expired access token“ (Handle API responses, Tabelle „HTTP status codes and error handling“; Spezifikation, `error_401`, Zeile 712).
 - Eine Antwort ohne lesbaren Token (kein `access_token` aus druckbaren Zeichen, `token_type` nicht `Bearer`, `expires_in` keine positive ganze Zahl, `scope` kein Text) wird abgelehnt.
 - Falsche Zugangsdaten: HTTP 401 mit `{"error": "invalid_client", "error_description": "Client Authentication failed"}` (Responses, „Authorization errors“ und dessen Beispiel). Fehler der Anmeldung haben die Form `error`/`error_description`, alle anderen `name`/`message`/`debug_id`/`details` (Responses, „Examples“).
 
 ## Scopes und die App bei PayPal
 
-| Scope | für | Beleg |
-|---|---|---|
-| `https://uri.paypal.com/services/reporting/search/read` | `GET /v1/reporting/transactions` | Spezifikation, Zeile 78 und `securitySchemes` Zeile 255 |
-| `https://uri.paypal.com/services/reporting/balances/read` | `GET /v1/reporting/balances` | Spezifikation, Zeile 125 und Zeile 256 |
+| Scope | für | Bankbote | Beleg |
+|---|---|---|---|
+| `https://uri.paypal.com/services/reporting/search/read` | `GET /v1/reporting/transactions` | nötig | Spezifikation, Zeile 78 und `securitySchemes` Zeile 255 |
+| `https://uri.paypal.com/services/reporting/balances/read` | `GET /v1/reporting/balances` | optional | Spezifikation, Zeile 125 und Zeile 256 |
 
-Fehlt der erste Scope im Token, liest Bankbote keine Umsätze des Händlers und meldet, dass der App der Scope fehlt. Fehlt der zweite, kann Bankbote weder Salden lesen noch prüfen, ob die Zugangsdaten zum konfigurierten Händler gehören; auch das endet mit dieser Meldung. HTTP 403 `NOT_AUTHORIZED` bedeutet laut PayPal unter anderem „the client does not have the correct OAuth 2.0 scope“ (Responses, „Authorization errors“).
+Fehlt der erste Scope im Token, liest Bankbote keine Umsätze des Händlers und meldet, dass der App der Scope fehlt; die Konten des Händlers stehen als nicht gelesen im Bericht. Fehlt der zweite, liest Bankbote keine Salden, prüft die Händler-ID an `account_number` der Umsatzsuche (siehe [Die Händler-ID ohne Salden](#die-händler-id-ohne-salden)), gleicht den Saldo nicht ab (`not checked`, siehe [Abgleich des Saldos](#abgleich-des-saldos)) und kennt nur die Währungen unter `bankbote.accounts`. Mit beiden Scopes bleibt alles wie in den Abschnitten über Salden beschrieben. HTTP 403 `NOT_AUTHORIZED` bedeutet laut PayPal unter anderem „the client does not have the correct OAuth 2.0 scope“ (Responses, „Authorization errors“).
 
-Bankbote prüft den Scope am Feld `scope` der Antwort auf die Anfrage nach dem Token, bevor es den Endpunkt aufruft. Die Meldung nennt jeden der beiden Scopes, der dem Token fehlt, und sagt, welchen der beiden er hat; andere Scopes des Tokens nennt sie nicht, denn die Liste kann beliebig sein:
+Bankbote prüft den Scope am Feld `scope` der Antwort auf die Anfrage nach dem Token, bevor es den Endpunkt aufruft; ob die Salden gelesen werden, entscheidet derselbe Token zu Beginn jedes Laufs. Erneuert PayPal den Token während der Prüfung der Salden (HTTP 401) und fehlt dem neuen der Scope der Salden, liest der Lauf über die Umsatzsuche weiter. Die Meldung über einen fehlenden Scope nennt jeden der beiden Scopes, der dem Token fehlt, und sagt, welchen der beiden er hat; andere Scopes des Tokens nennt sie nicht, denn die Liste kann beliebig sein:
 
 ```text
-the PayPal app of merchant AB…MN lacks the scope https://uri.paypal.com/services/reporting/balances/read, which reading the balances and checking the account id need (it has https://uri.paypal.com/services/reporting/search/read)
+the PayPal app of merchant AB…MN lacks the scope https://uri.paypal.com/services/reporting/search/read, which reading the transactions needs (it has https://uri.paypal.com/services/reporting/balances/read)
 the PayPal app of merchant AB…MN lacks the scopes https://uri.paypal.com/services/reporting/balances/read, which reading the balances and checking the account id need, and https://uri.paypal.com/services/reporting/search/read, which reading the transactions needs
 ```
 
-Einen Token, dem der Scope eines Aufrufs fehlt, verwirft Bankbote sofort und schickt ihn nicht an den Endpunkt; der nächste Aufruf fragt PayPal nach einem neuen. Wer die App bei PayPal korrigiert hat, muss deshalb weder auf den Ablauf des Tokens warten noch den Dienst neu starten: Schon die einmalige Wiederholung des gescheiterten Laufs oder der nächste Lauf holt einen neuen Token. Eine Schleife gibt es nicht; innerhalb eines Aufrufs fragt Bankbote deswegen nicht erneut, und je Lauf und Händler entsteht deswegen höchstens eine Anfrage nach einem Token. Ein Token mit beiden Scopes wird wie oben bis fünf Minuten vor Ablauf genutzt. `PayPalClient.scopes()` behält einen Token ohne beide Scopes ebenfalls nicht.
+Einen Token ohne den Scope der Umsatzsuche verwirft Bankbote sofort und schickt ihn nicht an den Endpunkt; der nächste Aufruf fragt PayPal nach einem neuen. Wer die App bei PayPal korrigiert hat, muss deshalb weder auf den Ablauf des Tokens warten noch den Dienst neu starten: Schon die einmalige Wiederholung des gescheiterten Laufs oder der nächste Lauf holt einen neuen Token. Eine Schleife gibt es nicht; innerhalb eines Aufrufs fragt Bankbote deswegen nicht erneut, und je Lauf und Händler entsteht deswegen höchstens eine Anfrage nach einem Token. Ein Token mit dem Scope der Umsatzsuche wird wie oben bis fünf Minuten vor Ablauf genutzt, auch wenn ihm der optionale Scope der Salden fehlt: Für einen optionalen Scope fragt Bankbote PayPal nie zusätzlich. Bekommt die App den Scope der Salden später, sieht Bankbote das mit dem nächsten Token, also nach der normalen Erneuerung fünf Minuten vor Ablauf von `expires_in` oder nach einem Neustart des Dienstes; bis dahin prüft es weiter über die Umsatzsuche. `PayPalClient.scopes()` behält einen Token ohne den Scope der Umsatzsuche ebenfalls nicht.
 
 **Nicht bekannt:** Ob PayPal selbst Tokens zwischenspeichert und nach einer Änderung der App bis zum Ablauf des alten Tokens denselben Token oder einen mit den alten Scopes ausgibt, steht in keiner der gelesenen Unterlagen. Tut PayPal das, kann Bankbote die Wartezeit nicht verkürzen; der Lauf scheitert dann weiter mit derselben Meldung, bis PayPal einen Token mit dem Scope ausgibt.
 
@@ -153,7 +162,11 @@ Eine App anlegen (Get started, „1. Get client ID and client secret“; Go live
 3. Unter **REST API apps** mit **Create App** eine eigene App nur für Bankbote anlegen.
 4. Client-ID und Secret der App kopieren; Bankbote liest sie später aus Dateien.
 
-**Nicht geprüft:** In welchen Einstellungen der App die Funktion „Transaction Search“ eingeschaltet wird und welche anderen Funktionen sich dort abwählen lassen, steht in keiner der gelesenen Unterlagen; die Seiten sagen nur, dass sich die Einstellungen der App ändern lassen („Modify your app settings“, Go live). Ob der Token einer neuen App die beiden Scopes schon trägt, zeigt Bankbote mit `PayPalClient.scopes()`. Die App sollte nichts dürfen, was Bankbote nicht braucht; Bankbote ruft nur die beiden lesenden Endpunkte auf.
+**Nicht geprüft:** In welchen Einstellungen der App die Funktion „Transaction Search“ eingeschaltet wird und welche anderen Funktionen sich dort abwählen lassen, steht in keiner der gelesenen Unterlagen; die Seiten sagen nur, dass sich die Einstellungen der App ändern lassen („Modify your app settings“, Go live). Ob der Token einer neuen App die beiden Scopes schon trägt, zeigt Bankbote mit `PayPalClient.scopes()`.
+
+**Beobachtung, keine Regel von PayPal:** In einer ersten echten Einrichtung mit einem Geschäftskonto am 29.11.2026 bot die Liste der Funktionen einer Live-App im Developer Dashboard unter den Zusatzdiensten „Transaction search“ an und nichts für Salden; mit eingeschalteter „Transaction search“ fehlte dem Token weiter der Scope der Salden. Ob und wann eine gewöhnliche App diesen Scope bekommt, sagen PayPals Unterlagen nicht. Deshalb ist er optional.
+
+Die App sollte nichts dürfen, was Bankbote nicht braucht; Bankbote ruft nur die beiden lesenden Endpunkte auf.
 
 ## Umsätze lesen
 
@@ -210,7 +223,26 @@ Aus `transaction_info` (Zeilen 1547–1796) und `payer_info` liest Bankbote in `
 
 `GET /v1/reporting/balances` (Zeilen 81–127) mit optional `as_of_time` (Zeilen 1997–2006; ohne ihn „the last refreshed balance“). `currency_code` schickt Bankbote nicht. Die Antwort `balances_response` (Zeilen 457–475) trägt `account_id` (Schema `account_id`, Zeilen 267–276: „The PayPal payer ID“, `^[2-9A-HJ-NP-Z]{13}$`), `as_of_time`, `last_refresh_time` und `balances`, je Währung `balance_detail` (Zeilen 393–421) mit `currency`, `primary`, `total_balance` (Pflicht, „the sum of all the other balances“), `available_balance` und `withheld_balance`. Bankbote lehnt eine Antwort ab, in der ein Saldo eine andere Währung trägt als sein Eintrag oder zwei Einträge dieselbe Währung nennen.
 
-`PayPalClient.verifiedBalances()` vergleicht `account_id` mit der konfigurierten Händler-ID und schlägt bei einem Unterschied geschlossen fehl, damit eine vertauschte Datei mit Zugangsdaten nie das PayPal eines Unternehmens in das ERPNext eines anderen liefert.
+`PayPalClient.verifiedBalances()` vergleicht `account_id` mit der konfigurierten Händler-ID und schlägt bei einem Unterschied geschlossen fehl, damit eine vertauschte Datei mit Zugangsdaten nie das PayPal eines Unternehmens in das ERPNext eines anderen liefert. Das gilt, wenn der Token den Scope der Salden trägt; `account_number` der Umsatzsuche liest Bankbote dann nicht.
+
+### Die Händler-ID ohne Salden
+
+Ohne den Scope der Salden prüft `PayPalClient.verifiedTransactions()` die Händler-ID an `account_number` der Antwort `search_response` der Umsatzsuche („The merchant account number“, Text aus 1 bis 255 Zeichen nach `^[a-zA-Z0-9]*$`, Spezifikation, Zeilen 1423–1428). Die Regel:
+
+- Jede Antwort des ganzen Zeitraums zählt: jede Seite jedes Stücks, auch jede Hälfte eines Stücks nach `RESULTSET_TOO_LARGE` und eine Antwort ohne Umsätze.
+- `account_number` jeder Antwort muss genau gleich der konfigurierten Händler-ID sein, wie `account_id` der Salden; alle Antworten müssen dieselbe nennen.
+- Erst wenn der ganze Zeitraum gelesen und geprüft ist, gibt der Client die Umsätze heraus; vorher erreicht kein Umsatz des Händlers die Lieferung. Scheitert die Prüfung, liefert Bankbote keinen Umsatz dieses Händlers, in keiner Währung.
+- Ein Wert, der nicht der Spezifikation folgt, ist eine unlesbare Antwort (`answered with an account_number that is not as specified`).
+
+Die Meldungen:
+
+```text
+PayPal for merchant AB…MN named no account_number in the transaction search, and the app lacks the scope https://uri.paypal.com/services/reporting/balances/read to check the account id through the balances
+PayPal for merchant AB…MN answered the transaction search for another account than the configured merchant (account_number CD…MN, 13 characters); the client id and secret belong to another PayPal account, or PayPal writes another number than the merchant id there
+PayPal for merchant AB…MN named 2 different account numbers in the transaction search of one range
+```
+
+Die erste kommt auch, wenn gar keine Antwort gelesen wurde. Die zweite zeigt vom Wert nur die ersten und letzten zwei Zeichen (wie bei der Händler-ID; unter vier Zeichen nur `…`) und seine Länge, nie den ganzen Wert: So ist zu sehen, ob PayPal dort eine andere Art Nummer schreibt. Beginnt ein Fenster erst jetzt, liest die Quelle nichts und prüft nichts; geliefert wird dann auch nichts.
 
 ## Fehler und Grenzen
 
@@ -230,7 +262,7 @@ Jeder Fehler beendet nur den Abruf dieses Händlers. Die Meldung nennt den Händ
 
 ## Der nachgebaute Server
 
-`connector/src/test/java/com/encircle360/oss/bankbote/testing/FakePayPal.java` beantwortet Token, Umsätze und Salden über HTTPS mit eigenem Zertifikat für `127.0.0.1`, mit den Feldnamen und der Verschachtelung der Spezifikation; sein Kommentar nennt je Antwort das Dokument und den Abschnitt. Er lehnt ab, was PayPal dokumentiert ablehnt: einen Zeitraum über 31 Tage, `page_size` außerhalb von 1 bis 500, `page` unter 1, Zeiten außerhalb von RFC 3339, einen Beginn vor drei Jahren, einen fehlenden, unbekannten oder abgelaufenen Token, einen Token ohne den Scope des Endpunkts, eine andere Grant-Art und falsche Zugangsdaten. Er spielt nach: Seiten, `RESULTSET_TOO_LARGE` ab einer Zahl von Umsätzen je Zeitraum, HTTP 429 mit und ohne `Retry-After`, einen abgelaufenen Token, Umsätze, die sich zwischen zwei Seiten verschieben, einen Statuswechsel zwischen zwei Abrufen, eine fremde `account_id`, fehlende Scopes, mehrere Währungen, Gebühren mit beiden Vorzeichen, Filtern nach Beginn oder nach letzter Änderung und die Grenze von drei Jahren. Gegen die Spezifikation ist er von Hand geprüft, ohne Validator.
+`connector/src/test/java/com/encircle360/oss/bankbote/testing/FakePayPal.java` beantwortet Token, Umsätze und Salden über HTTPS mit eigenem Zertifikat für `127.0.0.1`, mit den Feldnamen und der Verschachtelung der Spezifikation; sein Kommentar nennt je Antwort das Dokument und den Abschnitt. Er lehnt ab, was PayPal dokumentiert ablehnt: einen Zeitraum über 31 Tage, `page_size` außerhalb von 1 bis 500, `page` unter 1, Zeiten außerhalb von RFC 3339, einen Beginn vor drei Jahren, einen fehlenden, unbekannten oder abgelaufenen Token, einen Token ohne den Scope des Endpunkts, eine andere Grant-Art und falsche Zugangsdaten. `account_number` seiner Suchantworten ist die `account_id` seiner Salden oder, auf Wunsch, je Antwort ein anderer Wert oder keiner. Er spielt nach: Seiten, `RESULTSET_TOO_LARGE` ab einer Zahl von Umsätzen je Zeitraum, HTTP 429 mit und ohne `Retry-After`, einen abgelaufenen Token, Umsätze, die sich zwischen zwei Seiten verschieben, einen Statuswechsel zwischen zwei Abrufen, eine fremde `account_id`, fehlende Scopes, mehrere Währungen, Gebühren mit beiden Vorzeichen, Filtern nach Beginn oder nach letzter Änderung und die Grenze von drei Jahren. Gegen die Spezifikation ist er von Hand geprüft, ohne Validator.
 
 ## Ungereimtheiten in PayPals Unterlagen
 
@@ -249,6 +281,7 @@ Jede dieser Annahmen hat einen Test, dessen Name sie nennt (`PayPalClientTest`, 
 - Eine Rückzahlung, Rückbuchung, Rückforderung, ein Einbehalt, eine Freigabe und jeder Teil einer Währungsumrechnung ist ein eigener Umsatz; das Original einer vollen Rückzahlung wird `V` und war eine echte Bewegung.
 - Eine berechnete Gebühr ist in `fee_amount` negativ und in der Währung des Umsatzes; eine erstattete positiv.
 - `account_id` der Salden ist die Händler-ID (Payer-ID), die PayPal in den Kontoeinstellungen zeigt.
+- `account_number` der Umsatzsuche ist dieselbe Händler-ID, die PayPal in den Kontoeinstellungen zeigt, und steht in jeder Antwort (`PayPalClientTest.theAccountNumberOfTheSearchIsAssumedToBeTheMerchantIdOfTheAccountSettings`). Ohne Scope der Salden hängt die Prüfung der Zugangsdaten daran; schreibt PayPal dort eine andere Nummer, liefert der Händler nichts.
 - Nach welchem Datum `start_date` und `end_date` filtern, ist unbekannt; Bankbote fragt einen Tag mehr an beiden Enden ab, filtert selbst nach dem Beginn und zählt den Rest.
 - Ob die Summe der Umsätze zu `total_balance` oder `available_balance` passt, ist unbekannt; der [Abgleich](#abgleich-des-saldos) vergleicht mit `total_balance`.
 
@@ -267,4 +300,4 @@ Dazu nimmt der Client an:
 - `RESULTSET_TOO_LARGE` kommt als HTTP 4xx mit dem Namen in `name` oder in `details[].issue`.
 - `total_pages` zählt die Seiten zur angefragten `page_size`, und `page` beginnt bei 1.
 - HTTP 429 trägt `Retry-After`.
-- Ein Token trägt die beiden Scopes, wenn die App die Funktion „Transaction Search“ hat; wo sie im Dashboard eingeschaltet wird, ist nicht geprüft.
+- Ein Token trägt den Scope der Umsatzsuche, wenn die App die Funktion „Transaction search“ hat. Den Scope der Salden trug er in der ersten echten Einrichtung auch dann nicht (siehe [Scopes und die App bei PayPal](#scopes-und-die-app-bei-paypal)); er ist deshalb optional.
