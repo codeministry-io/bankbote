@@ -1,8 +1,99 @@
 # PayPal
 
-Diese Seite hält fest, was der Bankbote Connector über die Reporting-API von PayPal weiß, mit der Stelle in PayPals eigenen Unterlagen. Sie beschreibt den Client im Paket `paypal/` des Connectors. **Der Client ist noch nicht an den Dienst angeschlossen und lässt sich nicht konfigurieren.** Konfiguration, Zuordnung zu den Bankkonten in ERPNext und Betrieb beschreibt eine eigene Seite, die mit dieser Anbindung kommt.
+Diese Seite hält fest, was der Bankbote Connector über die Reporting-API von PayPal weiß, mit der Stelle in PayPals eigenen Unterlagen, und wie ein PayPal-Geschäftskonto als Quelle eingerichtet wird: [Konfiguration](#konfiguration), [Einrichten in ERPNext](#einrichten-in-erpnext), [Felder](#felder-in-erpnext), [Abgleich des Saldos](#abgleich-des-saldos), [Grenzen und Fehler](#grenzen-und-fehler-der-quelle). Den Client beschreibt der Rest der Seite: Paket `paypal/`, `PayPalClient`; die Quelle darauf ist `PayPalSource`.
 
-**Der Client ist nie gegen ein echtes PayPal-Konto gelaufen**, auch nicht gegen die Sandbox. Geprüft ist er nur gegen den nachgebauten Server `testing/FakePayPal`, der PayPals Unterlagen folgt. Was erst echte Kontodaten klären können, steht am Ende unter [Nicht gegen ein echtes PayPal-Konto geprüft](#nicht-gegen-ein-echtes-paypal-konto-geprüft).
+> **Die PayPal-Quelle ist nie gegen ein echtes PayPal-Konto gelaufen**, auch nicht gegen die Sandbox. Geprüft ist sie nur gegen den nachgebauten Server `testing/FakePayPal`, der PayPals Unterlagen folgt, und mit ihm gegen ein laufendes ERPNext 16. Was erst echte Kontodaten klären können, steht unter [Nicht gegen ein echtes PayPal-Konto geprüft](#nicht-gegen-ein-echtes-paypal-konto-geprüft); bevor die Quelle echte Umsätze liefert, die [Prüfliste](#prüfliste-vor-dem-ersten-echten-lauf) an einer Kopie der Site durchgehen.
+
+## Konfiguration
+
+Jedes Geschäftskonto ist ein Händler unter `bankbote.paypal.merchants` mit Händler-ID und zwei Dateien für Client-ID und Secret seiner REST-App; jede Währung, die geliefert werden soll, ist ein Konto unter `bankbote.accounts` mit `paypal`, `currency` und `target`. Alle Schlüssel und Prüfungen: [Konfiguration](konfiguration.md#paypal).
+
+```yaml
+bankbote:
+  paypal:
+    merchants:
+      - merchant-id: AB2CDEFGH3JMN
+        client-id-file: /run/secrets/paypal-a/client-id
+        client-secret-file: /run/secrets/paypal-a/client-secret
+  accounts:
+    - paypal: AB2CDEFGH3JMN
+      currency: EUR
+      target: unternehmen-a
+    - paypal: AB2CDEFGH3JMN
+      currency: USD
+      target: unternehmen-a
+```
+
+Ohne `bankbote.paypal` ist alles aus. `bankbote.hibiscus` darf fehlen, wenn ein Händler konfiguriert ist. In Berichten, Log und Health-Ausgabe heißt die Quelle eines Händlers `paypal-` und seine maskierte ID, etwa `paypal-AB…MN`; teilen zwei Händler die Maske, bekommt der spätere zusätzlich seine Stelle in der Liste, etwa `paypal-AB…MN-3`. Ein Konto heißt dort `PAYPAL:AB…MN:EUR`.
+
+## Einrichten in ERPNext
+
+1. Eine Bank „PayPal“ anlegen (*Bank*).
+2. Je Währung, die geliefert wird, ein **eigenes Sachkonto** vom Typ *Bank* in dieser Währung unter *Bank Accounts* des Unternehmens anlegen (*Account*, *Account Currency* = die Währung). ERPNext nimmt einen Bankumsatz nur in der Währung des Sachkontos seines Bankkontos an (`erpnext/accounts/doctype/bank_transaction/bank_transaction.py`, `validate_currency`, Zweig `version-16`); ein Umsatz in einer anderen Währung wird abgelehnt und als fehlgeschlagen gezählt.
+3. Je Währung ein **Bankkonto** (*Bank Account*): Bank „PayPal“, *Is Company Account* an, das Sachkonto aus 2, **keine IBAN**, und in *Bank Account No* `PAYPAL:<HÄNDLER-ID>:<WÄHRUNG>`, etwa `PAYPAL:AB2CDEFGH3JMN:EUR` (24 Zeichen; das Feld fasst 30). Groß- und Kleinschreibung und Leerzeichen spielen beim Vergleich keine Rolle. Genau ein Bankkonto des Unternehmens darf diesen Wert tragen; ERPNext prüft das nicht, Bankbote liefert sonst nichts in dieses Konto.
+4. Der Dienstbenutzer braucht nichts Zusätzliches: Read auf Bank Account genügt auch für `bank_account_no`, das Feld hat keine eigene Berechtigungsstufe (`bank_account.json`). Belegt mit der selbst angelegten Rolle in `erpnextTest`.
+
+**Gegenseite zuordnen:** Die PayPal-ID des Zahlers kommt in *Bank Party Account Number*. ERPNext sucht damit beim Einreichen eine Partei, deren Bankkonto diese Nummer trägt, aber nur, wenn in den *Accounts Settings* „Enable Party Matching“ (`enable_party_matching`) an ist (`bank_transaction.py`, `before_submit` und `auto_set_party`; `auto_match_party.py`). Bankbote schaltet das nicht ein und hat es nicht gegen ein echtes ERPNext geprüft.
+
+## Felder in ERPNext
+
+Aus jedem Datensatz mit Status `S` oder `V` wird eine **Bruttozeile** und, wenn PayPal eine Gebühr ungleich 0 nennt, eine **Gebührenzeile**, jede ein eingereichter Bankumsatz:
+
+| Bank Transaction | Bruttozeile | Gebührenzeile |
+|---|---|---|
+| `date` | Tag von `transaction_initiation_date` in `bankbote.time-zone` | ebenso |
+| `deposit` / `withdrawal` | `transaction_amount`, positiv als Eingang, negativ als Ausgang | `fee_amount`: eine berechnete Gebühr (negativ) als Ausgang, eine erstattete (positiv) als Eingang |
+| `currency` | die Währung des Kontos; jede Zeile hat sie, denn ein Händler wird nach der Währung des Betrags auf seine Konten verteilt | ebenso |
+| `description` | Zeilen: `transaction_subject`, `transaction_note` (wenn anders), `invoice_id`, `custom_field`, `PayPal <transaction_id>`; leere fallen weg | `PayPal fee <transaction_id>` |
+| `reference_number` | `invoice_id`, sonst `transaction_id` (Small Text, ungekürzt) | wie die Bruttozeile |
+| `transaction_type` | T-Code, etwa `T0006` | T-Code mit `-fee`, etwa `T0006-fee` |
+| `bank_party_name` | Name des Zahlers | leer |
+| `bank_party_account_number` | PayPal-ID der Gegenseite (`paypal_account_id`, sonst `payer_info.account_id`); nie im Feld der IBAN | leer |
+| `transaction_id` | Kennung der Art `p` mit Teil `m`, siehe [Architektur](architektur.md#art-p-der-umsatz-kennzeichnet-sich-selbst) | Kennung der Art `p` mit Teil `f` |
+
+Data-Felder kürzt Bankbote wie bei jeder Quelle auf 140 Zeichen, `transaction_type` auf seine 50; die Kennung hängt an keinem gekürzten Feld. ERPNexts eigenes Feld `included_fee` bleibt ungenutzt.
+
+**Gebührenzeilen buchen:** Die Gebühr ist ein eigener Umsatz auf demselben Bankkonto. Im Bankabgleich gegen ein Aufwandskonto für Zahlungsverkehrsgebühren buchen, etwa mit einer *Journal Entry* oder einer Regel des Abgleichs; die Bruttozeile wird wie jeder Zahlungseingang gegen die Rechnung abgeglichen. Brutto und Gebühr zusammen ergeben, was PayPal dem Konto gutschreibt.
+
+**Status:** `S` und `V` werden geliefert. `P` zählt als vorgemerkt und wird nie geliefert; wechselt ein Datensatz später auf `S`, wird er dann geliefert, einmal, denn die Kennung hängt nicht am Status. `D` wird nie geliefert und unter `denied` gezählt. Jeder andere Status ist unlesbar und zählt als fehlgeschlagen.
+
+**Einbehalte, Freigaben, Rückzahlungen, Rückbuchungen, Umrechnungen, Abhebungen:** Jeder Datensatz, der den Saldo ändert, wird eine eigene Zeile mit Vorzeichen; Bankbote filtert nicht nach T-Code. Ein Einbehalt und seine Freigabe erscheinen so als Ausgang und Eingang auf dem PayPal-Konto; eine Abhebung auf das Bankkonto erscheint hier als Ausgang und auf dem Konto bei der Bank als Eingang. Das Original einer vollen Rückzahlung hat den Status `V` und bleibt eine Zeile; die Rückzahlung ist eine weitere.
+
+**Ein Lauf je Händler:** Jeder Lauf prüft zuerst mit `GET /v1/reporting/balances`, dass die Zugangsdaten zum konfigurierten Händler gehören; sonst bekommt dieser Händler nichts. Dann liest Bankbote die Umsätze einmal je Lauf für alle Währungen, vom Beginn des ersten Tags des Fensters in `bankbote.time-zone` bis jetzt, und verteilt sie nach der Währung des Betrags. Eine Währung mit Saldo oder Umsätzen, aber ohne Konto in `bankbote.accounts`, steht als nicht zugeordnet im Bericht.
+
+## Abgleich des Saldos
+
+Je Währung rechnet Bankbote: `total_balance` zu Beginn des gelesenen Zeitraums plus alle gelieferten Zeilen (Brutto und Gebühr) bis zum Zeitpunkt der letzten Aktualisierung, verglichen mit `total_balance` zu diesem Zeitpunkt. Der Zeitpunkt ist der frühere aus `last_refresh_time` der Salden und `last_refreshed_datetime` der Suche; Umsätze danach zählen nicht mit. Das Ergebnis steht je Konto in Bericht, Log und Health-Ausgabe als `balance`:
+
+- `matches`: Die Zeilen erklären den Saldo.
+- `differs`: Sie erklären ihn nicht. Mit `bankbote.paypal.balance-check: enforce` (Vorgabe) ist der Lauf dann nicht erfolgreich (Health `DOWN`), hält aber kein Nachholen offen und liefert trotzdem alles; mit `report` steht es nur im Bericht.
+- `not checked`: nicht geprüft, weil ein Saldo an einem der beiden Zeitpunkte fehlt oder nicht lesbar ist, weil Umsätze unlesbar waren oder zwei verschiedene dieselbe Kennung hätten, weil ein Zeitpunkt fehlt oder mit `off`.
+
+Beträge stehen nirgends, nur das Ergebnis.
+
+**Was der Abgleich zeigen kann und was nicht:** Er bemerkt einen Umsatz, den die Suche nicht lieferte oder Bankbote nicht lesen konnte, und einen falsch gelesenen Betrag. Er bemerkt nicht, was in ERPNext fehlt, obwohl es gelesen wurde: Das zeigen die Zähler. Vorgemerkte (`P`) und abgelehnte (`D`) Umsätze zählen nicht mit; rechnet PayPal sie in `total_balance` ein, weicht der Abgleich ab, solange etwas vorgemerkt ist. Ob die Zeilen zu `total_balance` oder zu `available_balance` passen und was `as_of_time` genau meint, ist nicht gegen echte Daten geprüft. **Weicht der Abgleich ab, obwohl in ERPNext nichts fehlt, `balance-check` auf `report` stellen** und die Abweichung im Issue-Tracker melden, ohne Beträge.
+
+## Grenzen und Fehler der Quelle
+
+- **Fenster:** wie bei jeder Quelle `bankbote.lookback-days` (Vorgabe 14) zurück. Ein Datensatz, der länger als das Fenster vorgemerkt bleibt und dann auf `S` wechselt, wird nicht mehr gelesen und nicht geliefert; dann einmal mit `bankbote.backfill-from` nachholen.
+- **Verzögerung:** PayPal zeigt Umsätze bis zu drei Stunden später an; der nächste Lauf nach dem Zeitplan holt sie.
+- **Drei Jahre:** Ein Nachholen über mehr als drei Jahre wird bei drei Jahren abgeschnitten; die Quelle nennt das als Hinweis im Bericht (`the range was cut to PayPal's history of three years and begins …`). Ein Nachholen über mehr als 31 Tage liest PayPal in Stücken; der Hinweis `read k of n pieces of the range` zeigt, wie viele.
+- **Rate:** PayPal veröffentlicht keine Grenzen. Bei HTTP 429 wartet Bankbote höchstens `bankbote.paypal.rate-limit-wait` je Aufruf; danach endet der Abruf dieses Händlers für den Lauf.
+- **Fehler:** Jeder Fehler beim Prüfen der Salden beendet den Lauf dieses Händlers, bevor ein Umsatz gelesen ist: Seine Konten stehen mit `the source paypal-AB…MN could not be read in this run` im Bericht, die anderen Händler und der Hibiscus Server laufen weiter, der Lauf wird einmal wiederholt und hält ein Nachholen offen. Ein Fehler beim Lesen der Umsätze trifft alle Währungen dieses Händlers, ohne PayPal je Währung erneut zu fragen. Ein unlesbarer Datensatz zählt bei jedem Konto des Händlers als fehlgeschlagen, denn seine Währung ist nicht bekannt; ebenso steht die Zahl der Datensätze außerhalb des Fensters (`outsideWindow`) bei jedem Konto des Händlers.
+- **Nichts wird geändert:** Eine Zeile, die in ERPNext ist, ändert Bankbote nie, auch nicht, wenn PayPal den Datensatz später ändert.
+
+## Prüfliste vor dem ersten echten Lauf
+
+An einer **Kopie** der Site, mit einem echten Geschäftskonto und `bankbote.paypal.balance-check: report`:
+
+1. Händler-ID in den Kontoeinstellungen von PayPal nachsehen und eintragen; der erste Lauf darf nicht mit „another account“ scheitern.
+2. Bankkonten und Sachkonten je Währung wie oben anlegen; der Bericht darf kein `has no company bank account with this account number` zeigen.
+3. Einen Lauf über einen Monat mit bekannten Umsätzen machen und in ERPNext prüfen: je Zahlung eine Bruttozeile und eine Gebührenzeile mit richtigem Vorzeichen, Datum, Betrag und Referenz; eine Rückzahlung als eigene Zeile; nichts doppelt.
+4. Einen zweiten Lauf machen: `delivered 0`.
+5. Einen vorgemerkten Umsatz (etwa eine eCheck-Zahlung) beobachten, bis er gebucht ist: Er kommt genau einmal an.
+6. `balance` je Konto ansehen. `matches` bestätigt die Annahme zu `total_balance`; `differs` ohne fehlenden Umsatz widerlegt sie, dann bei `report` bleiben und es melden.
+7. Log und Health-Ausgabe durchsehen: keine Namen, E-Mail-Adressen, Beträge oder IDs von PayPal, die Händler-ID nur maskiert.
+
 
 Gelesen wurden nur Unterlagen von PayPal, abgerufen am 29.11.2026:
 
@@ -141,14 +232,21 @@ Jeder Fehler beendet nur den Abruf dieses Händlers. Die Meldung nennt den Händ
 
 ## Nicht gegen ein echtes PayPal-Konto geprüft
 
-Jede dieser Annahmen hat einen Test, dessen Name sie nennt (`PayPalClientTest`):
+Jede dieser Annahmen hat einen Test, dessen Name sie nennt (`PayPalClientTest`, für die Quelle `PayPalSourceTest`):
 
 - Ein Umsatz, der von `P` auf `S` wechselt, behält `transaction_id` und `transaction_initiation_date`.
 - Eine Rückzahlung, Rückbuchung, Rückforderung, ein Einbehalt, eine Freigabe und jeder Teil einer Währungsumrechnung ist ein eigener Umsatz; das Original einer vollen Rückzahlung wird `V` und war eine echte Bewegung.
 - Eine berechnete Gebühr ist in `fee_amount` negativ und in der Währung des Umsatzes; eine erstattete positiv.
 - `account_id` der Salden ist die Händler-ID (Payer-ID), die PayPal in den Kontoeinstellungen zeigt.
 - Nach welchem Datum `start_date` und `end_date` filtern, ist unbekannt; Bankbote fragt einen Tag mehr an beiden Enden ab, filtert selbst nach dem Beginn und zählt den Rest.
-- Ob die Summe der Umsätze zu `total_balance` oder `available_balance` passt, ist unbekannt; der Client liefert beide, der Abgleich kommt mit der Anbindung.
+- Ob die Summe der Umsätze zu `total_balance` oder `available_balance` passt, ist unbekannt; der [Abgleich](#abgleich-des-saldos) vergleicht mit `total_balance`.
+
+Dazu nimmt die Quelle an:
+
+- `GET /v1/reporting/balances` mit `as_of_time` gibt den Saldo zu diesem Zeitpunkt, und jeder Umsatz, der vorher begann, ist darin enthalten; sonst weicht der Abgleich ab (`PayPalSourceTest.theBalanceCheckComparesWithTheTotalBalanceAndMatchesWhenTheBookedRowsExplainIt`).
+- Ein vorgemerkter oder abgelehnter Umsatz ist nicht in `total_balance` enthalten.
+- Jeder Umsatz trägt eine Währung, die zu genau einem Konto des Händlers gehört; Brutto und Gebühr sind in derselben Währung (der Client lehnt sonst ab).
+- Die Händler-ID der Konfiguration ist dieselbe, die PayPal als `account_id` der Salden schreibt (`PayPalSourceTest.theAccountIdOfTheBalancesIsTheMerchantIdAndAnotherFailsTheMerchantClosed`).
 
 Dazu nimmt der Client an:
 

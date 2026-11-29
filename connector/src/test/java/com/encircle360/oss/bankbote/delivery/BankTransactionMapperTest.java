@@ -95,4 +95,50 @@ class BankTransactionMapperTest {
     assertThat(document.bankPartyAccountNumber()).hasSize(140);
     assertThat(document.transactionType()).hasSize(50);
   }
+
+  /**
+   * A row of PayPal: the counterparty's PayPal id is no IBAN and goes to the account number, a long
+   * reference and a description of several lines stay whole, as {@code reference_number} and {@code
+   * description} are Small Text in ERPNext 16; the type of a fee row fits the 50 characters of
+   * {@code transaction_type}, and the identifier comes from the identity, never from a cut field.
+   */
+  @Test
+  void mapsAPayPalRowWithItsCounterpartyIdAsAccountNumberAndKeepsLongTexts() {
+    String reference = "INV-" + "9".repeat(123);
+    String description =
+        "Example order 7XY12345AB678901C\nExample note\nINV-1\ncustom\nPayPal 7XY12345AB678901C";
+    SourceTransaction gross =
+        new SourceTransaction(
+            "3",
+            LocalDate.of(2026, 11, 21),
+            null,
+            new BigDecimal("-50.00"),
+            false,
+            description,
+            "Erika " + "Example".repeat(30),
+            "PAYERB678901C",
+            "T1107-fee",
+            reference,
+            "",
+            new com.encircle360.oss.bankbote.source.SourceIdentity(
+                LocalDate.of(2026, 11, 20), "7XY12345AB678901C", "f"));
+    String id =
+        TransactionIds.transactionId(
+            com.encircle360.oss.bankbote.account.AccountNumber.parse("PAYPAL:AB2CDEFGH3JMN:EUR"),
+            gross,
+            1);
+
+    BankTransactionDocument document =
+        BankTransactionMapper.map(gross, id, "PayPal EUR - A", "EUR");
+
+    assertThat(document.bankPartyIban()).isEmpty();
+    assertThat(document.bankPartyAccountNumber()).isEqualTo("PAYERB678901C");
+    assertThat(document.referenceNumber()).isEqualTo(reference);
+    assertThat(document.description()).isEqualTo(description);
+    assertThat(document.transactionType()).isEqualTo("T1107-fee");
+    assertThat(document.bankPartyName()).hasSize(BankTransactionMapper.DATA_LENGTH);
+    assertThat(document.withdrawal()).isEqualTo(new BigDecimal("50.00"));
+    assertThat(document.date()).isEqualTo(LocalDate.of(2026, 11, 21));
+    assertThat(document.transactionId()).isEqualTo(id).startsWith("b1-p-").endsWith("-1");
+  }
 }

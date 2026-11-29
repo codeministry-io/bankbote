@@ -384,6 +384,26 @@ class TransactionIdsTest {
         .isEqualTo("b1|p|WALLET:ABCDEFGHJKLMN:EUR|2026-11-20|-119|7XY12345AB678901C|m");
   }
 
+  /**
+   * The vectors with a PayPal key in docs/architektur.md, computed a second way, for example {@code
+   * printf '%s' 'b1|p|PAYPAL:AB2CDEFGH3JMN:EUR|2026-11-20|119|1AB34567CD890123E|m' | sha256sum |
+   * cut -c1-32}.
+   */
+  @Test
+  void derivesTheDocumentedVectorsOfAPayPalAccount() {
+    AccountNumber paypal =
+        com.encircle360.oss.bankbote.paypal.PayPalSource.key("AB2CDEFGH3JMN", "EUR");
+
+    assertThat(
+            TransactionIds.transactionId(
+                paypal, identified("1", "2026-11-20", "119.00", "1AB34567CD890123E", "m"), 1))
+        .isEqualTo("b1-p-587057dd27568ab7edebbbb36c64f48f-1");
+    assertThat(
+            TransactionIds.transactionId(
+                paypal, identified("1f", "2026-11-20", "-3.79", "1AB34567CD890123E", "f"), 1))
+        .isEqualTo("b1-p-602e97d7a39594ed46f70cfd2788f530-1");
+  }
+
   @Test
   void theIdentifierOfKindPDependsOnTheDayOfTheSourceNotOnTheBookingDateOrTheTexts() {
     SourceTransaction original = identified("1", "2026-11-20", "-119.00", "7XY12345AB678901C", "m");

@@ -21,10 +21,11 @@ import org.springframework.util.unit.DataSize;
  * @param timeZone the time zone that decides which day today is
  * @param schedule the cron expression of the runs by schedule, {@code -} for none
  * @param notifyDelay how long after a notification of Hibiscus Server the run starts
- * @param hibiscus the Hibiscus Server
+ * @param hibiscus the Hibiscus Server, or null when PayPal is the only source
  * @param targets the ERPNext installations, one per company
  * @param accounts which account goes to which target
  * @param statements the electronic statements, or null when none are delivered
+ * @param paypal the PayPal business accounts, or null when there are none
  */
 @ConfigurationProperties("bankbote")
 public record BankboteProperties(
@@ -36,12 +37,37 @@ public record BankboteProperties(
     Hibiscus hibiscus,
     List<Target> targets,
     List<Account> accounts,
-    Statements statements) {
+    Statements statements,
+    PayPal paypal) {
 
   @ConstructorBinding
   public BankboteProperties {
     targets = targets == null ? List.of() : List.copyOf(targets);
     accounts = accounts == null ? List.of() : List.copyOf(accounts);
+  }
+
+  /** The configuration without PayPal. */
+  public BankboteProperties(
+      int lookbackDays,
+      LocalDate backfillFrom,
+      String timeZone,
+      String schedule,
+      Duration notifyDelay,
+      Hibiscus hibiscus,
+      List<Target> targets,
+      List<Account> accounts,
+      Statements statements) {
+    this(
+        lookbackDays,
+        backfillFrom,
+        timeZone,
+        schedule,
+        notifyDelay,
+        hibiscus,
+        targets,
+        accounts,
+        statements,
+        null);
   }
 
   /** The configuration without statements. */
@@ -134,12 +160,60 @@ public record BankboteProperties(
   }
 
   /**
-   * An account and the one target it goes to.
+   * An account and the one target it goes to: an account with IBAN at Hibiscus Server, or one
+   * currency of a PayPal business account.
    *
-   * @param iban the IBAN of the account
+   * @param iban the IBAN of the account, or null for a PayPal account
+   * @param paypal the merchant id of the PayPal business account, or null
+   * @param currency the currency of the PayPal account, ISO 4217
    * @param target the name of the target
    */
-  public record Account(String iban, String target) {}
+  public record Account(String iban, String paypal, String currency, String target) {
+
+    @ConstructorBinding
+    public Account {}
+
+    /** An account with IBAN. */
+    public Account(String iban, String target) {
+      this(iban, null, null, target);
+    }
+  }
+
+  /**
+   * PayPal business accounts, each a source of its own.
+   *
+   * @param url PayPal's address, live by default
+   * @param certificateAuthorities a PEM file with the authorities to trust instead of those of the
+   *     system, or null; only with it another host than PayPal's two is accepted
+   * @param merchants the business accounts
+   * @param connectTimeout the limit for a connection
+   * @param requestTimeout the limit for one answer
+   * @param rateLimitWait the longest time one call waits in total for HTTP 429
+   * @param balanceCheck {@code enforce}, {@code report} or {@code off}; a text, so that {@link
+   *     ConfigurationCheck} names an unknown value
+   */
+  public record PayPal(
+      @DefaultValue("https://api-m.paypal.com") URI url,
+      Path certificateAuthorities,
+      List<Merchant> merchants,
+      @DefaultValue("10s") Duration connectTimeout,
+      @DefaultValue("60s") Duration requestTimeout,
+      @DefaultValue("60s") Duration rateLimitWait,
+      @DefaultValue("enforce") String balanceCheck) {
+
+    public PayPal {
+      merchants = merchants == null ? List.of() : List.copyOf(merchants);
+    }
+  }
+
+  /**
+   * A PayPal business account and the credentials of its REST app, as files.
+   *
+   * @param merchantId the merchant id (payer id) of the account, 13 characters
+   * @param clientIdFile the file with the client id
+   * @param clientSecretFile the file with the client secret
+   */
+  public record Merchant(String merchantId, Path clientIdFile, Path clientSecretFile) {}
 
   /**
    * The electronic statements that Hibiscus stores as files.

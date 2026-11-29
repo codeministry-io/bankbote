@@ -26,9 +26,17 @@ Das Master-Passwort geht als HTTP Basic im verschlüsselten Kanal, nur an die ko
 
 Bankbote prüft das Zertifikat jeder Site mit den Zertifizierungsstellen des Systems oder, wenn `certificate-authorities` gesetzt ist, nur mit diesen, jeweils mit Prüfung des Namens. `allow-plain-http` schaltet TLS für ein Ziel ab; das ist nur für eine Site im selben vertrauenswürdigen Netz gedacht und schickt Schlüssel und Umsätze unverschlüsselt.
 
+## PayPal
+
+- **Was zu PayPal geht:** Client-ID und Secret der REST-App eines Händlers (HTTP Basic, nur an `/v1/oauth2/token` der konfigurierten Adresse), danach nur der Token, Zeiträume und Seitennummern. Kein Umsatz, kein Name und nichts aus ERPNext geht zu PayPal.
+- **TLS:** Nur `https` mit den Zertifizierungsstellen des Systems und Prüfung des Namens, keine Weiterleitung. Eine andere Adresse als `api-m.paypal.com` und `api-m.sandbox.paypal.com` lässt die Konfiguration nur mit eigenen `certificate-authorities` zu, für einen Proxy oder den nachgebauten Server der Tests; `http` gibt es für PayPal nicht.
+- **Ein Konto, ein Ziel:** Jeder Lauf prüft mit `GET /v1/reporting/balances`, dass `account_id` die konfigurierte Händler-ID ist; sonst liefert dieser Händler nichts. So landen vertauschte Dateien mit Zugangsdaten nie im ERPNext eines anderen Unternehmens. Jedes PayPal-Konto geht nur an das Bankkonto, das `PAYPAL:<HÄNDLER-ID>:<WÄHRUNG>` trägt, im einen konfigurierten Ziel.
+- **Was die Quelle lesen kann:** nur die beiden lesenden Endpunkte der Reporting-API, Umsatzsuche und Salden, mit den Scopes `reporting/search/read` und `reporting/balances/read`. Bankbote ruft keinen Endpunkt auf, der Geld bewegt, Zahlungen anlegt oder Einstellungen ändert. Was die App bei PayPal sonst dürfte, bestimmt ihre Einrichtung im Developer Dashboard; dort nur die Funktion für die Umsatzsuche einschalten, siehe [PayPal](paypal.md#scopes-und-die-app-bei-paypal).
+- **Was nie im Log steht:** IDs, Namen, E-Mail-Adressen, Betreff, Notiz, Rechnungsnummer, eigenes Feld, Beträge und Salden von PayPal, die PayPal-ID der Gegenseite, Client-ID und Secret. Die Händler-ID erscheint nur maskiert (`AB…MN`), ein Konto als `PAYPAL:AB…MN:EUR`, ein Umsatz nur mit seiner `transaction_id` von Bankbote. Der Test des ganzen Dienstes mit zwei Händlern prüft das.
+
 ## Geheimnisse
 
-- Master-Passwort, API-Schlüssel und -Geheimnisse kommen aus Dateien, nie aus der Konfiguration selbst, aus Umgebungsvariablen oder von der Kommandozeile.
+- Master-Passwort, API-Schlüssel und -Geheimnisse, Client-IDs und Secrets von PayPal kommen aus Dateien, nie aus der Konfiguration selbst, aus Umgebungsvariablen oder von der Kommandozeile.
 - Ein Geheimnis zeigt in `toString()` nur `Secret[****]`; Fehlermeldungen nennen den Pfad der Datei, nie ihren Inhalt.
 - Der Actuator gibt nur `health` frei; `env` und `configprops` sind nicht erreichbar. Einen eigenen Management-Server lehnt Bankbote beim Start ab.
 

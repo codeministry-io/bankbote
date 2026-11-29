@@ -11,6 +11,7 @@ Bankbote ist ein kleiner Spring-Boot-Dienst in Java 25, gebaut als natives Image
 | `tls` | `TlsContexts`: der Kontext mit genau einem gepinnten Zertifikat für den Hibiscus Server, der mit eigenen Zertifizierungsstellen und der des Systems für ERPNext |
 | `net` | `Failures`: beschreibt eine gescheiterte Verbindung mit Klasse und Meldung, ohne Inhalte |
 | `source` | die Schnittstelle `TransactionSource` mit `SourceAccount`, `SourceTransaction`, `SourceIdentity` und `SourceEntries`, unabhängig von Hibiscus |
+| `paypal` | `PayPalClient` liest Token, Umsatzsuche und Salden der Reporting-API je Händler, `PayPalValues` Beträge, Zeiten und Felder, `PayPalSource` macht daraus je Händler ein Konto je Währung mit Brutto- und Gebührenzeilen und gleicht den Saldo ab, siehe [PayPal](paypal.md) |
 | `hibiscus` | `HibiscusClient` liest die JSON-Beans, `HibiscusSource` macht daraus Konten und Umsätze, `HibiscusValues` liest Beträge, Daten, Flags und Referenzen, siehe [Hibiscus Server](hibiscus.md) |
 | `statements` | `StatementSource` mit `StatementDirectory`: liest die Kontoauszüge, die Hibiscus als Dateien ablegt, je Konto aus dem Ordner mit seiner IBAN, ohne symbolischen Links zu folgen; `Statement`, `StatementScan`, `UnmappedDirectory` |
 | `erpnext` | `ErpNextClient`: ein Client je Ziel für die REST-API mit dem Schlüssel dieses Ziels, ohne Weiterleitungen; `BankTransactionDocument`, `AttachedFile` und die Antworten |
@@ -20,7 +21,9 @@ Bankbote ist ein kleiner Spring-Boot-Dienst in Java 25, gebaut als natives Image
 
 ## Quellen
 
-Ein Lauf liest eine Liste von Quellen, jede unter einem kurzen Namen für Berichte und Log; der Hibiscus Server heißt `hibiscus`. Bankbote bringt nur ihn als Quelle mit. Weitere Quellen nimmt `BankboteConfiguration` als Beans vom Typ `Delivery.Source` aus dem Kontext, hinter dem Hibiscus Server; die Konfiguration kennt noch keine.
+Ein Lauf liest eine Liste von Quellen, jede unter einem kurzen Namen für Berichte und Log; der Hibiscus Server heißt `hibiscus`, jeder PayPal-Händler `paypal-` und seine maskierte ID, etwa `paypal-AB…MN`. `BankboteConfiguration` baut den Hibiscus Server, wenn `bankbote.hibiscus` gesetzt ist, und je Händler unter `bankbote.paypal.merchants` eine `PayPalSource`; weitere Quellen nimmt es als Beans vom Typ `Delivery.Source` aus dem Kontext, dahinter.
+
+**Die PayPal-Quelle:** `accounts()` beginnt einen Lauf: Salden lesen und prüfen, dass `account_id` die Händler-ID ist, sonst scheitert der Händler geschlossen; dann ein Konto `PAYPAL:<HÄNDLER-ID>:<WÄHRUNG>` je Währung mit Saldo und je zugeordneter Währung. Das erste Konto, das Umsätze will, liest das ganze Fenster des Händlers in allen Währungen; die anderen nehmen ihren Teil davon, nach der Währung des Betrags. Der nächste Aufruf von `accounts()`, also der nächste Lauf und auch dessen Wiederholung, liest neu. Jeder Datensatz mit `S` oder `V` wird eine Bruttozeile und, mit Gebühr, eine Gebührenzeile, beide mit `SourceIdentity` (UTC-Tag des Beginns, `transaction_id`, Teil `m` oder `f`); `P` wird vorgemerkt, `D` gezählt, ein anderer Status ist unlesbar. Die `id` einer Zeile ist ihre Stelle in der Lesung, nie PayPals ID. Was die Quelle über ein Konto sagt (`SourceDetails`: abgelehnt, außerhalb des Fensters, Abgleich des Saldos), steht in Bericht, Log und Health; Hinweise zum Zeitraum (`TransactionSource.notes`) bei der Quelle. Felder und Abgleich: [PayPal](paypal.md#felder-in-erpnext).
 
 Eine weitere Quelle implementiert `TransactionSource` und hält deren Regeln: Konten mit IBAN oder Kontonummer (`SourceAccount.withNumber`) und Währung; Umsätze mit Buchungstag, Valuta, exaktem Betrag, Verwendungszweck, Gegenkonto, der Transaktions-ID der Bank, wenn es eine gibt, und dem Kennzeichen „vorgemerkt“; was sich nicht sicher lesen lässt, als `Unreadable`. Für die Kennung gibt es zwei Wege:
 
@@ -211,7 +214,16 @@ Beispiele, berechnet vom Code und mit `TransactionIdsTest` geprüft; jeder Hash 
 | `wallet:abcdefghjklmn:usd` | 2026-11-22 | 1234.560 | `1ab-23cd 45` | `m` | `b1-p-5f2629f11c8c857a5083f9fdc8adf4c7-1` |
 | `DE17123456780000000001` | 2026-11-21 | 0.00 | `TX-2026-0001` | `m` | `b1-p-5139bf1ca37ab9d58113fd9b8a73177d-1` |
 
-Die kanonischen Formen sind der Reihe nach `b1|p|WALLET:ABCDEFGHJKLMN:EUR|2026-11-20|-119|7XY12345AB678901C|m`, `b1|p|WALLET:ABCDEFGHJKLMN:EUR|2026-11-20|-3.79|7XY12345AB678901C|f`, `b1|p|WALLET:ABCDEFGHJKLMN:USD|2026-11-22|1234.56|1AB23CD45|m` und `b1|p|DE17123456780000000001|2026-11-21|0|TX20260001|m`.
+Mit dem Kontoschlüssel eines PayPal-Kontos, aus `PayPalSource.key` (Händler-ID und Währung erfunden), ebenso geprüft und unabhängig gebildet:
+
+| Kontoschlüssel | Tag | Betrag | ID der Quelle | Teil | `transaction_id` |
+|---|---|---|---|---|---|
+| `PAYPAL:AB2CDEFGH3JMN:EUR` | 2026-11-20 | 119.00 | `1AB34567CD890123E` | `m` | `b1-p-587057dd27568ab7edebbbb36c64f48f-1` |
+| `PAYPAL:AB2CDEFGH3JMN:EUR` | 2026-11-20 | -3.79 | `1AB34567CD890123E` | `f` | `b1-p-602e97d7a39594ed46f70cfd2788f530-1` |
+
+mit den kanonischen Formen `b1|p|PAYPAL:AB2CDEFGH3JMN:EUR|2026-11-20|119|1AB34567CD890123E|m` und `b1|p|PAYPAL:AB2CDEFGH3JMN:EUR|2026-11-20|-3.79|1AB34567CD890123E|f`.
+
+Die kanonischen Formen der neutralen Beispiele sind der Reihe nach `b1|p|WALLET:ABCDEFGHJKLMN:EUR|2026-11-20|-119|7XY12345AB678901C|m`, `b1|p|WALLET:ABCDEFGHJKLMN:EUR|2026-11-20|-3.79|7XY12345AB678901C|f`, `b1|p|WALLET:ABCDEFGHJKLMN:USD|2026-11-22|1234.56|1AB23CD45|m` und `b1|p|DE17123456780000000001|2026-11-21|0|TX20260001|m`.
 
 ### Was die Kennung übersteht und was nicht
 

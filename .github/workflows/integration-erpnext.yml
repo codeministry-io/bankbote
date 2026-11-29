@@ -12,6 +12,10 @@ on:
       - connector/src/main/java/com/encircle360/oss/bankbote/erpnext/**
       - connector/src/main/java/com/encircle360/oss/bankbote/delivery/**
       - connector/src/main/java/com/encircle360/oss/bankbote/config/**
+      # The PayPal source and its stand-in deliver into a real ERPNext in the suite as well.
+      - connector/src/main/java/com/encircle360/oss/bankbote/paypal/**
+      - connector/src/main/java/com/encircle360/oss/bankbote/source/**
+      - connector/src/test/java/com/encircle360/oss/bankbote/testing/**
       - connector/src/integrationTest/**
       - connector/build.gradle.kts
       - connector/settings.gradle.kts

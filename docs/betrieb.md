@@ -59,7 +59,7 @@ Ausgehend braucht Bankbote HTTPS zu jeder ERPNext-Site, sonst nichts. Eine Netzw
 | Pfad im Container | Inhalt |
 |---|---|
 | `/config/application.yaml` | die Konfiguration, siehe [Konfiguration](konfiguration.md); optional, wenn alles aus Umgebungsvariablen oder Argumenten kommt |
-| frei wählbar, etwa `/run/secrets/…` | Master-Passwort, Zertifikat des Hibiscus Servers, je Ziel API-Schlüssel und -Geheimnis, je eine Datei |
+| frei wählbar, etwa `/run/secrets/…` | Master-Passwort, Zertifikat des Hibiscus Servers, je Ziel API-Schlüssel und -Geheimnis, je PayPal-Händler Client-ID und Secret, je eine Datei |
 | `/tmp` | beschreibbar, etwa als tmpfs: Arbeitsverzeichnis des eingebetteten Tomcat |
 | frei wählbar, etwa `/statements` | nur mit [Kontoauszügen](#elektronische-kontoauszüge): der Ordner `hibiscus/kontoauszuege` aus `/data` des Hibiscus Servers, nur lesend, etwa `-v ./hibiscus-data/hibiscus/kontoauszuege:/statements:ro`, wenn `/data` ein Verzeichnis `./hibiscus-data` des Hosts ist. Beide Images laufen als Benutzer 65532; was Hibiscus ablegt, kann Bankbote also lesen |
 
@@ -228,6 +228,28 @@ Nicht in dieser Suite belegt, sondern in den Tests der App ([App](app.md)): 403 
 
 **Nachholen.** Ein fehlgeschlagener Auszug macht den Lauf nicht erfolgreich (Health `DOWN`), hält aber ein [Nachholen](#nachholen) nicht offen: Das Nachholen betrifft das Fenster der Umsätze, und Auszüge werden in jedem Lauf alle betrachtet.
 
+## PayPal
+
+> **Die PayPal-Quelle ist nie gegen ein echtes PayPal-Konto gelaufen.** Vor dem ersten echten Lauf die [Prüfliste](paypal.md#prüfliste-vor-dem-ersten-echten-lauf) an einer Kopie der Site durchgehen.
+
+1. Bei PayPal im Developer Dashboard mit dem Geschäftskonto eine REST-App nur für Bankbote anlegen und Client-ID und Secret je in eine Datei schreiben, siehe [PayPal](paypal.md#scopes-und-die-app-bei-paypal).
+2. Die Händler-ID (Payer-ID) aus den Kontoeinstellungen von PayPal unter `bankbote.paypal.merchants[n].merchant-id` eintragen, dazu je Währung ein Konto unter `bankbote.accounts` mit `paypal`, `currency` und `target`, siehe [Konfiguration](konfiguration.md#paypal).
+3. In ERPNext die Bank „PayPal“, je Währung ein Sachkonto in dieser Währung und ein Bankkonto des Unternehmens ohne IBAN mit `PAYPAL:<HÄNDLER-ID>:<WÄHRUNG>` in *Bank Account No* anlegen, siehe [Einrichten in ERPNext](paypal.md#einrichten-in-erpnext).
+4. **Netzwerk:** Bankbote braucht ausgehend HTTPS zu `api-m.paypal.com` (Port 443), für die Sandbox zu `api-m.sandbox.paypal.com`, sonst nichts von PayPal; PayPal ruft Bankbote nie auf.
+
+Die Umsätze von PayPal kommen mit jedem Lauf: nach dem Start, nach Zeitplan und nach jeder Benachrichtigung des Hibiscus Servers; einen eigenen Zeitplan für PayPal gibt es nicht. Ohne Hibiscus Server reicht der Zeitplan (`bankbote.schedule`, vorgegeben stündlich).
+
+Im Log steht je Lauf eine Zeile je Quelle und je Konto, etwa:
+
+```text
+source paypal-AB…MN: 2 account(s); read 2 of 2 pieces of the range
+target unternehmen-a account PAYPAL:AB…MN:EUR: found 6, delivered 5, existing 0, pending 1, failed 0, with bank id 0; denied 0, outside window 0, balance matches
+```
+
+Im Health-Endpunkt steht bei einem PayPal-Konto `"account": "PAYPAL:AB…MN:EUR"` statt `iban`, dazu `"denied"`, `"outsideWindow"` und `"balance"` (`matches`, `differs` oder `not checked`), bei der Quelle `"notes"` mit den Hinweisen zum Zeitraum. Ein Abgleich mit `differs` macht `delivery` bei `bankbote.paypal.balance-check: enforce` zu `DOWN`, siehe [Abgleich des Saldos](paypal.md#abgleich-des-saldos).
+
+Fällt PayPal aus oder passen die Zugangsdaten nicht zur Händler-ID, bekommt nur dieser Händler nichts, siehe [Eine Quelle fällt aus](#eine-quelle-fällt-aus); die Meldung nennt den Händler maskiert, den HTTP-Status und den Namen des Fehlers bei PayPal.
+
 ## Nachholen
 
 Bankbote schaut je Lauf `lookback-days` Tage zurück. Für ältere Umsätze, etwa beim ersten Einrichten, `bankbote.backfill-from` setzen und Bankbote neu starten:
@@ -244,7 +266,7 @@ Neben einem Hibiscus Server, der noch startet, scheitert der erste Lauf oft, wei
 
 Was schon in ERPNext ist, wird übersprungen; das Nachholen lässt sich also gefahrlos wiederholen. Ein bleibender Fehler, etwa ein Umsatz, der sich nicht lesen lässt, oder ein Ziel, das dauerhaft ausfällt, lässt deshalb jeden Lauf den ganzen Zeitraum ab `backfill-from` erneut lesen. Das schadet nicht, dauert aber; dann die Ursache beheben oder `backfill-from` entfernen.
 
-Ist das Nachholen fertig, den Schlüssel aus der Konfiguration entfernen. Sonst holt jeder Neustart den ganzen Zeitraum noch einmal nach, harmlos, aber langsam. Der Hibiscus Server gibt höchstens 9999 Tage zurück.
+Ist das Nachholen fertig, den Schlüssel aus der Konfiguration entfernen. Sonst holt jeder Neustart den ganzen Zeitraum noch einmal nach, harmlos, aber langsam. Der Hibiscus Server gibt höchstens 9999 Tage zurück, PayPal drei Jahre; einen älteren Beginn schneidet die PayPal-Quelle dort ab und nennt das im Bericht. Ein Abgleich des Saldos mit `differs` hält das Nachholen nicht offen.
 
 ## Health und Log
 
@@ -338,6 +360,12 @@ data:
         url: https://127.0.0.1:8080
         certificate: /run/secrets/hibiscus/certificate.pem
         password-file: /run/secrets/hibiscus/master-password
+      # Nur mit PayPal: je Händler ein Secret mit den Dateien client-id und client-secret.
+      paypal:
+        merchants:
+          - merchant-id: AB2CDEFGH3JMN
+            client-id-file: /run/secrets/paypal-a/client-id
+            client-secret-file: /run/secrets/paypal-a/client-secret
       targets:
         - name: unternehmen-a
           url: https://erp.unternehmen-a.example.com
@@ -406,6 +434,13 @@ spec:
               value: DE60123456780000000003
             - name: BANKBOTE_ACCOUNTS_1_TARGET
               value: unternehmen-b
+            # Nur mit PayPal: die Währung EUR des Händlers aus der ConfigMap.
+            - name: BANKBOTE_ACCOUNTS_2_PAYPAL
+              value: AB2CDEFGH3JMN
+            - name: BANKBOTE_ACCOUNTS_2_CURRENCY
+              value: EUR
+            - name: BANKBOTE_ACCOUNTS_2_TARGET
+              value: unternehmen-a
           ports:
             - name: probes
               containerPort: 8090
@@ -438,6 +473,9 @@ spec:
             - name: unternehmen-b
               mountPath: /run/secrets/unternehmen-b
               readOnly: true
+            - name: paypal-a
+              mountPath: /run/secrets/paypal-a
+              readOnly: true
             - name: tmp
               mountPath: /tmp
             # Nur der Ordner der Kontoauszüge, nur lesend, nicht das ganze /data des Servers.
@@ -458,6 +496,9 @@ spec:
         - name: unternehmen-b
           secret:
             secretName: bankbote-unternehmen-b
+        - name: paypal-a           # Dateien client-id und client-secret
+          secret:
+            secretName: bankbote-paypal-a
         - name: tmp
           emptyDir:
             medium: Memory
@@ -472,7 +513,8 @@ spec:
 - **Listen aus einer Quelle:** Spring bindet eine Liste wie `bankbote.accounts` oder `bankbote.targets` ganz aus einer Quelle, der mit dem höchsten Rang, und mischt sie nicht. Stehen die Konten in den Umgebungsvariablen, gehören sie nicht zusätzlich in die Datei; IBAN und Ziel eines Kontos getrennt auf Datei und Umgebung zu verteilen, ergibt ein Konto ohne IBAN oder ohne Ziel, und Bankbote startet nicht.
 - **`/tmp`:** das `emptyDir` ist das beschreibbare Verzeichnis, das Tomcat beim Start braucht.
 - **Proben:** nur über den Probe-Port, siehe [Proben](#proben). Den letzten Lauf zeigt `kubectl port-forward deploy/hibiscus 8089:8089` und dann `curl -s http://127.0.0.1:8089/actuator/health`; der Port-Forward kommt im Pod über Loopback an. Einen Lauf auslösen geht auf demselben Weg mit `curl -X POST http://127.0.0.1:8089/run`.
-- **Netzwerk:** Der Pod braucht ausgehend nur HTTPS zu den ERPNext-Sites; eingehend für Bankbote nur den Probe-Port vom kubelet.
+- **Netzwerk:** Der Pod braucht ausgehend nur HTTPS zu den ERPNext-Sites und, mit PayPal, zu `api-m.paypal.com`; eingehend für Bankbote nur den Probe-Port vom kubelet. Eine NetworkPolicy für den Ausgang kennt keine Hostnamen; wer den Ausgang beschränkt, braucht dafür einen Egress-Proxy oder eine Regel des Clusters mit Namen, und mit einem Proxy mit eigener Zertifizierungsstelle `bankbote.paypal.certificate-authorities`.
+- **PayPal-Konten aus Umgebungsvariablen:** Stehen die Konten als `BANKBOTE_ACCOUNTS_<n>_…` in der Umgebung, stehen die PayPal-Konten dort mit, als `BANKBOTE_ACCOUNTS_<n>_PAYPAL`, `BANKBOTE_ACCOUNTS_<n>_CURRENCY` und `BANKBOTE_ACCOUNTS_<n>_TARGET`, siehe [Konfiguration](konfiguration.md#konten).
 - **Kontoauszüge:** Ohne [Kontoauszüge](#elektronische-kontoauszüge) entfallen der Init-Container, die Variable `BANKBOTE_STATEMENTS_DIRECTORY` und das Volume `hibiscus-data` bei bankbote. Mit ihnen hängt bankbote **nur** den Ordner `hibiscus/kontoauszuege` des Volumes ein, als `subPath` und nur lesend. Das ganze `/data` hielte auch Konfiguration und Schlüsselspeicher des Servers, siehe [Sicherheit](sicherheit.md#kontoauszüge).
 - **Falle beim `subPath`:** Fehlt der Ordner eines `subPath` im Volume, legt das kubelet ihn beim Start des Containers an, als root und mit dem Modus der Wurzel des Volumes (`pkg/kubelet/kubelet_pods.go`, `makeMounts`, und `pkg/volume/util/subpath/subpath_linux.go`, `doSafeMakeDir`, ohne `chown`; gelesen in Kubernetes v1.37.3). Auf einem neuen Volume gibt es `hibiscus/kontoauszuege` erst, wenn Hibiscus den ersten Auszug ablegt; startet bankbote vorher, gehört der Ordner root, und Hibiscus, das als Benutzer 65532 läuft, kann dort keine Auszüge mehr ablegen („Erstellen des Ordners fehlgeschlagen“ oder „Kein Schreibzugriff“). Der Init-Container oben legt den Ordner deshalb vorher als 65532 an; das kubelet legt einen `subPath` erst beim Start jedes einzelnen Containers an und lässt einen vorhandenen, wie er ist. Ist es schon passiert, den Ordner einmal mit `chown 65532:65532` dem Benutzer des Servers geben. Das ist aus dem Quelltext des kubelet geschlossen und **nicht in einem Cluster geprüft**.
 

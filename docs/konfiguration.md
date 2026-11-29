@@ -52,6 +52,8 @@ Die Meldungen nennen Schlüssel, Pfade und maskierte IBANs, nie den Inhalt einer
 
 ## Hibiscus Server
 
+Ohne `bankbote.hibiscus` startet Bankbote nur, wenn [PayPal](#paypal) konfiguriert ist; dann gibt es keine Konten mit IBAN und keine Kontoauszüge.
+
 | Schlüssel | Vorgabe | Bedeutung und Prüfung |
 |---|---|---|
 | `bankbote.hibiscus.url` | – | Basisadresse, etwa `https://127.0.0.1:8080`. Nur `https`, ohne Benutzer, Abfrage oder Fragment. Ein Pfad bleibt erhalten |
@@ -60,6 +62,30 @@ Die Meldungen nennen Schlüssel, Pfade und maskierte IBANs, nie den Inhalt einer
 | `bankbote.hibiscus.password-file` | – | Datei mit dem Master-Passwort in einer Zeile; ein Zeilenende am Schluss wird ignoriert |
 | `bankbote.hibiscus.connect-timeout` | `10s` | Zeitlimit für den Verbindungsaufbau, positiv |
 | `bankbote.hibiscus.request-timeout` | `120s` | Zeitlimit für eine Antwort, positiv |
+
+## PayPal
+
+Je Geschäftskonto bei PayPal ein Händler (`merchants[n]`); jeder ist eine Quelle für sich. Was PayPal liefert und wie es in ERPNext ankommt: [PayPal](paypal.md). **Die Quelle ist nie gegen ein echtes PayPal-Konto gelaufen.**
+
+| Schlüssel | Vorgabe | Bedeutung und Prüfung |
+|---|---|---|
+| `bankbote.paypal.url` | `https://api-m.paypal.com` | Adresse von PayPal; `https://api-m.sandbox.paypal.com` für die Sandbox. Nur `https`, ohne Benutzer, Pfad, Abfrage oder Fragment. Eine andere Adresse als diese beiden nur mit `certificate-authorities` |
+| `bankbote.paypal.certificate-authorities` | – | PEM-Datei mit Zertifizierungsstellen statt denen des Systems, etwa für einen Proxy mit eigener Stelle. Für PayPal selbst nicht nötig |
+| `bankbote.paypal.merchants[n].merchant-id` | – | Händler-ID (Payer-ID) des Geschäftskontos, 13 Zeichen aus `A`–`Z` ohne `I` und `O` und `2`–`9`, wie PayPal sie in den Kontoeinstellungen zeigt; eindeutig. Jeder Lauf prüft, dass die Salden zu ihr gehören |
+| `bankbote.paypal.merchants[n].client-id-file` | – | Datei mit der Client-ID der REST-App des Kontos, eine Zeile |
+| `bankbote.paypal.merchants[n].client-secret-file` | – | Datei mit dem Secret dieser App, eine Zeile |
+| `bankbote.paypal.connect-timeout` | `10s` | Zeitlimit für den Verbindungsaufbau, positiv |
+| `bankbote.paypal.request-timeout` | `60s` | Zeitlimit für eine Antwort, positiv |
+| `bankbote.paypal.rate-limit-wait` | `60s` | wie lange ein Aufruf bei HTTP 429 insgesamt auf PayPal wartet, nicht negativ; danach endet der Abruf des Händlers für diesen Lauf |
+| `bankbote.paypal.balance-check` | `enforce` | Abgleich des Saldos, siehe [PayPal](paypal.md#abgleich-des-saldos): `enforce` (ein Unterschied macht den Lauf nicht erfolgreich), `report` (nur im Bericht) oder `off` |
+
+Ein Händler ohne Konto unter `bankbote.accounts` verhindert den Start (`bankbote.paypal.merchants[0] (AB…MN) has no account in bankbote.accounts`). Die Händler sind eine Liste wie die Ziele und kommen ganz aus einer Quelle der Konfiguration, als Umgebungsvariablen etwa:
+
+```bash
+BANKBOTE_PAYPAL_MERCHANTS_0_MERCHANT_ID=AB2CDEFGH3JMN
+BANKBOTE_PAYPAL_MERCHANTS_0_CLIENT_ID_FILE=/run/secrets/paypal-a/client-id
+BANKBOTE_PAYPAL_MERCHANTS_0_CLIENT_SECRET_FILE=/run/secrets/paypal-a/client-secret
+```
 
 ## Ziele
 
@@ -81,12 +107,26 @@ Mindestens ein Ziel ist nötig.
 
 ## Konten
 
+Ein Konto ist entweder ein Konto mit IBAN beim Hibiscus Server oder eine Währung eines PayPal-Geschäftskontos, nie beides.
+
 | Schlüssel | Bedeutung und Prüfung |
 |---|---|
-| `bankbote.accounts[n].iban` | IBAN des Kontos, mit oder ohne Leerzeichen; muss gültig sein |
+| `bankbote.accounts[n].iban` | IBAN des Kontos, mit oder ohne Leerzeichen; muss gültig sein. Braucht `bankbote.hibiscus` |
+| `bankbote.accounts[n].paypal` | statt `iban`: die Händler-ID eines unter `bankbote.paypal.merchants` konfigurierten Geschäftskontos |
+| `bankbote.accounts[n].currency` | nur mit `paypal`: die Währung, ISO 4217 in Großbuchstaben mit fester Zahl von Nachkommastellen, etwa `EUR` |
 | `bankbote.accounts[n].target` | Name eines konfigurierten Ziels |
 
-Jede IBAN darf nur einmal vorkommen, auch nicht einmal je Ziel. Mindestens ein Konto ist nötig. Konten des Hibiscus Servers, die hier fehlen, liefert Bankbote nirgendwohin.
+Jede IBAN und jedes Paar aus Händler und Währung darf nur einmal vorkommen, auch nicht einmal je Ziel. Mindestens ein Konto ist nötig. Konten des Hibiscus Servers und Währungen eines Händlers, die hier fehlen, liefert Bankbote nirgendwohin; sie stehen als nicht zugeordnet im Bericht. In ERPNext gehört zu einem PayPal-Konto ein Bankkonto des Unternehmens ohne IBAN mit `PAYPAL:<HÄNDLER-ID>:<WÄHRUNG>` im Feld *Bank Account No* (`bank_account_no`), siehe [PayPal](paypal.md#einrichten-in-erpnext).
+
+Als Umgebungsvariablen kommt die ganze Liste aus ihnen, Konten mit IBAN und PayPal-Konten zusammen:
+
+```bash
+BANKBOTE_ACCOUNTS_0_IBAN=DE17123456780000000001
+BANKBOTE_ACCOUNTS_0_TARGET=unternehmen-a
+BANKBOTE_ACCOUNTS_1_PAYPAL=AB2CDEFGH3JMN
+BANKBOTE_ACCOUNTS_1_CURRENCY=EUR
+BANKBOTE_ACCOUNTS_1_TARGET=unternehmen-a
+```
 
 ## Kontoauszüge
 

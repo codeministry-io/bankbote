@@ -27,4 +27,12 @@ public interface TransactionSource {
   default boolean mayHold(AccountKey key) {
     return true;
   }
+
+  /**
+   * Notes on the reading of the current run, such as how much of a long range was read; asked once
+   * the run has read every account. Counts and dates only, never content. None by default.
+   */
+  default List<String> notes() {
+    return List.of();
+  }
 }

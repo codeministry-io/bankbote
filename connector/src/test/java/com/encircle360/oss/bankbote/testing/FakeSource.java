@@ -3,6 +3,7 @@ package com.encircle360.oss.bankbote.testing;
 import com.encircle360.oss.bankbote.account.AccountKey;
 import com.encircle360.oss.bankbote.account.AccountNumber;
 import com.encircle360.oss.bankbote.source.SourceAccount;
+import com.encircle360.oss.bankbote.source.SourceDetails;
 import com.encircle360.oss.bankbote.source.SourceEntries;
 import com.encircle360.oss.bankbote.source.SourceException;
 import com.encircle360.oss.bankbote.source.SourceIdentity;
@@ -27,6 +28,8 @@ public final class FakeSource implements TransactionSource {
   private final List<LocalDate> windows = new CopyOnWriteArrayList<>();
   private volatile String accountsFailure;
   private volatile Predicate<AccountKey> holds = key -> true;
+  private final Map<String, SourceDetails> details = new ConcurrentHashMap<>();
+  private volatile List<String> notes = List.of();
 
   public FakeSource account(String id, String iban) {
     accounts.add(new SourceAccount(id, iban, "EUR"));
@@ -134,6 +137,23 @@ public final class FakeSource implements TransactionSource {
     return this;
   }
 
+  /** What the source says about an account beyond its transactions. */
+  public FakeSource details(String accountId, SourceDetails value) {
+    details.put(accountId, value);
+    return this;
+  }
+
+  /** What the source says about the last reading, such as how much of a range it read. */
+  public FakeSource notes(String... value) {
+    notes = List.of(value);
+    return this;
+  }
+
+  @Override
+  public List<String> notes() {
+    return notes;
+  }
+
   /** Lets listing the accounts fail with the message, or succeed again with null. */
   public FakeSource failingAccounts(String message) {
     accountsFailure = message;
@@ -174,6 +194,7 @@ public final class FakeSource implements TransactionSource {
         inWindow.add(transaction);
       }
     }
-    return new SourceEntries(inWindow, unreadable.getOrDefault(account.id(), List.of()));
+    return new SourceEntries(
+        inWindow, unreadable.getOrDefault(account.id(), List.of()), details.get(account.id()));
   }
 }

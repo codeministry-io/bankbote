@@ -1,7 +1,10 @@
 package com.encircle360.oss.bankbote.config;
 
 import com.encircle360.oss.bankbote.account.Iban;
+import com.encircle360.oss.bankbote.config.BankboteProperties.Account;
 import com.encircle360.oss.bankbote.config.BankboteProperties.Hibiscus;
+import com.encircle360.oss.bankbote.config.BankboteProperties.Merchant;
+import com.encircle360.oss.bankbote.config.BankboteProperties.PayPal;
 import com.encircle360.oss.bankbote.config.BankboteProperties.Statements;
 import com.encircle360.oss.bankbote.config.BankboteProperties.Target;
 import com.encircle360.oss.bankbote.delivery.Delivery;
@@ -12,13 +15,17 @@ import com.encircle360.oss.bankbote.delivery.StatementMode;
 import com.encircle360.oss.bankbote.erpnext.ErpNextClient;
 import com.encircle360.oss.bankbote.hibiscus.HibiscusClient;
 import com.encircle360.oss.bankbote.hibiscus.HibiscusSource;
+import com.encircle360.oss.bankbote.paypal.PayPalClient;
+import com.encircle360.oss.bankbote.paypal.PayPalSource;
 import com.encircle360.oss.bankbote.secret.Secret;
 import com.encircle360.oss.bankbote.statements.StatementDirectory;
 import com.encircle360.oss.bankbote.tls.TlsContexts;
 import java.time.Clock;
 import java.time.ZoneId;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.stream.Collectors;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -51,26 +58,37 @@ public class BankboteConfiguration {
   RunCoordinator runCoordinator(BankboteProperties properties) {
     ConfigurationCheck.requireValid(properties, Clock.systemUTC());
     Clock clock = Clock.system(ZoneId.of(properties.timeZone()));
+    List<Delivery.Source> sources = new ArrayList<>();
     Hibiscus hibiscus = properties.hibiscus();
-    HibiscusSource source =
-        new HibiscusSource(
-            new HibiscusClient(
-                hibiscus.url(),
-                hibiscus.username(),
-                Secret.fromFile(hibiscus.passwordFile()),
-                TlsContexts.pinned(hibiscus.certificate()),
-                hibiscus.connectTimeout(),
-                hibiscus.requestTimeout()),
-            clock);
+    if (hibiscus != null) {
+      sources.add(
+          new Delivery.Source(
+              Delivery.Source.HIBISCUS,
+              new HibiscusSource(
+                  new HibiscusClient(
+                      hibiscus.url(),
+                      hibiscus.username(),
+                      Secret.fromFile(hibiscus.passwordFile()),
+                      TlsContexts.pinned(hibiscus.certificate()),
+                      hibiscus.connectTimeout(),
+                      hibiscus.requestTimeout()),
+                  clock)));
+    }
+    if (properties.paypal() != null) {
+      sources.addAll(paypal(properties.paypal(), properties.accounts(), clock));
+    }
+    sources.addAll(furtherSources);
     List<ErpNextClient> targets =
         properties.targets().stream().map(BankboteConfiguration::client).toList();
     List<Route> routes =
         properties.accounts().stream()
-            .map(account -> new Route(Iban.parse(account.iban()), account.target()))
+            .map(account ->
+                new Route(
+                    account.paypal() == null
+                        ? Iban.parse(account.iban())
+                        : PayPalSource.key(account.paypal(), account.currency()),
+                    account.target()))
             .toList();
-    List<Delivery.Source> sources = new ArrayList<>();
-    sources.add(new Delivery.Source(Delivery.Source.HIBISCUS, source));
-    sources.addAll(furtherSources);
     Statements statements = properties.statements();
     Delivery delivery =
         new Delivery(
@@ -100,6 +118,56 @@ public class BankboteConfiguration {
         properties.backfillFrom(),
         properties.notifyDelay(),
         RunReportLog::log);
+  }
+
+  /** One source per merchant, each with the currencies its accounts route. */
+  private static List<Delivery.Source> paypal(PayPal paypal, List<Account> accounts, Clock clock) {
+    PayPalSource.BalanceCheck check =
+        PayPalSource.BalanceCheck.parse(paypal.balanceCheck()).orElseThrow();
+    List<String> ids = paypal.merchants().stream().map(Merchant::merchantId).toList();
+    List<String> names = sourceNames(ids);
+    List<Delivery.Source> sources = new ArrayList<>();
+    for (int i = 0; i < ids.size(); i++) {
+      Merchant merchant = paypal.merchants().get(i);
+      String id = merchant.merchantId();
+      PayPalClient client =
+          new PayPalClient(
+              id,
+              paypal.url(),
+              Secret.fromFile(merchant.clientIdFile()),
+              Secret.fromFile(merchant.clientSecretFile()),
+              paypal.certificateAuthorities() == null
+                  ? TlsContexts.system()
+                  : TlsContexts.trustingAuthorities(paypal.certificateAuthorities()),
+              paypal.connectTimeout(),
+              paypal.requestTimeout(),
+              paypal.rateLimitWait());
+      Set<String> currencies =
+          accounts.stream()
+              .filter(account -> id.equals(account.paypal()))
+              .map(Account::currency)
+              .collect(Collectors.toSet());
+      sources.add(
+          new Delivery.Source(
+              names.get(i),
+              new PayPalSource(client, id, currencies, clock.getZone(), clock, check)));
+    }
+    return sources;
+  }
+
+  /**
+   * The names of the sources of the merchants, in their order: {@code paypal-} and the masked id,
+   * stable and without the full id; a mask an earlier merchant has already gets the position of the
+   * merchant, from 1, so two sources never share a name.
+   */
+  static List<String> sourceNames(List<String> merchantIds) {
+    Set<String> taken = new HashSet<>();
+    List<String> names = new ArrayList<>();
+    for (int i = 0; i < merchantIds.size(); i++) {
+      String name = "paypal-" + PayPalClient.mask(merchantIds.get(i));
+      names.add(taken.add(name) ? name : name + "-" + (i + 1));
+    }
+    return names;
   }
 
   private static ErpNextClient client(Target target) {

@@ -1,11 +1,16 @@
 package com.encircle360.oss.bankbote.config;
 
+import com.encircle360.oss.bankbote.account.AccountKey;
 import com.encircle360.oss.bankbote.account.Iban;
 import com.encircle360.oss.bankbote.config.BankboteProperties.Account;
 import com.encircle360.oss.bankbote.config.BankboteProperties.Hibiscus;
+import com.encircle360.oss.bankbote.config.BankboteProperties.Merchant;
+import com.encircle360.oss.bankbote.config.BankboteProperties.PayPal;
 import com.encircle360.oss.bankbote.config.BankboteProperties.Statements;
 import com.encircle360.oss.bankbote.config.BankboteProperties.Target;
 import com.encircle360.oss.bankbote.delivery.StatementMode;
+import com.encircle360.oss.bankbote.paypal.PayPalClient;
+import com.encircle360.oss.bankbote.paypal.PayPalSource;
 import com.encircle360.oss.bankbote.secret.Secret;
 import com.encircle360.oss.bankbote.secret.SecretFileException;
 import com.encircle360.oss.bankbote.tls.TlsConfigurationException;
@@ -22,6 +27,8 @@ import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Currency;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -60,8 +67,14 @@ public final class ConfigurationCheck {
     general(properties, clock, problems);
     sources(properties, problems);
     Set<String> targetNames = targets(properties.targets(), problems);
-    accounts(properties.accounts(), targetNames, problems);
+    accounts(properties, targetNames, problems);
+    if (properties.paypal() != null) {
+      merchantsWithoutAccount(properties.paypal(), properties.accounts(), problems);
+    }
     if (properties.statements() != null) {
+      if (properties.hibiscus() == null) {
+        problems.add("bankbote.statements needs bankbote.hibiscus");
+      }
       statements(properties.statements(), problems);
     }
     return problems;
@@ -150,8 +163,114 @@ public final class ConfigurationCheck {
       hibiscus(properties.hibiscus(), problems);
       configured++;
     }
+    if (properties.paypal() != null) {
+      paypal(properties.paypal(), problems);
+      configured++;
+    }
     if (configured == 0) {
       problems.add("bankbote.hibiscus is missing");
+    }
+  }
+
+  private static final String MERCHANT_ID =
+      " is not a PayPal merchant id: 13 characters of A to Z without I and O and of 2 to 9";
+
+  private static final Pattern PAYPAL_ID = Pattern.compile("[2-9A-HJ-NP-Z]{13}");
+
+  private static void paypal(PayPal paypal, List<String> problems) {
+    String prefix = "bankbote.paypal";
+    URI url = paypal.url();
+    url(prefix + ".url", url, false, "must use https", problems);
+    if (url != null) {
+      String path = Objects.toString(url.getRawPath(), "");
+      if (!path.isEmpty() && !path.equals("/")) {
+        problems.add(prefix + ".url must not carry a path");
+      }
+      if (paypal.certificateAuthorities() == null && !PayPalClient.isPayPalHost(url)) {
+        problems.add(
+            prefix
+                + ".url must be "
+                + PayPalClient.LIVE
+                + " or "
+                + PayPalClient.SANDBOX
+                + " unless "
+                + prefix
+                + ".certificate-authorities is set");
+      }
+    }
+    if (paypal.certificateAuthorities() != null) {
+      check(
+          prefix + ".certificate-authorities",
+          () -> TlsContexts.trustingAuthorities(paypal.certificateAuthorities()),
+          problems);
+    }
+    if (paypal.merchants().isEmpty()) {
+      problems.add(prefix + ".merchants is empty");
+    }
+    Map<String, Integer> counts = new LinkedHashMap<>();
+    for (int i = 0; i < paypal.merchants().size(); i++) {
+      Merchant merchant = paypal.merchants().get(i);
+      String key = prefix + ".merchants[" + i + "]";
+      if (validMerchantId(merchant.merchantId())) {
+        counts.merge(merchant.merchantId(), 1, Integer::sum);
+      } else {
+        problems.add(key + ".merchant-id" + MERCHANT_ID);
+      }
+      secret(key + ".client-id-file", merchant.clientIdFile(), problems);
+      secret(key + ".client-secret-file", merchant.clientSecretFile(), problems);
+    }
+    counts.forEach((id, count) -> {
+      if (count > 1) {
+        problems.add(
+            prefix
+                + ".merchants: the merchant "
+                + PayPalClient.mask(id)
+                + " is configured "
+                + count
+                + " times");
+      }
+    });
+    positive(prefix + ".connect-timeout", paypal.connectTimeout(), problems);
+    positive(prefix + ".request-timeout", paypal.requestTimeout(), problems);
+    if (paypal.rateLimitWait() == null || paypal.rateLimitWait().isNegative()) {
+      problems.add(prefix + ".rate-limit-wait must not be negative");
+    }
+    if (PayPalSource.BalanceCheck.parse(paypal.balanceCheck()).isEmpty()) {
+      problems.add(
+          prefix + ".balance-check is none of enforce, report and off: " + paypal.balanceCheck());
+    }
+  }
+
+  private static boolean validMerchantId(String id) {
+    return id != null && PAYPAL_ID.matcher(id).matches();
+  }
+
+  /** A currency of ISO 4217 with a fixed number of decimals, which PayPal amounts need. */
+  private static boolean validCurrency(String code) {
+    if (!code.matches("[A-Z]{3}")) {
+      return false;
+    }
+    try {
+      return Currency.getInstance(code).getDefaultFractionDigits() >= 0;
+    } catch (IllegalArgumentException e) {
+      return false;
+    }
+  }
+
+  private static void merchantsWithoutAccount(
+      PayPal paypal, List<Account> accounts, List<String> problems) {
+    Set<String> routed = new HashSet<>();
+    accounts.forEach(account -> routed.add(account.paypal()));
+    for (int i = 0; i < paypal.merchants().size(); i++) {
+      String id = paypal.merchants().get(i).merchantId();
+      if (validMerchantId(id) && !routed.contains(id)) {
+        problems.add(
+            "bankbote.paypal.merchants["
+                + i
+                + "] ("
+                + PayPalClient.mask(id)
+                + ") has no account in bankbote.accounts");
+      }
     }
   }
 
@@ -251,31 +370,74 @@ public final class ConfigurationCheck {
   }
 
   private static void accounts(
-      List<Account> accounts, Set<String> targetNames, List<String> problems) {
+      BankboteProperties properties, Set<String> targetNames, List<String> problems) {
+    List<Account> accounts = properties.accounts();
     if (accounts.isEmpty()) {
       problems.add("bankbote.accounts is empty");
     }
-    Map<Iban, Integer> counts = new LinkedHashMap<>();
+    Set<String> merchants = new HashSet<>();
+    if (properties.paypal() != null) {
+      properties.paypal().merchants().forEach(merchant -> merchants.add(merchant.merchantId()));
+    }
+    Map<AccountKey, Integer> counts = new LinkedHashMap<>();
     for (int i = 0; i < accounts.size(); i++) {
       Account account = accounts.get(i);
       String prefix = "bankbote.accounts[" + i + "]";
-      Iban iban;
-      try {
-        iban = Iban.parse(account.iban());
-      } catch (IllegalArgumentException e) {
-        problems.add(prefix + ".iban: " + e.getMessage());
-        continue;
+      AccountKey key;
+      if (account.paypal() == null) {
+        Iban iban;
+        try {
+          iban = Iban.parse(account.iban());
+        } catch (IllegalArgumentException e) {
+          problems.add(prefix + ".iban: " + e.getMessage());
+          continue;
+        }
+        if (account.currency() != null) {
+          problems.add(prefix + ".currency belongs to a PayPal account only");
+        }
+        if (properties.hibiscus() == null && properties.paypal() != null) {
+          problems.add(
+              prefix
+                  + " ("
+                  + iban.masked()
+                  + ") is an account with IBAN, which needs bankbote.hibiscus");
+        }
+        key = iban;
+      } else {
+        if (account.iban() != null) {
+          problems.add(prefix + " has both iban and paypal; an account has exactly one");
+          continue;
+        }
+        if (!validMerchantId(account.paypal())) {
+          problems.add(prefix + ".paypal" + MERCHANT_ID);
+          continue;
+        }
+        if (account.currency() == null) {
+          problems.add(prefix + ".currency is missing");
+          continue;
+        }
+        if (!validCurrency(account.currency())) {
+          problems.add(
+              prefix
+                  + ".currency is not an ISO 4217 currency code with a fixed number of decimals: "
+                  + account.currency());
+          continue;
+        }
+        key = PayPalSource.key(account.paypal(), account.currency());
+        if (!merchants.contains(account.paypal())) {
+          problems.add(
+              prefix
+                  + " ("
+                  + key.masked()
+                  + ") names a merchant that bankbote.paypal.merchants does not configure");
+        }
       }
-      counts.merge(iban, 1, Integer::sum);
+      counts.merge(key, 1, Integer::sum);
       if (account.target() == null || account.target().isBlank()) {
         problems.add(prefix + ".target is missing");
       } else if (!targetNames.contains(account.target())) {
         problems.add(
-            prefix
-                + " ("
-                + iban.masked()
-                + ") is mapped to the unknown target "
-                + account.target());
+            prefix + " (" + key.masked() + ") is mapped to the unknown target " + account.target());
       }
     }
     counts.forEach((iban, count) -> {
