@@ -51,7 +51,9 @@ public final class FakeSource implements TransactionSource {
     return booked(accountId, identifiedTransaction(id, date, amount, sourceId, part));
   }
 
-  /** An invented booked transaction that identifies itself, with the purpose {@code Invoice <id>}. */
+  /**
+   * An invented booked transaction that identifies itself, with the purpose {@code Invoice <id>}.
+   */
   public static SourceTransaction identifiedTransaction(
       String id, String date, String amount, String sourceId, String part) {
     return new SourceTransaction(

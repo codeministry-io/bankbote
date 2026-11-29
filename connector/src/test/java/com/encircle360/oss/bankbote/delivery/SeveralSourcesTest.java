@@ -135,8 +135,7 @@ class SeveralSourcesTest {
         .identified("m1", "22", "2026-11-21", "-3.79", "7XY12345AB678901C", "f");
 
     RunReport report =
-        delivery(List.of(iban(A1, "a"), number(W1, "b")), client("a", a), client("b", b))
-            .run(FROM);
+        delivery(List.of(iban(A1, "a"), number(W1, "b")), client("a", a), client("b", b)).run(FROM);
 
     assertThat(purposes(a)).containsExactly("Invoice 11");
     assertThat(purposes(b)).containsExactlyInAnyOrder("Invoice 21", "Invoice 22");
@@ -150,27 +149,18 @@ class SeveralSourcesTest {
     assertThat(report.successful()).isTrue();
     assertThat(report.sourceError()).isNull();
     assertThat(report.sources())
-        .containsExactly(new SourceReport("hibiscus", 1, null), new SourceReport("wallet", 1, null));
+        .containsExactly(
+            new SourceReport("hibiscus", 1, null), new SourceReport("wallet", 1, null));
     assertThat(account(report, "WALLET:AB…MN:EUR"))
         .isEqualTo(
             new AccountReport(
-                "WALLET:AB…MN:EUR",
-                AccountKey.Kind.ACCOUNT_NUMBER,
-                2,
-                2,
-                0,
-                0,
-                0,
-                0,
-                null,
-                null));
+                "WALLET:AB…MN:EUR", AccountKey.Kind.ACCOUNT_NUMBER, 2, 2, 0, 0, 0, 0, null, null));
     assertThat(account(report, "WALLET:AB…MN:EUR").iban()).isNull();
     assertThat(account(report, "DE17…0001"))
         .isEqualTo(new AccountReport("DE17…0001", 1, 1, 0, 0, 0, 0, null));
 
     RunReport second =
-        delivery(List.of(iban(A1, "a"), number(W1, "b")), client("a", a), client("b", b))
-            .run(FROM);
+        delivery(List.of(iban(A1, "a"), number(W1, "b")), client("a", a), client("b", b)).run(FROM);
 
     assertThat(b.transactions()).hasSize(2);
     assertThat(account(second, "WALLET:AB…MN:EUR").existing()).isEqualTo(2);
@@ -184,8 +174,7 @@ class SeveralSourcesTest {
     wallet.failingAccounts("the wallet cannot be reached: ConnectException");
 
     RunReport report =
-        delivery(List.of(iban(A1, "a"), number(W1, "b")), client("a", a), client("b", b))
-            .run(FROM);
+        delivery(List.of(iban(A1, "a"), number(W1, "b")), client("a", a), client("b", b)).run(FROM);
 
     assertThat(purposes(a)).containsExactly("Invoice 11");
     assertThat(b.requests()).isEmpty();
@@ -224,6 +213,30 @@ class SeveralSourcesTest {
   }
 
   @Test
+  void namesEverySourceThatMayHoldTheAccountAndCouldNotBeRead() {
+    FakeErpNext a = erp("a").bankAccountNo("Wallet - A", W1, true);
+    wallet.accountWithNumber("m1", W1, "EUR");
+    FakeSource first = new FakeSource().failingAccounts("cannot be reached");
+    FakeSource second = new FakeSource().failingAccounts("cannot be reached either");
+
+    RunReport report =
+        new Delivery(
+                List.of(
+                    new Delivery.Source("wallet", wallet),
+                    new Delivery.Source("first", first),
+                    new Delivery.Source("second", second)),
+                List.of(number(W1, "a")),
+                List.of(client("a", a)),
+                CLOCK)
+            .run(FROM);
+
+    assertThat(account(report, "WALLET:AB…MN:EUR").error())
+        .isEqualTo("the sources first and second could not be read in this run");
+    assertThat(report.sourceError())
+        .isEqualTo("first: cannot be reached; second: cannot be reached either");
+  }
+
+  @Test
   void whenNoSourceCanBeReadNoTargetIsAskedAndEveryErrorIsNamed() {
     FakeErpNext a = erp("a").bankAccount("Main - A", A1, true);
     banks.failingAccounts("Hibiscus Server answered HTTP 500");
@@ -245,8 +258,7 @@ class SeveralSourcesTest {
   void theOneSourceOfADeliveryWithoutNamesIsHibiscusAndItsErrorReadsAsBefore() {
     FakeSource only = new FakeSource().failingAccounts("Hibiscus Server answered HTTP 500");
 
-    RunReport report =
-        new Delivery(only, List.of(iban(A1, "a")), List.of(), CLOCK).run(FROM);
+    RunReport report = new Delivery(only, List.of(iban(A1, "a")), List.of(), CLOCK).run(FROM);
 
     assertThat(report.sourceError()).isEqualTo("Hibiscus Server answered HTTP 500");
     assertThat(report.sources())
@@ -267,7 +279,8 @@ class SeveralSourcesTest {
 
     RunReport report =
         new Delivery(
-                List.of(new Delivery.Source("hibiscus", banks), new Delivery.Source("second", second)),
+                List.of(
+                    new Delivery.Source("hibiscus", banks), new Delivery.Source("second", second)),
                 List.of(iban(A1, "a"), iban(A2, "a")),
                 List.of(client("a", a)),
                 CLOCK)
@@ -295,8 +308,7 @@ class SeveralSourcesTest {
     banks.account("1", A1).account("2", A1);
 
     RunReport report =
-        delivery(List.of(iban(A1, "a"), iban(A2, "a"), number(W2, "a")), client("a", a))
-            .run(FROM);
+        delivery(List.of(iban(A1, "a"), iban(A2, "a"), number(W2, "a")), client("a", a)).run(FROM);
 
     assertThat(account(report, "DE17…0001").error())
         .isEqualTo("the source hibiscus has 2 accounts with this IBAN");
@@ -311,13 +323,14 @@ class SeveralSourcesTest {
     FakeErpNext none =
         erp("none").bankAccount("By IBAN field - N", W1, true).bankAccountNo("Supplier", W1, false);
     FakeErpNext twice =
-        erp("twice").bankAccountNo("One - T", W1, true).bankAccountNo("Two - T", "wallet: abcdefghjklmn:eur", true);
+        erp("twice")
+            .bankAccountNo("One - T", W1, true)
+            .bankAccountNo("Two - T", "wallet: abcdefghjklmn:eur", true);
     wallet
         .accountWithNumber("m1", W1, "EUR")
         .identified("m1", "21", "2026-11-21", "-119.00", "7XY12345AB678901C", "m");
 
-    RunReport report =
-        delivery(List.of(number(W1, "none")), client("none", none)).run(FROM);
+    RunReport report = delivery(List.of(number(W1, "none")), client("none", none)).run(FROM);
     RunReport twiceReport =
         delivery(List.of(number(W1, "twice")), client("twice", twice)).run(FROM);
 
@@ -393,8 +406,7 @@ class SeveralSourcesTest {
     assertThat(account.pending()).isEqualTo(1);
     assertThat(account.failed()).isEqualTo(3);
     assertThat(account.error()).isEqualTo("3 transaction(s) cannot be identified");
-    String conflict =
-        TransactionIds.transactionId(AccountNumber.parse(W1), conflicting, 1);
+    String conflict = TransactionIds.transactionId(AccountNumber.parse(W1), conflicting, 1);
     assertThat(output.getAll())
         .contains(
             "transaction "
@@ -447,8 +459,7 @@ class SeveralSourcesTest {
                 "WALLET:AB…MN:EUR", AccountKey.Kind.ACCOUNT_NUMBER, "wallet", "m1", 0),
             new UnmappedAccount("none", AccountKey.Kind.IBAN, "wallet", "m2", 0));
     assertThat(report.unmapped().get(1).iban()).isNull();
-    assertThat(new UnmappedAccount("DE87…0002", "2", 1))
-        .isEqualTo(report.unmapped().getFirst());
+    assertThat(new UnmappedAccount("DE87…0002", "2", 1)).isEqualTo(report.unmapped().getFirst());
   }
 
   @Test
@@ -476,13 +487,12 @@ class SeveralSourcesTest {
 
   @Test
   void refusesTwoSourcesOfTheSameName() {
-    assertThatThrownBy(
-            () ->
-                new Delivery(
-                    List.of(new Delivery.Source("same", banks), new Delivery.Source("same", wallet)),
-                    List.of(),
-                    List.of(),
-                    CLOCK))
+    assertThatThrownBy(() ->
+            new Delivery(
+                List.of(new Delivery.Source("same", banks), new Delivery.Source("same", wallet)),
+                List.of(),
+                List.of(),
+                CLOCK))
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessage("two sources are named same");
   }

@@ -5,7 +5,10 @@ import java.time.Duration;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-/** Writes the summary of a run to the log: counts, masked IBANs and target names, nothing else. */
+/**
+ * Writes the summary of a run to the log: counts, masked IBANs and account numbers, and the names
+ * of sources and targets, nothing else. A line per source only when the run has several.
+ */
 public final class RunReportLog {
 
   private static final Logger LOG = LoggerFactory.getLogger(RunReportLog.class);
@@ -13,7 +16,18 @@ public final class RunReportLog {
   private RunReportLog() {}
 
   public static void log(RunReport report) {
-    if (report.sourceError() != null) {
+    boolean severalSources = report.sources().size() > 1;
+    if (severalSources) {
+      for (SourceReport source : report.sources()) {
+        if (source.successful()) {
+          LOG.info("source {}: {} account(s)", source.name(), source.accounts());
+        } else {
+          LOG.error("source {} cannot be read: {}", source.name(), source.error());
+        }
+      }
+    }
+    if (report.sourceError() != null
+        && report.sources().stream().noneMatch(SourceReport::successful)) {
       LOG.error("run from {} failed: {}", report.from(), report.sourceError());
       return;
     }
@@ -27,7 +41,7 @@ public final class RunReportLog {
                 + " with bank id {}{}{}";
         Object[] values = {
           target.name(),
-          account.iban(),
+          account.account(),
           account.found(),
           account.delivered(),
           account.existing(),
@@ -46,10 +60,11 @@ public final class RunReportLog {
     }
     for (UnmappedAccount account : report.unmapped()) {
       LOG.warn(
-          "account {} (id {} at the source) is mapped to no target; its {} transaction(s) in the"
+          "account {} (id {} at the source{}) is mapped to no target; its {} transaction(s) in the"
               + " window go nowhere",
-          account.iban(),
+          account.account(),
           account.sourceId(),
+          severalSources ? " " + account.source() : "",
           account.found() < 0 ? "unknown number of" : account.found());
     }
     if (report.unmappedStatements() != null) {

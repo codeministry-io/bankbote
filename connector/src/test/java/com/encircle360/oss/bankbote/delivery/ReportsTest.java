@@ -234,8 +234,7 @@ class ReportsTest {
           null);
 
   @Test
-  void logsEverySourceOfARunWithSeveralAndNamesTheSourceOfAnUnmappedAccount(
-      CapturedOutput output) {
+  void logsEverySourceOfARunWithSeveralAndNamesTheSourceOfAnUnmappedAccount(CapturedOutput output) {
     RunReport report =
         new RunReport(
             null,

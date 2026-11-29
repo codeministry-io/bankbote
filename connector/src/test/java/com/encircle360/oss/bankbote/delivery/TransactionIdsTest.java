@@ -355,8 +355,8 @@ class TransactionIdsTest {
 
   /**
    * The vectors of the kind p in docs/architektur.md, each computed a second way from its canonical
-   * form, for example {@code printf '%s' 'b1|p|WALLET:ABCDEFGHJKLMN:EUR|2026-11-20|-119|7XY12345AB678901C|m'
-   * | sha256sum | cut -c1-32}.
+   * form, for example {@code printf '%s'
+   * 'b1|p|WALLET:ABCDEFGHJKLMN:EUR|2026-11-20|-119|7XY12345AB678901C|m' | sha256sum | cut -c1-32}.
    */
   @Test
   void derivesTheDocumentedVectorsOfTransactionsThatIdentifyThemselves() {
@@ -402,8 +402,11 @@ class TransactionIdsTest {
             "other bank id",
             original.identity());
 
-    assertThat(TransactionIds.key(WALLET, otherBooking)).isEqualTo(TransactionIds.key(WALLET, original));
-    assertThat(TransactionIds.key(WALLET, identified("1", "2026-11-21", "-119", "7XY12345AB678901C", "m")))
+    assertThat(TransactionIds.key(WALLET, otherBooking))
+        .isEqualTo(TransactionIds.key(WALLET, original));
+    assertThat(
+            TransactionIds.key(
+                WALLET, identified("1", "2026-11-21", "-119", "7XY12345AB678901C", "m")))
         .isNotEqualTo(TransactionIds.key(WALLET, original));
   }
 
@@ -457,8 +460,7 @@ class TransactionIdsTest {
             one.identity());
     SourceTransaction fine = identified("3", "2026-11-20", "5", "8XY12345AB678901C", "m");
 
-    TransactionIds.Assignment assignment =
-        TransactionIds.assign(WALLET, List.of(one, other, fine));
+    TransactionIds.Assignment assignment = TransactionIds.assign(WALLET, List.of(one, other, fine));
 
     assertThat(assignment.transactions()).containsExactly(fine);
     assertThat(assignment.unreadable())
@@ -510,13 +512,13 @@ class TransactionIdsTest {
 
   @Test
   void anIbanAccountMixesBothKindsAndTheRunningNumbersCountOnlyTheOthers() {
-    SourceTransaction identifiedOne =
-        identified("1", "2026-11-20", "-119.00", "TX-1", "m");
+    SourceTransaction identifiedOne = identified("1", "2026-11-20", "-119.00", "TX-1", "m");
 
     TransactionIds.Assignment assignment =
         TransactionIds.assign(A1, List.of(invoice("2", ""), identifiedOne, invoice("3", "")));
 
-    assertThat(assignment.transactions()).containsExactly(invoice("2", ""), identifiedOne, invoice("3", ""));
+    assertThat(assignment.transactions())
+        .containsExactly(invoice("2", ""), identifiedOne, invoice("3", ""));
     assertThat(assignment.transactionIds())
         .containsExactly(
             key(invoice("2", "")) + "-1",
