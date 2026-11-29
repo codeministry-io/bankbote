@@ -1,18 +1,18 @@
-# Betrieb
+# Operation
 
-> Bankbote ist noch nicht gegen einen echten Hibiscus Server oder ein echtes ERPNext gelaufen. Diese Seite beschreibt den vorgesehenen Betrieb; die Schritte, die nur mit echten Systemen prüfbar sind, sind als solche genannt.
+> Bankbote has not yet run against a real Hibiscus Server or a real ERPNext. This page describes the intended operation; the steps that can only be checked with real systems are named as such.
 
-## Das Image
+## The image
 
-`ghcr.io/encircle360-oss/bankbote-connector:<version>`, das Image des Dienstes Bankbote Connector, enthält nur das native Image `/bankbote` auf einer Basis ohne Shell, die nichts außer glibc, CA-Zertifikaten und Zeitzonen hat. Es läuft als Benutzer `nonroot` (UID 65532), für `linux/amd64` und `linux/arm64`. Ein Release bringt dazu je Plattform eine SBOM (SPDX) und eine Provenienz-Attestierung, prüfbar mit `gh attestation verify oci://ghcr.io/encircle360-oss/bankbote-connector:<version> --owner encircle360-oss`. Bis 0.3.0 hieß das Image `ghcr.io/encircle360-oss/bankbote`, siehe [Von 0.3.x auf 0.4.0](#von-03x-auf-040-neuer-name-des-images). Selbst bauen lässt sich das Image im Wurzelverzeichnis des Repositories mit `docker build -f connector/Containerfile -t bankbote-connector connector`; das native Image braucht beim Bauen mehrere GB Arbeitsspeicher.
+`ghcr.io/encircle360-oss/bankbote-connector:<version>`, the image of the Bankbote Connector service, contains only the native image `/bankbote` on a base without a shell that has nothing but glibc, CA certificates and time zones. It runs as the user `nonroot` (UID 65532), for `linux/amd64` and `linux/arm64`. Each release also carries an SBOM (SPDX) and a provenance attestation per platform, which can be checked with `gh attestation verify oci://ghcr.io/encircle360-oss/bankbote-connector:<version> --owner encircle360-oss`. Up to 0.3.0 the image was called `ghcr.io/encircle360-oss/bankbote`, see [From 0.3.x to 0.4.0](#from-03x-to-040-new-name-of-the-image). To build the image yourself, run `docker build -f connector/Containerfile -t bankbote-connector connector` in the root directory of the repository; building the native image needs several GB of memory.
 
-Ohne Container läuft Bankbote als ausführbares Jar mit Java 25 oder als dasselbe native Programm, das im Image liegt; beide trägt jedes Release ab 0.4.1, siehe [Ohne Container betreiben](ohne-container.md).
+Without a container, Bankbote runs as an executable jar with Java 25 or as the same native program that is in the image; every release from 0.4.1 on carries both, see [Running without containers](without-containers.md).
 
-Das native Image startet in Sekundenbruchteilen und braucht wenig Speicher; eine JVM gibt es im Image nicht.
+The native image starts in a fraction of a second and needs little memory; there is no JVM in the image.
 
-Das Arbeitsverzeichnis des Images ist `/`. Spring liest deshalb `/config/application.yaml` ohne weiteres Argument, siehe [Konfiguration](konfiguration.md).
+The working directory of the image is `/`. Spring therefore reads `/config/application.yaml` without any further argument, see [Configuration](configuration.md).
 
-**Gehärtet betreiben.** Bankbote braucht keine Capabilities, keine neuen Rechte und kein beschreibbares Root-Dateisystem, wohl aber ein **beschreibbares `/tmp`**: Der eingebettete Tomcat legt dort beim Start sein Arbeitsverzeichnis an und startet ohne es nicht (`Unable to create tempDir. java.io.tmpdir is set to /tmp`). Ein kleines tmpfs genügt; Bankbote schreibt sonst nichts:
+**Run it hardened.** Bankbote needs no capabilities, no new privileges and no writable root file system, but it does need a **writable `/tmp`**: the embedded Tomcat creates its working directory there at startup and does not start without it (`Unable to create tempDir. java.io.tmpdir is set to /tmp`). A small tmpfs is enough; Bankbote writes nothing else:
 
 ```bash
 docker run --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges \
@@ -21,22 +21,22 @@ docker run --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privile
   ghcr.io/encircle360-oss/bankbote-connector:<version>
 ```
 
-So startet der Rauchtest der CI das Image auf beiden Plattformen. In Kubernetes ist das ein `emptyDir` auf `/tmp`, siehe [Kubernetes](#kubernetes-neben-dem-hibiscus-server).
+This is how the CI smoke test starts the image on both platforms. In Kubernetes this is an `emptyDir` on `/tmp`, see [Kubernetes](#kubernetes-next-to-the-hibiscus-server).
 
-## Netzwerk-Namespace
+## Network namespace
 
-Bankbote lauscht auf `127.0.0.1:8089` und ist dafür gedacht, im **Netzwerk-Namespace des Hibiscus Servers** zu laufen, sodass beide sich über Loopback erreichen und sonst niemand Bankbote:
+Bankbote listens on `127.0.0.1:8089` and is meant to run in the **network namespace of the Hibiscus Server**, so that the two reach each other over loopback and nobody else reaches Bankbote:
 
-- **Kubernetes:** Bankbote als zweiter Container im Pod des Hibiscus Servers. Beide teilen den Namespace; `https://127.0.0.1:8080` ist der Hibiscus Server, `http://127.0.0.1:8089` ist Bankbote.
-- **docker:** `docker run --network container:<hibiscus>` oder in compose `network_mode: "service:hibiscus"`.
+- **Kubernetes:** Bankbote as a second container in the pod of the Hibiscus Server. Both share the namespace; `https://127.0.0.1:8080` is the Hibiscus Server, `http://127.0.0.1:8089` is Bankbote.
+- **docker:** `docker run --network container:<hibiscus>` or, in compose, `network_mode: "service:hibiscus"`.
 
-In compose, gehärtet:
+In compose, hardened:
 
 ```yaml
 services:
   hibiscus:
     image: ghcr.io/encircle360-oss/hibiscus-server:<version>
-    # Datenbank, Volumes und Master-Passwort wie in der Dokumentation dieses Images
+    # database, volumes and master password as in the documentation of this image
   bankbote:
     image: ghcr.io/encircle360-oss/bankbote-connector:<version>
     network_mode: "service:hibiscus"
@@ -50,28 +50,28 @@ services:
       - ./secrets:/run/secrets:ro
 ```
 
-Eine Health-Prüfung von docker oder compose (`HEALTHCHECK`, `healthcheck:`) geht nicht: Sie läuft als Befehl im Container, und das Image hat weder Shell noch `curl`.
+A health check by docker or compose (`HEALTHCHECK`, `healthcheck:`) does not work: it runs as a command inside the container, and the image has neither a shell nor `curl`.
 
-Ausgehend braucht Bankbote HTTPS zu jeder ERPNext-Site, sonst nichts. Eine Netzwerkrichtlinie kann den ausgehenden Verkehr auf genau diese Adressen beschränken.
+Outbound, Bankbote needs HTTPS to each ERPNext site and nothing else. A network policy can restrict outbound traffic to exactly these addresses.
 
-## Dateien
+## Files
 
-| Pfad im Container | Inhalt |
+| Path in the container | Content |
 |---|---|
-| `/config/application.yaml` | die Konfiguration, siehe [Konfiguration](konfiguration.md); optional, wenn alles aus Umgebungsvariablen oder Argumenten kommt |
-| frei wählbar, etwa `/run/secrets/…` | Master-Passwort, Zertifikat des Hibiscus Servers, je Ziel API-Schlüssel und -Geheimnis, je PayPal-Händler Client-ID und Secret, je eine Datei |
-| `/tmp` | beschreibbar, etwa als tmpfs: Arbeitsverzeichnis des eingebetteten Tomcat |
-| frei wählbar, etwa `/statements` | nur mit [Kontoauszügen](#elektronische-kontoauszüge): der Ordner `hibiscus/kontoauszuege` aus `/data` des Hibiscus Servers, nur lesend, etwa `-v ./hibiscus-data/hibiscus/kontoauszuege:/statements:ro`, wenn `/data` ein Verzeichnis `./hibiscus-data` des Hosts ist. Beide Images laufen als Benutzer 65532; was Hibiscus ablegt, kann Bankbote also lesen |
+| `/config/application.yaml` | the configuration, see [Configuration](configuration.md); optional if everything comes from environment variables or arguments |
+| freely chosen, for example `/run/secrets/…` | master password, certificate of the Hibiscus Server, API key and API secret per target, client ID and secret per PayPal merchant, one file each |
+| `/tmp` | writable, for example as a tmpfs: working directory of the embedded Tomcat |
+| freely chosen, for example `/statements` | only with [statements](#electronic-statements): the folder `hibiscus/kontoauszuege` from `/data` of the Hibiscus Server, read-only, for example `-v ./hibiscus-data/hibiscus/kontoauszuege:/statements:ro` if `/data` is a directory `./hibiscus-data` of the host. Both images run as user 65532, so Bankbote can read what Hibiscus stores |
 
-Die Dateien muss der Benutzer 65532 lesen können; nur lesend einhängen. In Kubernetes passen Secrets als Volume; das Master-Passwort sollte ein eigenes Secret sein, das nur dieser Pod einhängt.
+User 65532 must be able to read the files; mount them read-only. In Kubernetes, secrets as a volume fit; the master password should be a secret of its own that only this pod mounts.
 
-Bankbote liest Geheimnisse nur beim Start. Nach einem Wechsel eines Schlüssels Bankbote neu starten.
+Bankbote reads secrets only at startup. After a key changes, restart Bankbote.
 
-## Das Zertifikat des Hibiscus Servers
+## The certificate of the Hibiscus Server
 
-Bankbote vertraut beim Hibiscus Server genau einem Zertifikat. Jameica erzeugt es beim ersten Start selbst, selbst signiert, mit `CN=<Name>, O=Jameica Certificate` und ohne subjectAlternativeName, und hält es unter dem Eintrag `jameica` im Schlüsselspeicher `/data/cfg/jameica.keystore`, den das Master-Passwort öffnet.
+Bankbote trusts exactly one certificate for the Hibiscus Server. Jameica creates it itself at its first start, self-signed, with `CN=<name>, O=Jameica Certificate` and without a subjectAlternativeName, and keeps it under the entry `jameica` in the key store `/data/cfg/jameica.keystore`, which the master password opens.
 
-Am sichersten kommt das Zertifikat **aus dem Schlüsselspeicher**, ohne der Verbindung trauen zu müssen. Mit dem Image `ghcr.io/encircle360-oss/hibiscus-server` und dem `keytool` eines JDK:
+The safest way to get the certificate is **from the key store**, without having to trust the connection. With the image `ghcr.io/encircle360-oss/hibiscus-server` and the `keytool` of a JDK:
 
 ```bash
 docker cp hibiscus:/data/cfg/jameica.keystore ./jameica.keystore
@@ -80,9 +80,9 @@ keytool -exportcert -rfc -alias jameica -keystore jameica.keystore \
 rm jameica.keystore
 ```
 
-Die Kopie des Schlüsselspeichers enthält den privaten Schlüssel des Servers; sie gehört sofort wieder gelöscht.
+The copy of the key store contains the private key of the server; delete it again at once.
 
-Wer das Zertifikat über die Verbindung holt, aus dem gemeinsamen Namespace, vergleicht seinen Fingerabdruck mit dem aus dem Schlüsselspeicher (`keytool -list -v -alias jameica -keystore …`), bevor die Datei in Bankbote kommt:
+If you fetch the certificate over the connection, from the shared namespace, compare its fingerprint with the one from the key store (`keytool -list -v -alias jameica -keystore …`) before the file goes into Bankbote:
 
 ```bash
 openssl s_client -connect 127.0.0.1:8080 -showcerts </dev/null 2>/dev/null \
@@ -91,215 +91,215 @@ openssl x509 -in certificate.pem -noout -fingerprint -sha256
 # or without openssl: keytool -printcert -sslserver 127.0.0.1:8080 -rfc > certificate.pem
 ```
 
-Web-Admin zeigt den Fingerabdruck des eigenen Zertifikats nicht: Die Liste der Zertifikate dort (`/webadmin/`, ebenso `/webadmin/rest/certs/list`) enthält nur die Zertifikate, denen Jameica vertraut, nicht das eigene. Die Integrationstests holen das Zertifikat aus dem Schlüsselspeicher und prüfen, dass der Server genau dieses vorlegt.
+Web-Admin does not show the fingerprint of the server's own certificate: the list of certificates there (`/webadmin/`, and likewise `/webadmin/rest/certs/list`) contains only the certificates Jameica trusts, not its own. The integration tests take the certificate from the key store and check that the server presents exactly this one.
 
-Erzeugt Jameica ein neues Zertifikat, etwa auf einem neuen Volume, verweigert Bankbote die Verbindung, bis die neue Datei eingehängt und Bankbote neu gestartet ist.
+If Jameica creates a new certificate, for example on a new volume, Bankbote refuses the connection until the new file is mounted and Bankbote has been restarted.
 
-## Der Hibiscus Server
+## The Hibiscus Server
 
-- Das Web-Admin von Jameica muss laufen, mit HTTPS und Anmeldung, wie vorgegeben (`listener.http.ssl=true`, `listener.http.auth=true`). Bankbote liest die JSON-Beans unter `/webadmin/rest/hibiscus/…`.
-- `json.indent` größer als 0 lassen (Vorgabe 2), damit der Server `application/json` sendet; er sendet ihn ohne `charset`, schreibt aber UTF-8, und so liest Bankbote ihn. Ohne Inhaltstyp liest Bankbote die Antwort als ISO-8859-1.
-- Direkt nach dem Start lehnt der Server für einen Moment Verbindungen ab, schließt den TLS-Handshake oder antwortet mit HTTP 500, weil er die JSON-Beans erst nach dem Webserver registriert. Startet Bankbote zusammen mit ihm, kann der erste Lauf daran scheitern; Bankbote wiederholt einen Lauf, der die Quelle nicht lesen konnte, einmal nach `bankbote.notify-delay`. Ein gesetztes `bankbote.backfill-from` geht dabei nicht verloren, siehe [Nachholen](#nachholen).
-- Der Benutzername ist beliebig, darf aber nicht leer sein; mit leerem Namen antwortet der Server 401, und Bankbote startet mit leerem `bankbote.hibiscus.username` gar nicht.
-- **Benachrichtigung:** Die Benachrichtigungs-URL des Hibiscus Servers (`notify.url`) auf `http://127.0.0.1:8089/notify` setzen. Mit dem Image [hibiscus-server-image](https://github.com/encircle360-oss/hibiscus-server-image) geschieht das über dessen Umgebungsvariable `HIBISCUS_NOTIFY_URL`: Das Image schreibt die Einstellung bei jedem Start aus ihr neu, ein Eintrag in der Weboberfläche des Servers hält dort nur bis zum nächsten Neustart. Die Benachrichtigung kommt je Konto nach dem Saldenabruf; ist „Saldo abrufen“ für ein Konto aus, kommt sie nicht, und der Zeitplan holt dessen Umsätze. Einzelheiten unter [Hibiscus Server](hibiscus.md#die-benachrichtigung-notifyurl).
-- Vorgemerkte Umsätze darf der Server abrufen oder nicht (`umsatz.fetchnotbooked`, beim Payment-Server vorgegeben `false`); Bankbote liefert sie nie.
+- Jameica's Web-Admin must be running, with HTTPS and login, as by default (`listener.http.ssl=true`, `listener.http.auth=true`). Bankbote reads the JSON beans under `/webadmin/rest/hibiscus/…`.
+- Keep `json.indent` greater than 0 (default 2) so that the server sends `application/json`; it sends it without a `charset` but writes UTF-8, and that is how Bankbote reads it. Without a content type, Bankbote reads the response as ISO-8859-1.
+- Right after startup, the server briefly refuses connections, closes the TLS handshake or answers with HTTP 500, because it registers the JSON beans only after the web server. If Bankbote starts together with it, the first run can fail because of this; Bankbote repeats a run that could not read the source once, after `bankbote.notify-delay`. A `bankbote.backfill-from` that is set is not lost in the process, see [Backfill](#backfill).
+- The user name can be anything, but it must not be empty; with an empty name the server answers 401, and Bankbote does not start at all with an empty `bankbote.hibiscus.username`.
+- **Notification:** set the notification URL of the Hibiscus Server (`notify.url`) to `http://127.0.0.1:8089/notify`. With the image [hibiscus-server-image](https://github.com/encircle360-oss/hibiscus-server-image) this is done through its environment variable `HIBISCUS_NOTIFY_URL`: the image rewrites the setting from it at every start, and an entry in the server's web interface only lasts there until the next restart. The notification comes per account after the balance fetch; if "Saldo abrufen" (fetch balance) is off for an account, it does not come, and the schedule fetches that account's transactions. Details under [Hibiscus Server](hibiscus.md#the-notifyurl-notification).
+- The server may or may not fetch pending transactions (`umsatz.fetchnotbooked`, default `false` for the Payment-Server); Bankbote never delivers them.
 
-## Der Dienstbenutzer in ERPNext
+## The service user in ERPNext
 
-In jedem ERPNext einen eigenen Benutzer nur für Bankbote anlegen, als *System User*, mit einer eigenen Rolle, etwa „Bankbote“, und nur dieser Rolle, und für ihn unter *API Access* Schlüssel und Geheimnis erzeugen. Die Rechte der Rolle im *Role Permissions Manager* setzen, nicht in der DocType-Definition:
+In each ERPNext, create a user of its own just for Bankbote, as a *System User*, with a role of its own, for example "Bankbote", and only this role, and generate a key and secret for it under *API Access*. Set the permissions of the role in the *Role Permissions Manager*, not in the DocType definition:
 
-| DocType | Rechte |
+| DocType | Permissions |
 |---|---|
 | Bank Transaction | Read, Create, Submit |
 | Bank Account | Read |
 
-Die Suite `erpnextTest` legt genau diese Rolle in einem echten ERPNext 16.61 an und belegt (siehe [Entwicklung](entwicklung.md#integrationstests)):
+The suite `erpnextTest` creates exactly this role in a real ERPNext 16.61 and shows (see [Development](development.md#integration-tests)):
 
-- **Genug:** Mit diesen Rechten liest Bankbote die Bankkonten aller Unternehmen der Site, findet vorhandene Umsätze und legt Umsätze mit `docstatus` 1 an, die ERPNext in derselben Anfrage einreicht. Weitere Rechte, etwa auf Currency oder Company, braucht das nicht; das Unternehmen ergänzt ERPNext selbst aus dem Bankkonto.
-- **Einen Entwurf einreichen kann die Rolle nicht:** Das braucht das Recht Write auf Bank Transaction (HTTP 403 mit `PUT … {"docstatus": 1}` wie mit `frappe.client.submit`). Bankbote reicht deshalb keinen Entwurf ein. Hält ERPNext eine `transaction_id` von Bankbote als Entwurf, etwa von Hand angelegt, zählt der Umsatz als fehlgeschlagen mit der Meldung `… holds b1-…-1 as a draft; submit or delete it there`, und Bankbote legt ihn nicht ein zweites Mal an. Den Entwurf reicht ein Mensch ein oder löscht ihn.
-- **Nicht mehr:** Der Schlüssel liest keine Ausgangsrechnungen, Buchungen (GL Entry), Kunden, Sachkonten und keine Benutzer im Einzelnen (HTTP 403), legt keine Bankkonten an, ändert und löscht keine (403) und storniert und löscht keine Bankumsätze (403). **Die Namen** aller Benutzer (ihre E-Mail-Adressen) und aller Unternehmen der Site kann er auflisten; das erlaubt Frappe jedem System User.
+- **Enough:** with these permissions, Bankbote reads the bank accounts of all companies of the site, finds existing transactions and creates transactions with `docstatus` 1, which ERPNext submits in the same request. This needs no further permissions, for example on Currency or Company; ERPNext fills in the company itself from the bank account.
+- **The role cannot submit a draft:** that needs the Write permission on Bank Transaction (HTTP 403 with `PUT … {"docstatus": 1}` as with `frappe.client.submit`). Bankbote therefore submits no draft. If ERPNext holds a `transaction_id` of Bankbote as a draft, for example one created by hand, the transaction counts as failed with the message `… holds b1-…-1 as a draft; submit or delete it there`, and Bankbote does not create it a second time. A person submits or deletes the draft.
+- **No more:** the key reads no sales invoices, postings (GL Entry), customers, ledger accounts and no individual users (HTTP 403), creates no bank accounts, changes and deletes none (403), and cancels and deletes no bank transactions (403). It can list **the names** of all users (their email addresses) and of all companies of the site; Frappe allows that to every System User.
 
-Für ein ERPNext mit mehreren Unternehmen kann eine User Permission auf *Company* den Benutzer zusätzlich auf die Unternehmen beschränken, deren Konten Bankbote liefert; das ist nicht getestet.
+For an ERPNext with several companies, a User Permission on *Company* can additionally restrict the user to the companies whose accounts Bankbote delivers; this is not tested.
 
-**Mit der App Bankbote** ([App](app.md)) muss die Rolle nicht von Hand angelegt werden: Die App bringt die Rolle „Bankbote“ mit diesen Rechten mit und dazu Read und Create auf ihren DocType Bank Statement. Eine schon von Hand angelegte Rolle gleichen Namens bleibt dabei richtig; das belegt der Workflow App mit einer echten Site ([App](app.md)). Die Suite `erpnextTest` gibt dem Dienstbenutzer nur die Rolle der App und belegt, dass sie für Umsätze und Kontoauszüge genügt.
+**With the Bankbote app** ([App](app.md)), the role need not be created by hand: the app brings the role "Bankbote" with these permissions, plus Read and Create on its DocType Bank Statement. A role of the same name already created by hand stays correct; the App workflow shows this with a real site ([App](app.md)). The suite `erpnextTest` gives the service user only the app's role and shows that it is enough for transactions and statements.
 
-### Rechte für Kontoauszüge
+### Permissions for statements
 
-Nur nötig, wenn Bankbote [Kontoauszüge](#elektronische-kontoauszüge) liefert. Ohne `bankbote.statements.directory` bleibt die Rolle, wie oben.
+Only needed if Bankbote delivers [statements](#electronic-statements). Without `bankbote.statements.directory`, the role stays as above.
 
-Dieser Abschnitt gilt für Ziele mit `statement-mode: attachment`, die Vorgabe. Für ein Ziel mit `statement-mode: document` braucht der Dienstbenutzer nur die Rolle „Bankbote“ der App und kein geteiltes Bankkonto, siehe [Anhang oder Dokument](#anhang-oder-dokument).
+This section applies to targets with `statement-mode: attachment`, the default. For a target with `statement-mode: document`, the service user needs only the app's role "Bankbote" and no shared bank account, see [Attachment or document](#attachment-or-document).
 
-Eine Datei an ein Dokument hängen erlaubt Frappe 16 nur, wer **dieses Dokument schreiben** darf: `upload_file` und `frappe.client.attach_file` prüfen es vorher (`frappe/handler.py`, `check_write_permission`), und jedes Anlegen eines File-Dokuments mit `attached_to_*` prüft es noch einmal (`frappe/core/doctype/file/file.py`, `validate_attachment_references`). Die Rolle oben mit Read auf Bank Account reicht dafür nicht. Am kleinsten ist:
+Frappe 16 lets only someone who may **write this document** attach a file to a document: `upload_file` and `frappe.client.attach_file` check this first (`frappe/handler.py`, `check_write_permission`), and every creation of a File document with `attached_to_*` checks it again (`frappe/core/doctype/file/file.py`, `validate_attachment_references`). The role above with Read on Bank Account is not enough for that. The smallest grant is:
 
-| Was | Wie | Belegt mit |
+| What | How | Shown by |
 |---|---|---|
-| Write auf genau die Bankkonten, die Bankbote beliefert | in ERPNext jedes dieser Bankkonten öffnen, *Teilen* (Share) mit dem Dienstbenutzer, „Kann schreiben“ (Can Write); die Rolle bleibt bei Read auf Bank Account | Anhängen an ein geteiltes Bankkonto 200, an ein nicht geteiltes 403 |
+| Write on exactly the bank accounts that Bankbote delivers to | in ERPNext, open each of these bank accounts, *Share* (Teilen) with the service user, "Can Write" ("Kann schreiben"); the role stays at Read on Bank Account | attaching to a shared bank account 200, to a bank account that is not shared 403 |
 
-Was es dazu nicht braucht, weil Frappe es jedem System User gibt (Rolle „All“ auf File mit Read, Create, Write und Delete):
+What is not needed in addition, because Frappe gives it to every System User (role "All" on File with Read, Create, Write and Delete):
 
-- **Anhänge eines Bankkontos lesen:** Liste von File mit `attached_to_doctype` und `attached_to_name` mit der Rolle wie oben: 200. Frappe zeigt die Anhänge der DocTypes, die der Benutzer lesen darf.
-- **Den Ordner anlegen:** `frappe.core.api.file.create_new_folder` mit der Rolle wie oben: 200. Der Ordner gehört dann dem Dienstbenutzer.
+- **Reading the attachments of a bank account:** list of File with `attached_to_doctype` and `attached_to_name` with the role as above: 200. Frappe shows the attachments of the DocTypes the user may read.
+- **Creating the folder:** `frappe.core.api.file.create_new_folder` with the role as above: 200. The folder then belongs to the service user.
 
-Was die Suite `erpnextTest` (`ErpNextStatementsIT`) dazu in einem echten ERPNext 16.61 belegt hat:
+What the suite `erpnextTest` (`ErpNextStatementsIT`) has shown on this in a real ERPNext 16.61:
 
-| Versuch | Ohne Write auf das Bankkonto | Folgen |
+| Attempt | Without Write on the bank account | Consequences |
 |---|---|---|
-| `frappe.client.attach_file` an das Bankkonto | 403 | – |
-| `upload_file` mit `doctype` und `docname` | 403 | – |
-| `POST /api/resource/File` mit `attached_to_doctype` und `attached_to_name` | 403 | – |
-| Datei ohne Anhang hochladen, privat, im Ordner | 200 | nur der Dienstbenutzer und der Administrator sehen sie; ein Benutzer mit der Rolle Accounts User bekommt 403 auf Dokument und Datei und sieht sie in der Liste des Ordners nicht. Unbrauchbar für die Buchhaltung |
-| dieselbe Datei danach mit `attached_to_*` versehen | 403 | – |
-| Write auf Bank Account in der **Rolle** | Anhängen 200 | der Schlüssel darf **jedes** Bankkonto der Site ändern, auch die von Lieferanten und Kunden, etwa deren IBAN (`PUT` 200). Nicht empfohlen |
-| Write durch **Teilen** einzelner Bankkonten | Anhängen 200, an andere 403 | der Schlüssel darf genau diese Bankkonten ändern (`PUT` 200), andere nicht (403). ERPNext führt Änderungen an Bankkonten in der Versionshistorie mit dem Dienstbenutzer als Urheber |
+| `frappe.client.attach_file` to the bank account | 403 | – |
+| `upload_file` with `doctype` and `docname` | 403 | – |
+| `POST /api/resource/File` with `attached_to_doctype` and `attached_to_name` | 403 | – |
+| upload the file without attachment, private, in the folder | 200 | only the service user and the Administrator see it; a user with the role Accounts User gets 403 on document and file and does not see it in the folder's list. Useless for accounting |
+| then add `attached_to_*` to the same file | 403 | – |
+| Write on Bank Account in the **role** | attaching 200 | the key may change **every** bank account of the site, including those of suppliers and customers, for example their IBAN (`PUT` 200). Not recommended |
+| Write by **sharing** individual bank accounts | attaching 200, to others 403 | the key may change exactly these bank accounts (`PUT` 200), others not (403). ERPNext records changes to bank accounts in the version history with the service user as author |
 
-Ein angehängter privater Auszug ist für jeden lesbar, der das Bankkonto lesen darf (Accounts User: Dokument und Download 200), und für niemanden sonst. Dazu kann jeder System User, also auch der Dienstbenutzer, Dateien, die er selbst hochgeladen hat, öffentlich machen und löschen; Bankbote tut beides nie.
+An attached private statement is readable by everyone who may read the bank account (Accounts User: document and download 200), and by nobody else. In addition, every System User, and so the service user too, can make files they uploaded themselves public and delete them; Bankbote never does either.
 
-Lehnt ERPNext das Anhängen mit 403 ab, zählt Bankbote die Auszüge dieses Kontos als fehlgeschlagen mit der Meldung `… refused to attach a statement to the bank account (HTTP 403); the service user needs write access to this Bank Account` und macht mit dem nächsten Konto weiter.
+If ERPNext refuses the attachment with 403, Bankbote counts the statements of this account as failed with the message `… refused to attach a statement to the bank account (HTTP 403); the service user needs write access to this Bank Account` and continues with the next account.
 
-Für jedes Konto braucht das ERPNext genau ein Bankkonto mit „Is Company Account“ und der IBAN des Kontos, mit oder ohne Leerzeichen. Gibt es keines oder mehrere, liefert Bankbote für dieses Konto nichts und nennt das in der Zusammenfassung.
+For each account, the ERPNext needs exactly one bank account with "Is Company Account" and the IBAN of the account, with or without spaces. If there is none or there are several, Bankbote delivers nothing for this account and says so in the summary.
 
-**Die Adresse muss die Site nennen.** Frappe wählt die Site nach dem Host der Anfrage. `bankbote.targets[n].url` ist deshalb die Adresse, unter der die Site heißt, etwa `https://erp.unternehmen-a.example.com`; die Adresse eines Containers oder eine IP-Adresse beantwortet ERPNext mit 404, solange kein Reverse Proxy davor den Host der Site setzt.
+**The address must name the site.** Frappe chooses the site by the host of the request. `bankbote.targets[n].url` is therefore the address under which the site is known, for example `https://erp.unternehmen-a.example.com`; ERPNext answers the address of a container or an IP address with 404, as long as no reverse proxy in front of it sets the host of the site.
 
-Zum ersten Prüfen gegen ein echtes ERPNext eignet sich eine Kopie der Site mit einem Konto und `backfill-from` auf wenige Tage:
+For a first check against a real ERPNext, a copy of the site with one account and `backfill-from` set to a few days is suitable:
 
-1. Bankbote starten und das Log des ersten Laufs lesen.
-2. In der Kopie die angelegten Bankumsätze ansehen: Unternehmen, Bankkonto, Beträge, Seite, Zweck, Referenz, Gegenkonto, eingereicht.
-3. `curl -X POST http://127.0.0.1:8089/run` und prüfen, dass der zweite Lauf alles als vorhanden zählt.
+1. Start Bankbote and read the log of the first run.
+2. In the copy, look at the bank transactions created: company, bank account, amounts, side, purpose, reference, counterparty account, submitted.
+3. `curl -X POST http://127.0.0.1:8089/run` and check that the second run counts everything as existing.
 
-## Elektronische Kontoauszüge
+## Electronic statements
 
-Hibiscus kann die elektronischen Kontoauszüge (PDF) eines Kontos abrufen und legt sie als Dateien ab, als Vorgabe unter `/data/hibiscus/kontoauszuege/<IBAN>/<Jahr>/<Jahr>-<Nummer>.pdf`, siehe [Hibiscus Server](hibiscus.md#elektronische-kontoauszüge). Eine Schnittstelle dafür hat der Server nicht. Ist `bankbote.statements.directory` gesetzt, liest Bankbote dieses Verzeichnis und hängt jeden Auszug als **private Datei an das Bankkonto** (Bank Account) des Kontos in dessen ERPNext, im Ordner `bankbote.statements.folder` des Dateimanagers (vorgegeben `Home/Kontoauszüge`). Ohne den Schlüssel ändert sich nichts.
+Hibiscus can fetch the electronic statements (PDF) of an account and stores them as files, by default under `/data/hibiscus/kontoauszuege/<IBAN>/<year>/<year>-<number>.pdf`, see [Hibiscus Server](hibiscus.md#electronic-statements). The server has no interface for them. If `bankbote.statements.directory` is set, Bankbote reads this directory and attaches each statement as a **private file to the bank account** (Bank Account) of the account in its ERPNext, in the folder `bankbote.statements.folder` of the File Manager (default `Home/Kontoauszüge`). Without the key, nothing changes.
 
-**In Hibiscus einschalten.** Je Konto in der Web-Konsole „Elektr. Kontoauszüge abrufen“ ankreuzen **und** das Intervall setzen. Das Intervall (`kontoauszug.interval`) steht als Vorgabe auf „nie“, und die Web-Konsole hat kein Feld dafür. Es lässt sich im Desktop-Client von Hibiscus setzen oder in der Datenbank des Servers als Zeile der Tabelle `property` mit dem Namen `meta.konto.<ID des Kontos>.kontoauszug.interval` und einem der Werte `always`, `weekly`, `biweekly` oder `monthly`. Ablageort, Ordner-Vorlage `${iban}/${jahr}` und Namens-Vorlage nicht ändern; Bankbote erwartet als erste Ebene den Ordner mit der IBAN. Aus dem Quelltext von Hibiscus belegt, gegen eine echte Bank nicht geprüft.
+**Turn it on in Hibiscus.** For each account, tick "Elektr. Kontoauszüge abrufen" (fetch electronic statements) in the web console **and** set the interval. The interval (`kontoauszug.interval`) is "nie" (never) by default, and the web console has no field for it. It can be set in the Hibiscus desktop client, or in the server's database as a row of the table `property` with the name `meta.konto.<ID of the account>.kontoauszug.interval` and one of the values `always`, `weekly`, `biweekly` or `monthly`. Do not change the storage location, the folder template `${iban}/${jahr}` or the name template; Bankbote expects the folder with the IBAN as the first level. Shown by the Hibiscus source code, not checked against a real bank.
 
-**Was Bankbote liest:**
+**What Bankbote reads:**
 
-- Unter dem Verzeichnis je Konto den Ordner, dessen Name die IBAN ist, mit allem darunter. Ordner von Konten ohne Zuordnung, Ordner, die keine IBAN sind, und Dateien direkt im Verzeichnis gehen nirgendwohin und stehen in der Zusammenfassung.
-- Nur reguläre Dateien mit einer Endung aus `bankbote.statements.extensions` (vorgegeben `pdf`) und höchstens `bankbote.statements.max-size` (vorgegeben 20 MB). Größere zählen als fehlgeschlagen, andere Endungen als übersprungen.
-- Symbolische Links folgt Bankbote nie, weder beim Suchen noch beim Lesen; ein Link zählt als übersprungen. Versteckte Dateien und Ordner (Name mit `.` am Anfang) übergeht es. Eine Datei, die sich in der letzten Minute geändert hat, wartet auf den nächsten Lauf, weil Hibiscus sie noch schreiben könnte.
-- Das Verzeichnis ist für Bankbote nur lesbar; es schreibt, benennt und löscht dort nie etwas.
+- Under the directory, per account, the folder whose name is the IBAN, with everything below it. Folders of unmapped accounts, folders that are not an IBAN, and files directly in the directory go nowhere and are listed in the summary.
+- Only regular files with an extension from `bankbote.statements.extensions` (default `pdf`) and at most `bankbote.statements.max-size` (default 20 MB). Larger ones count as failed, other extensions as skipped.
+- Bankbote never follows symbolic links, neither when searching nor when reading; a link counts as skipped. It passes over hidden files and folders (name starting with `.`). A file that changed in the last minute waits for the next run, because Hibiscus might still be writing it.
+- The directory is read-only for Bankbote; it never writes, renames or deletes anything there.
 
-**Wann und wie geliefert wird.** Nach den Umsätzen eines Ziels, je Konto, in jedem Lauf alle Auszüge des Kontos, nicht nur die des Fensters. Was ein Auszug kann, hält keinen Umsatz auf. Ein Ziel, das in diesem Lauf für Umsätze angehalten ist, bekommt auch keine Auszüge. Liest der Lauf die Quelle nicht, liefert er auch keine Auszüge.
+**When and how delivery happens.** After the transactions of a target, per account, in every run all statements of the account, not only those of the window. Whatever happens to a statement holds up no transaction. A target that is stopped for transactions in this run gets no statements either. If the run cannot read the source, it delivers no statements either.
 
-- **Schon vorhanden** ist ein Auszug, wenn am Bankkonto eine Datei mit demselben Inhalt hängt, verglichen über `content_hash`, den MD5 des Inhalts, den Frappe beim Hochladen selbst berechnet. Bankbote fragt ERPNext vor dem Hochladen danach und hat keinen eigenen Zustand. Ein zweiter Lauf lädt nichts hoch; derselbe Auszug für zwei Konten kommt an beide; ein Auszug, dessen File-Dokument in ERPNext gelöscht wurde, kommt wieder.
-- **Der Name** in ERPNext ist `<IBAN>_<Dateiname>`, etwa `DE17123456780000000001_2026-010.pdf`. Der Name dient nur dem Menschen: Frappe benennt eine Datei um, wenn der Name auf der Platte schon vergeben ist, und legt gleiche Inhalte nur einmal ab. Beides belegt `ErpNextStatementsIT`.
-- **Geprüft** wird jede Antwort: Die Datei muss privat sein (`is_private`, Adresse unter `/private/files/`), am richtigen Bankkonto hängen, den gesendeten Inhalt tragen und im Ordner liegen. Sonst liefert Bankbote an dieses Ziel in diesem Lauf keine Auszüge mehr.
-- **Der Ordner** wird angelegt, wenn er fehlt, auch mehrere Ebenen unter `Home`; das erlaubt Frappe jedem System User. Lässt ein ERPNext es nicht zu, meldet Bankbote `… does not let the service user create the folder … (HTTP 403); create it there`; dann den Ordner in ERPNext anlegen.
-- **Rechte:** Anhängen braucht Write auf das Bankkonto, siehe [Rechte für Kontoauszüge](#rechte-für-kontoauszüge).
-- Frappe liest jede PDF-Datei beim Hochladen; eine Datei, die keine gültige PDF ist, lehnt es ab (HTTP 500 mit `PdfReadError` oder `PdfStreamError`). Bankbote zählt sie als fehlgeschlagen und liefert die übrigen weiter. Laut Quelltext lehnt Frappe außerdem Dateien über seiner eigenen Grenze ab (System Settings, „Max File Size“, ohne Eintrag 25 MB; `frappe/core/api/file.py`, `get_max_file_size`); `bankbote.statements.max-size` sollte darunter bleiben.
+- **Already existing** is a statement if a file with the same content is attached to the bank account, compared via `content_hash`, the MD5 of the content, which Frappe computes itself on upload. Bankbote asks ERPNext about it before uploading and has no state of its own. A second run uploads nothing; the same statement for two accounts reaches both; a statement whose File document was deleted in ERPNext comes again.
+- **The name** in ERPNext is `<IBAN>_<file name>`, for example `DE17123456780000000001_2026-010.pdf`. The name is only for people: Frappe renames a file if the name is already taken on disk, and stores identical contents only once. `ErpNextStatementsIT` shows both.
+- **Every response is checked:** the file must be private (`is_private`, address under `/private/files/`), be attached to the right bank account, carry the content sent and be in the folder. Otherwise Bankbote delivers no more statements to this target in this run.
+- **The folder** is created if it is missing, even several levels below `Home`; Frappe allows that to every System User. If an ERPNext does not allow it, Bankbote reports `… does not let the service user create the folder … (HTTP 403); create it there`; then create the folder in ERPNext.
+- **Permissions:** attaching needs Write on the bank account, see [Permissions for statements](#permissions-for-statements).
+- Frappe reads every PDF file on upload; it refuses a file that is not a valid PDF (HTTP 500 with `PdfReadError` or `PdfStreamError`). Bankbote counts it as failed and goes on delivering the others. According to the source code, Frappe also refuses files above its own limit (System Settings, "Max File Size", 25 MB without an entry; `frappe/core/api/file.py`, `get_max_file_size`); `bankbote.statements.max-size` should stay below it.
 
-### Strukturierte Bankdaten
+### Structured bank data
 
-Mit der App Bankbote in der Site trägt jeder neue Bankumsatz zusätzlich Ende-zu-Ende-Referenz, Mandatsreferenz, Gläubiger-ID, Geschäftsvorfallcode, Textschlüsselergänzung und Purpose Code vom Hibiscus Server und die Bankreferenz und den zugehörigen Datensatz von PayPal, in eigenen Feldern im zugeklappten Abschnitt „Strukturierte Bankdaten“ ([App](app.md#strukturierte-bankdaten), Quellen in [Architektur](architektur.md#strukturierte-bankdaten)). Die Rolle braucht dafür kein weiteres Recht.
+With the Bankbote app in the site, each new bank transaction additionally carries end-to-end reference, mandate reference, creditor id, business transaction code, transaction code addition and Purpose Code from the Hibiscus Server, and the bank reference and the associated record from PayPal, in fields of their own in the collapsed section "Structured Bank Data" (German UI: "Strukturierte Bankdaten") ([App](app.md#structured-bank-data), sources in [Architecture](architecture.md#structured-bank-data)). The role needs no further permission for this.
 
-**Ein Ziel ohne die App** bekommt seine Umsätze wie bisher, mit allen Feldern von ERPNext und ohne die strukturierten Bankdaten; die Ende-zu-Ende-Referenz steht dort wie immer in `reference_number`. Das ist kein Fehler. Bankbote fragt die App einmal je Ziel und Lauf, bevor es den ersten neuen Umsatz anlegt, und sendet die Felder nur, wenn sie sie nennt; ERPNext würde sie sonst ohne Fehler übergehen. Im Log steht dann einmal je Lauf eine Zeile wie
+**A target without the app** gets its transactions as before, with all fields of ERPNext and without the structured bank data; the end-to-end reference is in `reference_number` there as always. This is not an error. Bankbote asks for the app once per target and run, before it creates the first new transaction, and sends the fields only if the app names them; otherwise ERPNext would pass over them without an error. The log then has, once per run, a line like
 
 ```text
 target unternehmen-a: structured bank data is not stored there: it has no Bankbote app
 ```
 
-und in der Health-Ausgabe beim Ziel `"note": "structured bank data is not stored there: it has no Bankbote app"`. Andere Gründe sind eine ältere App (`its Bankbote app is older and has none`), eine andere API (`its Bankbote app speaks API 2`) oder eine Antwort, die Bankbote nicht lesen kann. Ist die App da und nennt sie nur einen Teil der Felder, etwa weil ein Feld gleichen Namens von Hand angelegt war, nennt der Hinweis die fehlenden Felder. Antwortet `ping` gar nicht, mit HTTP 5xx oder einer Weiterleitung, hält das Ziel für diesen Lauf an wie bei jeder anderen Anfrage.
+and the health output has, for the target, `"note": "structured bank data is not stored there: it has no Bankbote app"`. Other reasons are an older app (`its Bankbote app is older and has none`), a different API (`its Bankbote app speaks API 2`) or a response that Bankbote cannot read. If the app is there and names only some of the fields, for example because a field of the same name had been created by hand, the note names the missing fields. If `ping` does not answer at all, or answers with HTTP 5xx or a redirect, the target stops for this run as with any other request.
 
-**Umsätze, die schon in ERPNext sind**, bekommen die Felder nicht nachträglich: Bankbote ändert keine vorhandene Zeile, und ob ein Umsatz da ist, entscheidet nur `transaction_id`. Nach dem Installieren der App tragen also nur die Umsätze, die danach neu ankommen, strukturierte Bankdaten. Wer sie auf früher gelieferten Zeilen braucht, etwa auf einem Testsystem, kann diese Bankumsätze in ERPNext stornieren und löschen; der nächste Lauf liefert sie, soweit sie im Fenster liegen (`lookback-days`, sonst einmal mit `backfill-from`), neu mit den Feldern. Abgeglichene Zeilen müssen dafür erst aus dem Abgleich gelöst werden; in einem produktiven System mit Buchungen ist das meist nicht ratsam.
+**Transactions that are already in ERPNext** do not get the fields afterwards: Bankbote changes no existing row, and only `transaction_id` decides whether a transaction is there. After installing the app, therefore, only the transactions that arrive afterwards carry structured bank data. If you need them on rows delivered earlier, for example on a test system, you can cancel and delete these bank transactions in ERPNext; the next run delivers them again with the fields, as far as they lie in the window (`lookback-days`, otherwise once with `backfill-from`). Reconciled rows must first be released from the reconciliation; in a production system with postings this is usually not advisable.
 
-### Anhang oder Dokument
+### Attachment or document
 
-Je Ziel wählt `bankbote.targets[n].statement-mode`, wie die Auszüge ankommen ([Konfiguration](konfiguration.md#ziele)):
+Per target, `bankbote.targets[n].statement-mode` chooses how the statements arrive ([Configuration](configuration.md#targets)):
 
-| | `attachment` (Vorgabe) | `document` |
+| | `attachment` (default) | `document` |
 |---|---|---|
-| in ERPNext | private Datei am Bankkonto, im Ordner `bankbote.statements.folder` | ein Dokument „Bank Statement“ (deutsch „Kontoauszug“) je Auszug mit privater Datei, Bankkonto, Unternehmen und, wo der Pfad es hergibt, Jahr und Nummer |
-| braucht | nur ERPNext 16 | die App Bankbote aus diesem Repository in der Site, siehe [App](app.md) |
-| Rechte des Dienstbenutzers | die Rolle oben und Write auf die belieferten Bankkonten durch Teilen, siehe [Rechte für Kontoauszüge](#rechte-für-kontoauszüge) | nur die Rolle „Bankbote“, die die App mitbringt; kein Bankkonto muss geteilt werden |
-| vorhanden ist ein Auszug, wenn | am Bankkonto eine Datei mit seinem MD5 (`content_hash`) hängt | das Bankkonto ein Bank Statement mit seinem SHA-256 (`content_sha256`) hat |
-| Ordner im Dateimanager | wird angelegt, wenn er fehlt | keiner |
-| wer ihn sieht | wer das Bankkonto lesen darf | wer Bank Statement lesen darf: Accounts User, Accounts Manager, Auditor, System Manager und die Rolle Bankbote (DocType der App); eine User Permission auf Company beschränkt das |
+| in ERPNext | private file on the bank account, in the folder `bankbote.statements.folder` | one "Bank Statement" document (German "Kontoauszug") per statement with private file, bank account, company and, where the path provides them, year and number |
+| needs | only ERPNext 16 | the Bankbote app from this repository in the site, see [App](app.md) |
+| permissions of the service user | the role above and Write on the bank accounts delivered to, by sharing, see [Permissions for statements](#permissions-for-statements) | only the role "Bankbote" that the app brings; no bank account needs to be shared |
+| a statement exists if | a file with its MD5 (`content_hash`) is attached to the bank account | the bank account has a Bank Statement with its SHA-256 (`content_sha256`) |
+| folder in the File Manager | is created if it is missing | none |
+| who sees it | whoever may read the bank account | whoever may read Bank Statement: Accounts User, Accounts Manager, Auditor, System Manager and the role Bankbote (DocType of the app); a User Permission on Company restricts this |
 
-**Im Modus `document`** fragt Bankbote je Ziel und Lauf vor dem ersten Auszug die App (`bankbote.api.ping`), wenn es sie nicht schon für die Umsätze dieses Laufs gefragt hat. Fehlt sie, hat sie eine andere Version der Schnittstelle als 1 oder antwortet sie unlesbar, bekommt das Ziel in diesem Lauf keine Auszüge, und die Zusammenfassung nennt den Grund, etwa `ERPNext unternehmen-a has no Bankbote app: its ping answered HTTP 417; install the app there or use the statement mode attachment`. Die Umsätze sind dann schon geliefert. Bankbote hängt in diesem Fall nie ersatzweise Dateien an. Dann liest es die Bank Statements des Bankkontos (Name und `content_sha256`) und übergibt jeden fehlenden Auszug mit `bankbote.api.deliver_statement`: Bankkonto, Datei mit ihrem Namen an der Quelle (etwa `2026-010.pdf`), Pfad unter dem Ordner des Kontos (`source_path`, etwa `2026/2026-010.pdf`) und Jahr und Nummer nur, wenn der Pfad der Vorgabe von Hibiscus folgt ([Hibiscus Server](hibiscus.md#elektronische-kontoauszüge)). Jede Antwort wird geprüft: richtiges Bankkonto, der gesendete SHA-256, eine private Datei unter `/private/files/`. Sonst bekommt das Ziel in diesem Lauf keine Auszüge mehr.
+**In the mode `document`**, Bankbote asks the app (`bankbote.api.ping`) per target and run before the first statement, if it has not already asked it for the transactions of this run. If the app is missing, has an interface version other than 1, or answers unreadably, the target gets no statements in this run, and the summary names the reason, for example `ERPNext unternehmen-a has no Bankbote app: its ping answered HTTP 417; install the app there or use the statement mode attachment`. The transactions have already been delivered by then. In this case Bankbote never attaches files as a substitute. Otherwise it reads the Bank Statements of the bank account (name and `content_sha256`) and hands over each missing statement with `bankbote.api.deliver_statement`: bank account, file with its name at the source (for example `2026-010.pdf`), path below the account's folder (`source_path`, for example `2026/2026-010.pdf`), and year and number only if the path follows the Hibiscus default ([Hibiscus Server](hibiscus.md#electronic-statements)). Every response is checked: the right bank account, the SHA-256 sent, a private file under `/private/files/`. Otherwise the target gets no more statements in this run.
 
-| Antwort der App | Folge |
+| Response of the app | Consequence |
 |---|---|
-| HTTP 403 | die Auszüge dieses Kontos, mit dem Hinweis auf die Rolle Bankbote und das Leserecht auf das Bankkonto |
-| HTTP 404, Bankkonto unbekannt | die Auszüge dieses Kontos |
-| HTTP 417: kein Bankkonto des Unternehmens, keine oder leere Datei, keine lesbare PDF, Jahr außerhalb 1000 bis 9999, Endung, die die System Settings nicht erlauben, größer als „Max File Size“ der System Settings | nur diese Datei |
-| HTTP 413: die Anfrage ist größer als `max_file_size` der Site (`site_config.json`, ohne Eintrag 25 MB); Frappe bricht sie ab, bevor die App sie sieht | nur diese Datei, mit der Meldung `… refused a statement as larger than the site accepts (HTTP 413); raise max_file_size of the site or lower bankbote.statements.max-size` |
-| `created: false`, obwohl die Liste ihn nicht zeigte | zählt als vorhanden: ein anderer Lauf hat ihn inzwischen geliefert |
-| anderes Bankkonto, anderer SHA-256, nicht privat | keine Auszüge mehr an dieses Ziel in diesem Lauf |
+| HTTP 403 | the statements of this account, with the note on the role Bankbote and the Read permission on the bank account |
+| HTTP 404, bank account unknown | the statements of this account |
+| HTTP 417: no bank account of the company, no file or an empty file, no readable PDF, year outside 1000 to 9999, extension that the System Settings do not allow, larger than "Max File Size" of the System Settings | only this file |
+| HTTP 413: the request is larger than `max_file_size` of the site (`site_config.json`, 25 MB without an entry); Frappe aborts it before the app sees it | only this file, with the message `… refused a statement as larger than the site accepts (HTTP 413); raise max_file_size of the site or lower bankbote.statements.max-size` |
+| `created: false`, although the list did not show it | counts as existing: another run has delivered it in the meantime |
+| a different bank account, a different SHA-256, not private | no more statements to this target in this run |
 
-Ein gelöschtes Bank Statement kommt beim nächsten Lauf wieder, wie eine gelöschte Datei im Modus `attachment`. Im Log steht bei einem Konto eines solchen Ziels `statements as documents: found …` statt `statements: found …`, im Health-Endpunkt beim Ziel `"statementMode": "document"`.
+A deleted Bank Statement comes again in the next run, like a deleted file in the mode `attachment`. For an account of such a target, the log has `statements as documents: found …` instead of `statements: found …`, and the health endpoint has `"statementMode": "document"` for the target.
 
-**Was die Suite `erpnextTest` (`ErpNextStatementDocumentsIT`) in einem echten ERPNext 16.61 mit der App aus diesem Repository belegt:**
+**What the suite `erpnextTest` (`ErpNextStatementDocumentsIT`) shows in a real ERPNext 16.61 with the app from this repository:**
 
-- Eine Site ohne die App beantwortet `bankbote.api.ping` mit HTTP 417 und `ValidationError` (Frappe 16, `frappe/handler.py`, `execute_cmd`, und `frappe/__init__.py`, `get_attr`) und die Liste `Bank Statement` mit 403, weil Frappe das Recht vor dem DocType prüft; Bankbote fragt sie nur nach einem erfolgreichen `ping` und liefert ohne App keine Auszüge.
-- Mit der App antwortet `ping` auf GET mit `app`, der Version der App, `api` 1 und den Feldern der strukturierten Bankdaten (`bank_transaction_fields`), genau denen, die der nachgebaute ERPNext der Unit-Tests nennt, auf POST mit 403.
-- Mit der Rolle der App allein legt Bankbote einen eingereichten Bankumsatz mit Ende-zu-Ende-Referenz, Mandatsreferenz, Gläubiger-ID, Geschäftsvorfallcode, Textschlüsselergänzung und Purpose Code an; ein zweiter Lauf findet ihn und ändert ihn nicht. Ohne die App übergeht ERPNext dieselben Felder beim Anlegen mit HTTP 200 (`ErpNextIT`).
-- Die Rolle „Bankbote“ der App allein genügt: Bankbote liest die Bankkonten und Bank Statements und legt Auszüge an, ohne dass ein Bankkonto mit dem Dienstbenutzer geteilt ist und ohne Ordner im Dateimanager. Ein Bankkonto ändern kann der Schlüssel nicht (403).
-- Ein Bank Statement hat einen zufälligen Namen aus zehn Zeichen, das Unternehmen des Bankkontos, Jahr und Nummer aus dem Pfad oder 0, den Titel `<Bankkonto> <Jahr>/<Nummer>` oder `<Bankkonto> <Dateiname>`, und eine private Datei, die an ihm im Feld `file` hängt. Ein Dateiname mit Umlauten kommt über `filename*` unverändert an.
-- Ein Benutzer mit nur der Rolle Accounts User liest Liste, Dokument und Datei und bekommt 403 beim Anlegen, Ändern und Löschen.
-- Ein zweiter Lauf liefert nichts. Derselbe Auszug im Ordner zweier Konten wird zwei Bank Statements; wird eines gelöscht, bleibt die Datei des anderen abrufbar, und der nächste Lauf liefert genau das gelöschte neu.
-- Die Antworten: `created` als Wahrheitswert, `is_private` als Zahl 1, der SHA-256 in 64 Kleinbuchstaben, die Datei unter `/private/files/`; derselbe Inhalt noch einmal gibt `created: false` und dasselbe Dokument, zwei gleiche Lieferungen zugleich ergeben ein Dokument. 404 für ein unbekanntes Bankkonto, 417 für ein Bankkonto, das keines des Unternehmens ist, eine leere Datei, keine lesbare PDF, ein Jahr außerhalb des Bereichs und eine ausdrücklich gesendete 0, 413 für eine Anfrage über 25 MB.
+- A site without the app answers `bankbote.api.ping` with HTTP 417 and `ValidationError` (Frappe 16, `frappe/handler.py`, `execute_cmd`, and `frappe/__init__.py`, `get_attr`) and the list `Bank Statement` with 403, because Frappe checks the permission before the DocType; Bankbote asks for it only after a successful `ping` and delivers no statements without the app.
+- With the app, `ping` answers GET with `app`, the version of the app, `api` 1 and the fields of the structured bank data (`bank_transaction_fields`), exactly those that the fake ERPNext of the unit tests names, and answers POST with 403.
+- With the app's role alone, Bankbote creates a submitted bank transaction with end-to-end reference, mandate reference, creditor id, business transaction code, transaction code addition and Purpose Code; a second run finds it and does not change it. Without the app, ERPNext passes over the same fields on creation with HTTP 200 (`ErpNextIT`).
+- The app's role "Bankbote" alone is enough: Bankbote reads the bank accounts and Bank Statements and creates statements, without any bank account shared with the service user and without a folder in the File Manager. The key cannot change a bank account (403).
+- A Bank Statement has a random name of ten characters, the company of the bank account, year and number from the path or 0, the title `<bank account> <year>/<number>` or `<bank account> <file name>`, and a private file attached to it in the field `file`. A file name with umlauts arrives unchanged via `filename*`.
+- A user with only the role Accounts User reads list, document and file and gets 403 on create, change and delete.
+- A second run delivers nothing. The same statement in the folders of two accounts becomes two Bank Statements; if one is deleted, the file of the other stays retrievable, and the next run delivers exactly the deleted one again.
+- The responses: `created` as a boolean, `is_private` as the number 1, the SHA-256 in 64 lower-case characters, the file under `/private/files/`; the same content again gives `created: false` and the same document, and two identical deliveries at the same time result in one document. 404 for an unknown bank account, 417 for a bank account that is not one of the company, an empty file, no readable PDF, a year outside the range and an explicitly sent 0, 413 for a request over 25 MB.
 
-Nicht in dieser Suite belegt, sondern in den Tests der App ([App](app.md)): 403 für ein Bankkonto, das der Dienstbenutzer wegen einer User Permission nicht lesen darf, die Einschränkung durch User Permissions auf Company, die Endungen und „Max File Size“ der System Settings, PDF-Dateien mit JavaScript.
+Not shown in this suite but in the tests of the app ([App](app.md)): 403 for a bank account that the service user may not read because of a User Permission, the restriction by User Permissions on Company, the extensions and "Max File Size" of the System Settings, PDF files with JavaScript.
 
-**Nachholen.** Ein fehlgeschlagener Auszug macht den Lauf nicht erfolgreich (Health `DOWN`), hält aber ein [Nachholen](#nachholen) nicht offen: Das Nachholen betrifft das Fenster der Umsätze, und Auszüge werden in jedem Lauf alle betrachtet.
+**Backfill.** A failed statement makes the run unsuccessful (health `DOWN`), but does not keep a [backfill](#backfill) open: the backfill concerns the window of the transactions, and statements are all considered in every run.
 
 ## PayPal
 
-> **Die PayPal-Quelle ist nie gegen ein echtes PayPal-Konto gelaufen.** Vor dem ersten echten Lauf die [Prüfliste](paypal.md#prüfliste-vor-dem-ersten-echten-lauf) an einer Kopie der Site durchgehen.
+> **The PayPal source has never run against a real PayPal account.** Before the first real run, go through the [checklist](paypal.md#checklist-before-the-first-real-run) on a copy of the site.
 
-1. Bei PayPal im Developer Dashboard mit dem Geschäftskonto eine REST-App nur für Bankbote anlegen und Client-ID und Secret je in eine Datei schreiben, siehe [PayPal](paypal.md#scopes-und-die-app-bei-paypal).
-2. Die Händler-ID (Payer-ID) aus den Kontoeinstellungen von PayPal unter `bankbote.paypal.merchants[n].merchant-id` eintragen, dazu je Währung ein Konto unter `bankbote.accounts` mit `paypal`, `currency` und `target`, siehe [Konfiguration](konfiguration.md#paypal).
-3. In ERPNext die Bank „PayPal“, je Währung ein Sachkonto in dieser Währung und ein Bankkonto des Unternehmens ohne IBAN mit `PAYPAL:<HÄNDLER-ID>:<WÄHRUNG>` in *Bank Account No* anlegen, siehe [Einrichten in ERPNext](paypal.md#einrichten-in-erpnext).
-4. **Netzwerk:** Bankbote braucht ausgehend HTTPS zu `api-m.paypal.com` (Port 443), für die Sandbox zu `api-m.sandbox.paypal.com`, sonst nichts von PayPal; PayPal ruft Bankbote nie auf.
+1. At PayPal, in the Developer Dashboard, create a REST app just for Bankbote with the business account and write the client ID and secret each into a file, see [PayPal](paypal.md#scopes-and-the-app-at-paypal).
+2. Enter the merchant id (Payer ID) from PayPal's account settings under `bankbote.paypal.merchants[n].merchant-id`, and per currency an account under `bankbote.accounts` with `paypal`, `currency` and `target`, see [Configuration](configuration.md#paypal).
+3. In ERPNext, create the bank "PayPal", per currency a ledger account in this currency, and a bank account of the company without an IBAN with `PAYPAL:<MERCHANT-ID>:<CURRENCY>` in *Bank Account No*, see [Setting up in ERPNext](paypal.md#setting-up-in-erpnext).
+4. **Network:** outbound, Bankbote needs HTTPS to `api-m.paypal.com` (port 443), for the sandbox to `api-m.sandbox.paypal.com`, and nothing else from PayPal; PayPal never calls Bankbote.
 
-Die Umsätze von PayPal kommen mit jedem Lauf: nach dem Start, nach Zeitplan und nach jeder Benachrichtigung des Hibiscus Servers; einen eigenen Zeitplan für PayPal gibt es nicht. Ohne Hibiscus Server reicht der Zeitplan (`bankbote.schedule`, vorgegeben stündlich).
+The PayPal transactions come with every run: after startup, by schedule and after every notification from the Hibiscus Server; there is no schedule of its own for PayPal. Without a Hibiscus Server, the schedule is enough (`bankbote.schedule`, default hourly).
 
-Im Log steht je Lauf eine Zeile je Quelle und je Konto, etwa:
+The log has one line per source and per account per run, for example:
 
 ```text
 source paypal-AB…MN: 2 account(s); read 2 of 2 pieces of the range
 target unternehmen-a account PAYPAL:AB…MN:EUR: found 6, delivered 5, existing 0, pending 1, failed 0, with bank id 0; denied 0, holds 2, releases 2, unresolved releases 0, outside window 0, balance matches
 ```
 
-Die Zähler nach dem Semikolon sagt die PayPal-Quelle; keiner von ihnen ist in `found` enthalten, außer den ungeklärten Freigaben, die zugleich unter `found` und `failed` zählen:
+The counters after the semicolon come from the PayPal source; none of them is included in `found`, except the unresolved releases, which count under both `found` and `failed`:
 
-| Zähler | Bedeutung |
+| Counter | Meaning |
 |---|---|
-| `pending` | vorgemerkte Datensätze (`P`), die später noch gebucht werden können, auch ein Einbehalt, dessen Freigabe noch nicht gelesen ist; nie geliefert |
-| `denied` | abgelehnte Datensätze (`D`); nie geliefert |
-| `holds` | Einbehalte (`P`), deren Freigabe in derselben Lesung steht; nie geliefert und nicht mehr unter `pending` |
-| `releases` | Freigaben eines Einbehalts, der in der Lesung oder den 29 Tagen davor steht; nie geliefert |
-| `unresolved releases` | Datensätze, die wie eine Freigabe aussehen, aber keinem Einbehalt zuzuordnen sind; nie geliefert, zählen auch als `failed`, das Konto ist nicht erfolgreich |
-| `outside window` | Datensätze, die PayPal für das erweiterte Fenster lieferte, die aber außerhalb des Fensters begannen |
-| `balance` | Abgleich des Saldos: `matches`, `differs` oder `not checked` |
+| `pending` | pending records (`P`) that may still be booked later, including a hold whose release has not been read yet; never delivered |
+| `denied` | denied records (`D`); never delivered |
+| `holds` | holds (`P`) whose release is in the same reading; never delivered and no longer under `pending` |
+| `releases` | releases of a hold that is in the reading or in the 29 days before it; never delivered |
+| `unresolved releases` | records that look like a release but cannot be matched to any hold; never delivered, also count as `failed`, the account is not successful |
+| `outside window` | records that PayPal delivered for the extended window but that started outside the window |
+| `balance` | balance check: `matches`, `differs` or `not checked` |
 
-Was als Einbehalt und Freigabe gilt: [Einbehalte und ihre Freigaben](paypal.md#einbehalte-und-ihre-freigaben).
+What counts as a hold and a release: [Holds and their releases](paypal.md#holds-and-their-releases).
 
-Im Health-Endpunkt steht bei einem PayPal-Konto `"account": "PAYPAL:AB…MN:EUR"` statt `iban`, dazu `"denied"`, `"holds"`, `"releases"`, `"unresolvedReleases"`, `"outsideWindow"` und `"balance"` (`matches`, `differs` oder `not checked`), bei der Quelle `"notes"` mit den Hinweisen zum Zeitraum. Ein Abgleich mit `differs` macht `delivery` bei `bankbote.paypal.balance-check: enforce` zu `DOWN`, siehe [Abgleich des Saldos](paypal.md#abgleich-des-saldos).
+In the health endpoint, a PayPal account has `"account": "PAYPAL:AB…MN:EUR"` instead of `iban`, plus `"denied"`, `"holds"`, `"releases"`, `"unresolvedReleases"`, `"outsideWindow"` and `"balance"` (`matches`, `differs` or `not checked`), and the source has `"notes"` with the notes on the period. A balance check with `differs` turns `delivery` to `DOWN` with `bankbote.paypal.balance-check: enforce`, see [Balance check](paypal.md#balance-check).
 
-Fällt PayPal aus oder passen die Zugangsdaten nicht zur Händler-ID, bekommt nur dieser Händler nichts, siehe [Eine Quelle fällt aus](#eine-quelle-fällt-aus); die Meldung nennt den Händler maskiert, den HTTP-Status und den Namen des Fehlers bei PayPal.
+If PayPal fails or the credentials do not match the merchant id, only this merchant gets nothing, see [A source fails](#a-source-fails); the message names the merchant masked, the HTTP status and the name of the error at PayPal.
 
-## Nachholen
+## Backfill
 
-Bankbote schaut je Lauf `lookback-days` Tage zurück. Für ältere Umsätze, etwa beim ersten Einrichten, `bankbote.backfill-from` setzen und Bankbote neu starten:
+Each run, Bankbote looks back `lookback-days` days. For older transactions, for example at first setup, set `bankbote.backfill-from` and restart Bankbote:
 
 ```bash
 docker run … ghcr.io/encircle360-oss/bankbote-connector:<version> --bankbote.backfill-from=2026-01-01
 ```
 
-Jeder Lauf nach dem Start geht bis dorthin zurück, bis einer davon ganz durchgegangen ist: Jede Quelle ließ sich lesen, und jedes Ziel und jedes Konto lief ohne Fehler bei den Umsätzen; [Kontoauszüge](#elektronische-kontoauszüge) zählen dafür nicht. Erst danach gilt wieder `lookback-days`, und das Log meldet einmal `the backfill from 2026-01-01 is complete; runs go back 14 days from now on`. Bis dahin nennt die Zeile am Ende jedes Laufs den Tag (`run from 2026-01-01 …`), und der Health-Endpunkt zeigt `backfillFrom`, siehe [Health und Log](#health-und-log).
+Every run after startup goes back that far until one of them has gone through completely: every source could be read, and every target and every account ran without errors in the transactions; [statements](#electronic-statements) do not count for this. Only then does `lookback-days` apply again, and the log reports once `the backfill from 2026-01-01 is complete; runs go back 14 days from now on`. Until then, the line at the end of each run names the day (`run from 2026-01-01 …`), and the health endpoint shows `backfillFrom`, see [Health and log](#health-and-log).
 
-Mit mehreren Quellen bleibt das Nachholen offen, bis ein Lauf ab `backfill-from` alle gelesen hat; die Konten einer Quelle, die gelesen wurde, bekommen ihre älteren Umsätze schon vorher, und was dann schon in ERPNext ist, überspringen die späteren Läufe.
+With several sources, the backfill stays open until a run from `backfill-from` has read all of them; the accounts of a source that was read get their older transactions earlier, and the later runs skip what is already in ERPNext by then.
 
-Neben einem Hibiscus Server, der noch startet, scheitert der erste Lauf oft, weil der Server noch nicht antwortet (siehe [Der Hibiscus Server](#der-hibiscus-server)). Das Nachholen übernimmt dann der wiederholte Lauf oder der nächste Lauf nach einer Benachrichtigung oder dem Zeitplan. Ebenso bekommt ein Ziel, das beim ersten Lauf nicht erreichbar war, die älteren Umsätze, sobald es wieder antwortet.
+Next to a Hibiscus Server that is still starting, the first run often fails because the server does not answer yet (see [The Hibiscus Server](#the-hibiscus-server)). The repeated run, or the next run after a notification or by schedule, then takes over the backfill. Likewise, a target that was unreachable during the first run gets the older transactions as soon as it answers again.
 
-Was schon in ERPNext ist, wird übersprungen; das Nachholen lässt sich also gefahrlos wiederholen. Ein bleibender Fehler, etwa ein Umsatz, der sich nicht lesen lässt, oder ein Ziel, das dauerhaft ausfällt, lässt deshalb jeden Lauf den ganzen Zeitraum ab `backfill-from` erneut lesen. Das schadet nicht, dauert aber; dann die Ursache beheben oder `backfill-from` entfernen.
+What is already in ERPNext is skipped, so the backfill can be repeated safely. A lasting error, for example a transaction that cannot be read or a target that fails permanently, therefore makes every run read the whole period from `backfill-from` again. This does no harm but takes time; then fix the cause or remove `backfill-from`.
 
-Ist das Nachholen fertig, den Schlüssel aus der Konfiguration entfernen. Sonst holt jeder Neustart den ganzen Zeitraum noch einmal nach, harmlos, aber langsam. Der Hibiscus Server gibt höchstens 9999 Tage zurück, PayPal drei Jahre; einen älteren Beginn schneidet die PayPal-Quelle dort ab und nennt das im Bericht. Ein Abgleich des Saldos mit `differs` hält das Nachholen nicht offen.
+When the backfill is done, remove the key from the configuration. Otherwise every restart backfills the whole period again, harmless but slow. The Hibiscus Server returns at most 9999 days, PayPal three years; the PayPal source cuts off an earlier start there and says so in the report. A balance check with `differs` does not keep the backfill open.
 
-## Health und Log
+## Health and log
 
-`GET http://127.0.0.1:8089/actuator/health` zeigt unter `components.delivery` den letzten Lauf:
+`GET http://127.0.0.1:8089/actuator/health` shows the last run under `components.delivery`:
 
 ```json
 {
@@ -330,31 +330,31 @@ Ist das Nachholen fertig, den Schlüssel aus der Konfiguration entfernen. Sonst 
 }
 ```
 
-`delivery` ist `DOWN`, wenn der letzte Lauf einen Fehler hatte, sonst `UP`; der Gesamtstatus folgt ihm. `sources` nennt jede Quelle des Laufs mit der Zahl ihrer Konten und, wenn sie sich nicht lesen ließ, dem Fehler; `sourceError` fasst ihn zusammen, mit einer Quelle als deren Meldung wie bisher, mit mehreren jede mit ihrem Namen davor. `note` steht bei einem Ziel nur, wenn es nicht alle [strukturierten Bankdaten](#strukturierte-bankdaten) speichert; es macht das Ziel nicht `DOWN`. Ein Konto mit IBAN steht mit `iban`, ein Konto mit Kontonummer statt IBAN mit `account`, etwa `"account": "WALLET:AB…MN:EUR"`, beide maskiert, siehe [Architektur](architektur.md#kontoschlüssel); ein Konto ohne Zuordnung nennt dazu seine Quelle (`source`). Solange ein [Nachholen](#nachholen) aussteht, steht neben `running` noch `"backfillFrom": "2026-01-01"` mit dem Tag aus `bankbote.backfill-from`; ohne Nachholen und sobald es fertig ist, fehlt der Eintrag. Dieser Endpunkt mit allen Einzelheiten ist nur auf `127.0.0.1:8089` erreichbar, also aus dem Namespace, in Kubernetes etwa mit `kubectl port-forward`.
+`delivery` is `DOWN` if the last run had an error, otherwise `UP`; the overall status follows it. `sources` names each source of the run with the number of its accounts and, if it could not be read, the error; `sourceError` sums it up: with one source as its message, as before, with several sources each with its name in front. `note` appears for a target only if it does not store all [structured bank data](#structured-bank-data); it does not make the target `DOWN`. An account with an IBAN appears with `iban`, an account with an account number instead of an IBAN with `account`, for example `"account": "WALLET:AB…MN:EUR"`, both masked, see [Architecture](architecture.md#account-keys); an unmapped account also names its source (`source`). As long as a [backfill](#backfill) is pending, `"backfillFrom": "2026-01-01"` with the day from `bankbote.backfill-from` appears next to `running`; without a backfill, and as soon as it is done, the entry is absent. This endpoint with all details can only be reached on `127.0.0.1:8089`, that is from within the namespace, in Kubernetes for example with `kubectl port-forward`.
 
-### Proben
+### Probes
 
-`/actuator/health/liveness` und `/actuator/health/readiness` hängen nicht vom letzten Lauf ab und zeigen nur ihren Status, `{"status":"UP"}` mit HTTP 200, sonst `DOWN` mit HTTP 503. Auf `127.0.0.1:8089` antworten sie immer.
+`/actuator/health/liveness` and `/actuator/health/readiness` do not depend on the last run and show only their status, `{"status":"UP"}` with HTTP 200, otherwise `DOWN` with HTTP 503. On `127.0.0.1:8089` they always answer.
 
-Für Proben von außerhalb des Namespaces, etwa eine `httpGet`-Probe des kubelet, hat das Image einen **Probe-Port**, als Vorgabe aus. `bankbote.probes.port` (Umgebungsvariable `BANKBOTE_PROBES_PORT`) schaltet ihn ein; er lauscht auf allen Adressen des Namespaces oder auf `bankbote.probes.address`:
+For probes from outside the namespace, for example an `httpGet` probe of the kubelet, the image has a **probe port**, off by default. `bankbote.probes.port` (environment variable `BANKBOTE_PROBES_PORT`) turns it on; it listens on all addresses of the namespace or on `bankbote.probes.address`:
 
-| Adresse | Pfad | Antwort |
+| Address | Path | Response |
 |---|---|---|
-| `127.0.0.1:8089` | `/notify`, `/run` (POST) | löst einen Lauf aus, siehe [Sicherheit](sicherheit.md#die-endpunkte) |
-| `127.0.0.1:8089` | `/actuator/health` | der letzte Lauf mit Namen der Ziele, maskierten IBANs, Zählern und Fehlermeldungen |
-| `127.0.0.1:8089` | `/actuator/health/liveness`, `/actuator/health/readiness` | nur der Status |
-| Probe-Port, alle Adressen | `GET`/`HEAD` `/actuator/health/liveness`, `/actuator/health/readiness` | nur der Status |
-| Probe-Port, alle Adressen | alles andere, auch `/run`, `/notify` und `/actuator/health` | HTTP 404 ohne Inhalt |
+| `127.0.0.1:8089` | `/notify`, `/run` (POST) | triggers a run, see [Security](security.md#the-endpoints) |
+| `127.0.0.1:8089` | `/actuator/health` | the last run with names of the targets, masked IBANs, counters and error messages |
+| `127.0.0.1:8089` | `/actuator/health/liveness`, `/actuator/health/readiness` | only the status |
+| probe port, all addresses | `GET`/`HEAD` `/actuator/health/liveness`, `/actuator/health/readiness` | only the status |
+| probe port, all addresses | everything else, including `/run`, `/notify` and `/actuator/health` | HTTP 404 without content |
 
-Der Probe-Port ist ein zweiter Listener desselben Servers. Er vergleicht Methode und Pfad genau, so wie sie ankommen; eine andere Schreibweise, ein Schrägstrich am Ende oder ein Parameter im Pfad bekommt 404. Der Port 8089 bleibt auf Loopback; `/notify` und `/run` sind von außerhalb des Namespaces nicht erreichbar, auch nicht über den Probe-Port. Der Rauchtest der CI prüft das auf beiden Plattformen von außerhalb des Containers.
+The probe port is a second listener of the same server. It compares method and path exactly as they arrive; a different spelling, a trailing slash or a parameter in the path gets 404. Port 8089 stays on loopback; `/notify` and `/run` cannot be reached from outside the namespace, not even through the probe port. The CI smoke test checks this on both platforms from outside the container.
 
-**Kein eigener Management-Server.** Spring Boots `management.server.port` und `management.server.address` lehnt Bankbote beim Start ab. Das native Image legt beim Bauen fest, ob der Actuator einen eigenen Server hat; gebaut ist es ohne. Bis 0.1.0 wurde `management.server.port` darum stillschweigend übergangen, und zusammen mit `management.server.address` brach der Start mit `Management-specific server address cannot be configured as the management server is not listening on a separate port` ab. Ein eigener Management-Server hätte außerdem den ganzen Health-Endpunkt mit dem letzten Lauf nach außen gegeben und ihn von Port 8089 genommen; der Probe-Port gibt nur die beiden Proben frei.
+**No separate management server.** Bankbote rejects Spring Boot's `management.server.port` and `management.server.address` at startup. The native image fixes at build time whether the Actuator has a server of its own; it is built without one. Up to 0.1.0, `management.server.port` was therefore silently ignored, and together with `management.server.address` startup aborted with `Management-specific server address cannot be configured as the management server is not listening on a separate port`. A separate management server would also have exposed the whole health endpoint with the last run and taken it away from port 8089; the probe port exposes only the two probes.
 
-### Eine Quelle fällt aus
+### A source fails
 
-Mit mehreren Quellen trifft der Ausfall einer Quelle nur die zugeordneten Konten, die sie halten kann; der Hibiscus Server hält nur Konten mit IBAN. Diese Konten stehen mit `the source <Name> could not be read in this run` im Bericht, die Konten der anderen Quellen gehen im selben Lauf durch. Der Lauf ist nicht erfolgreich (Health `DOWN`), wird einmal nach `bankbote.notify-delay` wiederholt und hält ein [Nachholen](#nachholen) offen. Lässt sich keine Quelle lesen, fragt der Lauf kein Ziel, wie mit einer Quelle allein. Bietet mehr als eine Quelle dasselbe Konto an, bekommt es nichts (`the sources … each have an account with this IBAN`); das ist ein Fehler der Einrichtung, den ein Mensch beheben muss.
+With several sources, the failure of one source affects only the mapped accounts it can hold; the Hibiscus Server holds only accounts with an IBAN. These accounts appear in the report with `the source <name> could not be read in this run`; the accounts of the other sources go through in the same run. The run is not successful (health `DOWN`), is repeated once after `bankbote.notify-delay` and keeps a [backfill](#backfill) open. If no source can be read, the run asks no target, as with a single source. If more than one source offers the same account, it gets nothing (`the sources … each have an account with this IBAN`); this is a setup error that a person must fix.
 
-Das Log hat je Lauf eine Zeile je Konto und Ziel, eine je Konto ohne Zuordnung und eine Schlusszeile; mit mehreren Quellen vorneweg eine je Quelle, `source hibiscus: 5 account(s)` oder `source <Name> cannot be read: …`, und bei einem Konto ohne Zuordnung den Namen der Quelle (`id 5 at the source hibiscus`):
+Per run, the log has one line per account and target, one per unmapped account and a final line; with several sources, first one per source, `source hibiscus: 5 account(s)` or `source <name> cannot be read: …`, and for an unmapped account the name of the source (`id 5 at the source hibiscus`):
 
 ```text
 target unternehmen-a account DE17…0001: found 12, delivered 3, existing 8, pending 1, failed 0, with bank id 11
@@ -362,7 +362,7 @@ account DE06…0005 (id 5 at the source) is mapped to no target; its 4 transacti
 run from 2026-11-13 succeeded in 2104 ms
 ```
 
-Mit [Kontoauszügen](#elektronische-kontoauszüge) hängt an jeder Zeile eines Kontos deren Zusammenfassung, und Dateien ohne Konto bekommen eigene Zeilen:
+With [statements](#electronic-statements), each line of an account carries their summary at the end, and files without an account get lines of their own:
 
 ```text
 target unternehmen-a account DE17…0001: found 12, delivered 3, existing 8, pending 1, failed 0, with bank id 11; statements: found 4, delivered 1, existing 3, skipped 0, failed 0
@@ -370,13 +370,13 @@ the statements of account DE06…0005 are mapped to no target; its 2 file(s) go 
 1 file(s) of the statements directory are not below a directory named by a valid IBAN; they go nowhere
 ```
 
-Im Health-Endpunkt steht dann je Konto `"statements": {"found": 4, "delivered": 1, "existing": 3, "skipped": 0, "failed": 0, "error": null}` und im Lauf `"unmappedStatements": [{"iban": "DE06…0005", "files": 2}]`, mit `none` für Dateien, die unter keinem Ordner mit gültiger IBAN liegen. `skipped` zählt Einträge, die kein Auszug sind (andere Endung, Link, keine reguläre Datei), und macht den Lauf nicht fehlerhaft; `failed` zählt Auszüge, die nicht geliefert wurden, und macht ihn fehlerhaft. Ohne Kontoauszüge fehlen diese Einträge ganz. Namen von Dateien, Pfade und Inhalte stehen nie im Log oder im Health-Endpunkt.
+The health endpoint then has, per account, `"statements": {"found": 4, "delivered": 1, "existing": 3, "skipped": 0, "failed": 0, "error": null}` and, in the run, `"unmappedStatements": [{"iban": "DE06…0005", "files": 2}]`, with `none` for files that are not below any folder with a valid IBAN. `skipped` counts entries that are not a statement (other extension, link, not a regular file) and does not make the run fail; `failed` counts statements that were not delivered and makes it fail. Without statements, these entries are absent entirely. File names, paths and contents never appear in the log or in the health endpoint.
 
-`with bank id` (im Health-Endpunkt `withBankId`) zählt die gebuchten Umsätze, denen die Bank eine eigene Transaktions-ID gegeben hat; steht dort bei einem Konto immer 0, liefert die Bank keine, und die `transaction_id` folgt aus dem Inhalt, siehe [Architektur](architektur.md#die-kennung-transaction_id). Fehler stehen als `WARN` mit Grund, etwa `ERPNext unternehmen-b is unavailable (HTTP 503)`. Das Log enthält nie Geheimnisse, volle IBANs oder Kontonummern, Beträge, Verwendungszwecke, Namen oder IDs, die eine Quelle einem Umsatz gibt; ein Umsatz, der sich selbst kennzeichnet, steht dort nur mit seiner `transaction_id`.
+`with bank id` (in the health endpoint `withBankId`) counts the booked transactions to which the bank has given a transaction id of its own; if it always shows 0 for an account, the bank provides none, and the `transaction_id` follows from the content, see [Architecture](architecture.md#the-identifier-transaction_id). Errors appear as `WARN` with a reason, for example `ERPNext unternehmen-b is unavailable (HTTP 503)`. The log never contains secrets, full IBANs or account numbers, amounts, purpose texts, names or IDs that a source gives a transaction; a transaction that identifies itself appears there only with its `transaction_id`.
 
-## Kubernetes: neben dem Hibiscus Server
+## Kubernetes: next to the Hibiscus Server
 
-Bankbote läuft als zweiter Container im Pod des Hibiscus Servers. Die Konfiguration kommt aus einer ConfigMap, die Geheimnisse als Dateien aus Secrets, die Liste der Konten aus Umgebungsvariablen. Ein Beispiel mit erfundenen Namen und zwei Zielen:
+Bankbote runs as a second container in the pod of the Hibiscus Server. The configuration comes from a ConfigMap, the secrets as files from Secrets, the list of accounts from environment variables. An example with invented names and two targets:
 
 ```yaml
 apiVersion: v1
@@ -390,7 +390,7 @@ data:
         url: https://127.0.0.1:8080
         certificate: /run/secrets/hibiscus/certificate.pem
         password-file: /run/secrets/hibiscus/master-password
-      # Nur mit PayPal: je Händler ein Secret mit den Dateien client-id und client-secret.
+      # Only with PayPal: one Secret per merchant with the files client-id and client-secret.
       paypal:
         merchants:
           - merchant-id: AB2CDEFGH3JMN
@@ -405,7 +405,7 @@ data:
           url: https://erp.unternehmen-b.example.com
           api-key-file: /run/secrets/unternehmen-b/api-key
           api-secret-file: /run/secrets/unternehmen-b/api-secret
-          # Nur mit Kontoauszügen und der App Bankbote in dieser Site, siehe "Anhang oder Dokument".
+          # Only with statements and the Bankbote app in this site, see "Attachment or document".
           statement-mode: document
 ---
 apiVersion: apps/v1
@@ -413,7 +413,7 @@ kind: Deployment
 metadata:
   name: hibiscus
 spec:
-  replicas: 1                # eine Bankbote-Instanz je Hibiscus Server
+  replicas: 1                # one Bankbote instance per Hibiscus Server
   strategy:
     type: Recreate
   selector:
@@ -425,8 +425,8 @@ spec:
         app: hibiscus
     spec:
       initContainers:
-        # Nur mit Kontoauszügen: legt deren Ordner als Benutzer des Hibiscus Servers an, bevor das
-        # kubelet ihn für den subPath von bankbote als root anlegen würde.
+        # Only with statements: creates their folder as the user of the Hibiscus Server before the
+        # kubelet would create it as root for the subPath of bankbote.
         - name: kontoauszuege
           image: busybox:<version>
           command: ["mkdir", "-p", "/data/hibiscus/kontoauszuege"]
@@ -444,18 +444,18 @@ spec:
       containers:
         - name: hibiscus-server
           image: ghcr.io/encircle360-oss/hibiscus-server:<version>
-          # Datenbank, Volumes und Master-Passwort wie in der Dokumentation dieses Images;
-          # das Volume hibiscus-data ist sein /data.
+          # Database, volumes and master password as in the documentation of this image;
+          # the volume hibiscus-data is its /data.
         - name: bankbote
           image: ghcr.io/encircle360-oss/bankbote-connector:<version>
           env:
             - name: BANKBOTE_PROBES_PORT
               value: "8090"
-            # Nur mit Kontoauszügen: das Verzeichnis, unter dem Hibiscus sie ablegt.
+            # Only with statements: the directory under which Hibiscus stores them.
             - name: BANKBOTE_STATEMENTS_DIRECTORY
               value: /statements
-            # Die ganze Liste der Konten aus Umgebungsvariablen: IBAN und Ziel eines Kontos
-            # müssen aus derselben Quelle kommen.
+            # The whole list of accounts from environment variables: the IBAN and the target of an
+            # account must come from the same source.
             - name: BANKBOTE_ACCOUNTS_0_IBAN
               value: DE17123456780000000001
             - name: BANKBOTE_ACCOUNTS_0_TARGET
@@ -464,7 +464,7 @@ spec:
               value: DE60123456780000000003
             - name: BANKBOTE_ACCOUNTS_1_TARGET
               value: unternehmen-b
-            # Nur mit PayPal: die Währung EUR des Händlers aus der ConfigMap.
+            # Only with PayPal: the currency EUR of the merchant from the ConfigMap.
             - name: BANKBOTE_ACCOUNTS_2_PAYPAL
               value: AB2CDEFGH3JMN
             - name: BANKBOTE_ACCOUNTS_2_CURRENCY
@@ -508,7 +508,7 @@ spec:
               readOnly: true
             - name: tmp
               mountPath: /tmp
-            # Nur der Ordner der Kontoauszüge, nur lesend, nicht das ganze /data des Servers.
+            # Only the folder of the statements, read-only, not the whole /data of the server.
             - name: hibiscus-data
               mountPath: /statements
               subPath: hibiscus/kontoauszuege
@@ -517,65 +517,65 @@ spec:
         - name: config
           configMap:
             name: bankbote-config
-        - name: hibiscus           # Dateien master-password und certificate.pem
+        - name: hibiscus           # files master-password and certificate.pem
           secret:
             secretName: bankbote-hibiscus
-        - name: unternehmen-a      # Dateien api-key und api-secret
+        - name: unternehmen-a      # files api-key and api-secret
           secret:
             secretName: bankbote-unternehmen-a
         - name: unternehmen-b
           secret:
             secretName: bankbote-unternehmen-b
-        - name: paypal-a           # Dateien client-id und client-secret
+        - name: paypal-a           # files client-id and client-secret
           secret:
             secretName: bankbote-paypal-a
         - name: tmp
           emptyDir:
             medium: Memory
             sizeLimit: 16Mi
-        - name: hibiscus-data      # das Volume /data des Hibiscus Servers
+        - name: hibiscus-data      # the volume /data of the Hibiscus Server
           persistentVolumeClaim:
             claimName: hibiscus-data
 ```
 
-- **Konfigurationsdatei:** Die ConfigMap landet als `/config/application.yaml`, die Bankbote ohne Argument liest. Ein `workingDir` am Container darf nicht gesetzt sein, sonst sucht Spring `./config/` dort.
-- **Geheimnisse als Dateien:** Secrets als Volume, nur lesend; die Dateien sind als Vorgabe für alle lesbar (Modus 0644), also auch für den Benutzer 65532. Das Secret mit dem Master-Passwort hängt nur dieser Pod ein.
-- **Listen aus einer Quelle:** Spring bindet eine Liste wie `bankbote.accounts` oder `bankbote.targets` ganz aus einer Quelle, der mit dem höchsten Rang, und mischt sie nicht. Stehen die Konten in den Umgebungsvariablen, gehören sie nicht zusätzlich in die Datei; IBAN und Ziel eines Kontos getrennt auf Datei und Umgebung zu verteilen, ergibt ein Konto ohne IBAN oder ohne Ziel, und Bankbote startet nicht.
-- **`/tmp`:** das `emptyDir` ist das beschreibbare Verzeichnis, das Tomcat beim Start braucht.
-- **Proben:** nur über den Probe-Port, siehe [Proben](#proben). Den letzten Lauf zeigt `kubectl port-forward deploy/hibiscus 8089:8089` und dann `curl -s http://127.0.0.1:8089/actuator/health`; der Port-Forward kommt im Pod über Loopback an. Einen Lauf auslösen geht auf demselben Weg mit `curl -X POST http://127.0.0.1:8089/run`.
-- **Netzwerk:** Der Pod braucht ausgehend nur HTTPS zu den ERPNext-Sites und, mit PayPal, zu `api-m.paypal.com`; eingehend für Bankbote nur den Probe-Port vom kubelet. Eine NetworkPolicy für den Ausgang kennt keine Hostnamen; wer den Ausgang beschränkt, braucht dafür einen Egress-Proxy oder eine Regel des Clusters mit Namen, und mit einem Proxy mit eigener Zertifizierungsstelle `bankbote.paypal.certificate-authorities`.
-- **PayPal-Konten aus Umgebungsvariablen:** Stehen die Konten als `BANKBOTE_ACCOUNTS_<n>_…` in der Umgebung, stehen die PayPal-Konten dort mit, als `BANKBOTE_ACCOUNTS_<n>_PAYPAL`, `BANKBOTE_ACCOUNTS_<n>_CURRENCY` und `BANKBOTE_ACCOUNTS_<n>_TARGET`, siehe [Konfiguration](konfiguration.md#konten).
-- **Kontoauszüge:** Ohne [Kontoauszüge](#elektronische-kontoauszüge) entfallen der Init-Container, die Variable `BANKBOTE_STATEMENTS_DIRECTORY` und das Volume `hibiscus-data` bei bankbote. Mit ihnen hängt bankbote **nur** den Ordner `hibiscus/kontoauszuege` des Volumes ein, als `subPath` und nur lesend. Das ganze `/data` hielte auch Konfiguration und Schlüsselspeicher des Servers, siehe [Sicherheit](sicherheit.md#kontoauszüge).
-- **Falle beim `subPath`:** Fehlt der Ordner eines `subPath` im Volume, legt das kubelet ihn beim Start des Containers an, als root und mit dem Modus der Wurzel des Volumes (`pkg/kubelet/kubelet_pods.go`, `makeMounts`, und `pkg/volume/util/subpath/subpath_linux.go`, `doSafeMakeDir`, ohne `chown`; gelesen in Kubernetes v1.37.3). Auf einem neuen Volume gibt es `hibiscus/kontoauszuege` erst, wenn Hibiscus den ersten Auszug ablegt; startet bankbote vorher, gehört der Ordner root, und Hibiscus, das als Benutzer 65532 läuft, kann dort keine Auszüge mehr ablegen („Erstellen des Ordners fehlgeschlagen“ oder „Kein Schreibzugriff“). Der Init-Container oben legt den Ordner deshalb vorher als 65532 an; das kubelet legt einen `subPath` erst beim Start jedes einzelnen Containers an und lässt einen vorhandenen, wie er ist. Ist es schon passiert, den Ordner einmal mit `chown 65532:65532` dem Benutzer des Servers geben. Das ist aus dem Quelltext des kubelet geschlossen und **nicht in einem Cluster geprüft**.
+- **Configuration file:** the ConfigMap ends up as `/config/application.yaml`, which Bankbote reads without an argument. A `workingDir` must not be set on the container, otherwise Spring looks for `./config/` there.
+- **Secrets as files:** Secrets as a volume, read-only; by default the files are readable by everyone (mode 0644), and so by user 65532 too. Only this pod mounts the Secret with the master password.
+- **Lists from one source:** Spring binds a list such as `bankbote.accounts` or `bankbote.targets` entirely from one source, the one with the highest rank, and does not merge it. If the accounts are in the environment variables, they do not also belong in the file; splitting the IBAN and the target of one account between file and environment results in an account without an IBAN or without a target, and Bankbote does not start.
+- **`/tmp`:** the `emptyDir` is the writable directory that Tomcat needs at startup.
+- **Probes:** only through the probe port, see [Probes](#probes). `kubectl port-forward deploy/hibiscus 8089:8089` and then `curl -s http://127.0.0.1:8089/actuator/health` show the last run; the port forward arrives in the pod over loopback. Triggering a run works the same way with `curl -X POST http://127.0.0.1:8089/run`.
+- **Network:** outbound, the pod needs only HTTPS to the ERPNext sites and, with PayPal, to `api-m.paypal.com`; inbound for Bankbote, only the probe port from the kubelet. A NetworkPolicy for egress knows no host names; restricting egress needs an egress proxy or a cluster rule with names, and with a proxy with its own certificate authority, `bankbote.paypal.certificate-authorities`.
+- **PayPal accounts from environment variables:** if the accounts are in the environment as `BANKBOTE_ACCOUNTS_<n>_…`, the PayPal accounts are there too, as `BANKBOTE_ACCOUNTS_<n>_PAYPAL`, `BANKBOTE_ACCOUNTS_<n>_CURRENCY` and `BANKBOTE_ACCOUNTS_<n>_TARGET`, see [Configuration](configuration.md#accounts).
+- **Statements:** without [statements](#electronic-statements), the init container, the variable `BANKBOTE_STATEMENTS_DIRECTORY` and the volume `hibiscus-data` on bankbote are dropped. With them, bankbote mounts **only** the folder `hibiscus/kontoauszuege` of the volume, as a `subPath` and read-only. The whole `/data` would also hold the configuration and the key store of the server, see [Security](security.md#statements).
+- **`subPath` trap:** if the folder of a `subPath` is missing in the volume, the kubelet creates it when the container starts, as root and with the mode of the root of the volume (`pkg/kubelet/kubelet_pods.go`, `makeMounts`, and `pkg/volume/util/subpath/subpath_linux.go`, `doSafeMakeDir`, without `chown`; read in Kubernetes v1.37.3). On a new volume, `hibiscus/kontoauszuege` only exists once Hibiscus stores the first statement; if bankbote starts before that, the folder belongs to root, and Hibiscus, which runs as user 65532, can no longer store statements there ("Erstellen des Ordners fehlgeschlagen" (creating the folder failed) or "Kein Schreibzugriff" (no write access)). The init container above therefore creates the folder beforehand as 65532; the kubelet creates a `subPath` only when each individual container starts and leaves an existing one as it is. If it has already happened, give the folder to the server's user once with `chown 65532:65532`. This is inferred from the kubelet source code and **not checked in a cluster**.
 
 ## Updates
 
-Ein neues Image ersetzt das alte; Bankbote hat keinen Zustand außer dem Bericht des letzten Laufs. Nach dem Start holt der erste Lauf nach, was in der Zwischenzeit gebucht wurde, soweit es im Fenster liegt. War Bankbote länger aus als `lookback-days`, einmal mit `backfill-from` starten.
+A new image replaces the old one; Bankbote has no state apart from the report of the last run. After startup, the first run catches up on what was booked in the meantime, as far as it lies in the window. If Bankbote was off for longer than `lookback-days`, start it once with `backfill-from`.
 
-Nur eine Instanz je Hibiscus Server betreiben, siehe [Architektur](architektur.md#idempotenz).
+Run only one instance per Hibiscus Server, see [Architecture](architecture.md#idempotency).
 
-Ohne Container ersetzt die neue Datei die alte, siehe [Ohne Container betreiben](ohne-container.md#updates).
+Without a container, the new file replaces the old one, see [Running without containers](without-containers.md#updates).
 
-### Strukturierte Bankdaten nach einem Update
+### Structured bank data after an update
 
-Ein Connector mit strukturierten Bankdaten arbeitet auch mit einer älteren App oder ohne App; er sendet die Felder erst, wenn die App sie nennt. Die App zuerst oder danach zu aktualisieren, ist gleich gut. Nach `bench migrate` mit der neuen App haben die Bankumsätze, die von da an kommen, die Felder; ältere Zeilen behalten, was sie haben, siehe [Strukturierte Bankdaten](#strukturierte-bankdaten).
+A connector with structured bank data also works with an older app or without the app; it sends the fields only once the app names them. Updating the app first or afterwards is equally fine. After `bench migrate` with the new app, the bank transactions that arrive from then on have the fields; older rows keep what they have, see [Structured bank data](#structured-bank-data).
 
-### Von 0.3.x auf 0.4.0: neuer Name des Images
+### From 0.3.x to 0.4.0: new name of the image
 
-Das Image heißt jetzt `ghcr.io/encircle360-oss/bankbote-connector` statt `ghcr.io/encircle360-oss/bankbote`. Für das Update genügt es, den Namen des Images zu ändern, etwa in compose `image: ghcr.io/encircle360-oss/bankbote-connector:<version>` oder im Pod `image:` des Containers `bankbote`. Sonst ändert sich nichts: Konfiguration unter `bankbote.*`, Umgebungsvariablen `BANKBOTE_*`, Ports, Endpunkte, Health-Ausgabe, Log und das Programm `/bankbote` im Image bleiben, wie sie sind. Unter dem alten Namen `ghcr.io/encircle360-oss/bankbote` erscheinen keine neuen Versionen, und die Versionen bis einschließlich 0.3.0 werden dort nicht dauerhaft vorgehalten.
+The image is now called `ghcr.io/encircle360-oss/bankbote-connector` instead of `ghcr.io/encircle360-oss/bankbote`. For the update it is enough to change the name of the image, for example in compose `image: ghcr.io/encircle360-oss/bankbote-connector:<version>` or in the pod the `image:` of the container `bankbote`. Nothing else changes: configuration under `bankbote.*`, environment variables `BANKBOTE_*`, ports, endpoints, health output, log and the program `/bankbote` in the image stay as they are. No new versions appear under the old name `ghcr.io/encircle360-oss/bankbote`, and the versions up to and including 0.3.0 are not kept there permanently.
 
-### Kontoauszüge von Anhängen auf Dokumente umstellen
+### Switching statements from attachments to documents
 
-Eine Installation, die Auszüge als Anhänge liefert, stellt ein Ziel so um:
+An installation that delivers statements as attachments switches a target like this:
 
-1. In der Site die App Bankbote installieren, siehe [App](app.md). Sie bringt die Rolle „Bankbote“ mit; eine von Hand angelegte Rolle gleichen Namens übernimmt sie, wie der Workflow App belegt.
-2. Beim Ziel `statement-mode: document` setzen (oder `BANKBOTE_TARGETS_<n>_STATEMENT_MODE=document`) und Bankbote neu starten.
-3. Nach dem ersten Lauf die Freigaben der Bankkonten für den Dienstbenutzer zurücknehmen (*Teilen*, Dienstbenutzer entfernen); im Modus `document` braucht er sie nicht mehr.
+1. Install the Bankbote app in the site, see [App](app.md). It brings the role "Bankbote"; it takes over a role of the same name created by hand, as the App workflow shows.
+2. Set `statement-mode: document` on the target (or `BANKBOTE_TARGETS_<n>_STATEMENT_MODE=document`) and restart Bankbote.
+3. After the first run, withdraw the shares of the bank accounts for the service user (*Share*, remove the service user); in the mode `document` it no longer needs them.
 
-**Was mit den schon angehängten Auszügen geschieht:** nichts. Sie bleiben am Bankkonto hängen. Die beiden Modi wissen nichts voneinander: Im Modus `document` fragt Bankbote nur nach Bank Statements, nicht nach Anhängen. Der erste Lauf nach der Umstellung legt deshalb für **jeden** Auszug im Verzeichnis ein Bank Statement an, auch für die, die schon als Datei am Bankkonto hängen; jeder Auszug steht danach zweimal in ERPNext, einmal als Anhang und einmal als Dokument. Wer die alten Anhänge nicht mehr will, löscht sie in ERPNext von Hand: im Bankkonto unter den Anhängen oder im Dateimanager im Ordner `bankbote.statements.folder` (vorgegeben `Home/Kontoauszüge`). Die Dateien der Bank Statements liegen nicht in diesem Ordner. Zurück auf `attachment` geht ebenso; dann hängt der nächste Lauf jeden Auszug wieder an, der nicht schon als Datei am Bankkonto hängt.
+**What happens to the statements already attached:** nothing. They stay attached to the bank account. The two modes know nothing of each other: in the mode `document`, Bankbote asks only for Bank Statements, not for attachments. The first run after the switch therefore creates a Bank Statement for **every** statement in the directory, including those already attached as a file to the bank account; each statement is then in ERPNext twice, once as an attachment and once as a document. If you no longer want the old attachments, delete them in ERPNext by hand: in the bank account under the attachments, or in the File Manager in the folder `bankbote.statements.folder` (default `Home/Kontoauszüge`). The files of the Bank Statements are not in this folder. Switching back to `attachment` works the same way; the next run then attaches every statement again that is not already attached as a file to the bank account.
 
-### Von 0.1.x auf 0.2.0
+### From 0.1.x to 0.2.0
 
-0.2.0 bildet die `transaction_id` neu, aus dem Umsatz statt aus der ID im Hibiscus Server, siehe [Architektur](architektur.md#die-kennung-transaction_id). Kennungen von 0.1.x (`hibiscus:4711`) erkennt 0.2.0 nicht wieder. Der erste Lauf nach dem Update liefert deshalb alle Umsätze im Fenster (`lookback-days`, beim Nachholen ab `backfill-from`) ein zweites Mal.
+0.2.0 forms the `transaction_id` anew, from the transaction instead of from the ID in the Hibiscus Server, see [Architecture](architecture.md#the-identifier-transaction_id). 0.2.0 does not recognise identifiers of 0.1.x (`hibiscus:4711`). The first run after the update therefore delivers all transactions in the window (`lookback-days`, when backfilling from `backfill-from`) a second time.
 
-Vor dem Update entweder in jedem ERPNext die Bankumsätze von Bankbote aus diesem Fenster stornieren und löschen, erkennbar an einer `transaction_id`, die mit `hibiscus:` beginnt, oder die Dubletten nach dem Update stornieren und löschen; sie tragen dann eine `transaction_id`, die mit `b1-` beginnt, und dieselben Daten. Ist ein alter Umsatz schon abgeglichen, die neue Dublette löschen statt des alten. `bankbote.source-key` gibt es nicht mehr; der Schlüssel gehört aus der Konfiguration entfernt.
+Before the update, either cancel and delete the bank transactions of Bankbote from this window in each ERPNext, recognizable by a `transaction_id` that starts with `hibiscus:`, or cancel and delete the duplicates after the update; they then carry a `transaction_id` that starts with `b1-` and the same data. If an old transaction is already reconciled, delete the new duplicate instead of the old one. `bankbote.source-key` no longer exists; remove the key from the configuration.

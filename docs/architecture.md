@@ -1,317 +1,317 @@
-# Architektur
+# Architecture
 
-Bankbote ist ein kleiner Spring-Boot-Dienst in Java 25, gebaut als natives Image mit GraalVM. Er hat keine Datenbank und keinen eigenen Zustand außer dem Bericht des letzten Laufs: Was schon geliefert ist, weiß ERPNext.
+Bankbote is a small Spring Boot service in Java 25, built as a native image with GraalVM. It has no database and no state of its own apart from the report of the last run: ERPNext knows what has already been delivered.
 
-## Bausteine
+## Building blocks
 
-| Paket | Aufgabe |
+| Package | Purpose |
 |---|---|
-| `account` | `AccountKey`: was ein Konto kennzeichnet, mit kanonischer und maskierter Form und dem Feld des Bankkontos in ERPNext, das ihn hält; `Iban`: prüft eine IBAN nach ISO 13616 (mod 97), normalisiert sie und zeigt sie in `toString()` nur maskiert, etwa `DE17…0001`; `AccountNumber`: eine Kontonummer, die keine IBAN ist, siehe [Kontoschlüssel](#kontoschlüssel) |
-| `secret` | `Secret`: liest ein Geheimnis aus einer Datei mit einer Zeile; `toString()` zeigt nie den Wert |
-| `tls` | `TlsContexts`: der Kontext mit genau einem gepinnten Zertifikat für den Hibiscus Server, der mit eigenen Zertifizierungsstellen und der des Systems für ERPNext |
-| `net` | `Failures`: beschreibt eine gescheiterte Verbindung mit Klasse und Meldung, ohne Inhalte |
-| `source` | die Schnittstelle `TransactionSource` mit `SourceAccount`, `SourceTransaction`, `SourceIdentity` und `SourceEntries`, unabhängig von Hibiscus |
-| `paypal` | `PayPalClient` liest Token, Umsatzsuche und Salden der Reporting-API je Händler, `PayPalValues` Beträge, Zeiten und Felder, `PayPalDetails` die Angaben nur für die Beschreibung, `PayPalDescription` die Beschreibung einer Zeile mit den Namen aus `PayPalEventCodes`, `PayPalSource` macht daraus je Händler ein Konto je Währung mit Brutto- und Gebührenzeilen und gleicht den Saldo ab, siehe [PayPal](paypal.md) |
-| `hibiscus` | `HibiscusClient` liest die JSON-Beans, `HibiscusSource` macht daraus Konten und Umsätze, `HibiscusValues` liest Beträge, Daten, Flags und Referenzen, siehe [Hibiscus Server](hibiscus.md) |
-| `statements` | `StatementSource` mit `StatementDirectory`: liest die Kontoauszüge, die Hibiscus als Dateien ablegt, je Konto aus dem Ordner mit seiner IBAN, ohne symbolischen Links zu folgen; `Statement`, `StatementScan`, `UnmappedDirectory` |
-| `erpnext` | `ErpNextClient`: ein Client je Ziel für die REST-API mit dem Schlüssel dieses Ziels, ohne Weiterleitungen; `BankTransactionDocument`, `AttachedFile` und die Antworten |
-| `delivery` | `Delivery` führt einen Lauf über alle Quellen aus (`Delivery.Source`: Quelle mit Namen), `BankTransactionMapper` bildet die Felder, `RunCoordinator` sorgt für einen Lauf zur Zeit, `ScheduledRuns` für Start und Zeitplan, `RunReportLog` und die Berichte (`RunReport`, `SourceReport`, `TargetReport`, `AccountReport`, `UnmappedAccount`) für die Zusammenfassung |
-| `config` | `BankboteProperties`, `ConfigurationCheck` mit allen Regeln, `BankboteConfiguration` baut daraus den Dienst, `InvalidConfigurationFailureAnalyzer` zeigt die Fehler beim Start |
-| `web` | `TriggerController` mit `POST /notify` und `POST /run`, `DeliveryHealthIndicator` für den Health-Endpunkt, `ProbePort` für den optionalen Probe-Port, der nur Liveness und Readiness beantwortet |
+| `account` | `AccountKey`: what identifies an account, with a canonical and a masked form and the field of the bank account in ERPNext that holds it; `Iban`: checks an IBAN according to ISO 13616 (mod 97), normalises it and shows it in `toString()` only masked, for example `DE17…0001`; `AccountNumber`: an account number that is not an IBAN, see [Account keys](#account-keys) |
+| `secret` | `Secret`: reads a secret from a file with one line; `toString()` never shows the value |
+| `tls` | `TlsContexts`: the context with exactly one pinned certificate for the Hibiscus Server, and the one with custom certificate authorities and those of the system for ERPNext |
+| `net` | `Failures`: describes a failed connection by class and message, without content |
+| `source` | the interface `TransactionSource` with `SourceAccount`, `SourceTransaction`, `SourceIdentity` and `SourceEntries`, independent of Hibiscus |
+| `paypal` | `PayPalClient` reads the token, the transaction search and the balances of the Reporting API per merchant, `PayPalValues` amounts, times and fields, `PayPalDetails` the details used only for the description, `PayPalDescription` the description of a row with the names from `PayPalEventCodes`, `PayPalSource` turns this into one account per currency per merchant, with gross and fee rows, and checks the balance, see [PayPal](paypal.md) |
+| `hibiscus` | `HibiscusClient` reads the JSON beans, `HibiscusSource` turns them into accounts and transactions, `HibiscusValues` reads amounts, dates, flags and references, see [Hibiscus Server](hibiscus.md) |
+| `statements` | `StatementSource` with `StatementDirectory`: reads the statements that Hibiscus stores as files, per account from the folder named after its IBAN, without following symbolic links; `Statement`, `StatementScan`, `UnmappedDirectory` |
+| `erpnext` | `ErpNextClient`: one client per target for the REST API, with the key of that target, without redirects; `BankTransactionDocument`, `AttachedFile` and the responses |
+| `delivery` | `Delivery` performs a run over all sources (`Delivery.Source`: a source with a name), `BankTransactionMapper` builds the fields, `RunCoordinator` ensures one run at a time, `ScheduledRuns` handles start and schedule, `RunReportLog` and the reports (`RunReport`, `SourceReport`, `TargetReport`, `AccountReport`, `UnmappedAccount`) handle the summary |
+| `config` | `BankboteProperties`, `ConfigurationCheck` with all rules, `BankboteConfiguration` builds the service from them, `InvalidConfigurationFailureAnalyzer` shows the errors at startup |
+| `web` | `TriggerController` with `POST /notify` and `POST /run`, `DeliveryHealthIndicator` for the health endpoint, `ProbePort` for the optional probe port, which answers only liveness and readiness |
 
-## Quellen
+## Sources
 
-Ein Lauf liest eine Liste von Quellen, jede unter einem kurzen Namen für Berichte und Log; der Hibiscus Server heißt `hibiscus`, jeder PayPal-Händler `paypal-` und seine maskierte ID, etwa `paypal-AB…MN`. `BankboteConfiguration` baut den Hibiscus Server, wenn `bankbote.hibiscus` gesetzt ist, und je Händler unter `bankbote.paypal.merchants` eine `PayPalSource`; weitere Quellen nimmt es als Beans vom Typ `Delivery.Source` aus dem Kontext, dahinter.
+A run reads a list of sources, each under a short name for reports and the log; the Hibiscus Server is called `hibiscus`, each PayPal merchant `paypal-` followed by its masked id, for example `paypal-AB…MN`. `BankboteConfiguration` builds the Hibiscus Server source when `bankbote.hibiscus` is set, and a `PayPalSource` for each merchant under `bankbote.paypal.merchants`; it takes further sources as beans of type `Delivery.Source` from the context and places them after these.
 
-**Die PayPal-Quelle:** `accounts()` beginnt einen Lauf: Salden lesen und prüfen, dass `account_id` die Händler-ID ist, sonst scheitert der Händler geschlossen; dann ein Konto `PAYPAL:<HÄNDLER-ID>:<WÄHRUNG>` je Währung mit Saldo und je zugeordneter Währung. Die Salden fragt sie an, gleich welche Scopes der Token nennt; verweigert PayPal sie mit HTTP 403 `NOT_AUTHORIZED`, was sich der Client bis zum nächsten Token merkt, gibt es nur die zugeordneten Währungen, und die Lesung des Fensters prüft an `account_number` jeder Antwort der Umsatzsuche, dass sie zur Händler-ID gehört, bevor sie einen Umsatz herausgibt ([PayPal](paypal.md#die-händler-id-ohne-salden)); der Saldo bleibt `not checked`. Das erste Konto, das Umsätze will, liest das ganze Fenster des Händlers in allen Währungen; die anderen nehmen ihren Teil davon, nach der Währung des Betrags. Der nächste Aufruf von `accounts()`, also der nächste Lauf und auch dessen Wiederholung, liest neu. Jeder Datensatz mit `S` oder `V` wird eine Bruttozeile und, mit Gebühr, eine Gebührenzeile, beide mit `SourceIdentity` (UTC-Tag des Beginns, `transaction_id`, Teil `m` oder `f`); `P` wird vorgemerkt, `D` gezählt, ein anderer Status ist unlesbar. `PayPalHolds` paart einen Einbehalt (`P`) mit seiner Freigabe (`S` oder `V`, Verweis über `paypal_reference_id` vom Typ `TXN`, Betrag hebt ihn genau auf); beide werden nicht geliefert, und eine Freigabe, die sich keinem Einbehalt zuordnen lässt, ist unlesbar. Für Verweise, die die Lesung nicht auflöst, liest die Quelle einmal je Lauf die 29 Tage vor dem Fenster, nur dafür ([PayPal](paypal.md#einbehalte-und-ihre-freigaben)). Die `id` einer Zeile ist ihre Stelle in der Lesung, nie PayPals ID. Was die Quelle über ein Konto sagt (`SourceDetails`: abgelehnt, Einbehalte, Freigaben, ungeklärte Freigaben, außerhalb des Fensters, Abgleich des Saldos; Bedeutung der Zähler in [Betrieb](betrieb.md#paypal)), steht in Bericht, Log und Health; Hinweise zum Zeitraum (`TransactionSource.notes`) bei der Quelle. Felder und Abgleich: [PayPal](paypal.md#felder-in-erpnext).
+**The PayPal source:** `accounts()` begins a run: it reads the balances and checks that `account_id` is the merchant id; otherwise the merchant fails closed. Then it creates an account `PAYPAL:<MERCHANT-ID>:<CURRENCY>` for each currency with a balance and for each mapped currency. It requests the balances whatever scopes the token names. If PayPal refuses them with HTTP 403 `NOT_AUTHORIZED`, which the client remembers until the next token, there are only the mapped currencies, and the read of the window checks the `account_number` of every response of the transaction search against the merchant id before it hands out a transaction ([PayPal](paypal.md#the-merchant-id-without-balances)); the balance stays `not checked`. The first account that asks for transactions reads the merchant's whole window in all currencies; the other accounts take their part of it, by the currency of the amount. The next call of `accounts()`, that is the next run and also its retry, reads again. Every record with `S` or `V` becomes a gross row and, if it has a fee, also a fee row, both with a `SourceIdentity` (UTC day of the start, `transaction_id`, part `m` or `f`); `P` becomes pending, `D` is counted, any other status is unreadable. `PayPalHolds` pairs a hold (`P`) with its release (`S` or `V`, linked through `paypal_reference_id` of type `TXN`, with an amount that cancels it exactly); neither is delivered, and a release that cannot be paired with a hold is unreadable. For links that the read does not resolve, the source reads the 29 days before the window once per run, for this purpose only ([PayPal](paypal.md#holds-and-their-releases)). The `id` of a row is its position in the read, never PayPal's id. What the source says about an account (`SourceDetails`: rejected, holds, releases, unresolved releases, outside the window, balance check; meaning of the counters in [Operation](operation.md#paypal)) appears in the report, the log and the health output; notes about the period (`TransactionSource.notes`) appear with the source. Fields and balance check: [PayPal](paypal.md#fields-in-erpnext).
 
-Eine weitere Quelle implementiert `TransactionSource` und hält deren Regeln: Konten mit IBAN oder Kontonummer (`SourceAccount.withNumber`) und Währung; Umsätze mit Buchungstag, Valuta, exaktem Betrag, Verwendungszweck, Gegenkonto, der Transaktions-ID der Bank, wenn es eine gibt, und dem Kennzeichen „vorgemerkt“; was sich nicht sicher lesen lässt, als `Unreadable`. Für die Kennung gibt es zwei Wege:
+A further source implements `TransactionSource` and keeps its rules: accounts with an IBAN or an account number (`SourceAccount.withNumber`) and a currency; transactions with booking date, value date, exact amount, purpose text, counterparty account, the bank's transaction id if there is one, and the "pending" flag; whatever cannot be read reliably, as `Unreadable`. There are two ways to get the identifier:
 
-- **Kennung aus Bankreferenz oder Inhalt** (Arten `r` und `c`), nur für Konten mit IBAN: IDs, die nach ihrem Zahlenwert in der Reihenfolge stehen, in der die Quelle die Umsätze bekam, und jeder gebuchte Umsatz eines Tages vollständig, denn davon hängt die laufende Nummer ab.
-- **Der Umsatz kennzeichnet sich selbst** (Art `p`, `SourceIdentity`): Die Quelle gibt jedem Datensatz eine eigene, stabile ID, einen Tag, der sich nie ändert, und eine Markierung für den Teil des Datensatzes. Dann braucht Bankbote weder vollständige Tage noch eine feste Reihenfolge, siehe [Art `p`](#art-p-der-umsatz-kennzeichnet-sich-selbst). Ein Konto ohne IBAN nimmt nur solche Umsätze; die ID der Quelle erscheint nirgends, auch nicht als `id` des Umsatzes, denn die steht im Log.
+- **Identifier from bank reference or content** (kinds `r` and `c`), only for accounts with an IBAN: ids that, by their numeric value, are in the order in which the source received the transactions, and every booked transaction of a day complete, because the sequence number depends on it.
+- **The transaction identifies itself** (kind `p`, `SourceIdentity`): the source gives each record its own stable id, a day that never changes, and a marker for the part of the record. Bankbote then needs neither complete days nor a fixed order, see [Kind `p`](#kind-p-the-transaction-identifies-itself). An account without an IBAN accepts only such transactions; the source's id appears nowhere, not even as the `id` of the transaction, because that id appears in the log.
 
-`TransactionSource.mayHold` sagt, welche Kontoschlüssel von einer Quelle kommen können; der Hibiscus Server hält nur Konten mit IBAN, die Vorgabe ist jeder Schlüssel. Der Rest von Bankbote bleibt, wie er ist; die `transaction_id` hängt nicht von der Quelle ab, siehe [Die Kennung](#die-kennung-transaction_id).
+`TransactionSource.mayHold` says which account keys can come from a source; the Hibiscus Server holds only accounts with an IBAN, and the default is every key. The rest of Bankbote stays as it is; the `transaction_id` does not depend on the source, see [The identifier](#the-identifier-transaction_id).
 
-### Fehler einer Quelle
+### Failure of a source
 
-Eine Quelle, die ihre Konten nicht nennen kann, lässt nur die zugeordneten Konten scheitern, die sie halten kann (`mayHold`): Bankbote kann dann nicht ausschließen, dass sie eines davon ebenfalls hält. Die Konten der anderen Quellen gehen im selben Lauf durch. Kann keine Quelle gelesen werden, endet der Lauf, ohne ein Ziel zu fragen. `RunReport.sourceError` ist dann gesetzt, wenn mindestens eine Quelle nicht gelesen werden konnte: mit einer Quelle deren Meldung wie bisher, mit mehreren jede mit ihrem Namen, etwa `wallet: … cannot be reached: ConnectException`. Ein solcher Lauf ist nicht erfolgreich, wird einmal wiederholt und hält ein Nachholen offen, siehe [Ein Lauf](#ein-lauf).
+A source that cannot name its accounts fails only those mapped accounts that it can hold (`mayHold`): Bankbote then cannot rule out that it holds one of them as well. The accounts of the other sources go through in the same run. If no source can be read, the run ends without asking any target. `RunReport.sourceError` is set when at least one source could not be read: with one source, it is that source's message as before; with several, each message with its source's name, for example `wallet: … cannot be reached: ConnectException`. Such a run is not successful, is retried once and keeps a backfill open, see [A run](#a-run).
 
-**Ein Konto in zwei Quellen** wird von keiner geliefert: Bietet mehr als eine Quelle ein Konto mit demselben Schlüssel an, scheitert das Konto mit `the sources hibiscus and … each have an account with this IBAN`, und Bankbote liest von keiner seine Umsätze. Welche der beiden recht hat, kann Bankbote nicht entscheiden, und zweimal liefern darf es nicht.
+**An account in two sources** is delivered by neither: if more than one source offers an account with the same key, the account fails with `the sources hibiscus and … each have an account with this IBAN`, and Bankbote reads its transactions from neither source. Bankbote cannot decide which of the two is right, and it must not deliver twice.
 
-### Kontoschlüssel
+### Account keys
 
-Ein Konto ist an seinem Schlüssel (`AccountKey`) zu erkennen, in der Quelle, in der Zuordnung zu einem Ziel (`Route`) und in ERPNext. Jeder Schlüssel hat eine kanonische Form für Anfragen an ERPNext und für die Kennung, eine maskierte Form für Log, Berichte und Health-Ausgabe und eine Art, die das Feld des Bankkontos in ERPNext nennt:
+An account is recognised by its key (`AccountKey`): in the source, in the mapping to a target (`Route`) and in ERPNext. Every key has a canonical form for requests to ERPNext and for the identifier, a masked form for the log, reports and the health output, and a kind that names the field of the bank account in ERPNext:
 
-| Art | Schlüssel | kanonisch | maskiert | Feld in ERPNext |
+| Kind | Key | Canonical | Masked | Field in ERPNext |
 |---|---|---|---|---|
-| IBAN | `Iban` | Großbuchstaben, ohne Leerzeichen, Prüfziffer nach ISO 13616 | Land, Prüfziffer und die letzten vier Zeichen: `DE17…0001` | `iban` |
-| Kontonummer | `AccountNumber` | Großbuchstaben, ohne Leerraum; Abschnitte aus `A`–`Z` und Ziffern, getrennt durch `:`; höchstens 30 Zeichen, die Länge von `bank_account_no` in ERPNext 16 | siehe unten | `bank_account_no` |
+| IBAN | `Iban` | upper case, without spaces, check digits according to ISO 13616 | country, check digits and the last four characters: `DE17…0001` | `iban` |
+| Account number | `AccountNumber` | upper case, without whitespace; sections of `A`–`Z` and digits, separated by `:`; at most 30 characters, the length of `bank_account_no` in ERPNext 16 | see below | `bank_account_no` |
 
-**Maske einer Kontonummer:** Von mehreren Abschnitten bleibt der erste, er nennt die Art des Kontos; von drei und mehr bleibt auch der letzte, etwa eine Währung. Was dazwischen steht, ist die Nummer: Sie zeigt ihre ersten und letzten zwei Zeichen, `WALLET:ABCDEFGHJKLMN:EUR` wird `WALLET:AB…MN:EUR`, eine Nummer unter acht Zeichen nur `…`. Eine Kontonummer aus einem Abschnitt ist ganz Nummer, `1234567890` wird `12…90`.
+**Mask of an account number:** of several sections, the first stays; it names the kind of account. Of three or more, the last stays as well, for example a currency. What lies between them is the number: it shows its first and last two characters, `WALLET:ABCDEFGHJKLMN:EUR` becomes `WALLET:AB…MN:EUR`, and a number of fewer than eight characters shows only `…`. An account number of one section is all number: `1234567890` becomes `12…90`.
 
-Gesucht wird in ERPNext das eine Bankkonto des Unternehmens (`is_company_account = 1`), das den Schlüssel in seinem Feld hält: eine IBAN im Feld `iban`, verglichen als IBAN, eine Kontonummer im Feld `bank_account_no`, verglichen in Großbuchstaben und ohne Leerraum. Ein Feld vertritt nie das andere. Gibt es keines oder mehrere, bekommt das Konto nichts, und der Bericht nennt es. `bank_account_no` ist in ERPNext 16 ein Feld vom Typ Data mit 30 Zeichen, nicht eindeutig und ohne eigene Berechtigungsstufe (`erpnext/accounts/doctype/bank_account/bank_account.json` auf dem Zweig `version-16`, Commit `d770a3a`); das Recht Read der Rolle auf Bank Account genügt, und die Suite `erpnextTest` liest es mit dem engen Schlüssel.
+In ERPNext, Bankbote looks for the one bank account of the company (`is_company_account = 1`) that holds the key in its field: an IBAN in the field `iban`, compared as an IBAN; an account number in the field `bank_account_no`, compared in upper case and without whitespace. One field never stands in for the other. If there is none, or more than one, the account gets nothing, and the report names it. In ERPNext 16, `bank_account_no` is a field of type Data with 30 characters, not unique and without its own permission level (`erpnext/accounts/doctype/bank_account/bank_account.json` on the branch `version-16`, commit `d770a3a`); the role's Read permission on Bank Account is enough, and the suite `erpnextTest` reads it with the narrow key.
 
-## Ein Lauf
+## A run
 
-1. `RunCoordinator` startet den Lauf auf seinem einzigen Thread. Der erste Tag des Fensters ist heute minus `lookback-days` in der Zeitzone `time-zone`, mit `backfill-from` dessen Tag, und zwar bei jedem Lauf nach dem Start, bis einer davon erfolgreich war (`RunReport.successful()`: jede Quelle gelesen, jedes Ziel und jedes Konto ohne Fehler). Ein Lauf, der daran scheitert, auch an einem unerwarteten Fehler, lässt das Nachholen für den nächsten stehen. Für das Nachholen zählen nur die Umsätze (`RunReport.transactionsSuccessful()`); ein fehlgeschlagener Kontoauszug macht den Lauf nicht erfolgreich, hält das Nachholen aber nicht offen, weil jeder Lauf ohnehin alle Auszüge ansieht.
-2. `Delivery` liest die Konten jeder Quelle und ordnet sie nach ihrem Schlüssel, gültiger IBAN oder Kontonummer. Konten ohne Zuordnung werden je Quelle als `UnmappedAccount` gezählt; ihre Umsätze werden nur gezählt, nie geliefert.
-3. Für jedes Ziel startet `Delivery` einen virtuellen Thread. Ein Ziel bearbeitet seine Konten nacheinander:
-   1. Konnte eine Quelle, die das Konto halten kann, nicht gelesen werden, hat keine Quelle den Schlüssel, eine ihn mehrmals oder haben ihn zwei Quellen, wird das Konto nicht geliefert, siehe [Quellen](#quellen).
-   2. Umsätze des Fensters von der Quelle des Kontos lesen; vorgemerkte zählen, unlesbare als fehlgeschlagen zählen. Jeder gebuchte Umsatz bekommt seine `transaction_id`, siehe [Die Kennung](#die-kennung-transaction_id); einer, der sich nicht kennzeichnen lässt, zählt als fehlgeschlagen.
-   3. Gibt es etwas zu liefern, beim ersten Mal die Bankkonten des Unternehmens holen (`Bank Account` mit `is_company_account = 1`, die Felder `name`, `iban` und `bank_account_no`) und das eine mit dem Schlüssel wählen, verglichen nach Normalisierung, also auch mit Leerzeichen oder Kleinbuchstaben in ERPNext, siehe [Kontoschlüssel](#kontoschlüssel).
-   4. In ERPNext nachsehen, welche `transaction_id` dieser Umsätze das Bankkonto schon hat (je 50 in einer Anfrage).
-   5. Je Umsatz, ältester zuerst: schon eingereicht oder storniert → übersprungen; nur als Entwurf vorhanden → fehlgeschlagen mit einer Meldung, weil der Dienstbenutzer keinen Entwurf einreichen darf; sonst angelegt und in derselben Anfrage eingereicht.
-4. Mit Kontoauszügen hängt das Ziel danach je Konto mit IBAN die Auszüge an das Bankkonto, siehe [Kontoauszüge](#kontoauszüge). Was dabei scheitert, ändert an den Umsätzen nichts mehr.
-5. Jeder Thread gibt einen `TargetReport` zurück; `Delivery` setzt den `RunReport` zusammen, `RunReportLog` schreibt ihn ins Log, `DeliveryHealthIndicator` zeigt ihn.
+1. `RunCoordinator` starts the run on its single thread. The first day of the window is today minus `lookback-days` in the time zone `time-zone`; with `backfill-from`, it is that day instead, on every run after the start until one of them was successful (`RunReport.successful()`: every source read, every target and every account without errors). A run that fails this test, also through an unexpected error, leaves the backfill in place for the next one. For the backfill only the transactions count (`RunReport.transactionsSuccessful()`); a failed statement makes the run unsuccessful but does not keep the backfill open, because every run looks at all statements anyway.
+2. `Delivery` reads the accounts of every source and maps them by their key, a valid IBAN or account number. Unmapped accounts are counted per source as `UnmappedAccount`; their transactions are only counted, never delivered.
+3. For each target, `Delivery` starts a virtual thread. A target processes its accounts one after another:
+   1. If a source that can hold the account could not be read, if no source has the key, if one source has it more than once, or if two sources have it, the account is not delivered, see [Sources](#sources).
+   2. Read the window's transactions from the account's source; count pending ones, count unreadable ones as failed. Every booked transaction gets its `transaction_id`, see [The identifier](#the-identifier-transaction_id); one that cannot be identified counts as failed.
+   3. If there is something to deliver, fetch the company's bank accounts the first time (`Bank Account` with `is_company_account = 1`, the fields `name`, `iban` and `bank_account_no`) and pick the one with the key, compared after normalisation, so also with spaces or lower case in ERPNext, see [Account keys](#account-keys).
+   4. Look up in ERPNext which `transaction_id` values of these transactions the bank account already has (50 per request).
+   5. For each transaction, oldest first: already submitted or cancelled → skipped; present only as a draft → failed with a message, because the service user must not submit a draft; otherwise created and submitted in the same request.
+4. With statements, the target then attaches the statements to the bank account for each account with an IBAN, see [Statements](#statements). Whatever fails there no longer changes anything about the transactions.
+5. Each thread returns a `TargetReport`; `Delivery` assembles the `RunReport`, `RunReportLog` writes it to the log, `DeliveryHealthIndicator` shows it.
 
-### Fehler
+### Failures
 
-Ein Fehler betrifft so wenig wie möglich:
+A failure affects as little as possible:
 
-| Fehler | Folge |
+| Failure | Consequence |
 |---|---|
-| keine Quelle erreichbar oder Passwort abgelehnt | der Lauf endet mit `sourceError`, kein Ziel wird gefragt; `RunCoordinator` wiederholt ihn einmal nach `notify-delay`, danach erst wieder nach einem erfolgreichen Lauf |
-| eine von mehreren Quellen nicht erreichbar | nur die zugeordneten Konten, die sie halten kann; der Lauf hat `sourceError` und wird wie oben einmal wiederholt |
-| zwei Quellen haben ein Konto mit demselben Schlüssel | nur dieses Konto, von keiner Quelle geliefert |
-| Umsätze eines Kontos nicht lesbar | nur dieses Konto |
-| ein Umsatz unlesbar oder nicht zu kennzeichnen | nur dieser Umsatz, als fehlgeschlagen gezählt |
-| kein oder mehr als ein Bankkonto mit der IBAN oder Kontonummer | nur dieses Konto |
-| ERPNext lehnt einen Umsatz ab (HTTP 4xx, etwa `ValidationError`) | nur dieser Umsatz |
-| ERPNext nicht erreichbar, langsam, HTTP 5xx oder Weiterleitung | dieses Ziel für den Rest des Laufs; seine übrigen Umsätze zählen als fehlgeschlagen |
-| ERPNext lehnt den Schlüssel ab (HTTP 401, 403) | dieses Ziel für den Rest des Laufs |
-| ERPNext behält die `transaction_id` nicht | dieses Ziel für den Rest des Laufs, weil weitere Lieferungen Dubletten erzeugen könnten |
-| ein unerwarteter Fehler im Lauf | der Lauf endet mit Bericht, der nächste läuft normal |
+| no source reachable or password rejected | the run ends with `sourceError`, no target is asked; `RunCoordinator` retries it once after `notify-delay`, and after that only after a successful run |
+| one of several sources not reachable | only the mapped accounts that it can hold; the run has `sourceError` and is retried once as above |
+| two sources have an account with the same key | only this account, delivered by no source |
+| transactions of an account not readable | only this account |
+| a transaction unreadable or unidentifiable | only this transaction, counted as failed |
+| no bank account, or more than one, with the IBAN or account number | only this account |
+| ERPNext rejects a transaction (HTTP 4xx, for example `ValidationError`) | only this transaction |
+| ERPNext not reachable, slow, HTTP 5xx or redirect | this target for the rest of the run; its remaining transactions count as failed |
+| ERPNext rejects the key (HTTP 401, 403) | this target for the rest of the run |
+| ERPNext does not keep the `transaction_id` | this target for the rest of the run, because further deliveries could create duplicates |
+| an unexpected error in the run | the run ends with a report, the next one runs normally |
 
-Die anderen Ziele laufen in eigenen Threads mit eigenen Clients und eigenen Zeitlimits weiter; ein Ziel kann sie weder aufhalten noch scheitern lassen.
+The other targets continue in their own threads with their own clients and their own time limits; one target can neither hold them up nor make them fail.
 
-## Kontoauszüge
+## Statements
 
-Mit `bankbote.statements.directory` liefert jedes Ziel nach seinen Umsätzen die Kontoauszüge seiner Konten mit IBAN, die Hibiscus als Dateien ablegt ([Hibiscus Server](hibiscus.md#elektronische-kontoauszüge), [Betrieb](betrieb.md#elektronische-kontoauszüge)):
+With `bankbote.statements.directory`, each target delivers, after its transactions, the statements of its accounts with an IBAN that Hibiscus stores as files ([Hibiscus Server](hibiscus.md#electronic-statements), [Operation](operation.md#electronic-statements)):
 
-1. `StatementDirectory` liest den Ordner mit der IBAN des Kontos und alles darunter: reguläre Dateien mit erlaubter Endung, die sich seit einer Minute nicht geändert haben und nicht zu groß sind. Links, versteckte Einträge und andere Endungen bleiben liegen.
-2. Gibt es etwas zu liefern, sucht das Ziel das Bankkonto wie für die Umsätze, legt einmal je Lauf den Ordner des Dateimanagers an, wenn er fehlt, und fragt ERPNext nach den Dateien am Bankkonto (`File` mit `attached_to_doctype` = `Bank Account`).
-3. Je Auszug: Inhalt lesen, MD5 bilden; hängt eine Datei mit diesem `content_hash` am Bankkonto, ist er vorhanden. Sonst lädt Bankbote ihn mit `frappe.client.attach_file` als private Datei an das Bankkonto in den Ordner und prüft die Antwort.
+1. `StatementDirectory` reads the folder named after the account's IBAN and everything below it: regular files with an allowed extension that have not changed for one minute and are not too large. Links, hidden entries and other extensions are left alone.
+2. If there is something to deliver, the target looks up the bank account as for the transactions, creates the File Manager folder once per run if it is missing, and asks ERPNext for the files on the bank account (`File` with `attached_to_doctype` = `Bank Account`).
+3. For each statement: read the content and compute its MD5; if a file with this `content_hash` is attached to the bank account, the statement is present. Otherwise Bankbote uploads it with `frappe.client.attach_file` as a private file to the bank account, into the folder, and checks the response.
 
-**Die Kennung eines Auszugs ist sein Inhalt.** Frappe 16 berechnet `content_hash` beim Hochladen selbst als MD5 der Bytes (`frappe/core/doctype/file/utils.py`, `get_content_hash`), und die Suite `erpnextTest` bestätigt, dass er dem MD5 der Datei entspricht. Der Name taugt nicht: Frappe benennt eine Datei um, wenn auf der Platte schon eine gleichnamige liegt (aus `2026-020.pdf` wird `2026-020` mit den letzten sechs Zeichen des MD5), und für gleichen Inhalt verweist es auf die schon vorhandene Datei, deren Name von einem anderen Konto stammen kann. Frappe verhindert nicht, dass derselbe Inhalt zweimal am selben Dokument hängt; das verhindert die Frage vorher. So gilt ohne eigenen Zustand: Ein zweiter Lauf lädt nichts; derselbe Auszug für zwei Konten kommt an beide, weil die Frage je Bankkonto gestellt wird; ein Auszug, dessen File-Dokument gelöscht ist, kommt wieder. Liefert die Bank denselben Auszug später mit anderen Bytes, kommt er ein zweites Mal an.
+**The identifier of a statement is its content.** Frappe 16 computes `content_hash` itself on upload as the MD5 of the bytes (`frappe/core/doctype/file/utils.py`, `get_content_hash`), and the suite `erpnextTest` confirms that it equals the MD5 of the file. The name is no use: Frappe renames a file when a file of the same name already exists on disk (`2026-020.pdf` becomes `2026-020` with the last six characters of the MD5), and for identical content it points to the file that already exists, whose name may come from another account. Frappe does not prevent the same content from being attached twice to the same document; the check beforehand prevents that. So, without any state of its own: a second run uploads nothing; the same statement for two accounts reaches both, because the check is made per bank account; a statement whose File document was deleted comes again. If the bank later delivers the same statement with different bytes, it arrives a second time.
 
-| Fehler | Folge |
+| Failure | Consequence |
 |---|---|
-| Ordner des Kontos nicht lesbar | nur die Auszüge dieses Kontos |
-| Datei zu groß oder nicht lesbar, ERPNext lehnt eine Datei ab (etwa keine gültige PDF) | nur diese Datei, als fehlgeschlagen gezählt |
-| ERPNext lehnt das Anhängen mit 403 ab | die Auszüge dieses Kontos |
-| ERPNext nicht erreichbar, Ordner nicht anlegbar, Datei nicht privat oder nicht am richtigen Bankkonto | die Auszüge dieses Ziels für den Rest des Laufs; die Umsätze sind dann schon geliefert |
-| ein unerwarteter Fehler | die Auszüge dieses Kontos |
+| folder of the account not readable | only the statements of this account |
+| file too large or not readable, ERPNext rejects a file (for example not a valid PDF) | only this file, counted as failed |
+| ERPNext rejects the attachment with 403 | the statements of this account |
+| ERPNext not reachable, folder cannot be created, file not private or not on the right bank account | the statements of this target for the rest of the run; the transactions are already delivered by then |
+| an unexpected error | the statements of this account |
 
-### Als Dokument der App
+### As a document of the app
 
-Für ein Ziel mit `statement-mode: document` gehen die Auszüge nicht als Anhang, sondern als Dokumente des DocTypes „Bank Statement“ der App Bankbote aus diesem Repository ([App](app.md), [Betrieb](betrieb.md#anhang-oder-dokument)). Die Schritte 1 und 2 bleiben, ohne Ordner; dazu kommt vor dem ersten Auszug je Ziel und Lauf `bankbote.api.ping`, das die App und die Version 1 ihrer Schnittstelle verlangt. Schritt 3 wird:
+For a target with `statement-mode: document`, the statements do not go as attachments but as documents of the DocType "Bank Statement" of the Bankbote app from this repository ([App](app.md), [Operation](operation.md#attachment-or-document)). Steps 1 and 2 stay, without the folder; in addition, before the first statement per target and run, Bankbote calls `bankbote.api.ping`, which requires the app and version 1 of its interface. Step 3 becomes:
 
-3. Je Auszug: Inhalt lesen, SHA-256 bilden; hat das Bankkonto ein Bank Statement mit diesem `content_sha256` (Liste über `GET /api/resource/Bank Statement`), ist er vorhanden. Sonst geht er als `multipart/form-data` an `bankbote.api.deliver_statement`, mit Bankkonto, Datei, `source_path` und, nur bei einem Pfad in der Vorgabe von Hibiscus, `statement_year` und `statement_number` (`statements/StatementNumber`, Belege unter [Hibiscus Server](hibiscus.md#elektronische-kontoauszüge)). Die Antwort muss das Bankkonto, den gesendeten SHA-256 und eine private Datei tragen.
+3. For each statement: read the content and compute its SHA-256; if the bank account has a Bank Statement with this `content_sha256` (list via `GET /api/resource/Bank Statement`), the statement is present. Otherwise it goes as `multipart/form-data` to `bankbote.api.deliver_statement`, with the bank account, the file, `source_path` and, only for a path in Hibiscus's default layout, `statement_year` and `statement_number` (`statements/StatementNumber`, evidence under [Hibiscus Server](hibiscus.md#electronic-statements)). The response must carry the bank account, the SHA-256 that was sent and a private file.
 
-Die Kennung ist auch hier der Inhalt, je Bankkonto; die App hält `(bank_account, content_sha256)` eindeutig und legt für einen vorhandenen Inhalt nichts an (`created: false`). Diese Antwort zählt Bankbote als vorhanden: Sie kommt nur, wenn ein anderer Lauf den Auszug zwischen der Liste und der Übergabe geliefert hat. Den SHA-256 bildet Bankbote selbst mit dem JDK; Jahr und Nummer sind nur Angaben für Menschen, keine Kennung. Ohne App, mit einer anderen Version oder einer unlesbaren Antwort auf `ping` bekommt das Ziel in diesem Lauf keine Auszüge; einen Rückfall auf Anhänge gibt es nicht, weil ein Ziel sonst Auszüge an zwei Stellen hielte. Die Fehler folgen der Tabelle oben; dazu beendet eine Antwort 404 (Bankkonto unbekannt) wie 403 nur die Auszüge des Kontos.
+Here too the identifier is the content, per bank account; the app keeps `(bank_account, content_sha256)` unique and creates nothing for content that is already present (`created: false`). Bankbote counts this response as present: it comes only when another run delivered the statement between the list and the handover. Bankbote computes the SHA-256 itself with the JDK; year and number are only details for people, not an identifier. Without the app, with a different version, or with an unreadable response to `ping`, the target gets no statements in this run; there is no fallback to attachments, because a target would otherwise hold statements in two places. Failures follow the table above; in addition, a 404 response (bank account unknown), like 403, ends only the statements of the account.
 
-## Idempotenz
+## Idempotency
 
-Die `transaction_id` folgt aus dem Umsatz selbst, nicht aus der Datenbank der Quelle, siehe [Die Kennung](#die-kennung-transaction_id). Sie ist für jeden Lauf gleich. Vor dem Anlegen fragt Bankbote ERPNext nach genau diesen Kennungen am Bankkonto:
+The `transaction_id` follows from the transaction itself, not from the source's database, see [The identifier](#the-identifier-transaction_id). It is the same for every run. Before creating anything, Bankbote asks ERPNext for exactly these identifiers on the bank account:
 
-- **Zweimal laufen, überlappende Fenster:** Was vorhanden ist, wird übersprungen.
-- **Absturz oder Zeitüberschreitung beim Anlegen:** Bankbote legt mit `docstatus` 1 an, ERPNext legt an und reicht ein in einer Anfrage, ohne Entwurf dazwischen. Ist die Antwort verloren gegangen, findet der nächste Lauf den Umsatz und überspringt ihn.
-- **Entwurf:** Hält ERPNext einen Umsatz mit dieser Kennung nur als Entwurf, etwa von Hand angelegt, zählt er als fehlgeschlagen mit der Meldung `… holds b1-…-1 as a draft; submit or delete it there`, und Bankbote legt ihn nicht noch einmal an. Einreichen könnte Bankbote ihn nur mit dem Recht Write, das der Dienstbenutzer nicht hat, siehe [Betrieb](betrieb.md#der-dienstbenutzer-in-erpnext). Antwortet ERPNext auf ein Anlegen mit einem Entwurf, gilt dasselbe.
-- **Kennung in ERPNext nicht eindeutig:** `transaction_id` ist in der Datenbank nicht eindeutig. Hält ERPNext eine Kennung mehrmals, zählt sie als vorhanden und das Log nennt es.
-- **ERPNext übernimmt die Kennung nicht:** Jede Antwort auf ein Anlegen muss die gesendete `transaction_id` tragen. Fehlt sie, hält Bankbote das Ziel an, weil die Prüfung auf Vorhandenes sonst ins Leere ginge.
-- **Neu aufgebaute Quelle:** Eine neue Datenbank des Hibiscus Servers oder ein gelöschtes und neu abgerufenes Konto gibt denselben Umsätzen neue IDs. Die Kennungen bleiben dieselben, Bankbote liefert nichts doppelt und überspringt keinen neuen Umsatz.
+- **Running twice, overlapping windows:** whatever is present is skipped.
+- **Crash or timeout while creating:** Bankbote creates with `docstatus` 1; ERPNext creates and submits in one request, with no draft in between. If the response was lost, the next run finds the transaction and skips it.
+- **Draft:** if ERPNext holds a transaction with this identifier only as a draft, for example one created by hand, it counts as failed with the message `… holds b1-…-1 as a draft; submit or delete it there`, and Bankbote does not create it again. Bankbote could submit it only with the Write permission, which the service user does not have, see [Operation](operation.md#the-service-user-in-erpnext). The same applies if ERPNext answers a create with a draft.
+- **Identifier not unique in ERPNext:** `transaction_id` is not unique in the database. If ERPNext holds an identifier more than once, it counts as present and the log says so.
+- **ERPNext does not keep the identifier:** every response to a create must carry the `transaction_id` that was sent. If it is missing, Bankbote stops the target, because the check for existing transactions would otherwise find nothing.
+- **Rebuilt source:** a new database of the Hibiscus Server, or an account that was deleted and fetched again, gives the same transactions new ids. The identifiers stay the same; Bankbote delivers nothing twice and skips no new transaction.
 
-Die Sperre gegen gleichzeitige Läufe gilt im Prozess. Zwei Instanzen gegen dieselben Ziele zu betreiben, ist nicht vorgesehen.
+The lock against concurrent runs applies within the process. Running two instances against the same targets is not intended.
 
-## Die Kennung `transaction_id`
+## The identifier `transaction_id`
 
-Die Kennung ist so festgelegt, dass eine andere Umsetzung oder eine andere Quelle mit denselben Daten der Bank sie nachrechnen kann. Ihre Form ist
+The identifier is defined so that another implementation or another source can recompute it from the same bank data. Its form is
 
 ```text
-b1-<Art>-<Hash>-<laufende Nummer>
+b1-<kind>-<hash>-<sequence number>
 ```
 
-- `b1` ist die Version des Schemas. Wer das Verfahren unten ändert, braucht eine neue Version; mit ihr ändern sich alle Kennungen.
-- `<Art>` ist `r`, wenn die Bank dem Umsatz eine eigene Transaktions-ID gegeben hat (**Bankreferenz**), sonst `c` (**Inhalt**); `p`, wenn der Umsatz sich selbst kennzeichnet, siehe [Art `p`](#art-p-der-umsatz-kennzeichnet-sich-selbst).
-- `<Hash>` sind die ersten 128 Bit von SHA-256 über die kanonische Form, 32 Zeichen hexadezimal in Kleinbuchstaben.
-- `<laufende Nummer>` ist der Rang des Umsatzes unter allen gebuchten Umsätzen desselben Kontos mit demselben Schlüssel (`b1-<Art>-<Hash>`), in der Reihenfolge der Quelle, ab 1.
+- `b1` is the version of the scheme. Anyone who changes the procedure below needs a new version; with it, all identifiers change.
+- `<kind>` is `r` if the bank gave the transaction its own transaction id (**bank reference**), otherwise `c` (**content**); `p` if the transaction identifies itself, see [Kind `p`](#kind-p-the-transaction-identifies-itself).
+- `<hash>` is the first 128 bits of SHA-256 over the canonical form, 32 hexadecimal characters in lower case.
+- `<sequence number>` is the rank of the transaction among all booked transactions of the same account with the same key (`b1-<kind>-<hash>`), in the order of the source, starting at 1.
 
-Eine Kennung besteht nur aus `[a-z0-9-]`, ist bei einstelliger Nummer 39 Zeichen lang, weit unter den 140 eines Felds vom Typ Data, und enthält keinen Doppelpunkt; mit einer Kennung von Bankbote 0.1.x (`hibiscus:4711`) kann sie nicht zusammenfallen.
+An identifier consists only of `[a-z0-9-]`, is 39 characters long with a one-digit number, far below the 140 of a field of type Data, and contains no colon; it cannot coincide with an identifier of Bankbote 0.1.x (`hibiscus:4711`).
 
-### Kanonische Form
+### Canonical form
 
-Die Felder stehen in fester Reihenfolge, getrennt durch `|`, das nach der Normalisierung in keinem Feld vorkommen kann, mit `b1` und der Art vorneweg. Gehasht wird die Zeichenkette als UTF-8.
+The fields are in a fixed order, separated by `|`, which cannot occur in any field after normalisation, with `b1` and the kind in front. The string is hashed as UTF-8.
 
-| Art | kanonische Form |
+| Kind | Canonical form |
 |---|---|
-| Bankreferenz | `b1\|r\|<IBAN>\|<Buchungstag>\|<Betrag>\|<Bank-ID>` |
-| Inhalt | `b1\|c\|<IBAN>\|<Buchungstag>\|<Valuta>\|<Betrag>\|<Gegenkonto>\|<Verwendungszweck>` |
-| selbst gekennzeichnet | `b1\|p\|<Kontoschlüssel>\|<Tag der Quelle>\|<Betrag>\|<ID der Quelle>\|<Teil>` |
+| Bank reference | `b1\|r\|<IBAN>\|<booking date>\|<amount>\|<bank id>` |
+| Content | `b1\|c\|<IBAN>\|<booking date>\|<value date>\|<amount>\|<counterparty account>\|<purpose text>` |
+| Self-identified | `b1\|p\|<account key>\|<source day>\|<amount>\|<source id>\|<part>` |
 
-| Feld | Form |
+| Field | Form |
 |---|---|
-| IBAN | die IBAN des Kontos, in Großbuchstaben, ohne Leerzeichen |
-| Buchungstag, Valuta | ISO 8601, `JJJJ-MM-TT`. Hat die Quelle keine Valuta, gilt der Buchungstag |
-| Betrag | Dezimalzahl mit Vorzeichen, ohne Nullen am Ende und ohne Exponent: `-119`, `0.5`, `1234.56`, `0`. Die Nachkommastellen der Quelle spielen so keine Rolle |
-| Bank-ID, Gegenkonto, Verwendungszweck | Text: Unicode-Normalform NFKC, dann Großbuchstaben ohne Rücksicht auf eine Sprache (`Locale.ROOT`, `ß` wird `SS`), dann bleiben nur Buchstaben (Unicode-Kategorien L) und Dezimalziffern (Nd). Zeilenumbrüche, Leerzeichen und Satzzeichen ändern so nichts |
+| IBAN | the IBAN of the account, in upper case, without spaces |
+| Booking date, value date | ISO 8601, `YYYY-MM-DD`. If the source has no value date, the booking date applies |
+| Amount | decimal number with sign, without trailing zeros and without exponent: `-119`, `0.5`, `1234.56`, `0`. The source's number of decimal places therefore does not matter |
+| Bank id, counterparty account, purpose text | text: Unicode normalisation form NFKC, then upper case regardless of language (`Locale.ROOT`, `ß` becomes `SS`), then only letters (Unicode categories L) and decimal digits (Nd) remain. Line breaks, spaces and punctuation therefore change nothing |
 
-Eine Bank-ID gilt als fehlend, wenn ihre Normalform leer oder einer der Platzhalter `NONREF`, `NOTPROVIDED`, `NOTAVAILABLE` oder `NOREF` ist; dann gilt der Schlüssel aus dem Inhalt.
+A bank id counts as missing if its normal form is empty or one of the placeholders `NONREF`, `NOTPROVIDED`, `NOTAVAILABLE` or `NOREF`; the key from the content then applies.
 
-**Warum die Bank-ID normalisiert wird statt nur beschnitten:** Eine andere Quelle oder ein anderes Format kann dieselbe ID mit anderen Leerzeichen oder Satzzeichen wiedergeben, was mit bloßem Beschneiden doppelte Lieferungen ergäbe, während zwei IDs, die erst durch die Normalisierung gleich werden, nichts verlieren: Sie bekommen verschiedene laufende Nummern und werden beide geliefert.
+**Why the bank id is normalised rather than only trimmed:** another source or another format can render the same id with different spaces or punctuation, which with mere trimming would lead to duplicate deliveries. Two ids that become equal only through normalisation lose nothing: they get different sequence numbers and are both delivered.
 
-Die Art des Umsatzes, der Name der Gegenseite und die Referenzen gehören nicht zum Schlüssel; die Bank schreibt sie je nach Format verschieden.
+The type of the transaction, the name of the counterparty and the references are not part of the key; the bank writes them differently depending on the format.
 
-### Laufende Nummer
+### Sequence number
 
-Zwei Umsätze, die sich in nichts unterscheiden, etwa dieselbe Kartenzahlung zweimal an einem Tag, haben denselben Schlüssel. Die laufende Nummer macht daraus `…-1` und `…-2`, so wie Hibiscus beim Abruf zählt, wie viele gleiche Umsätze es schon hat (siehe [Hibiscus Server](hibiscus.md#stabile-ids)). Dafür gilt:
+Two transactions that differ in nothing, for example the same card payment twice on one day, have the same key. The sequence number turns them into `…-1` and `…-2`, just as Hibiscus counts on fetch how many identical transactions it already has (see [Hibiscus Server](hibiscus.md#stable-ids)). The rules:
 
-- Gezählt werden nur gebuchte Umsätze; ein vorgemerkter zählt nie mit.
-- Gezählt wird in der Reihenfolge der Quelle, beim Hibiscus Server nach aufsteigender ID, verglichen als Zahl.
-- Der Schlüssel enthält den Buchungstag, gezählt wird also je Tag. Bankbote liest deshalb jeden Tag des Fensters vollständig, auch den ersten, siehe [Hibiscus Server](hibiscus.md#welche-schnittstelle-bankbote-liest).
-- Kommt später ein weiterer gleicher Umsatz desselben Tages hinzu, bekommt er die nächste Nummer und wird geliefert; die früheren behalten ihre.
-- Haben Umsätze mit derselben Bank-ID verschiedenen Inhalt, weil eine Bank eine ID mehrfach vergibt, werden sie mit laufenden Nummern geliefert, und das Log nennt je Lauf und Konto einmal ihre Anzahl, mit maskierter IBAN und ohne Inhalt.
+- Only booked transactions are counted; a pending one never counts.
+- Counting follows the order of the source; for the Hibiscus Server, ascending id, compared as a number.
+- The key contains the booking date, so counting is per day. Bankbote therefore reads every day of the window completely, including the first, see [Hibiscus Server](hibiscus.md#which-interface-bankbote-reads).
+- If another identical transaction of the same day arrives later, it gets the next number and is delivered; the earlier ones keep theirs.
+- If transactions with the same bank id have different content, because a bank assigns an id more than once, they are delivered with sequence numbers, and the log states their number once per run and account, with a masked IBAN and without content.
 
-### Beispiele
+### Examples
 
-Berechnet vom Code, dieselben Werte prüft `TransactionIdsTest`. Konto `DE17123456780000000001`, Gegenkonto `DE87 1234 5678 0000 0000 02`, Zweck `Rechnung 2026-0042` und `für Müller & Söhne` in zwei Zeilen:
+Computed by the code; `TransactionIdsTest` checks the same values. Account `DE17123456780000000001`, counterparty account `DE87 1234 5678 0000 0000 02`, purpose `Rechnung 2026-0042` and `für Müller & Söhne` on two lines:
 
-| Buchungstag | Valuta | Betrag | Gegenkonto | Zweck | Bank-ID | Nummer | `transaction_id` |
+| Booking date | Value date | Amount | Counterparty account | Purpose | Bank id | Number | `transaction_id` |
 |---|---|---|---|---|---|---|---|
-| 2026-11-20 | 2026-11-20 | -119.00 | wie oben | wie oben | – | 1 | `b1-c-e2a692a01368e5b6c192945bb8bcc12c-1` |
-| 2026-11-20 | 2026-11-20 | -119.00 | wie oben | wie oben | `NOTPROVIDED` | 1 | `b1-c-e2a692a01368e5b6c192945bb8bcc12c-1` |
-| 2026-11-20 | 2026-11-20 | -119.00 | wie oben | wie oben | `TX-2026-0001` | 1 | `b1-r-99684f9a4eb07a1404badb1bf21830fd-1` |
+| 2026-11-20 | 2026-11-20 | -119.00 | as above | as above | – | 1 | `b1-c-e2a692a01368e5b6c192945bb8bcc12c-1` |
+| 2026-11-20 | 2026-11-20 | -119.00 | as above | as above | `NOTPROVIDED` | 1 | `b1-c-e2a692a01368e5b6c192945bb8bcc12c-1` |
+| 2026-11-20 | 2026-11-20 | -119.00 | as above | as above | `TX-2026-0001` | 1 | `b1-r-99684f9a4eb07a1404badb1bf21830fd-1` |
 | 2026-11-21 | – | -4.50 | – | `Kartenzahlung Bäckerei` | – | 2 | `b1-c-dabc3fbdda7aa130d25f753ffb4c3807-2` |
 | 2026-11-22 | 2026-11-23 | 1234.560 | – | `Gutschrift` | – | 1 | `b1-c-21c5d87925d386bbfb59abd480bc2a32-1` |
 
-Die kanonische Form der ersten Zeile ist `b1|c|DE17123456780000000001|2026-11-20|2026-11-20|-119|DE87123456780000000002|RECHNUNG20260042FÜRMÜLLERSÖHNE`, die der dritten `b1|r|DE17123456780000000001|2026-11-20|-119|TX20260001`.
+The canonical form of the first row is `b1|c|DE17123456780000000001|2026-11-20|2026-11-20|-119|DE87123456780000000002|RECHNUNG20260042FÜRMÜLLERSÖHNE`, that of the third `b1|r|DE17123456780000000001|2026-11-20|-119|TX20260001`.
 
-### Art `p`: der Umsatz kennzeichnet sich selbst
+### Kind `p`: the transaction identifies itself
 
-Eine Quelle, die jedem Datensatz eine eigene, stabile ID gibt, übergibt mit dem Umsatz eine `SourceIdentity`: den Tag, der sich für den Datensatz nie ändert, unabhängig von der Zeitzone von Bankbote; die ID; und den Teil, Kleinbuchstaben, etwa `m` für die Hauptzeile, wenn aus einem Datensatz mehrere Umsätze werden. Die kanonische Form steht oben; dazu:
+A source that gives each record its own stable id passes a `SourceIdentity` with the transaction: the day that never changes for the record, independent of Bankbote's time zone; the id; and the part, in lower case, for example `m` for the main row, when one record becomes several transactions. The canonical form is shown above; in addition:
 
-| Feld | Form |
+| Field | Form |
 |---|---|
-| Kontoschlüssel | die kanonische Form des [Kontoschlüssels](#kontoschlüssel), eine IBAN oder eine Kontonummer |
-| Tag der Quelle | ISO 8601, `JJJJ-MM-TT`; nicht der Buchungstag, der von der Zeitzone abhängen kann |
-| Betrag | wie oben, der Betrag dieses Umsatzes |
-| ID der Quelle | Text wie oben; eine ID, die danach leer ist, macht den Umsatz unlesbar |
-| Teil | unverändert, nur Kleinbuchstaben; sonst ist der Umsatz unlesbar |
+| Account key | the canonical form of the [account key](#account-keys), an IBAN or an account number |
+| Source day | ISO 8601, `YYYY-MM-DD`; not the booking date, which can depend on the time zone |
+| Amount | as above, the amount of this transaction |
+| Source id | text as above; an id that is empty after this makes the transaction unreadable |
+| Part | unchanged, lower case only; otherwise the transaction is unreadable |
 
-Status, Zeitpunkt der letzten Änderung und Texte gehören nicht dazu, denn die Quelle kann sie später ändern. Die laufende Nummer ist immer 1:
+Status, time of the last change and texts are not part of it, because the source can change them later. The sequence number is always 1:
 
-- **Zwei verschiedene Umsätze mit demselben Schlüssel** werden beide nicht geliefert und als nicht zu kennzeichnen gezählt; das Log nennt sie mit der Kennung, die sie hätten, und ohne Inhalt.
-- **Genau gleiche Umsätze**, etwa weil sich die Seiten einer Liste der Quelle während des Lesens verschoben haben, sind einer: Er wird einmal geliefert und einmal gezählt; das Log nennt die Zahl der Kopien. Gleich heißt gleich in allen Feldern außer der `id` des Umsatzes.
-- **Ein Konto ohne IBAN** nimmt nur Umsätze, die sich selbst kennzeichnen; jeder andere ist nicht zu kennzeichnen, weil die Arten `r` und `c` über die IBAN festgelegt sind. Ein Konto mit IBAN kann beide haben; die laufenden Nummern von `r` und `c` zählen dann nur ihre eigenen Umsätze.
+- **Two different transactions with the same key** are both not delivered and are counted as unidentifiable; the log names them with the identifier they would have, and without content.
+- **Exactly identical transactions**, for example because the pages of a source's list shifted during the read, are one: it is delivered once and counted once; the log states the number of copies. Identical means identical in all fields except the `id` of the transaction.
+- **An account without an IBAN** accepts only transactions that identify themselves; every other one is unidentifiable, because the kinds `r` and `c` are defined by the IBAN. An account with an IBAN can have both; the sequence numbers of `r` and `c` then count only their own transactions.
 
-Diese Art ist bis zur ersten produktiven Lieferung einer Quelle, die sie nutzt, noch offen für Änderungen.
+This kind is still open to change until the first production delivery of a source that uses it.
 
-Beispiele, berechnet vom Code und mit `TransactionIdsTest` geprüft; jeder Hash ist zusätzlich unabhängig aus der kanonischen Form gebildet, etwa `printf '%s' 'b1|p|WALLET:ABCDEFGHJKLMN:EUR|2026-11-20|-119|7XY12345AB678901C|m' | sha256sum | cut -c1-32`:
+Examples, computed by the code and checked with `TransactionIdsTest`; each hash is also computed independently from the canonical form, for example `printf '%s' 'b1|p|WALLET:ABCDEFGHJKLMN:EUR|2026-11-20|-119|7XY12345AB678901C|m' | sha256sum | cut -c1-32`:
 
-| Kontoschlüssel | Tag | Betrag | ID der Quelle | Teil | `transaction_id` |
+| Account key | Day | Amount | Source id | Part | `transaction_id` |
 |---|---|---|---|---|---|
 | `WALLET:ABCDEFGHJKLMN:EUR` | 2026-11-20 | -119.00 | `7XY12345AB678901C` | `m` | `b1-p-ab6f01306a570453af4b360725f81376-1` |
 | `WALLET:ABCDEFGHJKLMN:EUR` | 2026-11-20 | -3.79 | `7XY12345AB678901C` | `f` | `b1-p-f0ffa378a28754956ca50f9bfb6e3d25-1` |
 | `wallet:abcdefghjklmn:usd` | 2026-11-22 | 1234.560 | `1ab-23cd 45` | `m` | `b1-p-5f2629f11c8c857a5083f9fdc8adf4c7-1` |
 | `DE17123456780000000001` | 2026-11-21 | 0.00 | `TX-2026-0001` | `m` | `b1-p-5139bf1ca37ab9d58113fd9b8a73177d-1` |
 
-Mit dem Kontoschlüssel eines PayPal-Kontos, aus `PayPalSource.key` (Händler-ID und Währung erfunden), ebenso geprüft und unabhängig gebildet:
+With the account key of a PayPal account, from `PayPalSource.key` (merchant id and currency invented), checked and computed independently in the same way:
 
-| Kontoschlüssel | Tag | Betrag | ID der Quelle | Teil | `transaction_id` |
+| Account key | Day | Amount | Source id | Part | `transaction_id` |
 |---|---|---|---|---|---|
 | `PAYPAL:AB2CDEFGH3JMN:EUR` | 2026-11-20 | 119.00 | `1AB34567CD890123E` | `m` | `b1-p-587057dd27568ab7edebbbb36c64f48f-1` |
 | `PAYPAL:AB2CDEFGH3JMN:EUR` | 2026-11-20 | -3.79 | `1AB34567CD890123E` | `f` | `b1-p-602e97d7a39594ed46f70cfd2788f530-1` |
 
-mit den kanonischen Formen `b1|p|PAYPAL:AB2CDEFGH3JMN:EUR|2026-11-20|119|1AB34567CD890123E|m` und `b1|p|PAYPAL:AB2CDEFGH3JMN:EUR|2026-11-20|-3.79|1AB34567CD890123E|f`.
+with the canonical forms `b1|p|PAYPAL:AB2CDEFGH3JMN:EUR|2026-11-20|119|1AB34567CD890123E|m` and `b1|p|PAYPAL:AB2CDEFGH3JMN:EUR|2026-11-20|-3.79|1AB34567CD890123E|f`.
 
-Die kanonischen Formen der neutralen Beispiele sind der Reihe nach `b1|p|WALLET:ABCDEFGHJKLMN:EUR|2026-11-20|-119|7XY12345AB678901C|m`, `b1|p|WALLET:ABCDEFGHJKLMN:EUR|2026-11-20|-3.79|7XY12345AB678901C|f`, `b1|p|WALLET:ABCDEFGHJKLMN:USD|2026-11-22|1234.56|1AB23CD45|m` und `b1|p|DE17123456780000000001|2026-11-21|0|TX20260001|m`.
+The canonical forms of the neutral examples are, in order, `b1|p|WALLET:ABCDEFGHJKLMN:EUR|2026-11-20|-119|7XY12345AB678901C|m`, `b1|p|WALLET:ABCDEFGHJKLMN:EUR|2026-11-20|-3.79|7XY12345AB678901C|f`, `b1|p|WALLET:ABCDEFGHJKLMN:USD|2026-11-22|1234.56|1AB23CD45|m` and `b1|p|DE17123456780000000001|2026-11-21|0|TX20260001|m`.
 
-### Was die Kennung übersteht und was nicht
+### What the identifier survives and what it does not
 
-Sie übersteht eine neu aufgebaute Datenbank des Hibiscus Servers, ein gelöschtes und neu abgerufenes Konto, eine andere Reihenfolge der Zeilen und eine andere Quelle mit denselben Daten der Bank.
+It survives a rebuilt database of the Hibiscus Server, an account that was deleted and fetched again, a different order of the rows, and a different source with the same bank data.
 
-Sie übersteht nicht:
+It does not survive:
 
-- **Die Bank liefert ihre Transaktions-ID neu oder nicht mehr**, etwa nach einem Wechsel von MT940 zu CAMT: Die Umsätze im Fenster bekommen die andere Art von Schlüssel und werden ein zweites Mal geliefert.
-- **Die Bank liefert für Umsätze ohne eigene ID einen anderen Text**, etwa einen anders zusammengesetzten Verwendungszweck oder ein anderes Gegenkonto: Die betroffenen Umsätze im Fenster werden ein zweites Mal geliefert.
-- **Die Bank ändert einen gebuchten Umsatz nachträglich** in Buchungstag, Valuta, Betrag, Gegenkonto, Zweck oder ID: Er kommt als neuer Umsatz an, der alte bleibt in ERPNext.
+- **The bank starts or stops delivering its transaction id**, for example after a switch from MT940 to CAMT: the transactions in the window get the other kind of key and are delivered a second time.
+- **The bank delivers a different text for transactions without their own id**, for example a purpose text assembled differently or a different counterparty account: the affected transactions in the window are delivered a second time.
+- **The bank changes a booked transaction afterwards** in booking date, value date, amount, counterparty account, purpose or id: it arrives as a new transaction, and the old one stays in ERPNext.
 
-Dubletten dieser Art betreffen höchstens das Fenster eines Laufs und stehen in ERPNext nebeneinander; sie lassen sich dort stornieren.
+Duplicates of this kind affect at most the window of one run and appear side by side in ERPNext; they can be cancelled there.
 
-## Felder
+## Fields
 
-| Bank Transaction | aus | Regel |
+| Bank Transaction | from | Rule |
 |---|---|---|
-| `date` | Buchungstag (`datum`) | |
-| `bank_account` | das eine Bankkonto des Unternehmens mit der IBAN oder Kontonummer | daraus folgt in ERPNext das Unternehmen |
-| `currency` | Währung des Kontos in der Quelle | |
-| `deposit`, `withdrawal` | Betrag | positiv → `deposit`, negativ → `withdrawal` mit Betrag ohne Vorzeichen, die andere Seite 0; 0 auf beiden Seiten bei 0 |
-| `description` | Verwendungszweck | alle Zeilen, ungekürzt |
-| `reference_number` | Ende-zu-Ende-Referenz (`endtoendid`), sonst Kundenreferenz (`customerref`) | ohne `NOTPROVIDED` und `NONREF`; Small Text, ungekürzt |
-| `transaction_id` | Konto, Buchungstag, Valuta, Betrag, Gegenkonto, Zweck oder Transaktions-ID der Bank (`txid`) | siehe [Die Kennung](#die-kennung-transaction_id) |
-| `transaction_type` | Art (`art`) | auf 50 Zeichen gekürzt, die Länge des Felds in ERPNext 16 |
-| `bank_party_name` | Name der Gegenseite | |
-| `bank_party_iban` | Konto der Gegenseite, wenn es eine gültige IBAN ist | normalisiert |
-| `bank_party_account_number` | Konto der Gegenseite, wenn es keine IBAN ist | |
+| `date` | booking date (`datum`) | |
+| `bank_account` | the one bank account of the company with the IBAN or account number | ERPNext derives the company from it |
+| `currency` | currency of the account in the source | |
+| `deposit`, `withdrawal` | amount | positive → `deposit`, negative → `withdrawal` with the amount without sign, the other side 0; 0 on both sides for 0 |
+| `description` | purpose text | all lines, not shortened |
+| `reference_number` | end-to-end reference (`endtoendid`), otherwise customer reference (`customerref`) | without `NOTPROVIDED` and `NONREF`; Small Text, not shortened |
+| `transaction_id` | account, booking date, value date, amount, counterparty account, purpose or the bank's transaction id (`txid`) | see [The identifier](#the-identifier-transaction_id) |
+| `transaction_type` | type (`art`) | shortened to 50 characters, the length of the field in ERPNext 16 |
+| `bank_party_name` | name of the counterparty | |
+| `bank_party_iban` | account of the counterparty, if it is a valid IBAN | normalised |
+| `bank_party_account_number` | account of the counterparty, if it is not an IBAN | |
 
-Die Felder einer Zeile von PayPal, auch ihre Beschreibung und `reference_number`, stehen unter [PayPal](paypal.md#felder-in-erpnext).
+The fields of a PayPal row, including its description and `reference_number`, are described under [PayPal](paypal.md#fields-in-erpnext).
 
-### Strukturierte Bankdaten
+### Structured bank data
 
-Hat die Site des Ziels die App Bankbote, trägt ein neuer Bankumsatz zusätzlich die Felder der App ([App](app.md#strukturierte-bankdaten)). Sie sind Angaben der Quelle für Menschen: Keines gehört zur `transaction_id`, keines entscheidet, ob ein Umsatz schon in ERPNext ist, und nichts in ERPNext hängt an ihnen.
+If the target's site has the Bankbote app, a new Bank Transaction also carries the app's fields ([App](app.md#structured-bank-data)). They are details from the source for people: none of them is part of the `transaction_id`, none decides whether a transaction is already in ERPNext, and nothing in ERPNext depends on them.
 
-| Feld der App | Hibiscus Server | PayPal |
+| Field of the app | Hibiscus Server | PayPal |
 |---|---|---|
-| `bankbote_end_to_end_id` | `endtoendid`, ohne `NOTPROVIDED` und `NONREF` | leer |
-| `bankbote_mandate_reference` | `mandateid`, ebenso | leer |
-| `bankbote_creditor_id` | `creditorid`, ebenso, nur bei einer Belastung | leer |
-| `bankbote_transaction_code` | `gvcode` | leer |
-| `bankbote_transaction_code_addition` | `addkey` | leer |
-| `bankbote_purpose_code` | `purposecode` | leer |
-| `bankbote_paypal_bank_reference_id` | leer | `bank_reference_id`, nur in der Bruttozeile |
-| `bankbote_paypal_reference_id` | leer | `paypal_reference_id` vom Typ `TXN`, wenn nicht die eigene ID; Brutto- und Gebührenzeile |
-| `bankbote_original_currency`, `bankbote_original_amount` | leer: keine Spalte, siehe [Hibiscus Server](hibiscus.md#strukturierte-bankdaten) | leer: kein Originalbetrag eines Datensatzes, siehe [PayPal](paypal.md#felder-in-erpnext) |
+| `bankbote_end_to_end_id` | `endtoendid`, without `NOTPROVIDED` and `NONREF` | empty |
+| `bankbote_mandate_reference` | `mandateid`, likewise | empty |
+| `bankbote_creditor_id` | `creditorid`, likewise, only for a debit | empty |
+| `bankbote_transaction_code` | `gvcode` | empty |
+| `bankbote_transaction_code_addition` | `addkey` | empty |
+| `bankbote_purpose_code` | `purposecode` | empty |
+| `bankbote_paypal_bank_reference_id` | empty | `bank_reference_id`, only in the gross row |
+| `bankbote_paypal_reference_id` | empty | `paypal_reference_id` of type `TXN`, if it is not the record's own id; gross and fee row |
+| `bankbote_original_currency`, `bankbote_original_amount` | empty: no column, see [Hibiscus Server](hibiscus.md#structured-bank-data) | empty: no original amount of a record, see [PayPal](paypal.md#fields-in-erpnext) |
 
-Jeder Wert ist beschnitten, wie die Quelle ihn hat; ein leerer Wert wird nicht gesendet, und ebenso einer über 140 Zeichen, denn eine gekürzte Kennung wäre eine andere. Die Ende-zu-Ende-Referenz steht weiter auch in `reference_number`. Warum Bankbote den Zweck nicht selbst nach `EREF+` und anderen Kennzeichen durchsucht und die Gläubiger-ID nur bei Belastungen liefert, steht unter [Hibiscus Server](hibiscus.md#strukturierte-bankdaten).
+Each value is trimmed as the source has it; an empty value is not sent, and neither is one over 140 characters, because a shortened identifier would be a different one. The end-to-end reference also stays in `reference_number`. Why Bankbote does not search the purpose itself for `EREF+` and other markers, and why it delivers the creditor id only for debits, is explained under [Hibiscus Server](hibiscus.md#structured-bank-data).
 
-**Nur an Ziele, die die Felder haben.** ERPNext übergeht bei einem Anlegen über die REST-API jedes Feld, das der DocType nicht hat, ohne Fehler und mit HTTP 200 (beobachtet an einem echten ERPNext 16 am 29.11.2026; `ErpNextIT` belegt es gegen ERPNext 16.61). Vor dem ersten neuen Umsatz oder Kontoauszug als Dokument fragt Bankbote deshalb je Ziel und Lauf einmal `bankbote.api.ping` und sendet nur die Felder, die die App unter `bank_transaction_fields` nennt:
+**Only to targets that have the fields.** When a document is created through the REST API, ERPNext ignores every field that the DocType does not have, without an error and with HTTP 200 (observed on a real ERPNext 16 on 2026-11-29; `ErpNextIT` shows it against ERPNext 16.61). Before the first new transaction or statement as a document, Bankbote therefore calls `bankbote.api.ping` once per target and run, and sends only the fields that the app names under `bank_transaction_fields`:
 
-| Antwort auf `ping` | Umsätze | Bericht des Ziels |
+| Response to `ping` | Transactions | Report of the target |
 |---|---|---|
-| App mit API 1 und allen Feldern | mit den Feldern | nichts |
-| App mit API 1, die nur einen Teil der Felder nennt | mit diesen Feldern | `structured bank data is not stored in <Felder>: its Bankbote app does not name them` |
-| keine App (HTTP 417) | wie bisher, ohne die Felder | `structured bank data is not stored there: it has no Bankbote app` |
-| App ohne `bank_transaction_fields`, also vor dieser Version | ebenso | `… there: its Bankbote app is older and has none` |
-| andere API als 1 | ebenso | `… there: its Bankbote app speaks API 2` |
-| unlesbar, auch eine Liste, die keine Liste von Texten ist | ebenso | `… there: its Bankbote app answered the ping with something Bankbote cannot read` bzw. `… names them in a way Bankbote cannot read` |
-| nicht erreichbar, HTTP 5xx, Weiterleitung, Schlüssel abgelehnt | keine: das Ziel ist für den Rest des Laufs angehalten, wie bei jeder anderen Anfrage | der Fehler des Ziels |
+| app with API 1 and all fields | with the fields | nothing |
+| app with API 1 that names only some of the fields | with these fields | `structured bank data is not stored in <fields>: its Bankbote app does not name them` |
+| no app (HTTP 417) | as before, without the fields | `structured bank data is not stored there: it has no Bankbote app` |
+| app without `bank_transaction_fields`, that is from before this version | likewise | `… there: its Bankbote app is older and has none` |
+| API other than 1 | likewise | `… there: its Bankbote app speaks API 2` |
+| unreadable, including a list that is not a list of strings | likewise | `… there: its Bankbote app answered the ping with something Bankbote cannot read` or `… names them in a way Bankbote cannot read` |
+| not reachable, HTTP 5xx, redirect, key rejected | none: the target is stopped for the rest of the run, as with any other request | the error of the target |
 
-Der Hinweis ist kein Fehler: Lauf und Ziel bleiben erfolgreich, nichts wird deshalb wiederholt. Die Antwort gilt für den ganzen Lauf, auch für die Kontoauszüge im Modus `document`, die dieselbe Antwort prüfen. Ein Ziel, das in einem Lauf nichts Neues bekommt, wird nicht gefragt. Eine Einstellung je Ziel gibt es dafür nicht: Was die App eines Ziels hat, weiß nur sie, und ein Schalter könnte nur Felder an ein Ziel senden, das sie übergeht, oder Angaben zurückhalten, die nichts in ERPNext verändern.
+The note is not an error: the run and the target stay successful, and nothing is retried because of it. The response applies to the whole run, also to the statements in mode `document`, which check the same response. A target that gets nothing new in a run is not asked. There is no setting per target for this: only the app of a target knows what it has, and a switch could only send fields to a target that ignores them, or hold back details that change nothing in ERPNext.
 
-Felder vom Typ Data werden auf die 140 Zeichen von Frappe gekürzt, `transaction_type` auf seine 50. Ein Betrag von 0 kommt auf beiden Seiten als 0 an; ERPNext nimmt ihn an und setzt den Status „Reconciled“.
+Fields of type Data are shortened to Frappe's 140 characters, `transaction_type` to its 50. An amount of 0 arrives as 0 on both sides; ERPNext accepts it and sets the status "Reconciled".
 
-**Warum die Ende-zu-Ende-Referenz `reference_number` wird:** Der Bankabgleich von ERPNext vergleicht `reference_number` mit der Referenz von Zahlungen. Die Ende-zu-Ende-Referenz einer SEPA-Zahlung legt der Zahler fest, oft mit der Rechnungsnummer; sie ist für den Abgleich die nützlichste. Die Kundenreferenz ist der Ersatz, wenn die Bank keine Ende-zu-Ende-Referenz liefert. Die Primanota ist eine interne Nummer der Bank, mit der in ERPNext nichts zu vergleichen ist; sie wird nicht übertragen.
+**Why the end-to-end reference becomes `reference_number`:** ERPNext's bank reconciliation compares `reference_number` with the reference of payments. The payer sets the end-to-end reference of a SEPA payment, often to the invoice number; it is the most useful one for reconciliation. The customer reference is the substitute when the bank delivers no end-to-end reference. The primanota is an internal number of the bank with nothing to compare it to in ERPNext; it is not transferred.
 
-## Entscheidungen
+## Decisions
 
-- **JSON-Beans statt XML-RPC:** nur sie zeigen vorgemerkte Umsätze, siehe [Hibiscus Server](hibiscus.md#welche-schnittstelle-bankbote-liest).
-- **Anlegen mit `docstatus` 1:** kein Entwurf zwischen Anlegen und Einreichen, und die Rechte Create und Submit genügen; Entwürfe, die es trotzdem gibt, meldet Bankbote, statt sie einzureichen.
-- **Quellen nebeneinander, nicht nacheinander abhängig:** Jede Quelle wird in jedem Lauf gelesen; ihr Fehler trifft nur die Konten, die sie halten kann. Ein Konto, das zwei Quellen anbieten, geht nirgendwohin, denn ein Konto hat genau ein Ziel und darf nicht zweimal ankommen.
-- **Ein Lauf für alle Konten statt je Konto:** Die Benachrichtigung des Hibiscus Servers nennt ein Konto, kommt aber vor dessen Umsätzen und nicht für jede Synchronisierung. Ein Lauf über alle Konten mit Verzögerung ist einfacher und verpasst nichts.
-- **Kein eigener Zustand:** Ohne Datenbank kann nichts zwischen Bankbote und ERPNext auseinanderlaufen. Der Preis sind wenige Anfragen je Konto und Lauf.
-- **Kontoauszüge aus Dateien:** Hibiscus Server hat für Kontoauszüge weder JSON-Bean noch XML-RPC-Dienst ([Hibiscus Server](hibiscus.md#elektronische-kontoauszüge)); die Dateien auf dem gemeinsamen Volume sind die einzige Schnittstelle. ERPNext 16 hat für Kontoauszüge keinen eigenen DocType; die App Bankbote dieses Repositories bringt einen mit, „Bank Statement“. Mit ihr bekommt ein Ziel die Auszüge als Dokumente (`statement-mode: document`); ohne sie kommen sie als Anhang an das Bankkonto (`attachment`, die Vorgabe), damit der Connector auch mit ERPNext allein auskommt.
-- **Virtuelle Threads je Ziel:** Ziele sind voneinander unabhängig; innerhalb eines Ziels bleibt die Reihenfolge der Umsätze erhalten.
-- **Keine Abhängigkeiten außer Spring Boot:** HTTP über `java.net.http`, JSON über das Baummodell von Jackson aus Spring Boot. Das hält das native Image frei von Reflexion auf eigene Klassen.
+- **JSON beans instead of XML-RPC:** only they show pending transactions, see [Hibiscus Server](hibiscus.md#which-interface-bankbote-reads).
+- **Create with `docstatus` 1:** no draft between create and submit, and the Create and Submit permissions are enough; drafts that exist anyway are reported by Bankbote instead of submitted.
+- **Sources side by side, not dependent on one another:** every source is read in every run; its failure affects only the accounts it can hold. An account that two sources offer goes nowhere, because an account has exactly one target and must not arrive twice.
+- **One run for all accounts instead of one per account:** the Hibiscus Server's notification names an account, but it comes before that account's transactions and not for every synchronisation. One run over all accounts with a delay is simpler and misses nothing.
+- **No state of its own:** without a database, nothing can drift apart between Bankbote and ERPNext. The price is a few requests per account and run.
+- **Statements from files:** Hibiscus Server has neither a JSON bean nor an XML-RPC service for statements ([Hibiscus Server](hibiscus.md#electronic-statements)); the files on the shared volume are the only interface. ERPNext 16 has no DocType of its own for statements; the Bankbote app of this repository brings one, "Bank Statement". With it, a target gets the statements as documents (`statement-mode: document`); without it, they arrive as attachments to the bank account (`attachment`, the default), so that the connector also works with ERPNext alone.
+- **Virtual threads per target:** targets are independent of one another; within a target, the order of the transactions is kept.
+- **No dependencies apart from Spring Boot:** HTTP through `java.net.http`, JSON through Jackson's tree model from Spring Boot. This keeps the native image free of reflection on its own classes.
 
-## Die App in ERPNext
+## The app in ERPNext
 
-Neben dem Connector hält das Repository die Frappe-App `bankbote` ([App](app.md)). Sie läuft in ERPNext, nicht neben dem Hibiscus Server, und kennt den Connector nur über ihre API: `bankbote.api.ping` sagt, ob die App da ist, welche Version der API sie spricht und welche Felder der strukturierten Bankdaten die Site hat, `bankbote.api.deliver_statement` legt einen Kontoauszug als private Datei an einem neuen `Bank Statement` an, in einer Transaktion und je Bankkonto und SHA-256 des Inhalts nur einmal. Was ein Bankkonto schon hält, liest der Connector über die REST-API von Frappe.
+Besides the connector, the repository holds the Frappe app `bankbote` ([App](app.md)). It runs in ERPNext, not next to the Hibiscus Server, and knows the connector only through its API: `bankbote.api.ping` says whether the app is there, which version of the API it speaks and which fields of the structured bank data the site has; `bankbote.api.deliver_statement` creates a statement as a private file on a new `Bank Statement`, in one transaction and only once per bank account and SHA-256 of the content. The connector reads what a bank account already holds through Frappe's REST API.
 
-| Modul | Aufgabe |
+| Module | Purpose |
 |---|---|
-| `bankbote/rules.py` | Jahr, Nummer, Dateiname, Pfad an der Quelle, Inhalt, SHA-256 und Titel eines Auszugs, ohne Frappe |
-| `bankbote/api.py` | die beiden Methoden der API |
-| `bankbote/bankbote/doctype/bank_statement/` | der DocType mit Controller und eindeutigem Index |
-| `bankbote/bank_transaction_fields.py` | die Felder der strukturierten Bankdaten an Bank Transaction und welche davon die App anlegt und nennt, ohne Frappe |
-| `bankbote/install.py` | die Rechte der Rolle `Bankbote` und die Felder an Bank Transaction bei Installation und Migrate; beim Entfernen der Kasten „Über Bankbote“ |
-| `bankbote/dashboard.py` | die Kontoauszüge in den Verbindungen eines Bankkontos |
-| `bankbote/about.py`, `bankbote/about_block.py` | der Kasten „Über Bankbote“ im Arbeitsbereich |
+| `bankbote/rules.py` | year, number, file name, path at the source, content, SHA-256 and title of a statement, without Frappe |
+| `bankbote/api.py` | the two methods of the API |
+| `bankbote/bankbote/doctype/bank_statement/` | the DocType with controller and unique index |
+| `bankbote/bank_transaction_fields.py` | the fields of the structured bank data on Bank Transaction, and which of them the app creates and names, without Frappe |
+| `bankbote/install.py` | the permissions of the role `Bankbote` and the fields on Bank Transaction on install and migrate; on removal, the "About Bankbote" block |
+| `bankbote/dashboard.py` | the statements in the connections of a bank account |
+| `bankbote/about.py`, `bankbote/about_block.py` | the "About Bankbote" block in the workspace |

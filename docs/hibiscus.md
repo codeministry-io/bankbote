@@ -1,6 +1,6 @@
 # Hibiscus Server
 
-Diese Seite hält fest, worauf sich Bankbote beim Hibiscus Server verlässt, mit der Stelle im Quelltext. Gelesen wurden die Repositories von Olaf Willuhn auf GitHub im Stand vom 27.11.2026:
+This page records what Bankbote relies on in Hibiscus Server, with the place in the source code. The repositories of Olaf Willuhn on GitHub were read as of 2026-11-27:
 
 | Repository | Commit |
 |---|---|
@@ -11,7 +11,7 @@ Diese Seite hält fest, worauf sich Bankbote beim Hibiscus Server verlässt, mit
 | [willuhn/jameica](https://github.com/willuhn/jameica) | `3852ca2f` |
 | [willuhn/datasource](https://github.com/willuhn/datasource) | `003e30ee` |
 
-Die Belege zum Fenster der JSON-Beans, zur Transaktions-ID der Bank und zum Abgleich beim Abruf ([Stabile IDs](#stabile-ids)) sind zusätzlich in genau den Versionen gelesen, die das Image der Integrationstests enthält:
+The evidence for the window of the JSON beans, for the bank's transaction id and for the matching during a fetch ([Stable ids](#stable-ids)) was also read in exactly the versions that the integration test image contains:
 
 | Repository | Version | Commit |
 |---|---|---|
@@ -20,200 +20,200 @@ Die Belege zum Fenster der JSON-Beans, zur Transaktions-ID der Bank und zum Abgl
 | [willuhn/jameica](https://github.com/willuhn/jameica) | 2.12.0 | `d4e8b0ba` |
 | [hbci4j/hbci4java](https://github.com/hbci4j/hbci4java) | hbci4j-core 4.1.10 | `67e401f1` |
 
-Dazu die Seiten [develop:xmlrpc](https://www.willuhn.de/wiki/doku.php?id=develop:xmlrpc), [develop:xmlrpc:umsatz](https://www.willuhn.de/wiki/doku.php?id=develop:xmlrpc:umsatz) und [develop:xmlrpc:konto](https://www.willuhn.de/wiki/doku.php?id=develop:xmlrpc:konto) des Wikis.
+In addition, the wiki pages [develop:xmlrpc](https://www.willuhn.de/wiki/doku.php?id=develop:xmlrpc), [develop:xmlrpc:umsatz](https://www.willuhn.de/wiki/doku.php?id=develop:xmlrpc:umsatz) and [develop:xmlrpc:konto](https://www.willuhn.de/wiki/doku.php?id=develop:xmlrpc:konto).
 
-Was Bankbote von den JSON-Beans erwartet, prüfen die Integrationstests gegen einen laufenden Hibiscus Server 2.12.4 aus dem Image von [encircle360-oss/hibiscus-server-image](https://github.com/encircle360-oss/hibiscus-server-image) mit MariaDB 11.8, siehe [Gegen einen laufenden Server geprüft](#gegen-einen-laufenden-server-geprüft). Nicht geprüft ist alles, was eine Bank braucht: FinTS-Dialog, TAN, echte Abrufe, die Benachrichtigung nach einer echten Synchronisierung und echte Inhalte der Felder.
+What Bankbote expects from the JSON beans is checked by the integration tests against a running Hibiscus Server 2.12.4 from the image of [encircle360-oss/hibiscus-server-image](https://github.com/encircle360-oss/hibiscus-server-image) with MariaDB 11.8, see [Checked against a running server](#checked-against-a-running-server). Not checked is everything that needs a bank: the FinTS dialog, TAN, real fetches, the notification after a real synchronisation and real field contents.
 
-## Anmeldung und TLS
+## Login and TLS
 
-- Jameica Web-Admin lauscht auf Port 8080 (`listener.http.port`, `jameica.webadmin/src/de/willuhn/jameica/webadmin/Settings.java`), mit HTTPS und Anmeldung als Vorgabe (`listener.http.ssl` und `listener.http.auth`, beide `true`).
-- Das Zertifikat erzeugt Jameica selbst, selbst signiert mit `CN=<Rechnername>` (`jameica/src/de/willuhn/jameica/security/SSLFactory.java`). Bankbote vertraut deshalb genau diesem Zertifikat und prüft den Namen darin nicht, siehe [Sicherheit](sicherheit.md#tls-zum-hibiscus-server).
-- Die Anmeldung ist HTTP Basic. `JameicaLoginService` (`jameica.webadmin/src/de/willuhn/jameica/webadmin/server/JameicaLoginService.java`) kennt eine einzige Identität `admin`, vergleicht den Benutzernamen nicht („Den Usernamen vergleichen wir nicht.“) und prüft nur, ob das Passwort das Master-Passwort von Jameica ist. Es gibt keine Dienstkonten und keine API-Schlüssel.
+- Jameica Web-Admin listens on port 8080 (`listener.http.port`, `jameica.webadmin/src/de/willuhn/jameica/webadmin/Settings.java`), with HTTPS and login by default (`listener.http.ssl` and `listener.http.auth`, both `true`).
+- Jameica creates the certificate itself, self-signed with `CN=<Rechnername>` (`jameica/src/de/willuhn/jameica/security/SSLFactory.java`). Bankbote therefore trusts exactly this certificate and does not check the name in it, see [Security](security.md#tls-to-the-hibiscus-server).
+- The login is HTTP Basic. `JameicaLoginService` (`jameica.webadmin/src/de/willuhn/jameica/webadmin/server/JameicaLoginService.java`) knows a single identity, `admin`, does not compare the user name ("Den Usernamen vergleichen wir nicht.", "we do not compare the user name") and only checks whether the password is Jameica's master password. There are no service accounts and no API keys.
 
-## Welche Schnittstelle Bankbote liest
+## Which interface Bankbote reads
 
-Hibiscus Server hat zwei Schnittstellen für Umsätze: den XML-RPC-Dienst `hibiscus.xmlrpc.umsatz` und die JSON-Beans von Web-Admin unter `/webadmin/rest/hibiscus/…`. **Bankbote liest die JSON-Beans**, weil nur sie zeigen, ob ein Umsatz vorgemerkt ist.
+Hibiscus Server has two interfaces for transactions: the XML-RPC service `hibiscus.xmlrpc.umsatz` and the JSON beans of Web-Admin under `/webadmin/rest/hibiscus/…`. **Bankbote reads the JSON beans**, because only they show whether a transaction is pending.
 
-| | XML-RPC `umsatz.list` | JSON-Bean `konto/<id>/umsaetze/days/<n>` |
+| | XML-RPC `umsatz.list` | JSON bean `konto/<id>/umsaetze/days/<n>` |
 |---|---|---|
-| Kennzeichen „vorgemerkt“ (`flags`) | **fehlt**, weder im Ergebnis noch als Filter | **enthalten** |
-| Felder | ausgewählte, `zweck` nur als SVWZ | jede Spalte der Tabelle `umsatz` |
-| Betrag | `HBCI.DECIMALFORMAT`, abhängig von der Sprache des Servers | `Double.toString`, ohne Sprache |
-| Filter | Konto, Zeitraum, ID-Bereich | Konto, letzte `n` Tage |
-| Grenze | `xmlrpc.result.limit`, vorgegeben 10000, neueste zuerst | keine |
-| Grenzen der Pfade | – | Konto-ID und Tage bis vier Ziffern |
+| "pending" flag (`flags`) | **missing**, neither in the result nor as a filter | **included** |
+| Fields | a selection, `zweck` only as SVWZ | every column of the `umsatz` table |
+| Amount | `HBCI.DECIMALFORMAT`, depends on the server's language | `Double.toString`, independent of language |
+| Filter | account, period, id range | account, last `n` days |
+| Limit | `xmlrpc.result.limit`, default 10000, newest first | none |
+| Path limits | – | account id and days up to four digits |
 
-Belege:
+Evidence:
 
-- `hibiscus.xmlrpc/src/de/willuhn/jameica/hbci/xmlrpc/server/UmsatzServiceImpl.java`: `list(HashMap)` baut das Ergebnis aus `id`, `konto_id`, `empfaenger_name`, `empfaenger_konto`, `empfaenger_blz`, `art`, `betrag`, `valuta`, `datum`, `zweck`, `saldo`, `primanota`, `customer_ref`, `kommentar`, `gvcode`, `endtoendid`, `zweck_raw` und `umsatz_typ`; `flags` ist nicht dabei, und ein Filter `flags` endet als „unknown parameter“.
-- `hibiscus.server/src/de/willuhn/jameica/hbci/payment/web/rest/UmsatzBean.java`: `@Path("/hibiscus/konto/([0-9]{1,4})/umsaetze/days/([0-9]{1,4})$")` gibt `JsonUtil.toJson(k.getUmsaetze(days))`.
-- `hibiscus.server/src/de/willuhn/jameica/hbci/payment/util/JsonUtil.java`: schreibt für jedes Attribut des Objekts (`BeanUtil.getProperties`, bei einem `GenericObject` die Spalten der Tabelle) den Wert mit `BeanUtil.toString`, also `toString()`, und dazu `id`. Ein verknüpftes Objekt wie das Konto wird seine ID.
-- `datasource`, `TypeRegistry` und `TypeGeneric`: Spalten vom Typ `date` kommen als `rs.getObject(…)`, ein `java.sql.Date`, dessen `toString()` `yyyy-MM-dd` ist; `double` als `Double`. `org.json` lässt Schlüssel mit `null` weg, eine leere Spalte `flags` fehlt also im JSON.
-- `hibiscus/src/de/willuhn/jameica/hbci/server/KontoImpl.java`, `getUmsaetze(int days)` (2.12.4, Zeilen 486–499): `datum >= startOfDay(System.currentTimeMillis() − days × 24 h)`, neueste zuerst, ohne Grenze. Geschnitten wird nach der Spalte `datum`, dem Buchungstag, und an einer ganzen Tagesgrenze: `DateUtil.startOfDay` (`jameica/src/de/willuhn/jameica/util/DateUtil.java`, Zeilen 346–358) setzt die Uhrzeit mit `Calendar.getInstance()` auf 0:00, also in der Zeitzone der JVM des Servers. Weil `n × 24 Stunden` abgezogen werden und nicht `n` Kalendertage, liegt der Schnitt nach der Umstellung von Sommer- auf Winterzeit in der letzten Stunde eines Tages einen Tag später. Der Tag des Servers kann je nach Zeitzone bis zu zwei Tage vor dem von Bankbote liegen.
-- `hibiscus.server/src/de/willuhn/jameica/hbci/payment/web/rest/KontoBean.java`: `@Path("/hibiscus/konto/list$")` gibt alle Konten mit `id`, `iban`, `waehrung` und den übrigen Spalten.
-- `jameica.webadmin/src/de/willuhn/jameica/webadmin/server/RestServiceImpl.java`: setzt `application/json` nur, wenn `json.indent` größer als 0 ist (Vorgabe 2); ein Fehler wird HTTP 500.
+- `hibiscus.xmlrpc/src/de/willuhn/jameica/hbci/xmlrpc/server/UmsatzServiceImpl.java`: `list(HashMap)` builds the result from `id`, `konto_id`, `empfaenger_name`, `empfaenger_konto`, `empfaenger_blz`, `art`, `betrag`, `valuta`, `datum`, `zweck`, `saldo`, `primanota`, `customer_ref`, `kommentar`, `gvcode`, `endtoendid`, `zweck_raw` and `umsatz_typ`; `flags` is not among them, and a `flags` filter ends as "unknown parameter".
+- `hibiscus.server/src/de/willuhn/jameica/hbci/payment/web/rest/UmsatzBean.java`: `@Path("/hibiscus/konto/([0-9]{1,4})/umsaetze/days/([0-9]{1,4})$")` returns `JsonUtil.toJson(k.getUmsaetze(days))`.
+- `hibiscus.server/src/de/willuhn/jameica/hbci/payment/util/JsonUtil.java`: for every attribute of the object (`BeanUtil.getProperties`, for a `GenericObject` the columns of the table) it writes the value with `BeanUtil.toString`, that is `toString()`, plus `id`. A linked object such as the account becomes its id.
+- `datasource`, `TypeRegistry` and `TypeGeneric`: columns of type `date` come as `rs.getObject(…)`, a `java.sql.Date` whose `toString()` is `yyyy-MM-dd`; `double` as `Double`. `org.json` omits keys with `null`, so an empty `flags` column is missing from the JSON.
+- `hibiscus/src/de/willuhn/jameica/hbci/server/KontoImpl.java`, `getUmsaetze(int days)` (2.12.4, lines 486–499): `datum >= startOfDay(System.currentTimeMillis() − days × 24 h)`, newest first, without a limit. The cut is made on the `datum` column, the booking date, and at a whole day boundary: `DateUtil.startOfDay` (`jameica/src/de/willuhn/jameica/util/DateUtil.java`, lines 346–358) sets the time to 0:00 with `Calendar.getInstance()`, that is, in the time zone of the server's JVM. Because `n × 24 hours` are subtracted and not `n` calendar days, after the change from summer to winter time the cut lies one day later during the last hour of a day. Depending on the time zone, the server's day can be up to two days ahead of Bankbote's.
+- `hibiscus.server/src/de/willuhn/jameica/hbci/payment/web/rest/KontoBean.java`: `@Path("/hibiscus/konto/list$")` returns all accounts with `id`, `iban`, `waehrung` and the other columns.
+- `jameica.webadmin/src/de/willuhn/jameica/webadmin/server/RestServiceImpl.java`: sets `application/json` only if `json.indent` is greater than 0 (default 2); an error becomes HTTP 500.
 
-Bankbote liest deshalb
+Bankbote therefore reads
 
-- die Konten mit `GET /webadmin/rest/hibiscus/konto/list`,
-- die Umsätze eines Kontos mit `GET /webadmin/rest/hibiscus/konto/<id>/umsaetze/days/<n>`, wobei `n` drei Tage mehr umfasst als das Fenster und Bankbote die Umsätze vor dem ersten Tag selbst verwirft. Zwei Tage decken einen Server ab, dessen Tag dem von Bankbote voraus ist, einer die Zeitumstellung. So ist auch der erste Tag des Fensters immer vollständig, was die laufenden Nummern der `transaction_id` brauchen ([Architektur](architektur.md#laufende-nummer)); `HibiscusSourceTest` prüft das für jede Stunde zweier Wochen über die Zeitumstellung hinweg und für Zeitzonen von −11 bis +14 Stunden.
+- the accounts with `GET /webadmin/rest/hibiscus/konto/list`,
+- the transactions of an account with `GET /webadmin/rest/hibiscus/konto/<id>/umsaetze/days/<n>`, where `n` covers three days more than the window and Bankbote itself discards the transactions before the first day. Two days cover a server whose day is ahead of Bankbote's, one covers the clock change. This way the first day of the window is also always complete, which the sequence numbers of the `transaction_id` need ([Architecture](architecture.md#sequence-number)); `HibiscusSourceTest` checks this for every hour of two weeks across the clock change and for time zones from −11 to +14 hours.
 
-Das Lesen ist ein eigener kleiner Client über `java.net.http` mit dem Baummodell von Jackson ohne Reflexion, passend zum nativen Image. Einen XML-RPC-Client braucht Bankbote nicht.
+Reading is done by a small client of its own on `java.net.http`, with Jackson's tree model and without reflection, to suit the native image. Bankbote needs no XML-RPC client.
 
-### Werte
+### Values
 
-| Spalte | Bankbote liest | Regel |
+| Column | Bankbote reads | Rule |
 |---|---|---|
-| `id` | Kennung des Umsatzes | fehlt sie, wird der Umsatz nicht geliefert |
-| `konto_id` | muss das gelesene Konto sein | sonst nicht geliefert |
-| `datum` | Buchungstag | `yyyy-MM-dd`, auch mit Uhrzeit, oder `dd.MM.yyyy`; anderes wird nicht geliefert |
-| `valuta` | Valuta | wie `datum`; fehlt sie, gilt für die `transaction_id` der Buchungstag. Das Schema verlangt sie (`valuta DATE NOT NULL` in `mysql-create.sql` und `h2-create.sql`); eine Valuta, die sich nicht lesen lässt, wird nicht geliefert |
-| `txid` | Transaktions-ID der Bank | ohne Leerzeichen am Rand; siehe [Stabile IDs](#stabile-ids) |
-| `betrag` | Betrag | Form von `Double.toString`: Ziffern, Punkt, optional Exponent; nie mit Tausendertrennern oder Komma. Genau auf die Nachkommastellen der Währung des Kontos, sonst nicht geliefert |
-| `flags` | vorgemerkt | siehe unten |
-| `zweck`, `zweck2`, `zweck3` | Verwendungszweck | nicht leere Zeilen, je eine Zeile |
-| `empfaenger_name`, `empfaenger_name2` | Name der Gegenseite | mit Leerzeichen verbunden |
-| `empfaenger_konto` | Konto der Gegenseite | eine gültige IBAN wird `bank_party_iban`, alles andere `bank_party_account_number` |
-| `art` | Art des Umsatzes | wie die Bank sie nennt |
-| `endtoendid`, `customerref` | Referenz | siehe [Architektur](architektur.md#felder) |
-| `endtoendid`, `mandateid`, `creditorid`, `gvcode`, `addkey`, `purposecode` | strukturierte Bankdaten | siehe [Strukturierte Bankdaten](#strukturierte-bankdaten) |
-| `waehrung` des Kontos | Währung | ISO 4217 mit festen Nachkommastellen, sonst wird das Konto nicht geliefert |
+| `id` | identifier of the transaction | if it is missing, the transaction is not delivered |
+| `konto_id` | must be the account being read | otherwise not delivered |
+| `datum` | booking date | `yyyy-MM-dd`, also with a time, or `dd.MM.yyyy`; anything else is not delivered |
+| `valuta` | value date | like `datum`; if it is missing, the booking date is used for the `transaction_id`. The schema requires it (`valuta DATE NOT NULL` in `mysql-create.sql` and `h2-create.sql`); a value date that cannot be read is not delivered |
+| `txid` | the bank's transaction id | without leading or trailing spaces; see [Stable ids](#stable-ids) |
+| `betrag` | amount | the form of `Double.toString`: digits, a point, an optional exponent; never with thousands separators or a comma. Exactly to the decimal places of the account's currency, otherwise not delivered |
+| `flags` | pending | see below |
+| `zweck`, `zweck2`, `zweck3` | purpose text | non-empty lines, one line each |
+| `empfaenger_name`, `empfaenger_name2` | name of the counterparty | joined with a space |
+| `empfaenger_konto` | account of the counterparty | a valid IBAN becomes `bank_party_iban`, anything else `bank_party_account_number` |
+| `art` | type of the transaction | as the bank names it |
+| `endtoendid`, `customerref` | reference | see [Architecture](architecture.md#fields) |
+| `endtoendid`, `mandateid`, `creditorid`, `gvcode`, `addkey`, `purposecode` | structured bank data | see [Structured bank data](#structured-bank-data) |
+| `waehrung` of the account | currency | ISO 4217 with fixed decimal places, otherwise the account is not delivered |
 
-Ein Umsatz, der sich nicht sicher lesen lässt, wird nie geliefert und in der Zusammenfassung als fehlgeschlagen gezählt; der Grund steht im Log, ohne Inhalt des Umsatzes.
+A transaction that cannot be read reliably is never delivered and is counted as failed in the summary; the reason is in the log, without the content of the transaction.
 
-## Strukturierte Bankdaten
+## Structured bank data
 
-Ziele mit der App Bankbote bekommen zu jedem Umsatz eigene Felder für SEPA-Referenzen und Codes der Bank ([App](app.md#strukturierte-bankdaten)). Gelesen in Hibiscus 2.12.4 (`2f610866`), Hibiscus Server 2.12.4 (`7ca698ef`), hbci4java 4.1.10 (`67e401f1`) und datasource (`e5a9a48`, im Image als `de_willuhn_ds.jar` 2.8.1, Build 221; `BeanUtil.getProperties` im Bytecode des Jars verglichen). An den Stellen unten unterscheiden sich die Stände `e8866490` (Hibiscus) und `a8a1cfbd` (Hibiscus Server) nicht von 2.12.4. Das Schema in `plugins/hibiscus/sql/` des Images der Integrationstests ist Byte für Byte das von Hibiscus 2.12.4.
+Targets with the Bankbote app get their own fields for SEPA references and the bank's codes on every transaction ([App](app.md#structured-bank-data)). Read in Hibiscus 2.12.4 (`2f610866`), Hibiscus Server 2.12.4 (`7ca698ef`), hbci4java 4.1.10 (`67e401f1`) and datasource (`e5a9a48`, in the image as `de_willuhn_ds.jar` 2.8.1, build 221; `BeanUtil.getProperties` compared in the bytecode of the jar). At the places below, the versions `e8866490` (Hibiscus) and `a8a1cfbd` (Hibiscus Server) do not differ from 2.12.4. The schema in `plugins/hibiscus/sql/` of the integration test image is byte for byte that of Hibiscus 2.12.4.
 
-**Die Schlüssel im JSON sind die Spalten der Tabelle.** `JsonUtil.java` (Hibiscus Server, Zeilen 72–89) schreibt jedes Attribut aus `BeanUtil.getProperties`, und das sind bei einem `GenericObject` die Namen der Spalten aus den Metadaten von JDBC, in Kleinbuchstaben (datasource, `BeanUtil.java` Zeilen 44–48, `db/AbstractDBObject.java` Zeilen 140 und 180–187). Ein Umsatz hat also genau die Schlüssel `endtoendid`, `mandateid`, `creditorid`, `purposecode`, `gvcode`, `addkey`, `primanota`; abgeleitete Werte wie `EREF` oder `SVWZ`, die `UmsatzImpl.getAttribute` (Zeilen 457–539) kennt, sind keine Spalten und stehen nie im JSON. Eine leere Spalte fehlt.
+**The keys in the JSON are the columns of the table.** `JsonUtil.java` (Hibiscus Server, lines 72–89) writes every attribute from `BeanUtil.getProperties`, and for a `GenericObject` these are the column names from the JDBC metadata, in lower case (datasource, `BeanUtil.java` lines 44–48, `db/AbstractDBObject.java` lines 140 and 180–187). A transaction therefore has exactly the keys `endtoendid`, `mandateid`, `creditorid`, `purposecode`, `gvcode`, `addkey`, `primanota`; derived values such as `EREF` or `SVWZ`, which `UmsatzImpl.getAttribute` (lines 457–539) knows, are not columns and never appear in the JSON. An empty column is missing.
 
-| Spalte | Typ (`sql/mysql-create.sql`) | Getter (`server/UmsatzImpl.java`) | aus CAMT (hbci4java, `ParseCamt05200108.java`) | aus MT940 (hbci4java, `GV_Result/GVRKUms.java`) | Bankbote |
+| Column | Type (`sql/mysql-create.sql`) | Getter (`server/UmsatzImpl.java`) | from CAMT (hbci4java, `ParseCamt05200108.java`) | from MT940 (hbci4java, `GV_Result/GVRKUms.java`) | Bankbote |
 |---|---|---|---|---|---|
-| `endtoendid` | `varchar(100)`, Zeile 311 | `getEndToEndId`, Zeilen 844–846 | `TxDtls/Refs/EndToEndId`, beschnitten (Zeile 256) | nur über das Kennzeichen `EREF+` im Zweck, das Hibiscus zerlegt (`Converter.java` Zeilen 133–139) | Ende-zu-Ende-Referenz |
-| `mandateid` | `varchar(100)`, Zeile 312 | `getMandateId`, Zeilen 862–864 | `TxDtls/Refs/MndtId` (Zeile 257) | nur über `MREF+` (`Converter.java` Zeilen 143–149) | Mandatsreferenz |
-| `creditorid` | `varchar(35)`, Zeile 314 | `getCreditorId`, Zeilen 898–900 | `RltdPties/Cdtr/Pty/Id/PrvtId/Othr/Id` bei einer Belastung, `RltdPties/Dbtr/…` bei einer Gutschrift, bei Rückgaben getauscht (Zeilen 232–234, 266–279); **nicht** `CdtrSchmeId` | nur über `CRED+` (`Converter.java` Zeilen 153–160, höchstens 35 Zeichen) | Gläubiger-ID, **nur bei einer Belastung** |
-| `gvcode` | `varchar(3)`, Zeile 307 | `getGvCode`, Zeilen 736–738 | aus `TxDtls/BkTxCd/Prtry/Cd`, an `+` geteilt: bei vier Teilen (etwa `NTRF+166+9310+997`) der zweite, bei drei der erste (Zeilen 315–330); der Code nach ISO 20022 (`Domn`) nie | die ersten drei Zeichen von Feld 86 (Zeile 679) | Geschäftsvorfallcode |
-| `addkey` | `varchar(3)`, Zeile 308 | `getAddKey`, Zeilen 752–754 | derselbe Code, der letzte Teil | Feld 86, `?34` (Zeile 728) | Textschlüsselergänzung |
-| `purposecode` | `varchar(10)`, Zeile 310 | `getPurposeCode`, Zeilen 826–828 | `TxDtls/Purp/Cd` (Zeilen 336–337) | nie | Purpose Code |
-| `primanota` | `varchar(100)`, Zeile 300 | `getPrimanota`, Zeilen 345–346 | derselbe Code, der dritte bzw. zweite Teil | Feld 86, `?10` (Zeile 685) | nicht übertragen, siehe [Architektur](architektur.md#felder) |
+| `endtoendid` | `varchar(100)`, line 311 | `getEndToEndId`, lines 844–846 | `TxDtls/Refs/EndToEndId`, trimmed (line 256) | only through the `EREF+` tag in the purpose, which Hibiscus splits (`Converter.java` lines 133–139) | end-to-end reference |
+| `mandateid` | `varchar(100)`, line 312 | `getMandateId`, lines 862–864 | `TxDtls/Refs/MndtId` (line 257) | only through `MREF+` (`Converter.java` lines 143–149) | mandate reference |
+| `creditorid` | `varchar(35)`, line 314 | `getCreditorId`, lines 898–900 | `RltdPties/Cdtr/Pty/Id/PrvtId/Othr/Id` for a debit, `RltdPties/Dbtr/…` for a credit, swapped for returns (lines 232–234, 266–279); **not** `CdtrSchmeId` | only through `CRED+` (`Converter.java` lines 153–160, at most 35 characters) | creditor id, **only for a debit** |
+| `gvcode` | `varchar(3)`, line 307 | `getGvCode`, lines 736–738 | from `TxDtls/BkTxCd/Prtry/Cd`, split at `+`: with four parts (such as `NTRF+166+9310+997`) the second, with three the first (lines 315–330); never the ISO 20022 code (`Domn`) | the first three characters of field 86 (line 679) | business transaction code |
+| `addkey` | `varchar(3)`, line 308 | `getAddKey`, lines 752–754 | the same code, the last part | field 86, `?34` (line 728) | transaction code addition |
+| `purposecode` | `varchar(10)`, line 310 | `getPurposeCode`, lines 826–828 | `TxDtls/Purp/Cd` (lines 336–337) | never | Purpose Code |
+| `primanota` | `varchar(100)`, line 300 | `getPrimanota`, lines 345–346 | the same code, the third or second part | field 86, `?10` (line 685) | not transferred, see [Architecture](architecture.md#fields) |
 
-`Converter.java` (`HBCIUmsatz2HibiscusUmsatz`, Zeilen 56–238) übernimmt die Werte von hbci4java: `gvcode` nur, wenn er nicht `999` ist und höchstens drei Zeichen hat (Zeilen 99–100, `HBCIProperties.java` Zeile 131), `addkey` mit einem bis drei Zeichen (Zeilen 102–103, `HBCIProperties.java` Zeile 136). Hat ein Eintrag in CAMT keine `NtryDtls`, bleiben alle diese Spalten leer (`ParseCamt05200108.java` Zeilen 210–214). In camt.052.001.02 (`ParseCamt05200102.java`) sind die Stellen dieselben, mit anderen Zeilen; dort wird der Code nur mit vier Teilen gelesen.
+`Converter.java` (`HBCIUmsatz2HibiscusUmsatz`, lines 56–238) takes over the values from hbci4java: `gvcode` only if it is not `999` and has at most three characters (lines 99–100, `HBCIProperties.java` line 131), `addkey` with one to three characters (lines 102–103, `HBCIProperties.java` line 136). If a CAMT entry has no `NtryDtls`, all these columns stay empty (`ParseCamt05200108.java` lines 210–214). In camt.052.001.02 (`ParseCamt05200102.java`) the places are the same, at other lines; there the code is read only with four parts.
 
-**SEPA-Kennzeichen im Zweck:** Nur bei MT940 und nur, wenn die Spalte noch leer ist, zerlegt Hibiscus `EREF+`, `MREF+` und `CRED+` aus dem Verwendungszweck in die Spalten (`Converter.java` Zeilen 131–160, `VerwendungszweckUtil.getTag` Zeilen 162–190); der Zweck selbst bleibt unverändert. Die Liste der Kennzeichen (`VerwendungszweckUtil.java` Zeilen 47–104) ist `EREF`, `KREF`, `MREF`, `CRED`, `DBET`, `SVWZ`, `ABWA`, `IBAN`, `BIC`, `TAN1`, `TAN`. Ein Wert endet erst an einem `+` hinter einem bekannten Kennzeichen (Zeilen 237–295); ein Kennzeichen, das nicht in der Liste steht, wie `COAM+` oder `OAMT+`, wird Teil des Werts davor. Mit dem `hibiscus.jar` des Images nachgeprüft: Aus den Zeilen `CRED+` mit einer erfundenen Gläubiger-ID von 18 Zeichen, `COAM+0,00OAMT+12,50` und `SVWZ+Rechnung 4711` wird für `CRED` die ganze Zeichenkette ab der ID bis zum Ende des Zwecks; sie ist länger als 35 Zeichen, und `creditorid` bleibt leer. Diese Stellen sind in den Spalten also nicht immer sauber, wenn eine Bank solche Kennzeichen schickt; Bankbote nimmt die Spalten, wie sie sind, und zerlegt den Zweck nicht selbst, denn eine Regel, die Hibiscus nicht hat, käme zu anderen Werten als der Server.
+**SEPA tags in the purpose:** Only for MT940, and only if the column is still empty, does Hibiscus split `EREF+`, `MREF+` and `CRED+` out of the purpose text into the columns (`Converter.java` lines 131–160, `VerwendungszweckUtil.getTag` lines 162–190); the purpose itself stays unchanged. The list of tags (`VerwendungszweckUtil.java` lines 47–104) is `EREF`, `KREF`, `MREF`, `CRED`, `DBET`, `SVWZ`, `ABWA`, `IBAN`, `BIC`, `TAN1`, `TAN`. A value ends only at a `+` after a known tag (lines 237–295); a tag that is not in the list, such as `COAM+` or `OAMT+`, becomes part of the value before it. Checked with the `hibiscus.jar` of the image: from the lines `CRED+` with an invented creditor id of 18 characters, `COAM+0,00OAMT+12,50` and `SVWZ+Rechnung 4711`, `CRED` becomes the whole string from the id to the end of the purpose; it is longer than 35 characters, and `creditorid` stays empty. So these values in the columns are not always clean when a bank sends such tags; Bankbote takes the columns as they are and does not split the purpose itself, because a rule that Hibiscus does not have would arrive at different values than the server.
 
-**Platzhalter:** Weder Hibiscus noch hbci4java setzen `NOTPROVIDED` oder `NONREF` beim Abruf auf leer; `NOTPROVIDED` kommt in hbci4java nur beim Erzeugen eigener Aufträge vor (`AbstractSEPAGV.java` Zeile 34), `NONREF` in Hibiscus nur beim Export (`io/MT940UmsatzExporter.java` Zeile 150). Bankbote nimmt Ende-zu-Ende-Referenz, Mandatsreferenz und Gläubiger-ID beschnitten und lässt `NOTPROVIDED` und `NONREF` leer, wie bei `reference_number`; Codes nimmt es beschnitten.
+**Placeholders:** Neither Hibiscus nor hbci4java sets `NOTPROVIDED` or `NONREF` to empty during a fetch; in hbci4java, `NOTPROVIDED` only occurs when creating one's own orders (`AbstractSEPAGV.java` line 34), and in Hibiscus, `NONREF` only during export (`io/MT940UmsatzExporter.java` line 150). Bankbote takes the end-to-end reference, mandate reference and creditor id trimmed and leaves `NOTPROVIDED` and `NONREF` empty, as for `reference_number`; it takes codes trimmed.
 
-**Die Gläubiger-ID nur bei einer Belastung:** In CAMT schreibt Hibiscus in `creditorid` bei einer Gutschrift die ID des Zahlers, also keine Gläubiger-ID, und das JSON sagt nicht, aus welchem Format ein Umsatz kam. Bei einer Belastung nennen beide Formate den Gläubiger. Bankbote liefert `creditorid` deshalb nur bei einem negativen Betrag. Damit fehlt sie bei einer Gutschrift auch dann, wenn MT940 mit `CRED+` die eigene Gläubiger-ID einer eingezogenen Lastschrift trägt.
+**The creditor id only for a debit:** In CAMT, for a credit Hibiscus writes the payer's id into `creditorid`, which is not a creditor id, and the JSON does not say which format a transaction came from. For a debit, both formats name the creditor. Bankbote therefore delivers `creditorid` only for a negative amount. This means it is missing for a credit even when MT940 carries, with `CRED+`, one's own creditor id of a collected direct debit.
 
-**Originalbetrag und Originalwährung:** Keine Spalte. hbci4java liest einen Originalbetrag (`UmsLine.orig_value`, `GVRKUms.java` Zeilen 69–75) aus `/OCMT/` in Feld 61 bei MT940 (Zeilen 638–674) und bei CAMT nur für Rückgaben aus `TxDtls/AmtDtls/InstdAmt/Amt` (`ParseCamt05200108.java` Zeilen 232–243); `Converter.java` übernimmt ihn nie. Die beiden Felder bleiben für den Hibiscus Server leer.
+**Original amount and original currency:** No column. hbci4java reads an original amount (`UmsLine.orig_value`, `GVRKUms.java` lines 69–75) from `/OCMT/` in field 61 for MT940 (lines 638–674), and for CAMT only for returns from `TxDtls/AmtDtls/InstdAmt/Amt` (`ParseCamt05200108.java` lines 232–243); `Converter.java` never takes it over. The two fields stay empty for Hibiscus Server.
 
-**Transaktions-ID und Kundenreferenz** stehen schon unter [Stabile IDs](#stabile-ids) und [Werte](#werte); `txid` bleibt bei MT940 leer.
+**Transaction id and customer reference** are already covered under [Stable ids](#stable-ids) and [Values](#values); `txid` stays empty for MT940.
 
-## Vorgemerkte Umsätze
+## Pending transactions
 
-- `hibiscus/src/de/willuhn/jameica/hbci/rmi/Umsatz.java`: `FLAG_NOTBOOKED = 1 << 1`, gespeichert in der Spalte `flags`.
-- `hibiscus/src/de/willuhn/jameica/hbci/server/hbci/HBCIUmsatzJob.java`: Beim Abruf bekommen vorgemerkte Umsätze `umsatz.setFlags(Umsatz.FLAG_NOTBOOKED)` und `setSaldo(0d)`. Sie sind eigene Zeilen: Meldet die Bank einen vorgemerkten Umsatz nicht mehr, wird er gelöscht; der gebuchte Umsatz kommt als neue Zeile mit neuer, höherer ID. Die Prüfsumme eines vorgemerkten Umsatzes bekommt `notbooked` angehängt (`UmsatzImpl.java`), damit sie nicht mit der des gebuchten zusammenfällt.
-- `hibiscus.server/cfg/de.willuhn.jameica.hbci.HBCI.properties`: Der Payment-Server ruft vorgemerkte Umsätze als Vorgabe gar nicht ab (`umsatz.fetchnotbooked=false`, „Vorgemerkte Umsaetze per Default nicht abrufen“).
+- `hibiscus/src/de/willuhn/jameica/hbci/rmi/Umsatz.java`: `FLAG_NOTBOOKED = 1 << 1`, stored in the `flags` column.
+- `hibiscus/src/de/willuhn/jameica/hbci/server/hbci/HBCIUmsatzJob.java`: during a fetch, pending transactions get `umsatz.setFlags(Umsatz.FLAG_NOTBOOKED)` and `setSaldo(0d)`. They are rows of their own: if the bank no longer reports a pending transaction, it is deleted; the booked transaction arrives as a new row with a new, higher id. The checksum of a pending transaction gets `notbooked` appended (`UmsatzImpl.java`), so that it does not coincide with that of the booked one.
+- `hibiscus.server/cfg/de.willuhn.jameica.hbci.HBCI.properties`: by default the payment server does not fetch pending transactions at all (`umsatz.fetchnotbooked=false`, "Vorgemerkte Umsaetze per Default nicht abrufen", "do not fetch pending transactions by default").
 
-**Regel in Bankbote:** Ein Umsatz ist vorgemerkt, wenn `flags` eine Zahl mit gesetztem Bit 2 ist. Fehlt `flags` oder ist leer, ist er gebucht. Steht etwas anderes als eine Zahl darin, wird der Umsatz nicht geliefert. Ein vorgemerkter Umsatz wird nie geliefert, trägt in Bankbote nur seine ID und bekommt keine `transaction_id`; der gebuchte Umsatz kommt später als eigene Zeile und bekommt erst dann seine. Damit entsteht auch dann keine Dublette, wenn der Server vorgemerkte Umsätze abruft.
+**Rule in Bankbote:** A transaction is pending if `flags` is a number with bit 2 set. If `flags` is missing or empty, it is booked. If it contains anything other than a number, the transaction is not delivered. A pending transaction is never delivered, carries only its id in Bankbote and gets no `transaction_id`; the booked transaction arrives later as a row of its own and only then gets one. This way no duplicate arises even when the server fetches pending transactions.
 
-Über XML-RPC ließe sich das nicht unterscheiden: Dort fehlt `flags`, und der Saldo 0 eines vorgemerkten Umsatzes kommt auch bei gebuchten vor.
+Over XML-RPC this could not be told apart: there `flags` is missing, and the balance 0 of a pending transaction also occurs for booked ones.
 
-## Stabile IDs
+## Stable ids
 
-`id` der Tabelle `umsatz` ist ein fortlaufender Ganzzahlschlüssel (`IDENTITY` in H2, `AUTO_INCREMENT` in MySQL). Er gehört zur Datenbank, nicht zum Umsatz: Eine neu aufgebaute Datenbank oder ein gelöschtes und neu abgerufenes Konto gibt denselben Umsätzen neue IDs, und eine neue Datenbank zählt wieder ab 1. Die `transaction_id` von Bankbote beruht deshalb nicht auf ihr, sondern auf dem Umsatz selbst, siehe [Architektur](architektur.md#die-kennung-transaction_id). Die ID dient Bankbote nur noch für die Reihenfolge, in der der Server die Umsätze bekam.
+The `id` of the `umsatz` table is a sequential integer key (`IDENTITY` in H2, `AUTO_INCREMENT` in MySQL). It belongs to the database, not to the transaction: a rebuilt database, or an account deleted and fetched again, gives the same transactions new ids, and a new database counts from 1 again. Bankbote's `transaction_id` is therefore not based on it but on the transaction itself, see [Architecture](architecture.md#the-identifier-transaction_id). Bankbote uses the id only for the order in which the server received the transactions.
 
-**Die Transaktions-ID der Bank (`txid`):**
+**The bank's transaction id (`txid`):**
 
-- `hbci4java`, `GV_Result/GVRKUms.java`, Zeilen 125–129: `UmsLine.id` ist „NUR BEI CAMT“ gefüllt, „Bei MT940-Abruf ist der Wert leer“.
-- `hbci4java`, `GV/parsers/ParseCamt05200102.java`, Zeilen 202–256, ebenso in den Parsern der anderen Versionen von camt.052: `line.id` ist `TxDtls/Refs/Prtry/Ref`, beschnitten; ist es `null`, die `AcctSvcrRef` des Eintrags, sonst die der Transaktionsdetails, beide unbeschnitten. Gesetzt wird `line.id` nur, wenn die Transaktionsdetails `Refs` haben. Gelesen werden nur die ersten `NtryDtls` und davon die ersten `TxDtls` eines Eintrags; ein Eintrag mit `NtryDtls`, aber ohne `TxDtls` wird übergangen. `line.customerref` ist die beschnittene `AcctSvcrRef` des Eintrags, kann also dieselbe Zeichenkette sein.
-- `hibiscus`, `server/Converter.java`, Zeile 63: `umsatz.setTransactionId(u.id)`, ohne `clean` und ohne Prüfung; `UmsatzImpl.java`, Zeilen 805–820, schreibt sie in die Spalte `txid` (`varchar(100)`).
-- **Platzhalter:** Weder HBCI4Java noch Hibiscus setzen Platzhalter wie `NONREF` oder `NOTPROVIDED` in `txid` auf leer. Beide Zeichenketten kommen in hbci4java nur beim Erzeugen eigener SEPA-Aufträge vor (`AbstractSEPAGV.ENDTOEND_ID_NOTPROVIDED`), in Hibiscus nur beim Export als MT940 (`MT940UmsatzExporter`). Ein leerer `Prtry/Ref` bleibt eine leere Zeichenkette und führt nicht zur `AcctSvcrRef`. Bankbote behandelt deshalb selbst eine leere ID und die Platzhalter `NONREF`, `NOTPROVIDED`, `NOTAVAILABLE` und `NOREF` als fehlend, siehe [Architektur](architektur.md#kanonische-form).
+- `hbci4java`, `GV_Result/GVRKUms.java`, lines 125–129: `UmsLine.id` is filled "NUR BEI CAMT" ("only for CAMT"); "Bei MT940-Abruf ist der Wert leer" ("for an MT940 fetch the value is empty").
+- `hbci4java`, `GV/parsers/ParseCamt05200102.java`, lines 202–256, and likewise in the parsers of the other camt.052 versions: `line.id` is `TxDtls/Refs/Prtry/Ref`, trimmed; if that is `null`, the `AcctSvcrRef` of the entry, failing that the one of the transaction details, both untrimmed. `line.id` is set only if the transaction details have `Refs`. Only the first `NtryDtls` of an entry are read, and of those only the first `TxDtls`; an entry with `NtryDtls` but without `TxDtls` is skipped. `line.customerref` is the trimmed `AcctSvcrRef` of the entry, so it can be the same string.
+- `hibiscus`, `server/Converter.java`, line 63: `umsatz.setTransactionId(u.id)`, without `clean` and without a check; `UmsatzImpl.java`, lines 805–820, writes it to the `txid` column (`varchar(100)`).
+- **Placeholders:** Neither HBCI4Java nor Hibiscus sets placeholders such as `NONREF` or `NOTPROVIDED` in `txid` to empty. In hbci4java both strings occur only when creating one's own SEPA orders (`AbstractSEPAGV.ENDTOEND_ID_NOTPROVIDED`), in Hibiscus only when exporting as MT940 (`MT940UmsatzExporter`). An empty `Prtry/Ref` stays an empty string and does not lead to the `AcctSvcrRef`. Bankbote therefore itself treats an empty id and the placeholders `NONREF`, `NOTPROVIDED`, `NOTAVAILABLE` and `NOREF` as missing, see [Architecture](architecture.md#canonical-form).
 
-**Der Abgleich beim Abruf:**
+**The matching during a fetch:**
 
-- `hibiscus`, `server/UmsatzImpl.java`, `equals`, Zeilen 302–330: gleich ist ein Umsatz mit derselben ID, sonst mit derselben `txid`, wenn beide eine haben, sonst mit derselben Prüfsumme. Der Vergleich der `txid` ist genau, mit Groß- und Kleinschreibung und Leerzeichen.
-- `getChecksum`, Zeilen 394–437: eine Prüfsumme über Art, **ID des Kontos**, Betrag, Kundenreferenz, Gegenkonto, Name, Primanota, Zweck, Buchungstag und Valuta. Die ID des Kontos gehört zur Datenbank; als Kennung über Datenbanken hinweg taugt die Prüfsumme nicht.
-- `server/hbci/HBCIUmsatzJob.java`, Zeilen 191–268: Für jeden abgerufenen gebuchten Umsatz zählt Hibiscus, wie viele gleiche es schon hat, und speichert ihn nur, wenn die Bank in diesem Abruf mehr gleiche geschickt hat, als die Datenbank hält. Gebuchte Umsätze werden beim Abruf nur eingefügt, nie geändert. Zwei gleiche Umsätze eines Tages sind deshalb zwei Zeilen; die laufende Nummer der `transaction_id` zählt sie ebenso.
+- `hibiscus`, `server/UmsatzImpl.java`, `equals`, lines 302–330: a transaction is equal if it has the same id, otherwise if it has the same `txid` when both have one, otherwise if it has the same checksum. The `txid` comparison is exact, including case and spaces.
+- `getChecksum`, lines 394–437: a checksum over type, **account id**, amount, customer reference, counterparty account, name, primanota, purpose, booking date and value date. The account id belongs to the database; the checksum is no use as an identifier across databases.
+- `server/hbci/HBCIUmsatzJob.java`, lines 191–268: for every booked transaction fetched, Hibiscus counts how many equal ones it already has, and stores it only if the bank sent more equal ones in this fetch than the database holds. During a fetch, booked transactions are only inserted, never changed. Two equal transactions on one day are therefore two rows; the sequence number of the `transaction_id` counts them the same way.
 
-Ein Sonderfall aus dem Quelltext: Gibt die Bank einem vorgemerkten und dem gebuchten Umsatz dieselbe Transaktions-ID, kann Hibiscus den gebuchten in diesem Abruf als schon vorhanden überspringen und erst im nächsten speichern, nachdem der vorgemerkte gelöscht ist. Für Bankbote heißt das nur, dass er einen Lauf später kommt.
+A special case from the source code: if the bank gives a pending transaction and the booked one the same transaction id, Hibiscus may skip the booked one in this fetch as already present and store it only in the next fetch, after the pending one has been deleted. For Bankbote this only means that it arrives one run later.
 
-## Die Benachrichtigung `notify.url`
+## The `notify.url` notification
 
-- `hibiscus.server/src/de/willuhn/jameica/hbci/payment/Settings.java`: `notify.url`, laut Javadoc aufgerufen, „wenn die Synchronisierung lief“; einstellbar auch in Web-Admin (`web/beans/Settings.java`).
-- `hibiscus.server/src/de/willuhn/jameica/hbci/payment/messaging/NotifyMessageConsumer.java`: hört auf `SaldoMessage` für ein `Konto`. Außerhalb der Oberfläche schickt sie nur `HBCISaldoJob` nach einem erfolgreichen Saldenabruf (`hibiscus/src/de/willuhn/jameica/hbci/server/hbci/HBCISaldoJob.java`).
+- `hibiscus.server/src/de/willuhn/jameica/hbci/payment/Settings.java`: `notify.url`, according to the Javadoc called "wenn die Synchronisierung lief" ("when the synchronisation ran"); it can also be set in Web-Admin (`web/beans/Settings.java`).
+- `hibiscus.server/src/de/willuhn/jameica/hbci/payment/messaging/NotifyMessageConsumer.java`: listens for `SaldoMessage` for a `Konto`. Outside the user interface, only `HBCISaldoJob` sends it, after a successful balance fetch (`hibiscus/src/de/willuhn/jameica/hbci/server/hbci/HBCISaldoJob.java`).
 
-Was gesendet wird:
+What is sent:
 
-- **ein POST je Konto**, nach dessen Saldenabruf, nicht nach dem Umsatzabruf und gar nicht, wenn für das Konto „Saldo abrufen“ aus ist;
-- `Content-Type: application/x-www-form-urlencoded`, Rumpf `context=` und das Konto als JSON mit allen Spalten, nicht URL-kodiert;
-- ohne Anmeldung, ohne Wiederholung, ohne Zeitlimit; Weiterleitungen werden befolgt, eine andere Antwort als 200 nur protokolliert;
-- bei `https` wird jedes Zertifikat angenommen (`TrustMessageConsumer`).
+- **one POST per account**, after that account's balance fetch, not after the transaction fetch, and not at all if "Saldo abrufen" ("fetch balance") is off for the account;
+- `Content-Type: application/x-www-form-urlencoded`, body `context=` followed by the account as JSON with all columns, not URL-encoded;
+- without login, without retry, without a timeout; redirects are followed, a response other than 200 is only logged;
+- with `https`, every certificate is accepted (`TrustMessageConsumer`).
 
-Die Nachricht geht asynchron weiter (`MessagingQueue`), und der Saldenabruf läuft vor dem Umsatzabruf. Die Benachrichtigung kann also eintreffen, bevor die Umsätze derselben Synchronisierung gespeichert sind.
+The message is passed on asynchronously (`MessagingQueue`), and the balance fetch runs before the transaction fetch. The notification can therefore arrive before the transactions of the same synchronisation are stored.
 
-**Folgen für Bankbote:** Die Benachrichtigung ist nur ein Hinweis. Bankbote liest ihren Rumpf nicht, wartet `bankbote.notify-delay` (vorgegeben 60 s) und startet dann einen Lauf über alle Konten; alle Benachrichtigungen in dieser Zeit ergeben denselben Lauf. Der Zeitplan fängt Synchronisierungen ohne Saldenabruf auf. Weil der Hibiscus Server keine Anmeldung mitschicken kann und jedem Zertifikat traut, ist die Benachrichtigung über `http://127.0.0.1:8089/notify` im gemeinsamen Netzwerk-Namespace vorgesehen, siehe [Sicherheit](sicherheit.md#die-endpunkte).
+**Consequences for Bankbote:** The notification is only a hint. Bankbote does not read its body, waits `bankbote.notify-delay` (default 60 s) and then starts a run over all accounts; all notifications within that time result in the same run. The schedule catches synchronisations without a balance fetch. Because Hibiscus Server cannot send a login and trusts every certificate, the notification is intended to go to `http://127.0.0.1:8089/notify` within the shared network namespace, see [Security](security.md#the-endpoints).
 
-## Elektronische Kontoauszüge
+## Electronic statements
 
-Hibiscus ruft elektronische Kontoauszüge (PDF) über FinTS ab und legt jeden als Datei ab. Bankbote liefert diese Dateien, wenn `bankbote.statements.directory` gesetzt ist, siehe [Betrieb](betrieb.md#elektronische-kontoauszüge). Gelesen in Hibiscus 2.12.4 (`2f610866`), Hibiscus Server 2.12.4 (`7ca698ef`) und hibiscus.xmlrpc (`556dfef1`, im Image als 2.11.0-nightly).
+Hibiscus fetches electronic statements (PDF) over FinTS and stores each one as a file. Bankbote delivers these files if `bankbote.statements.directory` is set, see [Operation](operation.md#electronic-statements). Read in Hibiscus 2.12.4 (`2f610866`), Hibiscus Server 2.12.4 (`7ca698ef`) and hibiscus.xmlrpc (`556dfef1`, in the image as 2.11.0-nightly).
 
-**Keine Schnittstelle außer den Dateien.**
+**No interface other than the files.**
 
-- `hibiscus.server/src/de/willuhn/jameica/hbci/payment/web/rest/` hat genau fünf Beans: `BankBean` (`/hibiscus/bank/search`), `JobsBean` (`/hibiscus/jobs/list$`), `KontoBean` (`/hibiscus/konto/list$`), `UeberweisungBean` (`/hibiscus/ueberweisung/…`) und `UmsatzBean` (`/hibiscus/konto/…/umsaetze…`, `/hibiscus/umsaetze/query/…`). Keine davon gibt Kontoauszüge; „kontoauszug“ kommt im ganzen Repository nur in der Web-Konsole vor (`lib/velocity/account.vm` Zeile 62, `web/beans/Account.java` Zeile 127).
-- hibiscus.xmlrpc meldet in `plugin.xml` (Zeilen 24–30) sieben Dienste: `address`, `konto`, `umsatz`, `sepaueberweisung`, `sepalastschrift`, `sepasammellastschrift`, `sepasammelueberweisung`. Keiner liest Kontoauszüge.
-- Im Image der Integrationstests enthalten `plugins/hibiscus.server/hibiscus.server.jar` und `plugins/hibiscus.xmlrpc/hibiscus.xmlrpc.jar` keine Klasse mit „Kontoauszug“; Abruf und Ablage (`HBCISynchronizeJobKontoauszugPdf`, `KontoauszugPdfUtil`) stecken in `plugins/hibiscus/hibiscus.jar` und laufen auch ohne Oberfläche.
+- `hibiscus.server/src/de/willuhn/jameica/hbci/payment/web/rest/` has exactly five beans: `BankBean` (`/hibiscus/bank/search`), `JobsBean` (`/hibiscus/jobs/list$`), `KontoBean` (`/hibiscus/konto/list$`), `UeberweisungBean` (`/hibiscus/ueberweisung/…`) and `UmsatzBean` (`/hibiscus/konto/…/umsaetze…`, `/hibiscus/umsaetze/query/…`). None of them returns statements; "kontoauszug" occurs in the whole repository only in the web console (`lib/velocity/account.vm` line 62, `web/beans/Account.java` line 127).
+- hibiscus.xmlrpc registers seven services in `plugin.xml` (lines 24–30): `address`, `konto`, `umsatz`, `sepaueberweisung`, `sepalastschrift`, `sepasammellastschrift`, `sepasammelueberweisung`. None of them reads statements.
+- In the integration test image, `plugins/hibiscus.server/hibiscus.server.jar` and `plugins/hibiscus.xmlrpc/hibiscus.xmlrpc.jar` contain no class with "Kontoauszug"; fetching and storing (`HBCISynchronizeJobKontoauszugPdf`, `KontoauszugPdfUtil`) are in `plugins/hibiscus/hibiscus.jar` and also run without a user interface.
 
-**Wo die Dateien liegen** (`hibiscus/src/de/willuhn/jameica/hbci/MetaKey.java`, Zeilen 89–99, und `server/KontoauszugPdfUtil.java`):
+**Where the files are** (`hibiscus/src/de/willuhn/jameica/hbci/MetaKey.java`, lines 89–99, and `server/KontoauszugPdfUtil.java`):
 
-| Einstellung je Konto | Schlüssel | Vorgabe |
+| Setting per account | Key | Default |
 |---|---|---|
-| Ablageort | `kontoauszug.store.path` | Arbeitsverzeichnis des Plugins Hibiscus und `kontoauszuege`, im Image also `/data/hibiscus/kontoauszuege` |
-| Ordner | `kontoauszug.template.path` | `${iban}/${jahr}` |
-| Dateiname | `kontoauszug.template.name` | `${jahr}-${nummer}`, dazu `.pdf` |
+| Storage location | `kontoauszug.store.path` | working directory of the Hibiscus plugin plus `kontoauszuege`, so in the image `/data/hibiscus/kontoauszuege` |
+| Folder | `kontoauszug.template.path` | `${iban}/${jahr}` |
+| File name | `kontoauszug.template.name` | `${jahr}-${nummer}`, plus `.pdf` |
 
-- `KontoauszugPdfUtil.createPath`, Zeilen 410–414: `${iban}` ist die IBAN des Kontos ohne Leerzeichen, in der Schreibweise, in der Hibiscus sie hält; hat das Konto keine IBAN, die Kontonummer, sonst nichts. `${nummer}` ist dreistellig mit Nullen (Zeilen 444–445), etwa `2026-010.pdf`.
-- Zeilen 276–282 legen fehlende Ordner an und brechen mit „Erstellen des Ordners fehlgeschlagen“ oder „Kein Schreibzugriff“ ab, wenn Hibiscus dort nicht schreiben darf. Eine vorhandene Datei wird nie überschrieben; eine weitere bekommt `-00001` vor der Endung (Zeilen 293–336).
-- Mit `kontoauszug.store.messaging` legt Hibiscus die Auszüge in einem Archiv-Plugin statt im Dateisystem ab (Zeilen 259–267); dann gibt es für Bankbote nichts zu lesen.
+- `KontoauszugPdfUtil.createPath`, lines 410–414: `${iban}` is the account's IBAN without spaces, in the spelling in which Hibiscus holds it; if the account has no IBAN, the account number, otherwise nothing. `${nummer}` has three digits, padded with zeros (lines 444–445), such as `2026-010.pdf`.
+- Lines 276–282 create missing folders and abort with "Erstellen des Ordners fehlgeschlagen" ("creating the folder failed") or "Kein Schreibzugriff" ("no write access") if Hibiscus may not write there. An existing file is never overwritten; a further one gets `-00001` before the extension (lines 293–336).
+- With `kontoauszug.store.messaging`, Hibiscus stores the statements in an archive plugin instead of the file system (lines 259–267); then there is nothing for Bankbote to read.
 
-**Jahr und Nummer im Pfad.** Im Modus `document` (siehe [Betrieb](betrieb.md#anhang-oder-dokument)) schickt Bankbote Jahr und Nummer eines Auszugs mit, wenn sein Pfad der Vorgabe von Hibiscus folgt. Gelesen in Hibiscus 2.12.4 (`2f610866`) und hbci4java 4.1.10 (`67e401f1`):
+**Year and number in the path.** In `document` mode (see [Operation](operation.md#attachment-or-document)), Bankbote sends the year and number of a statement along if its path follows the Hibiscus default. Read in Hibiscus 2.12.4 (`2f610866`) and hbci4java 4.1.10 (`67e401f1`):
 
-- `hibiscus/src/de/willuhn/jameica/hbci/MetaKey.java`, Zeilen 94 und 99: Ordner-Vorlage `${iban}` + `File.separator` + `${jahr}`, Namens-Vorlage `${jahr}-${nummer}`.
-- `server/KontoauszugPdfUtil.java`, `createPath`, Zeilen 435–436: `${jahr}` ist das Jahr des Auszugs als `Integer.toString`, ohne Jahr das des Erstellungsdatums, sonst das laufende. Zeilen 444–445: `${nummer}` ist `String.format("%03d", …)` der Nummer, **ohne Nummer `001`**; über 999 hinaus wird sie länger, etwa `1000`. Zeilen 510–515: dahinter `.` und die Endung des Formats, ohne Format `pdf`; `hbci4java`, `GV_Result/GVRKontoauszug.java`, Zeilen 41–51, kennt `sta` (MT940), `iso` (ISO 8583) und `pdf`.
-- `server/Converter.java`, `HBCIKontoauszug2HibiscusKontoauszug`, Zeilen 355–375: Ohne Jahr der Bank nimmt Hibiscus das Jahr von Beginn, Ende oder Erstellung des Auszugs, zuletzt das laufende. Zeilen 386–400: **Ohne Nummer der Bank zählt Hibiscus selbst hoch**, von der höchsten Nummer des Kontos (`KontoauszugPdfUtil.getNewestWithNumber`, Zeilen 620–633, sortiert nach Jahr und Nummer absteigend, also auch über einen Jahreswechsel hinweg) plus 1; gibt es keine, bleibt die Nummer leer und der Name trägt `001`.
-- `KontoauszugPdfUtil.receive`, Zeilen 292–306, und `indexedFile`, Zeile 334: Gibt es die Datei schon, hängt Hibiscus `-00001`, `-00002` … vor die Endung. **Eine Nummer kann sich in einem Jahr also wiederholen**, etwa wenn die Bank keine Nummer liefert oder eine geschätzte Nummer mit einer echten zusammenfällt; die zweite Datei heißt dann `2026-010-00001.pdf`.
+- `hibiscus/src/de/willuhn/jameica/hbci/MetaKey.java`, lines 94 and 99: folder template `${iban}` + `File.separator` + `${jahr}`, name template `${jahr}-${nummer}`.
+- `server/KontoauszugPdfUtil.java`, `createPath`, lines 435–436: `${jahr}` is the year of the statement as `Integer.toString`; without a year, that of the creation date; otherwise the current one. Lines 444–445: `${nummer}` is `String.format("%03d", …)` of the number, **`001` without a number**; beyond 999 it gets longer, such as `1000`. Lines 510–515: after it come `.` and the extension of the format, `pdf` without a format; `hbci4java`, `GV_Result/GVRKontoauszug.java`, lines 41–51, knows `sta` (MT940), `iso` (ISO 8583) and `pdf`.
+- `server/Converter.java`, `HBCIKontoauszug2HibiscusKontoauszug`, lines 355–375: without a year from the bank, Hibiscus takes the year of the start, end or creation of the statement, and as a last resort the current one. Lines 386–400: **without a number from the bank, Hibiscus counts up itself**, from the highest number of the account (`KontoauszugPdfUtil.getNewestWithNumber`, lines 620–633, sorted by year and number in descending order, so also across a year change) plus 1; if there is none, the number stays empty and the name carries `001`.
+- `KontoauszugPdfUtil.receive`, lines 292–306, and `indexedFile`, line 334: if the file already exists, Hibiscus appends `-00001`, `-00002` … before the extension. **So a number can repeat within a year**, for example when the bank delivers no number or an estimated number coincides with a real one; the second file is then named `2026-010-00001.pdf`.
 
-Bankbote schickt `statement_year` und `statement_number` deshalb nur für einen Pfad unter dem Ordner des Kontos der Form `<Jahr>/<Jahr>-<Nummer>.<pdf|sta|iso>`, in dem beide Jahre gleich und vierstellig sind und die Nummer genau so geschrieben ist, wie `%03d` sie schreibt, und mindestens 1 ist (`statements/StatementNumber`, geprüft in `StatementNumberTest`). Jeder andere Pfad, auch einer mit `-00001`, mit großgeschriebener Endung oder mit einer weiteren Ebene, schickt keinen der beiden Werte. Die Nummer ist die, die Hibiscus führt: Hat die Bank keine geliefert, ist sie geschätzt oder `1`, und Bankbote kann das am Namen nicht erkennen. Die Kennung eines Auszugs bleibt sein Inhalt, nie Jahr und Nummer.
+Bankbote therefore sends `statement_year` and `statement_number` only for a path below the account's folder of the form `<year>/<year>-<number>.<pdf|sta|iso>`, in which both years are equal and have four digits, and the number is written exactly as `%03d` writes it and is at least 1 (`statements/StatementNumber`, checked in `StatementNumberTest`). Any other path, including one with `-00001`, with an upper-case extension or with a further level, sends neither of the two values. The number is the one Hibiscus keeps: if the bank delivered none, it is estimated or `1`, and Bankbote cannot tell this from the name. The identifier of a statement remains its content, never year and number.
 
-**Was Bankbote daraus macht:** Die erste Ebene unter dem Verzeichnis ist die IBAN des Kontos, alles darunter gehört zu diesem Konto. Bankbote vergleicht den Namen des Ordners nach Normalisierung mit der IBAN, also auch mit Leerzeichen oder Kleinbuchstaben. Ordner-Vorlage und Ablageort müssen deshalb bleiben, wie sie sind, oder mit `${iban}` beginnen; ein Konto ohne IBAN landet in einem Ordner mit seiner Kontonummer, den Bankbote keinem Konto zuordnet und als Datei ohne Konto meldet.
+**What Bankbote makes of it:** The first level below the directory is the account's IBAN; everything below it belongs to that account. Bankbote compares the folder name with the IBAN after normalisation, so it also matches with spaces or lower-case letters. The folder template and the storage location must therefore stay as they are, or start with `${iban}`; an account without an IBAN ends up in a folder named after its account number, which Bankbote maps to no account and reports as a file without an account.
 
-**Den Abruf einschalten:**
+**Turning on the fetch:**
 
-- Die Web-Konsole des Servers hat je Konto das Kästchen „Elektr. Kontoauszüge abrufen“ (`lib/velocity/account.vm` Zeile 62). Es setzt in `web/beans/Account.java` Zeile 127 `SynchronizeOptions.setSyncKontoauszuegePdf`, gespeichert als `sync.konto.<id>.kontoauszugpdf` in den Einstellungen des Plugins (`hibiscus/src/de/willuhn/jameica/hbci/SynchronizeOptions.java`, Zeilen 147 und 235; Vorgabe aus).
-- Das allein ruft noch nichts ab. `synchronize/hbci/HBCISynchronizeJobProviderKontoauszugPdf.java`, Zeilen 55–66, legt den Auftrag nur an, wenn außerdem das **Intervall** fällig ist: `kontoauszug.interval` (`MetaKey.java` Zeile 74) mit den Werten `never` (Vorgabe), `always`, `weekly`, `biweekly` und `monthly` (`KontoauszugInterval.java`, Zeilen 36–47). Mit `never` holt die Synchronisierung nie einen Kontoauszug.
-- Das Intervall lässt sich in der Web-Konsole nicht einstellen; sie hat kein Feld dafür, auch keines für Ablageort und Vorlagen. Es geht im Desktop-Client von Hibiscus (Einstellungen der elektronischen Kontoauszüge eines Kontos, `KontoauszugPdfSettingsDialog`) oder in der Datenbank des Servers: Die Werte je Konto stehen in der Tabelle `property` unter `meta.konto.<ID des Kontos>.kontoauszug.interval` (`AbstractHibiscusDBObject.java` Zeilen 44–72, `DBPropertyUtil.java` Zeilen 239–277), etwa mit dem Wert `monthly`. Das ist eine Grenze der Web-Konsole, keine von Bankbote; aus dem Quelltext gelesen, nicht gegen einen laufenden Server mit Bank geprüft.
+- The server's web console has the checkbox "Elektr. Kontoauszüge abrufen" ("fetch electronic statements") per account (`lib/velocity/account.vm` line 62). In `web/beans/Account.java` line 127 it sets `SynchronizeOptions.setSyncKontoauszuegePdf`, stored as `sync.konto.<id>.kontoauszugpdf` in the plugin's settings (`hibiscus/src/de/willuhn/jameica/hbci/SynchronizeOptions.java`, lines 147 and 235; off by default).
+- That alone does not fetch anything yet. `synchronize/hbci/HBCISynchronizeJobProviderKontoauszugPdf.java`, lines 55–66, creates the job only if the **interval** is also due: `kontoauszug.interval` (`MetaKey.java` line 74) with the values `never` (default), `always`, `weekly`, `biweekly` and `monthly` (`KontoauszugInterval.java`, lines 36–47). With `never`, the synchronisation never fetches a statement.
+- The interval cannot be set in the web console; it has no field for it, nor for the storage location and the templates. It can be set in the Hibiscus desktop client (the electronic statement settings of an account, `KontoauszugPdfSettingsDialog`) or in the server's database: the values per account are in the `property` table under `meta.konto.<ID des Kontos>.kontoauszug.interval` (`AbstractHibiscusDBObject.java` lines 44–72, `DBPropertyUtil.java` lines 239–277), for example with the value `monthly`. This is a limit of the web console, not of Bankbote; it was read from the source code, not checked against a running server with a bank.
 
-## Gegen einen laufenden Server geprüft
+## Checked against a running server
 
-Die Suite `hibiscusTest` (siehe [Entwicklung](entwicklung.md#integrationstests)) startet Hibiscus Server 2.12.4 aus dem Image von encircle360-oss/hibiscus-server-image mit MariaDB 11.8 in `utf8mb3`, so wie ein Betreiber ihn betreibt: Root-Dateisystem schreibgeschützt, ohne Capabilities, Master-Passwort und Passwort der Datenbank als Dateien, beide bei jedem Lauf neu erzeugt. Eine Bank gibt es nicht; Konten und Umsätze schreibt der Test über JDBC in die Tabellen `konto` und `umsatz` des Schemas des Herstellers (`plugins/hibiscus/sql/mysql-create.sql`), mit erfundenen Werten.
+The `hibiscusTest` suite (see [Development](development.md#integration-tests)) starts Hibiscus Server 2.12.4 from the image of encircle360-oss/hibiscus-server-image with MariaDB 11.8 in `utf8mb3`, the way an operator runs it: read-only root file system, without capabilities, master password and database password as files, both newly generated on every run. There is no bank; the test writes accounts and transactions over JDBC into the `konto` and `umsatz` tables of the vendor's schema (`plugins/hibiscus/sql/mysql-create.sql`), with invented values.
 
-| Annahme | Ergebnis |
+| Assumption | Result |
 |---|---|
-| Die JSON-Beans antworten, sobald der Server läuft | **widerlegt:** Ein Start durchläuft vier Phasen, gemessen mit einer Schleife, die vor dem Container startet: Verbindung abgelehnt, solange der Port nicht veröffentlicht ist; Verbindung angenommen und beim TLS-Handshake geschlossen, solange der veröffentlichte Port niemanden hinter sich hat; HTTP 500 mit `no command found for REST url` für etwa eine halbe Sekunde, auch noch nach der Meldung `all plugins initialised` des Einstiegspunkts, weil die Beans erst nach dem Webserver registriert werden (`RestMessageConsumer`, „searching auto rest beans“); dann 200. Auf dem Runner der CI dauern die Phasen länger. Bankbote behandelt alle drei gleich, als Quelle, die noch nicht lesbar ist, und wiederholt einen solchen Lauf einmal nach `notify-delay` (`StartBesideHibiscusTest`); die Tests warten mit `Readiness` über alle drei Phasen, bis `konto/list` mit 200 antwortet (`ReadinessTest`) |
-| Zeilen, die neben dem Server in die Datenbank geschrieben werden, sieht er | **bestätigt:** sofort, ohne Neustart; Prüfsumme (`checksum`) und andere abgeleitete Spalten dürfen leer bleiben |
-| Anmeldung mit beliebigem Benutzernamen und dem Master-Passwort | **bestätigt**, mit einer Einschränkung: ein **leerer** Benutzername ergibt 401 wie ein falsches oder fehlendes Passwort. Bankbote startet deshalb nicht mehr mit leerem `bankbote.hibiscus.username` |
-| `konto/list` mit `id`, `iban`, `waehrung` | **bestätigt;** ein Konto ohne IBAN hat keinen Schlüssel `iban` |
-| `datum` als `yyyy-MM-dd` | **bestätigt** |
-| `betrag` wie `Double.toString` | **bestätigt:** `-1234.56`, `7.1`, `-0.5`, `0.0`, ab zehn Millionen in Exponentenschreibweise, etwa `1.0E7`, `1.23456789E7`, `9.999999999E7`; Bankbote liest alle exakt |
-| `flags` mit `FLAG_NOTBOOKED` | **bestätigt:** `2` und `3` vorgemerkt, `0` und `1` gebucht, eine leere Spalte fehlt im JSON. Einen leeren Text kann die Spalte nicht halten, sie ist eine Zahl |
-| Umlaute, Eurozeichen und Zeichen außerhalb von Latin-1 in Zweck und Name | **bestätigt:** `ä ö ü ß €`, `Ł`, `Ω` und typografische Anführungszeichen kommen unverändert an, auch mit den JDBC-Parametern des Herstellers (`characterEncoding=ISO8859_1`) |
-| Inhaltstyp und Zeichensatz | `application/json` **ohne** `charset`, der Inhalt ist UTF-8; Bankbote liest `application/json` als UTF-8 |
-| Fenster `days/<n>` | **bestätigt:** `n` Tage zurück ab dem Tag des Servers (Zeitzone Europe/Berlin), Buchungen mit Datum in der Zukunft inklusive; Bankbote verwirft die zusätzlichen Tage selbst |
-| `valuta` und `txid` | **bestätigt:** `valuta` als `yyyy-MM-dd`, auch wenn sie vom Buchungstag abweicht; `txid` unverändert mit Leerzeichen am Rand, eine leere Spalte fehlt im JSON |
-| Reihenfolge und Grenze | neueste zuerst nach `datum`, dann `id` absteigend; **keine Grenze**, 10 051 Umsätze kamen vollständig |
-| Konto, das es nicht gibt | HTTP 500, Bankbote meldet es als Fehler des Kontos |
-| Zertifikat | CN aus `HIBISCUS_CERT_HOSTNAME`, `O=Jameica Certificate`, ohne subjectAlternativeName; der Server legt genau das Zertifikat des Eintrags `jameica` in `/data/cfg/jameica.keystore` vor. Web-Admin zeigt seinen Fingerabdruck **nicht**, siehe [Betrieb](betrieb.md#das-zertifikat-des-hibiscus-servers) |
-| Passwörter im Log des Servers | keines |
-| Spalten mit SEPA-Daten | **bestätigt:** `endtoendid`, `mandateid`, `creditorid`, `gvcode`, `addkey`, `purposecode` und `primanota` kommen unter diesen Namen und unverändert, Leerzeichen am Rand eingeschlossen; leere Spalten fehlen. Bankbote liest sie wie unter [Strukturierte Bankdaten](#strukturierte-bankdaten): beschnitten, `NOTPROVIDED` leer, die Gläubiger-ID nur bei einer Belastung (`HibiscusServerIT`) |
+| The JSON beans respond as soon as the server is running | **refuted:** a start goes through four phases, measured with a loop that starts before the container: connection refused while the port is not published; connection accepted and closed during the TLS handshake while the published port has nobody behind it; HTTP 500 with `no command found for REST url` for about half a second, even after the entry point's `all plugins initialised` message, because the beans are registered only after the web server (`RestMessageConsumer`, "searching auto rest beans"); then 200. On the CI runner the phases take longer. Bankbote treats all three the same, as a source that cannot be read yet, and repeats such a run once after `notify-delay` (`StartBesideHibiscusTest`); the tests wait with `Readiness` through all three phases until `konto/list` responds with 200 (`ReadinessTest`) |
+| The server sees rows written into the database beside it | **confirmed:** immediately, without a restart; the checksum (`checksum`) and other derived columns may stay empty |
+| Login with any user name and the master password | **confirmed**, with one restriction: an **empty** user name results in 401, like a wrong or missing password. Bankbote therefore no longer starts with an empty `bankbote.hibiscus.username` |
+| `konto/list` with `id`, `iban`, `waehrung` | **confirmed;** an account without an IBAN has no `iban` key |
+| `datum` as `yyyy-MM-dd` | **confirmed** |
+| `betrag` like `Double.toString` | **confirmed:** `-1234.56`, `7.1`, `-0.5`, `0.0`, from ten million on in exponent notation, such as `1.0E7`, `1.23456789E7`, `9.999999999E7`; Bankbote reads all of them exactly |
+| `flags` with `FLAG_NOTBOOKED` | **confirmed:** `2` and `3` pending, `0` and `1` booked, an empty column is missing from the JSON. The column cannot hold an empty text; it is a number |
+| Umlauts, the euro sign and characters outside Latin-1 in purpose and name | **confirmed:** `ä ö ü ß €`, `Ł`, `Ω` and typographic quotation marks arrive unchanged, even with the vendor's JDBC parameters (`characterEncoding=ISO8859_1`) |
+| Content type and character set | `application/json` **without** `charset`, the content is UTF-8; Bankbote reads `application/json` as UTF-8 |
+| Window `days/<n>` | **confirmed:** `n` days back from the server's day (time zone Europe/Berlin), bookings dated in the future included; Bankbote discards the extra days itself |
+| `valuta` and `txid` | **confirmed:** `valuta` as `yyyy-MM-dd`, even when it differs from the booking date; `txid` unchanged, with leading and trailing spaces, an empty column is missing from the JSON |
+| Order and limit | newest first by `datum`, then by `id` descending; **no limit**, 10,051 transactions arrived completely |
+| An account that does not exist | HTTP 500, Bankbote reports it as an error of the account |
+| Certificate | CN from `HIBISCUS_CERT_HOSTNAME`, `O=Jameica Certificate`, without subjectAlternativeName; the server presents exactly the certificate of the `jameica` entry in `/data/cfg/jameica.keystore`. Web-Admin does **not** show its fingerprint, see [Operation](operation.md#the-certificate-of-the-hibiscus-server) |
+| Passwords in the server's log | none |
+| Columns with SEPA data | **confirmed:** `endtoendid`, `mandateid`, `creditorid`, `gvcode`, `addkey`, `purposecode` and `primanota` arrive under these names and unchanged, leading and trailing spaces included; empty columns are missing. Bankbote reads them as described under [Structured bank data](#structured-bank-data): trimmed, `NOTPROVIDED` empty, the creditor id only for a debit (`HibiscusServerIT`) |
 
-Ein weiterer Test startet den ganzen Dienst Bankbote gegen diesen Server und zwei nachgebaute ERPNext: Jedes Konto geht an sein Ziel, vorgemerkte Umsätze und Konten ohne Zuordnung gehen nirgendwohin, zwei gleiche Umsätze eines Tages kommen als `…-1` und `…-2` an, eine Benachrichtigung über `/notify` löst einen Lauf aus, der nichts doppelt liefert, nach Löschen und neuem Einfügen aller Umsätze des Kontos mit neuen IDs in anderer Reihenfolge liefert ein weiterer Lauf ebenfalls nichts, und das Log enthält weder Passwort noch IBAN, Zweck oder Namen.
+Another test starts the whole Bankbote service against this server and two fake ERPNext instances: every account goes to its target, pending transactions and unmapped accounts go nowhere, two equal transactions on one day arrive as `…-1` and `…-2`, a notification over `/notify` triggers a run that delivers nothing twice, after all transactions of the account are deleted and inserted again with new ids in a different order a further run also delivers nothing, and the log contains neither password nor IBAN, purpose or name.

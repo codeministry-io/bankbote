@@ -1,32 +1,32 @@
-# Ohne Container betreiben
+# Running without containers
 
-Ab 0.4.1 trägt jedes GitHub-Release neben dem [Image](betrieb.md#das-image) den Bankbote Connector als Dateien, die ohne Container laufen: das ausführbare Jar für jedes System mit Java 25 und das native Programm für Linux. Es ist derselbe Dienst mit derselben Konfiguration, denselben Ports, Endpunkten, derselben Health-Ausgabe und demselben Log wie im Image. Das native Programm ist genau die Datei `/bankbote` aus dem Image derselben Version, kein zweiter Build.
+From 0.4.1 on, every GitHub release carries, next to the [image](operation.md#the-image), the Bankbote Connector as files that run without a container: the executable jar for every system with Java 25, and the native program for Linux. It is the same service with the same configuration, the same ports, endpoints, health output and log as in the image. The native program is exactly the file `/bankbote` from the image of the same version, not a second build.
 
-## Welche Datei für wen
+## Which file for whom
 
-| | Ausführbares Jar | Natives Programm |
+| | Executable jar | Native program |
 |---|---|---|
-| Datei am Release | `bankbote-connector-X.Y.Z.jar` | `bankbote-connector-X.Y.Z-linux-amd64`, `bankbote-connector-X.Y.Z-linux-arm64` |
-| läuft auf | jedem System, auf dem Java 25 läuft | Linux auf `amd64` oder `arm64` mit glibc |
-| braucht | eine Laufzeitumgebung von Java 25 | glibc in Version **2.34** oder neuer, sonst nichts |
-| Start und Speicher, [gemessen](#gemessen) | etwa 2 bis 3 s bis zum Start, etwa 230 bis 300 MiB resident | etwa 0,1 s bis zum Start, etwa 160 MiB (`amd64`) und 200 MiB (`arm64`) resident |
-| prüft die CI | unter Linux `amd64` mit der Laufzeitumgebung von Java 25 als systemd-Dienst mit der Unit unten, mit denselben Prüfungen wie das Image | auf einem Runner der eigenen Plattform als systemd-Dienst mit der Unit unten, mit denselben Prüfungen wie das Image; dazu, dass es keine Bibliothek außer glibc und keine neuere glibc als oben braucht |
+| File on the release | `bankbote-connector-X.Y.Z.jar` | `bankbote-connector-X.Y.Z-linux-amd64`, `bankbote-connector-X.Y.Z-linux-arm64` |
+| runs on | every system on which Java 25 runs | Linux on `amd64` or `arm64` with glibc |
+| needs | a Java 25 runtime | glibc **2.34** or newer, nothing else |
+| start and memory, [measured](#measured) | about 2 to 3 s to start, about 230 to 300 MiB resident | about 0.1 s to start, about 160 MiB (`amd64`) and 200 MiB (`arm64`) resident |
+| checked by CI | on Linux `amd64` with the Java 25 runtime as a systemd service with the unit below, with the same checks as the image | on a runner of its own platform as a systemd service with the unit below, with the same checks as the image; also that it needs no library other than glibc and no newer glibc than stated above |
 
-Wer einen Container betreiben kann, nimmt das [Image](betrieb.md#das-image): Dort grenzt der Netzwerk-Namespace Bankbote vom Rest des Hosts ab, siehe [Auf dem Host](#auf-dem-host).
+If you can run a container, use the [image](operation.md#the-image): there the network namespace separates Bankbote from the rest of the host, see [On the host](#on-the-host).
 
-## Voraussetzungen
+## Requirements
 
-- **Jar:** eine Laufzeitumgebung von Java 25 (`java -version` nennt 25); ein JDK ist nicht nötig, die CI startet das Jar mit der JRE.
-- **Natives Programm:** Linux auf `amd64` (x86-64) oder `arm64` (aarch64) mit glibc in Version **2.34** oder neuer; `ldd --version` nennt die Version. Alles außer glibc ist in das Programm gelinkt. Systeme mit musl statt glibc, etwa Alpine, gehen nicht. macOS und Windows gehen nicht; dort das Jar nehmen.
-- **Beide:** ausgehend HTTPS zum Hibiscus Server und zu jeder ERPNext-Site, beschreibbar ein Verzeichnis für temporäre Dateien (`/tmp` oder `java.io.tmpdir`): Der eingebettete Tomcat legt dort beim Start sein Arbeitsverzeichnis an.
+- **Jar:** a Java 25 runtime (`java -version` reports 25); a JDK is not needed, CI starts the jar with the JRE.
+- **Native program:** Linux on `amd64` (x86-64) or `arm64` (aarch64) with glibc **2.34** or newer; `ldd --version` reports the version. Everything except glibc is linked into the program. Systems with musl instead of glibc, such as Alpine, do not work. macOS and Windows do not work; use the jar there.
+- **Both:** outgoing HTTPS to the Hibiscus Server and to every ERPNext site, and a writable directory for temporary files (`/tmp` or `java.io.tmpdir`): the embedded Tomcat creates its working directory there on start.
 
-## Auf dem Host
+## On the host
 
-Ohne Container gibt es keinen eigenen Netzwerk-Namespace. Bankbote lauscht weiter auf `127.0.0.1:8089`, aber das ist jetzt die Loopback-Adresse des Hosts: **Jeder Prozess und jeder Benutzer des Hosts** erreicht `POST /notify`, `POST /run` und `GET /actuator/health`. Das Modell in [Sicherheit](sicherheit.md#die-endpunkte) nimmt an, dass dort nur Prozesse laufen, denen man das Master-Passwort ohnehin anvertraut; ohne Container gilt das für den ganzen Host. Ein Aufruf kann einen Lauf auslösen, der nichts doppelt liefert, und den letzten Lauf mit Namen der Ziele, maskierten IBANs, Zählern und Fehlermeldungen lesen, sonst nichts. Ein eingeschalteter [Probe-Port](betrieb.md#proben) lauscht ohne `bankbote.probes.address` auf allen Adressen des Hosts, also auch für andere Rechner im Netz; er beantwortet nur die beiden Proben. Bankbote ohne Container darum nur auf einem Host betreiben, auf dem keine fremden Benutzer und Dienste laufen, am besten auf demselben wie der Hibiscus Server, der Bankbote dann unter `http://127.0.0.1:8089/notify` benachrichtigt.
+Without a container there is no network namespace of its own. Bankbote still listens on `127.0.0.1:8089`, but that is now the loopback address of the host: **every process and every user of the host** can reach `POST /notify`, `POST /run` and `GET /actuator/health`. The model in [Security](security.md#the-endpoints) assumes that only processes run there that would be trusted with the master password anyway; without a container, that applies to the whole host. A call can trigger a run, which delivers nothing twice, and read the last run with the names of the targets, masked IBANs, counters and error messages, nothing else. An enabled [probe port](operation.md#probes) without `bankbote.probes.address` listens on all addresses of the host, so also for other machines on the network; it answers only the two probes. So run Bankbote without a container only on a host on which no foreign users and services run, ideally on the same host as the Hibiscus Server, which then notifies Bankbote at `http://127.0.0.1:8089/notify`.
 
-## Herunterladen und prüfen
+## Download and verify
 
-Jede Datei steht in `SHA256SUMS` und hat eine Provenienz-Attestierung von GitHub, die belegt, dass sie in GitHub Actions dieses Repositories aus dem Tag gebaut wurde. Das Jar hat eine SBOM (SPDX), `bankbote-connector-vX.Y.Z-jar.spdx.json`. Das native Programm hat keine eigene; es ist aus denselben Bibliotheken gebaut, die diese SBOM nennt, und die SBOMs der Images, `bankbote-connector-vX.Y.Z-amd64.spdx.json` und `bankbote-connector-vX.Y.Z-arm64.spdx.json`, beschreiben die Basis, auf der es im Image läuft.
+Every file is listed in `SHA256SUMS` and has a GitHub provenance attestation, which shows that it was built from the tag in GitHub Actions of this repository. The jar has an SBOM (SPDX), `bankbote-connector-vX.Y.Z-jar.spdx.json`. The native program has none of its own; it is built from the same libraries that this SBOM names, and the SBOMs of the images, `bankbote-connector-vX.Y.Z-amd64.spdx.json` and `bankbote-connector-vX.Y.Z-arm64.spdx.json`, describe the base it runs on in the image.
 
 ```bash
 version=X.Y.Z
@@ -37,19 +37,19 @@ sha256sum --check --ignore-missing SHA256SUMS
 gh attestation verify "$file" -R encircle360-oss/bankbote
 ```
 
-`sha256sum --check` muss für die Datei `OK` melden, `gh attestation verify` braucht die GitHub CLI. Ein Download hat keine Dateirechte; das native Programm wird beim Installieren ausführbar (`install -m 0755`, siehe unten).
+`sha256sum --check` must report `OK` for the file; `gh attestation verify` needs the GitHub CLI. A download has no file permissions; the native program becomes executable on installation (`install -m 0755`, see below).
 
-## Konfiguration
+## Configuration
 
-Bankbote liest die Konfiguration wie im Image, siehe [Konfiguration](konfiguration.md): jeder Schlüssel, jede Umgebungsvariable und jedes Argument ist dasselbe, ebenso die Prüfung beim Start. Nur der Ort der Datei folgt aus dem Arbeitsverzeichnis.
+Bankbote reads the configuration as in the image, see [Configuration](configuration.md): every key, every environment variable and every argument is the same, and so is the check on start. Only the location of the file follows from the working directory.
 
-Spring Boot sucht, ohne Argument, in dieser Reihenfolge `optional:classpath:/`, `optional:classpath:/config/`, `optional:file:./`, `optional:file:./config/` und `optional:file:./config/*/` (die Vorgabe in `ConfigDataEnvironment` von Spring Boot 4.2); `./` ist das Arbeitsverzeichnis des Prozesses, nicht das Verzeichnis der Datei. Bankbote setzt daran nichts. Eine Datei `./config/application.yaml` des Arbeitsverzeichnisses wird also ohne Argument gelesen; eine spätere Stelle überschreibt einzelne Schlüssel einer früheren. Das Image läuft im Arbeitsverzeichnis `/` und findet so `/config/application.yaml`. Die Unit unten setzt das Arbeitsverzeichnis `/etc/bankbote-connector` und findet so `/etc/bankbote-connector/config/application.yaml`. Fehlt die Datei, startet Bankbote bis zur Prüfung der Konfiguration und nennt, was fehlt.
+Without an argument, Spring Boot searches, in this order, `optional:classpath:/`, `optional:classpath:/config/`, `optional:file:./`, `optional:file:./config/` and `optional:file:./config/*/` (the default in Spring Boot 4.2's `ConfigDataEnvironment`); `./` is the working directory of the process, not the directory of the file. Bankbote changes nothing about this. A file `./config/application.yaml` in the working directory is therefore read without an argument; a later location overrides individual keys of an earlier one. The image runs in the working directory `/` and so finds `/config/application.yaml`. The unit below sets the working directory `/etc/bankbote-connector` and so finds `/etc/bankbote-connector/config/application.yaml`. If the file is missing, Bankbote starts up to the configuration check and names what is missing.
 
-Die Pfade der Geheimnisse und des Zertifikats in der Datei sind Pfade des Hosts, etwa `password-file: /etc/bankbote-connector/secrets/master-password`.
+The paths of the secrets and of the certificate in the file are paths on the host, such as `password-file: /etc/bankbote-connector/secrets/master-password`.
 
-## Als systemd-Dienst
+## As a systemd service
 
-Ein eigener Systembenutzer `bankbote`, das Programm unter `/opt/bankbote-connector`, Konfiguration und Geheimnisse unter `/etc/bankbote-connector`. Konfiguration und Geheimnisse gehören `root` und der Gruppe `bankbote`, nur diese Gruppe darf sie lesen, und niemand außer `root` darf sie ändern:
+A dedicated system user `bankbote`, the program under `/opt/bankbote-connector`, configuration and secrets under `/etc/bankbote-connector`. Configuration and secrets belong to `root` and the group `bankbote`; only this group may read them, and no one except `root` may change them:
 
 ```bash
 sudo useradd --system --user-group --no-create-home --home-dir / --shell /usr/sbin/nologin bankbote
@@ -61,12 +61,12 @@ sudo install -o root -g bankbote -m 0640 application.yaml /etc/bankbote-connecto
 sudo install -o root -g bankbote -m 0640 master-password hibiscus.pem company-a.key company-a.secret /etc/bankbote-connector/secrets/
 ```
 
-Die Unit `/etc/systemd/system/bankbote-connector.service`, für das Jar mit der zweiten Zeile `ExecStart` statt der ersten:
+The unit `/etc/systemd/system/bankbote-connector.service`; for the jar, with the second `ExecStart` line instead of the first:
 
 ```ini
 [Unit]
 Description=Bankbote Connector
-Documentation=https://github.com/encircle360-oss/bankbote/blob/main/docs/ohne-container.md
+Documentation=https://github.com/encircle360-oss/bankbote/blob/main/docs/without-containers.md
 Wants=network-online.target
 After=network-online.target
 
@@ -115,56 +115,56 @@ journalctl -u bankbote-connector -f
 curl -s http://127.0.0.1:8089/actuator/health
 ```
 
-Was die Härtung erlaubt und warum das genügt:
+What the hardening allows, and why that is enough:
 
-| Bankbote braucht | so in der Unit |
+| Bankbote needs | this way in the unit |
 |---|---|
-| ein beschreibbares `/tmp` für das Arbeitsverzeichnis des eingebetteten Tomcat | `PrivateTmp=yes`: ein eigenes, leeres `/tmp`, das mit dem Dienst verschwindet. Sonst ist mit `ProtectSystem=strict` das ganze Dateisystem schreibgeschützt; Bankbote schreibt nichts anderes |
-| Konfiguration und Geheimnisse lesen | Lesen erlaubt `ProtectSystem=strict`; `/home`, `/root` und `/run/user` sind mit `ProtectHome=yes` unsichtbar, die Dateien dürfen dort nicht liegen |
-| den Ordner der [Kontoauszüge](betrieb.md#elektronische-kontoauszüge) nur lesen | ebenso: lesbar, wenn der Benutzer `bankbote` die Dateien lesen darf, schreibgeschützt durch `ProtectSystem=strict`, nicht unter `/home` |
-| auf `127.0.0.1:8089` und auf dem [Probe-Port](betrieb.md#proben) lauschen, HTTPS zu Hibiscus Server und ERPNext | `RestrictAddressFamilies` erlaubt IPv4 und IPv6, `AF_UNIX` und `AF_NETLINK`, über die glibc Namen auflöst und die Adressen des Hosts abfragen kann. Ports ab 1024 brauchen keine Capability; ein Port darunter geht mit `CapabilityBoundingSet=` nicht |
-| keine Rechte außer denen des Benutzers | `NoNewPrivileges=yes`, `CapabilityBoundingSet=` (keine Capabilities), `SystemCallFilter=@system-service` mit `EPERM` für jeden anderen Systemaufruf, `RestrictNamespaces=yes`, `UMask=0077` |
+| a writable `/tmp` for the working directory of the embedded Tomcat | `PrivateTmp=yes`: a separate, empty `/tmp` that disappears with the service. Otherwise, with `ProtectSystem=strict`, the whole file system is read-only; Bankbote writes nothing else |
+| read configuration and secrets | `ProtectSystem=strict` allows reading; `/home`, `/root` and `/run/user` are invisible with `ProtectHome=yes`, so the files must not be there |
+| only read the folder of the [statements](operation.md#electronic-statements) | likewise: readable if the user `bankbote` may read the files, read-only through `ProtectSystem=strict`, not under `/home` |
+| listen on `127.0.0.1:8089` and on the [probe port](operation.md#probes), HTTPS to Hibiscus Server and ERPNext | `RestrictAddressFamilies` allows IPv4 and IPv6, plus `AF_UNIX` and `AF_NETLINK`, through which glibc resolves names and can query the addresses of the host. Ports from 1024 up need no capability; a port below that does not work with `CapabilityBoundingSet=` |
+| no permissions beyond those of the user | `NoNewPrivileges=yes`, `CapabilityBoundingSet=` (no capabilities), `SystemCallFilter=@system-service` with `EPERM` for every other system call, `RestrictNamespaces=yes`, `UMask=0077` |
 
-`MemoryDenyWriteExecute=yes` fehlt mit Absicht: Die JVM des Jars erzeugt zur Laufzeit Maschinencode und startet damit nicht. `PrivateNetwork=yes` und `IPAddressDeny=` fehlen, weil Bankbote den Hibiscus Server und die ERPNext-Sites erreichen muss; wer den ausgehenden Verkehr auf deren Adressen beschränken will, tut das mit `IPAddressAllow=` oder der Firewall des Hosts.
+`MemoryDenyWriteExecute=yes` is left out on purpose: the JVM of the jar generates machine code at runtime and does not start with it. `PrivateNetwork=yes` and `IPAddressDeny=` are left out because Bankbote must reach the Hibiscus Server and the ERPNext sites; to restrict outgoing traffic to their addresses, use `IPAddressAllow=` or the host's firewall.
 
-`Restart=on-failure` startet Bankbote nach einem Absturz neu. Eine fehlerhafte Konfiguration beendet Bankbote beim Start mit der Meldung der Prüfung; die Unit startet es dann alle 30 s neu, bis die Konfiguration stimmt, und das Journal zeigt jedes Mal die Meldung.
+`Restart=on-failure` restarts Bankbote after a crash. A faulty configuration ends Bankbote on start with the message of the check; the unit then restarts it every 30 s until the configuration is right, and the journal shows the message each time.
 
-### Gemessen
+### Measured
 
-Gemessen vom Rauchtest der CI mit der Konfiguration des Tests, einem Hibiscus Server, der nicht antwortet, und ohne Einstellungen für Heap oder Garbage Collector: die Zeit, die Spring Boot beim Start nennt (`Started BankboteApplication in … seconds`), und `VmRSS` des Prozesses nach dem ersten, fehlgeschlagenen Lauf. Mit echter Konfiguration und echten Läufen sind die Werte andere; der Speicher hängt auch vom Arbeitsspeicher des Rechners ab, nach dem die JVM und das native Programm ihren Heap bemessen.
+Measured by the CI smoke test with the test's configuration, a Hibiscus Server that does not answer, and no settings for heap or garbage collector: the time Spring Boot reports on start (`Started BankboteApplication in … seconds`), and the `VmRSS` of the process after the first, failed run. With a real configuration and real runs the values differ; the memory also depends on the machine's memory, from which the JVM and the native program size their heap.
 
-| Variante | Umgebung | Start | resident |
+| Variant | Environment | Start | resident |
 |---|---|---|---|
-| natives Programm `amd64` | GitHub-Runner `ubuntu-latest` (Ubuntu 26.04), 4 CPUs, 15 983 MiB | 0,099 s und 0,111 s | 160 MiB |
-| natives Programm `arm64` | GitHub-Runner `ubuntu-26.04-arm`, 4 CPUs, 15 940 MiB | 0,112 s und 0,111 s | 202 MiB |
-| Jar, JRE Temurin 25.0.5.1 | GitHub-Runner `ubuntu-latest` (Ubuntu 26.04), 4 CPUs, 15 983 MiB | 2,05 s | 226 MiB |
-| Jar, JDK Temurin 25.0.5 | ebenso | 3,10 s | 241 MiB |
-| Jar, JVM von GraalVM CE 25.0.2, ohne systemd | Arbeitsplatzrechner mit AMD Ryzen 9 6900HX, 16 Threads, 27 GiB, NixOS, drei Starts | 2,20 s bis 2,21 s | 280 bis 296 MiB, 15 s später 241 bis 256 MiB |
+| native program `amd64` | GitHub runner `ubuntu-latest` (Ubuntu 26.04), 4 CPUs, 15,983 MiB | 0.099 s and 0.111 s | 160 MiB |
+| native program `arm64` | GitHub runner `ubuntu-26.04-arm`, 4 CPUs, 15,940 MiB | 0.112 s and 0.111 s | 202 MiB |
+| jar, JRE Temurin 25.0.5.1 | GitHub runner `ubuntu-latest` (Ubuntu 26.04), 4 CPUs, 15,983 MiB | 2.05 s | 226 MiB |
+| jar, JDK Temurin 25.0.5 | likewise | 3.10 s | 241 MiB |
+| jar, GraalVM CE 25.0.2 JVM, without systemd | workstation with AMD Ryzen 9 6900HX, 16 threads, 27 GiB, NixOS, three starts | 2.20 s to 2.21 s | 280 to 296 MiB, 15 s later 241 to 256 MiB |
 
-Das native Programm lief in zwei Läufen der CI mit demselben Speicher, das Jar mit JRE und mit JDK in je einem.
+The native program ran in two CI runs with the same memory, the jar with the JRE and with the JDK in one each.
 
 ## Updates
 
-Die neue Datei herunterladen und prüfen wie oben, an die Stelle der alten legen und den Dienst neu starten:
+Download and verify the new file as above, put it in place of the old one and restart the service:
 
 ```bash
 sudo install -m 0755 bankbote-connector-X.Y.Z-linux-amd64 /opt/bankbote-connector/bankbote-connector
 sudo systemctl restart bankbote-connector
 ```
 
-Für das Jar ebenso mit `install -m 0644 … /opt/bankbote-connector/bankbote-connector.jar`. Sonst gilt, was unter [Updates](betrieb.md#updates) steht: Bankbote hat keinen Zustand außer dem Bericht des letzten Laufs, und der erste Lauf nach dem Start holt nach, was im Fenster liegt. Vor einem Update den Abschnitt der Version in [CHANGELOG.md](../CHANGELOG.md) lesen.
+For the jar likewise, with `install -m 0644 … /opt/bankbote-connector/bankbote-connector.jar`. Otherwise, what is described under [Updates](operation.md#updates) applies: Bankbote has no state except the report of the last run, and the first run after the start backfills what lies in the window. Before an update, read the section of the version in [CHANGELOG.md](../CHANGELOG.md).
 
-## Was getestet ist und was nicht
+## What is tested and what is not
 
-Getestet ist in der CI, in jedem Pull Request, der den Dienst, seinen Build oder diese Seite berührt, und vor jedem Release, bevor etwas veröffentlicht wird:
+Tested in CI, in every pull request that touches the service, its build or this page, and before every release, before anything is published:
 
-- das native Programm für `linux/amd64` auf `ubuntu-latest` und für `linux/arm64` auf `ubuntu-26.04-arm`, je auf einem Runner der eigenen Plattform; das Jar mit der JRE Temurin 25 auf `ubuntu-latest` (`amd64`); `ubuntu-latest` und `ubuntu-26.04-arm` sind heute Ubuntu 26.04 mit glibc 2.43;
-- beide als systemd-Dienst unter einem Systembenutzer `bankbote` mit genau der Härtung der Unit oben (der Rauchtest vergleicht seine Einstellungen mit dieser Seite), Konfiguration und Geheimnisse wie oben nur für die Gruppe lesbar, mit denselben Prüfungen wie das Image: `config/application.yaml` des Arbeitsverzeichnisses ohne Argument, Health, ein fehlgeschlagener Lauf gegen einen Hibiscus Server, der nicht antwortet, Probe-Port von einer anderen Adresse des Hosts als Loopback, Port 8089 dort nicht erreichbar, Umgebungsvariablen und Argumente, kein Geheimnis im Log, Start ohne Konfiguration und mit falscher Zuordnung; dazu, dass der Dienst als `bankbote` läuft, ohne Capabilities und ohne neue Rechte;
-- dass das native Programm dieselbe Datei ist wie `/bankbote` im getesteten Image und, beim Release, im veröffentlichten Image (SHA-256), und dass es keine Bibliothek außer glibc und keine neuere glibc als die oben genannte braucht.
+- the native program for `linux/amd64` on `ubuntu-latest` and for `linux/arm64` on `ubuntu-26.04-arm`, each on a runner of its own platform; the jar with the JRE Temurin 25 on `ubuntu-latest` (`amd64`); `ubuntu-latest` and `ubuntu-26.04-arm` are Ubuntu 26.04 with glibc 2.43 today;
+- both as a systemd service under a system user `bankbote` with exactly the hardening of the unit above (the smoke test compares its settings with this page), configuration and secrets readable only for the group as above, with the same checks as the image: `config/application.yaml` in the working directory without an argument, health, a failed run against a Hibiscus Server that does not answer, probe port from an address of the host other than loopback, port 8089 not reachable there, environment variables and arguments, no secret in the log, start without configuration and with a wrong mapping; also that the service runs as `bankbote`, without capabilities and without new privileges;
+- that the native program is the same file as `/bankbote` in the tested image and, on release, in the published image (SHA-256), and that it needs no library other than glibc and no newer glibc than the one stated above.
 
-**Nicht getestet:**
+**Not tested:**
 
-- das Jar unter macOS, Windows und auf `arm64`, mit einer anderen Java-Distribution als Temurin und auf einer anderen Linux-Distribution als der des Runners. Es läuft, wo Java 25 läuft, aber die CI startet es nur unter Linux;
-- das native Programm auf einer anderen Distribution als der des Runners und mit einer älteren glibc als der des Runners. Dass es mit glibc 2.34 auskommt, folgt aus den Versionen, die es verlangt; gestartet wird es in der CI nur mit der glibc des Runners, heute 2.43;
-- die Abschnitte `[Unit]` und `[Install]` der Unit, `Restart=` und das Lesen eines Ordners mit Kontoauszügen unter dieser Härtung. Der Rauchtest startet den Dienst als vorübergehende Unit mit den Einstellungen aus `[Service]`, ohne Kontoauszüge;
-- echte Systeme, wie im [README](../README.md#was-getestet-ist-und-was-nicht).
+- the jar on macOS, Windows and `arm64`, with a Java distribution other than Temurin, and on a Linux distribution other than the runner's. It runs where Java 25 runs, but CI starts it only on Linux;
+- the native program on a distribution other than the runner's and with a glibc older than the runner's. That it works with glibc 2.34 follows from the versions it requires; CI starts it only with the runner's glibc, 2.43 today;
+- the sections `[Unit]` and `[Install]` of the unit, `Restart=`, and reading a folder of statements under this hardening. The smoke test starts the service as a transient unit with the settings from `[Service]`, without statements;
+- real systems, as in the [README](../README.md#what-is-tested-and-what-is-not).

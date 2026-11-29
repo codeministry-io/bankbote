@@ -1,12 +1,12 @@
-# Konfiguration
+# Configuration
 
-Bankbote liest seine Konfiguration wie jede Spring-Boot-Anwendung, aus drei Quellen, von der niedrigsten zur höchsten:
+Like any Spring Boot application, Bankbote reads its configuration from three sources, from the lowest to the highest:
 
-1. aus `/config/application.yaml` im Container. Das Image läuft im Arbeitsverzeichnis `/`, und Spring lädt `./config/application.yaml` des Arbeitsverzeichnisses von selbst, ohne Argument. Die Datei ist optional; fehlt sie, startet Bankbote bis zur Prüfung der Konfiguration und nennt, was fehlt;
-2. aus Umgebungsvariablen wie `BANKBOTE_LOOKBACK_DAYS=30`;
-3. aus `--bankbote.…=…` beim Start.
+1. from `/config/application.yaml` in the container. The image runs in the working directory `/`, and Spring loads `./config/application.yaml` of the working directory on its own, without an argument. The file is optional; if it is missing, Bankbote starts up to the configuration check and names what is missing;
+2. from environment variables such as `BANKBOTE_LOOKBACK_DAYS=30`;
+3. from `--bankbote.…=…` at start.
 
-Eine höhere Quelle überschreibt einen einzelnen Schlüssel einer niedrigeren. **Listen** wie `bankbote.targets` und `bankbote.accounts` überschreibt sie dagegen ganz: Spring bindet eine Liste vollständig aus der höchsten Quelle, die einen ihrer Einträge nennt, und mischt nicht. IBAN und Ziel eines Kontos müssen deshalb aus derselben Quelle kommen; am einfachsten steht jede Liste ganz in der Datei oder ganz in Umgebungsvariablen:
+A higher source overrides a single key of a lower one. **Lists** such as `bankbote.targets` and `bankbote.accounts`, however, it overrides completely: Spring binds a list entirely from the highest source that names any of its entries, and does not merge. The IBAN and the target of an account must therefore come from the same source; the simplest way is to put each list wholly in the file or wholly in environment variables:
 
 ```bash
 BANKBOTE_ACCOUNTS_0_IBAN=DE17123456780000000001
@@ -15,11 +15,11 @@ BANKBOTE_ACCOUNTS_1_IBAN=DE60123456780000000003
 BANKBOTE_ACCOUNTS_1_TARGET=unternehmen-b
 ```
 
-Geheimnisse gehören nie in die Konfiguration, in Umgebungsvariablen oder auf die Kommandozeile, sondern in Dateien, deren Pfade die Konfiguration nennt.
+Secrets never belong in the configuration, in environment variables or on the command line, but in files whose paths the configuration names.
 
-## Prüfung beim Start
+## Check at start
 
-`ConfigurationCheck` prüft die ganze Konfiguration, bevor Bankbote startet, liest jede Datei mit einem Geheimnis und jedes Zertifikat und nennt jeden Fehler auf einmal:
+`ConfigurationCheck` checks the whole configuration before Bankbote starts, reads every file with a secret and every certificate, and names every error at once:
 
 ```text
 ***************************
@@ -35,51 +35,51 @@ The configuration of Bankbote has 3 problem(s):
 
 Action:
 
-Correct the configuration under bankbote.*; every key is described in docs/konfiguration.md.
+Correct the configuration under bankbote.*; every key is described in docs/configuration.md.
 ```
 
-Die Meldungen nennen Schlüssel, Pfade und maskierte IBANs, nie den Inhalt einer Datei. Fehler am Probe-Port und ein gesetzter `management.server.*` werden schon geprüft, bevor der Server angelegt wird, und erscheinen deshalb für sich, vor den übrigen.
+The messages name keys, paths and masked IBANs, never the content of a file. Errors on the probe port and a set `management.server.*` are checked before the server is created, and therefore appear on their own, before the others.
 
-## Allgemein
+## General
 
-| Schlüssel | Vorgabe | Bedeutung und Prüfung |
+| Key | Default | Meaning and check |
 |---|---|---|
-| `bankbote.lookback-days` | `14` | wie viele Tage ein Lauf zurückschaut, 1 bis 9996. Ein Fenster, das länger ist als die längste Pause des Hibiscus Servers, verpasst nichts |
-| `bankbote.backfill-from` | – | erster Buchungstag jedes Laufs nach dem Start, bis einer davon ganz durchgegangen ist (jede Quelle gelesen, jedes Ziel und jedes Konto ohne Fehler bei den Umsätzen; Kontoauszüge zählen nicht), `JJJJ-MM-TT`, nicht in der Zukunft. Danach gilt wieder `lookback-days`. Nach dem Nachholen wieder entfernen, sonst wiederholt jeder Neustart es. Siehe [Nachholen](betrieb.md#nachholen) |
-| `bankbote.time-zone` | `Europe/Berlin` | Zeitzone, die bestimmt, welcher Tag heute ist, für Fenster und Zeitplan |
-| `bankbote.schedule` | `0 0 * * * *` | Zeitplan als Cron-Ausdruck von Spring (Sekunde, Minute, Stunde, Tag, Monat, Wochentag), `-` für keinen |
-| `bankbote.notify-delay` | `60s` | Wartezeit nach einer Benachrichtigung des Hibiscus Servers und vor der einmaligen Wiederholung eines Laufs, der eine Quelle nicht lesen konnte; nicht negativ |
+| `bankbote.lookback-days` | `14` | how many days a run looks back, 1 to 9996. A window longer than the longest pause of Hibiscus Server misses nothing |
+| `bankbote.backfill-from` | – | first booking date of every run after the start, until one of them has gone through completely (every source read, every target and every account without errors on the transactions; statements do not count), `YYYY-MM-DD`, not in the future. After that, `lookback-days` applies again. Remove it again after the backfill, otherwise every restart repeats it. See [Backfill](operation.md#backfill) |
+| `bankbote.time-zone` | `Europe/Berlin` | time zone that decides which day today is, for the window and the schedule |
+| `bankbote.schedule` | `0 0 * * * *` | schedule as a Spring cron expression (second, minute, hour, day, month, weekday), `-` for none |
+| `bankbote.notify-delay` | `60s` | wait after a notification from Hibiscus Server, and before the single repetition of a run that could not read a source; not negative |
 
 ## Hibiscus Server
 
-Ohne `bankbote.hibiscus` startet Bankbote nur, wenn [PayPal](#paypal) konfiguriert ist; dann gibt es keine Konten mit IBAN und keine Kontoauszüge.
+Without `bankbote.hibiscus`, Bankbote starts only if [PayPal](#paypal) is configured; then there are no accounts with an IBAN and no statements.
 
-| Schlüssel | Vorgabe | Bedeutung und Prüfung |
+| Key | Default | Meaning and check |
 |---|---|---|
-| `bankbote.hibiscus.url` | – | Basisadresse, etwa `https://127.0.0.1:8080`. Nur `https`, ohne Benutzer, Abfrage oder Fragment. Ein Pfad bleibt erhalten |
-| `bankbote.hibiscus.certificate` | – | PEM-Datei mit genau einem Zertifikat, dem des Servers. Bankbote vertraut nur ihm und prüft den Namen darin nicht |
-| `bankbote.hibiscus.username` | `admin` | Benutzername; der Hibiscus Server nimmt jeden außer einem leeren und prüft nur das Passwort. Nicht leer |
-| `bankbote.hibiscus.password-file` | – | Datei mit dem Master-Passwort in einer Zeile; ein Zeilenende am Schluss wird ignoriert |
-| `bankbote.hibiscus.connect-timeout` | `10s` | Zeitlimit für den Verbindungsaufbau, positiv |
-| `bankbote.hibiscus.request-timeout` | `120s` | Zeitlimit für eine Antwort, positiv |
+| `bankbote.hibiscus.url` | – | base address, such as `https://127.0.0.1:8080`. Only `https`, without user, query or fragment. A path is kept |
+| `bankbote.hibiscus.certificate` | – | PEM file with exactly one certificate, that of the server. Bankbote trusts only this certificate and does not check the name in it |
+| `bankbote.hibiscus.username` | `admin` | user name; Hibiscus Server accepts any except an empty one and checks only the password. Not empty |
+| `bankbote.hibiscus.password-file` | – | file with the master password on one line; a line ending at the end is ignored |
+| `bankbote.hibiscus.connect-timeout` | `10s` | timeout for establishing the connection, positive |
+| `bankbote.hibiscus.request-timeout` | `120s` | timeout for a response, positive |
 
 ## PayPal
 
-Je Geschäftskonto bei PayPal ein Händler (`merchants[n]`); jeder ist eine Quelle für sich. Was PayPal liefert und wie es in ERPNext ankommt: [PayPal](paypal.md). **Die Quelle ist nie gegen ein echtes PayPal-Konto gelaufen.**
+One merchant (`merchants[n]`) per business account at PayPal; each is a source of its own. What PayPal delivers and how it arrives in ERPNext: [PayPal](paypal.md). **The source has never run against a real PayPal account.**
 
-| Schlüssel | Vorgabe | Bedeutung und Prüfung |
+| Key | Default | Meaning and check |
 |---|---|---|
-| `bankbote.paypal.url` | `https://api-m.paypal.com` | Adresse von PayPal; `https://api-m.sandbox.paypal.com` für die Sandbox. Nur `https`, ohne Benutzer, Pfad, Abfrage oder Fragment. Eine andere Adresse als diese beiden nur mit `certificate-authorities` |
-| `bankbote.paypal.certificate-authorities` | – | PEM-Datei mit Zertifizierungsstellen statt denen des Systems, etwa für einen Proxy mit eigener Stelle. Für PayPal selbst nicht nötig |
-| `bankbote.paypal.merchants[n].merchant-id` | – | Händler-ID (Payer-ID) des Geschäftskontos, 13 Zeichen aus `A`–`Z` ohne `I` und `O` und `2`–`9`, wie PayPal sie in den Kontoeinstellungen zeigt; eindeutig. Jeder Lauf prüft, dass die Salden zu ihr gehören, und, wenn PayPal die Salden verweigert, dass `account_number` jeder Antwort der Umsatzsuche sie nennt ([PayPal](paypal.md#die-händler-id-ohne-salden)) |
-| `bankbote.paypal.merchants[n].client-id-file` | – | Datei mit der Client-ID der REST-App des Kontos, eine Zeile |
-| `bankbote.paypal.merchants[n].client-secret-file` | – | Datei mit dem Secret dieser App, eine Zeile |
-| `bankbote.paypal.connect-timeout` | `10s` | Zeitlimit für den Verbindungsaufbau, positiv |
-| `bankbote.paypal.request-timeout` | `60s` | Zeitlimit für eine Antwort, positiv |
-| `bankbote.paypal.rate-limit-wait` | `60s` | wie lange ein Aufruf bei HTTP 429 insgesamt auf PayPal wartet, nicht negativ; danach endet der Abruf des Händlers für diesen Lauf |
-| `bankbote.paypal.balance-check` | `enforce` | Abgleich des Saldos, siehe [PayPal](paypal.md#abgleich-des-saldos): `enforce` (ein Unterschied macht den Lauf nicht erfolgreich), `report` (nur im Bericht) oder `off`. Verweigert PayPal der App die Salden (HTTP 403 `NOT_AUTHORIZED`), ist jedes Konto des Händlers `not checked`, mit einem Hinweis bei der Quelle; der Lauf bleibt dann auch mit `enforce` erfolgreich. Ob die App den Scope der Salden in ihrer Liste hat, spielt keine Rolle, siehe [Scopes](paypal.md#scopes-und-die-app-bei-paypal) |
+| `bankbote.paypal.url` | `https://api-m.paypal.com` | address of PayPal; `https://api-m.sandbox.paypal.com` for the sandbox. Only `https`, without user, path, query or fragment. An address other than these two only with `certificate-authorities` |
+| `bankbote.paypal.certificate-authorities` | – | PEM file with certificate authorities instead of those of the system, for example for a proxy with its own authority. Not needed for PayPal itself |
+| `bankbote.paypal.merchants[n].merchant-id` | – | merchant id (payer ID) of the business account, 13 characters from `A`–`Z` without `I` and `O`, and `2`–`9`, as PayPal shows it in the account settings; unique. Every run checks that the balances belong to it and, if PayPal refuses the balances, that `account_number` of every transaction search response names it ([PayPal](paypal.md#the-merchant-id-without-balances)) |
+| `bankbote.paypal.merchants[n].client-id-file` | – | file with the client ID of the account's REST app, one line |
+| `bankbote.paypal.merchants[n].client-secret-file` | – | file with the secret of this app, one line |
+| `bankbote.paypal.connect-timeout` | `10s` | timeout for establishing the connection, positive |
+| `bankbote.paypal.request-timeout` | `60s` | timeout for a response, positive |
+| `bankbote.paypal.rate-limit-wait` | `60s` | how long a call waits for PayPal in total on HTTP 429, not negative; after that, the fetch for the merchant ends for this run |
+| `bankbote.paypal.balance-check` | `enforce` | balance check, see [PayPal](paypal.md#balance-check): `enforce` (a difference makes the run unsuccessful), `report` (only in the report) or `off`. If PayPal refuses the app the balances (HTTP 403 `NOT_AUTHORIZED`), every account of the merchant is `not checked`, with a note on the source; the run then stays successful even with `enforce`. Whether the app has the balances scope in its list does not matter, see [Scopes](paypal.md#scopes-and-the-app-at-paypal) |
 
-Ein Händler ohne Konto unter `bankbote.accounts` verhindert den Start (`bankbote.paypal.merchants[0] (AB…MN) has no account in bankbote.accounts`). Die Händler sind eine Liste wie die Ziele und kommen ganz aus einer Quelle der Konfiguration, als Umgebungsvariablen etwa:
+A merchant without an account under `bankbote.accounts` prevents the start (`bankbote.paypal.merchants[0] (AB…MN) has no account in bankbote.accounts`). The merchants are a list like the targets and come wholly from one configuration source, for example as environment variables:
 
 ```bash
 BANKBOTE_PAYPAL_MERCHANTS_0_MERCHANT_ID=AB2CDEFGH3JMN
@@ -87,38 +87,38 @@ BANKBOTE_PAYPAL_MERCHANTS_0_CLIENT_ID_FILE=/run/secrets/paypal-a/client-id
 BANKBOTE_PAYPAL_MERCHANTS_0_CLIENT_SECRET_FILE=/run/secrets/paypal-a/client-secret
 ```
 
-## Ziele
+## Targets
 
-Ein Ziel ist eine ERPNext-Installation eines Unternehmens, ein Mandant.
+A target is the ERPNext installation of a company, a tenant.
 
-| Schlüssel | Vorgabe | Bedeutung und Prüfung |
+| Key | Default | Meaning and check |
 |---|---|---|
-| `bankbote.targets[n].name` | – | Name, auf den sich die Konten beziehen. 1 bis 63 Kleinbuchstaben, Ziffern oder Bindestriche, eindeutig |
-| `bankbote.targets[n].url` | – | Adresse der Site, etwa `https://erp.unternehmen-a.example.com`. `https`, ohne Benutzer, Abfrage oder Fragment. Zwei Ziele dürfen nicht dieselbe Adresse haben: Ein ERPNext mit mehreren Unternehmen ist ein Ziel, dem die Konten aller seiner Unternehmen zugeordnet sind |
-| `bankbote.targets[n].api-key-file` | – | Datei mit dem API-Schlüssel des Dienstbenutzers |
-| `bankbote.targets[n].api-secret-file` | – | Datei mit dem API-Geheimnis des Dienstbenutzers |
-| `bankbote.targets[n].certificate-authorities` | – | PEM-Datei mit Zertifizierungsstellen, denen Bankbote für dieses Ziel statt denen des Systems vertraut, etwa einer eigenen. Der Name im Zertifikat wird geprüft |
-| `bankbote.targets[n].allow-plain-http` | `false` | `http` statt `https` zulassen, für eine Site im selben vertrauenswürdigen Netz. Schlüssel und Umsätze gehen dann unverschlüsselt |
-| `bankbote.targets[n].connect-timeout` | `10s` | Zeitlimit für den Verbindungsaufbau, positiv |
-| `bankbote.targets[n].request-timeout` | `60s` | Zeitlimit für eine Antwort, positiv. Ein langsames Ziel hält nur sich selbst auf |
-| `bankbote.targets[n].statement-mode` | `attachment` | wie [Kontoauszüge](#kontoauszüge) zu diesem Ziel kommen: `attachment` als private Datei am Bankkonto, `document` als Dokument „Bank Statement“ der App Bankbote, siehe [Betrieb](betrieb.md#anhang-oder-dokument). Groß- und Kleinschreibung zählen nicht, ebenso wenig wie bei Spring, das nur Buchstaben und Ziffern vergleicht. Ein anderer Wert verhindert den Start (`bankbote.targets[0].statement-mode is neither attachment nor document: …`). Ohne `bankbote.statements.directory` ohne Wirkung und ohne Meldung. Als Umgebungsvariable `BANKBOTE_TARGETS_0_STATEMENT_MODE=document`; die Liste der Ziele kommt dann ganz aus Umgebungsvariablen, siehe oben |
+| `bankbote.targets[n].name` | – | name the accounts refer to. 1 to 63 lower-case letters, digits or hyphens, unique |
+| `bankbote.targets[n].url` | – | address of the site, such as `https://erp.unternehmen-a.example.com`. `https`, without user, query or fragment. Two targets must not have the same address: an ERPNext with several companies is one target, to which the accounts of all its companies are mapped |
+| `bankbote.targets[n].api-key-file` | – | file with the API key of the service user |
+| `bankbote.targets[n].api-secret-file` | – | file with the API secret of the service user |
+| `bankbote.targets[n].certificate-authorities` | – | PEM file with certificate authorities that Bankbote trusts for this target instead of those of the system, such as an own authority. The name in the certificate is checked |
+| `bankbote.targets[n].allow-plain-http` | `false` | allow `http` instead of `https`, for a site in the same trusted network. Keys and transactions then travel unencrypted |
+| `bankbote.targets[n].connect-timeout` | `10s` | timeout for establishing the connection, positive |
+| `bankbote.targets[n].request-timeout` | `60s` | timeout for a response, positive. A slow target holds up only itself |
+| `bankbote.targets[n].statement-mode` | `attachment` | how [statements](#statements) reach this target: `attachment` as a private file on the bank account, `document` as a "Bank Statement" document of the Bankbote app, see [Operation](operation.md#attachment-or-document). Case does not matter, just as for Spring, which compares only letters and digits. Any other value prevents the start (`bankbote.targets[0].statement-mode is neither attachment nor document: …`). Without `bankbote.statements.directory` it has no effect and causes no message. As an environment variable `BANKBOTE_TARGETS_0_STATEMENT_MODE=document`; the list of targets then comes wholly from environment variables, see above |
 
-Mindestens ein Ziel ist nötig.
+At least one target is required.
 
-## Konten
+## Accounts
 
-Ein Konto ist entweder ein Konto mit IBAN beim Hibiscus Server oder eine Währung eines PayPal-Geschäftskontos, nie beides.
+An account is either an account with an IBAN at Hibiscus Server or one currency of a PayPal business account, never both.
 
-| Schlüssel | Bedeutung und Prüfung |
+| Key | Meaning and check |
 |---|---|
-| `bankbote.accounts[n].iban` | IBAN des Kontos, mit oder ohne Leerzeichen; muss gültig sein. Braucht `bankbote.hibiscus` |
-| `bankbote.accounts[n].paypal` | statt `iban`: die Händler-ID eines unter `bankbote.paypal.merchants` konfigurierten Geschäftskontos |
-| `bankbote.accounts[n].currency` | nur mit `paypal`: die Währung, ISO 4217 in Großbuchstaben mit fester Zahl von Nachkommastellen, etwa `EUR` |
-| `bankbote.accounts[n].target` | Name eines konfigurierten Ziels |
+| `bankbote.accounts[n].iban` | IBAN of the account, with or without spaces; must be valid. Requires `bankbote.hibiscus` |
+| `bankbote.accounts[n].paypal` | instead of `iban`: the merchant id of a business account configured under `bankbote.paypal.merchants` |
+| `bankbote.accounts[n].currency` | only with `paypal`: the currency, ISO 4217 in upper case with a fixed number of decimal places, such as `EUR` |
+| `bankbote.accounts[n].target` | name of a configured target |
 
-Jede IBAN und jedes Paar aus Händler und Währung darf nur einmal vorkommen, auch nicht einmal je Ziel. Mindestens ein Konto ist nötig. Konten des Hibiscus Servers und Währungen eines Händlers, die hier fehlen, liefert Bankbote nirgendwohin; sie stehen als nicht zugeordnet im Bericht. In ERPNext gehört zu einem PayPal-Konto ein Bankkonto des Unternehmens ohne IBAN mit `PAYPAL:<HÄNDLER-ID>:<WÄHRUNG>` im Feld *Bank Account No* (`bank_account_no`), siehe [PayPal](paypal.md#einrichten-in-erpnext).
+Each IBAN and each pair of merchant and currency may appear only once, and not once per target either. At least one account is required. Accounts of Hibiscus Server and currencies of a merchant that are missing here are delivered nowhere by Bankbote; they appear as unmapped in the report. In ERPNext, a PayPal account needs a bank account of the company without an IBAN, with `PAYPAL:<MERCHANT-ID>:<CURRENCY>` in the *Bank Account No* field (`bank_account_no`), see [PayPal](paypal.md#setting-up-in-erpnext).
 
-Als Umgebungsvariablen kommt die ganze Liste aus ihnen, Konten mit IBAN und PayPal-Konten zusammen:
+As environment variables, the whole list comes from them, accounts with an IBAN and PayPal accounts together:
 
 ```bash
 BANKBOTE_ACCOUNTS_0_IBAN=DE17123456780000000001
@@ -128,16 +128,16 @@ BANKBOTE_ACCOUNTS_1_CURRENCY=EUR
 BANKBOTE_ACCOUNTS_1_TARGET=unternehmen-a
 ```
 
-## Kontoauszüge
+## Statements
 
-Ohne `bankbote.statements.directory` liefert Bankbote keine Kontoauszüge, und Log und Health-Ausgabe bleiben, wie sie sind. Was geliefert wird und welche Rechte es in ERPNext braucht: [Betrieb](betrieb.md#elektronische-kontoauszüge).
+Without `bankbote.statements.directory`, Bankbote delivers no statements, and the log and the health output stay as they are. What is delivered and which permissions it needs in ERPNext: [Operation](operation.md#electronic-statements).
 
-| Schlüssel | Umgebungsvariable | Vorgabe | Bedeutung und Prüfung |
+| Key | Environment variable | Default | Meaning and check |
 |---|---|---|---|
-| `bankbote.statements.directory` | `BANKBOTE_STATEMENTS_DIRECTORY` | – | das Verzeichnis, unter dem Hibiscus die Kontoauszüge ablegt, je Konto ein Ordner mit der IBAN als Name, etwa der eingehängte Ordner `/data/hibiscus/kontoauszuege` des Servers. Muss ein lesbares Verzeichnis sein. Schaltet die Kontoauszüge ein |
-| `bankbote.statements.folder` | `BANKBOTE_STATEMENTS_FOLDER` | `Home/Kontoauszüge` | der Ordner im Dateimanager von ERPNext, in den die Dateien kommen. `Home` oder ein Ordner darunter, ohne leere Ebenen, `.` oder `..`. Fehlt er, legt Bankbote ihn an. Gilt nur für Ziele mit `statement-mode: attachment`; zu einem Ziel mit `document` legt Bankbote keinen Ordner an und fragt nach keinem |
-| `bankbote.statements.max-size` | `BANKBOTE_STATEMENTS_MAX_SIZE` | `20MB` | die größte Datei, die Bankbote liefert, etwa `20MB` oder `500KB`; 1 B bis 100 MB. Größere zählen als fehlgeschlagen. Die Grenze von ERPNext selbst liegt ohne eigene Einstellung bei 25 MB |
-| `bankbote.statements.extensions` | `BANKBOTE_STATEMENTS_EXTENSIONS` | `pdf` | die Endungen der Dateien, die Bankbote liefert, ohne Punkt, als Liste oder durch Komma getrennt, etwa `pdf,xml`; Buchstaben und Ziffern, ohne Rücksicht auf Groß- und Kleinschreibung. Andere zählen als übersprungen |
+| `bankbote.statements.directory` | `BANKBOTE_STATEMENTS_DIRECTORY` | – | the directory under which Hibiscus stores the statements, one folder per account with the IBAN as its name, such as the server's mounted folder `/data/hibiscus/kontoauszuege`. Must be a readable directory. Turns statements on |
+| `bankbote.statements.folder` | `BANKBOTE_STATEMENTS_FOLDER` | `Home/Kontoauszüge` | the folder in the ERPNext File Manager that the files go into. `Home` or a folder below it, without empty levels, `.` or `..`. If it is missing, Bankbote creates it. Applies only to targets with `statement-mode: attachment`; for a target with `document`, Bankbote creates no folder and asks for none |
+| `bankbote.statements.max-size` | `BANKBOTE_STATEMENTS_MAX_SIZE` | `20MB` | the largest file Bankbote delivers, such as `20MB` or `500KB`; 1 B to 100 MB. Larger ones count as failed. ERPNext's own limit is 25 MB without a setting of its own |
+| `bankbote.statements.extensions` | `BANKBOTE_STATEMENTS_EXTENSIONS` | `pdf` | the extensions of the files Bankbote delivers, without a dot, as a list or separated by commas, such as `pdf,xml`; letters and digits, regardless of case. Others count as skipped |
 
 ```yaml
 bankbote:
@@ -148,9 +148,9 @@ bankbote:
     extensions: [pdf]
 ```
 
-Sind nur `folder`, `max-size` oder `extensions` gesetzt, aber nicht `directory`, startet Bankbote nicht (`bankbote.statements.directory is missing`).
+If only `folder`, `max-size` or `extensions` is set, but not `directory`, Bankbote does not start (`bankbote.statements.directory is missing`).
 
-## Beispiel mit zwei Zielen
+## Example with two targets
 
 ```yaml
 bankbote:
@@ -178,17 +178,17 @@ bankbote:
       target: unternehmen-b
 ```
 
-Unternehmen A bekommt die Umsätze der ersten beiden Konten, Unternehmen B die des dritten. Hätte der Hibiscus Server ein viertes Konto, ginge es nirgendwohin und stünde in der Zusammenfassung jedes Laufs.
+Company A gets the transactions of the first two accounts, company B those of the third. If Hibiscus Server had a fourth account, it would go nowhere and would appear in the summary of every run.
 
-## Server und Health
+## Server and health
 
-Die ersten drei Schlüssel sind die von Spring Boot; die Vorgaben stehen in `connector/src/main/resources/application.yaml`.
+The first three keys are those of Spring Boot; their defaults are in `connector/src/main/resources/application.yaml`.
 
-| Schlüssel | Vorgabe | Bedeutung und Prüfung |
+| Key | Default | Meaning and check |
 |---|---|---|
-| `server.address` | `127.0.0.1` | Bankbote lauscht nur auf Loopback, siehe [Sicherheit](sicherheit.md#die-endpunkte) |
-| `server.port` | `8089` | Port für `/notify`, `/run` und `/actuator/health` |
-| `management.endpoint.health.show-details` | `always` | der letzte Lauf im Health-Endpunkt; enthält keine Geheimnisse und keine persönlichen Daten. Die Proben `liveness` und `readiness` zeigen davon nichts, nur ihren Status |
-| `bankbote.probes.port` | – | schaltet den Probe-Port ein, der nur `GET` und `HEAD` von `/actuator/health/liveness` und `/actuator/health/readiness` beantwortet, siehe [Proben](betrieb.md#proben). 1 bis 65535, nicht gleich `server.port` |
-| `bankbote.probes.address` | alle Adressen | IP-Adresse, auf der der Probe-Port lauscht, etwa `0.0.0.0` oder `::`. Nur eine IP-Adresse, kein Name; nur zusammen mit `bankbote.probes.port` |
-| `management.server.port`, `management.server.address` | – | **nicht unterstützt**; Bankbote startet damit nicht. Das native Image ist ohne eigenen Management-Server gebaut, siehe [Proben](betrieb.md#proben) |
+| `server.address` | `127.0.0.1` | Bankbote listens only on loopback, see [Security](security.md#the-endpoints) |
+| `server.port` | `8089` | port for `/notify`, `/run` and `/actuator/health` |
+| `management.endpoint.health.show-details` | `always` | the last run in the health endpoint; contains no secrets and no personal data. The `liveness` and `readiness` probes show none of it, only their status |
+| `bankbote.probes.port` | – | turns on the probe port, which answers only `GET` and `HEAD` of `/actuator/health/liveness` and `/actuator/health/readiness`, see [Probes](operation.md#probes). 1 to 65535, not equal to `server.port` |
+| `bankbote.probes.address` | all addresses | IP address the probe port listens on, such as `0.0.0.0` or `::`. Only an IP address, not a name; only together with `bankbote.probes.port` |
+| `management.server.port`, `management.server.address` | – | **not supported**; Bankbote does not start with them. The native image is built without a management server of its own, see [Probes](operation.md#probes) |
