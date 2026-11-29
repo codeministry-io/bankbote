@@ -7,8 +7,8 @@ import java.time.Instant;
  * empty, never null. Two records are equal when every field is: exact duplicates that PayPal
  * returns twice while pages shift compare equal.
  *
- * <p>{@link #toString()} shows only event code and status: ids, amounts, names and texts are
- * personal or business data and stay out of logs.
+ * <p>{@link #toString()} shows only event code and status: ids, amounts, names, addresses and texts
+ * are personal or business data and stay out of logs.
  *
  * @param transactionId PayPal's {@code transaction_id}; not unique in the reporting system
  * @param referenceId {@code paypal_reference_id}, the related earlier transaction or event
@@ -25,6 +25,7 @@ import java.time.Instant;
  * @param customField {@code custom_field}
  * @param counterpartyAccountId {@code paypal_account_id}, else {@code payer_info.account_id}
  * @param payerName the name in {@code payer_info.payer_name}
+ * @param details what else PayPal says about the record, for the description only
  */
 public record PayPalTransaction(
     String transactionId,
@@ -41,7 +42,8 @@ public record PayPalTransaction(
     String invoiceId,
     String customField,
     String counterpartyAccountId,
-    String payerName) {
+    String payerName,
+    PayPalDetails details) {
 
   /** Whether the record is a booked movement: status {@code S} or {@code V}. */
   public boolean deliverable() {

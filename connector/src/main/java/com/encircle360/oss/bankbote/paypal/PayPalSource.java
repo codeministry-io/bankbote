@@ -175,6 +175,7 @@ public final class PayPalSource implements TransactionSource {
     int denied = 0;
     boolean unknown = false;
     List<PayPalTransaction> records = reading.transactions();
+    Map<String, PayPalTransaction> related = PayPalDescription.related(records);
     for (int i = 0; i < records.size(); i++) {
       PayPalTransaction record = records.get(i);
       if (!record.amount().currency().equals(currency)) {
@@ -183,7 +184,7 @@ public final class PayPalSource implements TransactionSource {
       String position = Integer.toString(i + 1);
       PayPalStatus status = record.status();
       if (status.deliverable()) {
-        rows(record, position, transactions);
+        rows(record, position, related, transactions);
       } else if (status == PayPalStatus.PENDING) {
         transactions.add(pending(position));
       } else if (status == PayPalStatus.DENIED) {
@@ -242,12 +243,18 @@ public final class PayPalSource implements TransactionSource {
     return notes;
   }
 
-  /** The gross row and, when PayPal charged or refunded a fee, the fee row of a booked record. */
-  private void rows(PayPalTransaction record, String position, List<SourceTransaction> rows) {
+  /**
+   * The gross row and, when PayPal charged or refunded a fee, the fee row of a booked record. The
+   * reference of both is PayPal's id of the record, the id a person searches for at PayPal.
+   */
+  private void rows(
+      PayPalTransaction record,
+      String position,
+      Map<String, PayPalTransaction> related,
+      List<SourceTransaction> rows) {
     LocalDate booked = LocalDate.ofInstant(record.initiated(), zone);
     LocalDate day = LocalDate.ofInstant(record.initiated(), ZoneOffset.UTC);
     String id = record.transactionId();
-    String reference = record.invoiceId().isEmpty() ? id : record.invoiceId();
     rows.add(
         new SourceTransaction(
             position,
@@ -255,11 +262,11 @@ public final class PayPalSource implements TransactionSource {
             null,
             record.amount().value(),
             false,
-            description(record),
+            PayPalDescription.gross(record, related),
             record.payerName(),
             record.counterpartyAccountId(),
             record.eventCode(),
-            reference,
+            id,
             "",
             new SourceIdentity(day, id, "m")));
     if (record.hasFee()) {
@@ -270,11 +277,11 @@ public final class PayPalSource implements TransactionSource {
               null,
               record.fee().value(),
               false,
-              "PayPal fee " + id,
+              PayPalDescription.fee(record),
               "",
               "",
               record.eventCode() + "-fee",
-              reference,
+              id,
               "",
               new SourceIdentity(day, id, "f")));
     }
@@ -284,21 +291,6 @@ public final class PayPalSource implements TransactionSource {
   private static SourceTransaction pending(String position) {
     return new SourceTransaction(
         position, null, null, BigDecimal.ZERO, true, "", "", "", "", "", "");
-  }
-
-  /** Subject, a note that differs from it, invoice, custom field and PayPal's id, one per line. */
-  private static String description(PayPalTransaction record) {
-    Set<String> lines = new LinkedHashSet<>();
-    Stream.of(
-            record.subject(),
-            record.note(),
-            record.invoiceId(),
-            record.customField(),
-            "PayPal " + record.transactionId())
-        .map(String::strip)
-        .filter(line -> !line.isEmpty())
-        .forEach(lines::add);
-    return String.join("\n", lines);
   }
 
   /**
