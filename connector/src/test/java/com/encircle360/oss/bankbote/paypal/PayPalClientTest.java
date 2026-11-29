@@ -359,16 +359,17 @@ class PayPalClientTest {
   }
 
   @Test
-  void aTokenWithoutTheBalancesScopeIsNotKeptSoTheNextCallAsksPayPalAgain() throws Exception {
-    paypal.scopes(FakePayPal.SEARCH_SCOPE);
+  void aTokenWithoutTheBalancesScopeIsKeptBecauseTheScopeIsOptional() throws Exception {
+    paypal.tokenLifetime(3600).scopes(FakePayPal.SEARCH_SCOPE);
     assertFailsWithoutToken(client::verifiedBalances, LACKS_BALANCES);
+    paypal.scopes(FakePayPal.SEARCH_SCOPE, FakePayPal.BALANCES_SCOPE);
+    assertFailsWithoutToken(client::verifiedBalances, LACKS_BALANCES);
+    assertThat(client.balancesReadable()).isFalse();
     assertThat(requests("/v1/oauth2/token")).hasSize(1);
 
-    paypal.scopes(FakePayPal.SEARCH_SCOPE, FakePayPal.BALANCES_SCOPE);
+    clock.advance(Duration.ofSeconds(3600 - 300));
+    assertThat(client.balancesReadable()).isTrue();
     assertThat(client.verifiedBalances().accountId()).isEqualTo(MERCHANT);
-    client.transactions(at("2026-11-20T00:00:00Z"), at("2026-11-21T00:00:00Z"));
-    client.verifiedBalances();
-
     assertThat(requests("/v1/oauth2/token")).hasSize(2);
   }
 
@@ -391,29 +392,216 @@ class PayPalClientTest {
 
   @Test
   void aRenewedTokenWithoutTheScopeIsNeitherUsedNorKept() throws Exception {
-    client.verifiedBalances();
-    paypal.scopes(FakePayPal.SEARCH_SCOPE).expireTokenOnce();
+    client.transactions(at("2026-11-20T00:00:00Z"), at("2026-11-21T00:00:00Z"));
+    paypal.scopes(FakePayPal.BALANCES_SCOPE).expireTokenOnce();
 
-    assertFailsWithoutToken(client::verifiedBalances, LACKS_BALANCES);
+    assertFailsWithoutToken(
+        () -> client.transactions(at("2026-11-20T00:00:00Z"), at("2026-11-21T00:00:00Z")),
+        LACKS_SEARCH + " (read 0 of 1 pieces of the range)");
     assertThat(requests("/v1/oauth2/token")).hasSize(2);
-    assertThat(requests("/v1/reporting/balances")).hasSize(2);
+    assertThat(searches()).hasSize(2);
 
     paypal.scopes(FakePayPal.SEARCH_SCOPE, FakePayPal.BALANCES_SCOPE);
-    client.verifiedBalances();
+    client.transactions(at("2026-11-20T00:00:00Z"), at("2026-11-21T00:00:00Z"));
     assertThat(requests("/v1/oauth2/token")).hasSize(3);
   }
 
   @Test
-  void theScopesOfATokenThatLacksOneAreShownButTheTokenIsNotKept() throws Exception {
+  void theScopesOfATokenWithoutTheSearchScopeAreShownButTheTokenIsNotKept() throws Exception {
+    paypal.scopes(FakePayPal.BALANCES_SCOPE);
+    assertThat(client.scopes()).containsExactly(PayPalClient.BALANCES_SCOPE);
+
     paypal.scopes(FakePayPal.SEARCH_SCOPE);
     assertThat(client.scopes()).containsExactly(PayPalClient.SEARCH_SCOPE);
-
     paypal.scopes(FakePayPal.SEARCH_SCOPE, FakePayPal.BALANCES_SCOPE);
-    assertThat(client.scopes())
-        .containsExactlyInAnyOrder(PayPalClient.SEARCH_SCOPE, PayPalClient.BALANCES_SCOPE);
-    client.scopes();
+    assertThat(client.scopes()).containsExactly(PayPalClient.SEARCH_SCOPE);
 
     assertThat(requests("/v1/oauth2/token")).hasSize(2);
+  }
+
+  @Test
+  void theBalancesAreReadableOnlyWithTheirScopeAndTheSearchScopeIsRequired() throws Exception {
+    paypal.scopes(FakePayPal.BALANCES_SCOPE);
+    assertFailsWithoutToken(client::balancesReadable, LACKS_SEARCH);
+    assertFailsWithoutToken(client::balancesReadable, LACKS_SEARCH);
+    assertThat(requests("/v1/oauth2/token")).hasSize(2);
+
+    paypal.scopes(FakePayPal.SEARCH_SCOPE);
+    assertThat(client.balancesReadable()).isFalse();
+    assertThat(client.balancesReadable()).isFalse();
+    assertThat(requests("/v1/oauth2/token")).hasSize(3);
+    assertThat(requests("/v1/reporting/balances")).isEmpty();
+  }
+
+  // The account without the scope of the balances
+
+  private static final String NO_ACCOUNT =
+      "PayPal for merchant AB…MN named no account_number in the transaction search, and the app"
+          + " lacks the scope https://uri.paypal.com/services/reporting/balances/read to check the"
+          + " account id through the balances";
+
+  private static String another(String masked, int length) {
+    return "PayPal for merchant AB…MN answered the transaction search for another account than"
+        + " the configured merchant (account_number "
+        + masked
+        + ", "
+        + length
+        + " characters); the client id and secret belong to another PayPal account, or PayPal"
+        + " writes another number than the merchant id there";
+  }
+
+  private static final String DIFFERENT =
+      "PayPal for merchant AB…MN named 2 different account numbers in the transaction search of"
+          + " one range";
+
+  @Test
+  void theAccountNumberOfTheSearchIsAssumedToBeTheMerchantIdOfTheAccountSettings()
+      throws Exception {
+    paypal.scopes(FakePayPal.SEARCH_SCOPE);
+    paypal.transaction("1DD00000000000001", "2026-11-20T10:00:00Z", "10.00", "EUR");
+
+    PayPalTransactions result =
+        client.verifiedTransactions(at("2026-11-20T00:00:00Z"), at("2026-11-21T00:00:00Z"));
+
+    assertThat(result.transactions()).hasSize(1);
+    assertThat(requests("/v1/reporting/balances")).isEmpty();
+  }
+
+  @Test
+  void failsClosedWhenAnyPageOfTheSearchNamesNoAccount() {
+    for (int i = 0; i < 501; i++) {
+      paypal.transaction(
+          String.format("4AA%014d", i),
+          Instant.parse("2026-11-15T00:00:00Z").plusSeconds(i).toString(),
+          "1.00",
+          "EUR");
+    }
+    paypal.accountNumbers(MERCHANT, null);
+
+    assertFails(
+        () -> client.verifiedTransactions(at("2026-11-14T00:00:00Z"), at("2026-11-16T00:00:00Z")),
+        Kind.UNVERIFIED_ACCOUNT,
+        NO_ACCOUNT);
+    assertThat(searches())
+        .extracting(request -> query(request).get("page"))
+        .containsExactly("1", "2");
+  }
+
+  @Test
+  void failsClosedWhenTheSearchNamesAnotherAccountAndShowsOnlyItsMaskAndLength() {
+    for (String[] other :
+        new String[][] {{"ZZ9YXWVUTSRQP", "ZZ…QP"}, {"1234567890123456", "12…56"}, {"AB2", "…"}}) {
+      paypal.accountNumbers(other[0]);
+      assertThatThrownBy(() ->
+              client.verifiedTransactions(at("2026-11-20T00:00:00Z"), at("2026-11-21T00:00:00Z")))
+          .isInstanceOfSatisfying(
+              PayPalException.class, e -> assertThat(e.kind()).isEqualTo(Kind.WRONG_ACCOUNT))
+          .hasMessage(another(other[1], other[0].length()))
+          .satisfies(e -> assertThat(e.getMessage()).doesNotContain(other[0]));
+    }
+  }
+
+  @Test
+  void failsClosedWhenThePiecesOfARangeNameDifferentAccounts() {
+    paypal.accountNumbers(MERCHANT, "ZZ9YXWVUTSRQP");
+
+    assertFails(
+        () -> client.verifiedTransactions(at("2026-10-10T00:00:00Z"), at("2026-11-20T00:00:00Z")),
+        Kind.WRONG_ACCOUNT,
+        DIFFERENT);
+    assertThat(searches()).hasSize(2);
+  }
+
+  @Test
+  void verifiesTheHalvesOfAPieceThatPayPalFindsTooLarge() throws Exception {
+    paypal.resultSetLimit(1);
+    paypal.transaction("5AA00000000000001", "2026-11-10T12:00:00Z", "1.00", "EUR");
+    paypal.transaction("5AA00000000000002", "2026-11-20T12:00:00Z", "1.00", "EUR");
+
+    assertThat(
+            client
+                .verifiedTransactions(at("2026-11-09T00:00:00Z"), at("2026-11-21T00:00:00Z"))
+                .transactions())
+        .hasSize(2);
+
+    paypal.accountNumbers(MERCHANT, "ZZ9YXWVUTSRQP");
+    assertFails(
+        () -> client.verifiedTransactions(at("2026-11-09T00:00:00Z"), at("2026-11-21T00:00:00Z")),
+        Kind.WRONG_ACCOUNT,
+        DIFFERENT);
+  }
+
+  @Test
+  void anAnswerWithoutTransactionsIsVerifiedToo() throws Exception {
+    paypal.accountNumbers((String) null);
+    assertFails(
+        () -> client.verifiedTransactions(at("2026-11-20T00:00:00Z"), at("2026-11-21T00:00:00Z")),
+        Kind.UNVERIFIED_ACCOUNT,
+        NO_ACCOUNT);
+
+    paypal.accountNumbers(MERCHANT);
+    assertThat(
+            client
+                .verifiedTransactions(at("2026-11-20T00:00:00Z"), at("2026-11-21T00:00:00Z"))
+                .transactions())
+        .isEmpty();
+  }
+
+  @Test
+  void aRangeWithoutAnyAnswerCannotBeVerified() {
+    assertFails(
+        () -> client.verifiedTransactions(at("2026-12-01T00:00:00Z"), at("2026-12-02T00:00:00Z")),
+        Kind.UNVERIFIED_ACCOUNT,
+        NO_ACCOUNT);
+    assertThat(searches()).isEmpty();
+  }
+
+  @Test
+  void refusesAnAccountNumberThatIsNotAsSpecified() {
+    for (String answer :
+        new String[] {
+          "{\"account_number\":\"AB-2CDEFGH3JMN\",\"total_pages\":0}",
+          "{\"account_number\":\"\",\"total_pages\":0}",
+          "{\"account_number\":7,\"total_pages\":0}",
+          "{\"account_number\":\"" + "A".repeat(256) + "\",\"total_pages\":0}",
+        }) {
+      intercept("/v1/reporting/transactions", request -> Response.json(200, answer));
+      assertFails(
+          () -> client.verifiedTransactions(at("2026-11-20T00:00:00Z"), at("2026-11-21T00:00:00Z")),
+          Kind.INVALID_ANSWER,
+          "PayPal for merchant AB…MN answered with an account_number that is not as specified"
+              + " (read 0 of 1 pieces of the range)");
+    }
+    intercept(
+        "/v1/reporting/transactions",
+        request ->
+            Response.json(
+                200, "{\"account_number\":\"" + "A".repeat(255) + "\",\"total_pages\":0}"));
+    assertFails(
+        () -> client.verifiedTransactions(at("2026-11-20T00:00:00Z"), at("2026-11-21T00:00:00Z")),
+        Kind.WRONG_ACCOUNT,
+        another("AA…AA", 255));
+  }
+
+  @Test
+  void withTheBalancesTheSearchIsReadAsBeforeWithoutItsAccountNumber() throws Exception {
+    paypal.transaction("1DD00000000000001", "2026-11-20T10:00:00Z", "10.00", "EUR");
+    for (String value : new String[] {"ZZ9YXWVUTSRQP", null}) {
+      paypal.accountNumbers(value);
+      assertThat(
+              client
+                  .transactions(at("2026-11-20T00:00:00Z"), at("2026-11-21T00:00:00Z"))
+                  .transactions())
+          .hasSize(1);
+    }
+    intercept(
+        "/v1/reporting/transactions",
+        request -> Response.json(200, "{\"account_number\":\"AB-2\",\"total_pages\":0}"));
+    assertThat(
+            client
+                .transactions(at("2026-11-20T00:00:00Z"), at("2026-11-21T00:00:00Z"))
+                .transactions())
+        .isEmpty();
   }
 
   @Test

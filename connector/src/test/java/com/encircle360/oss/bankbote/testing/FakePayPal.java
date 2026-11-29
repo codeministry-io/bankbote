@@ -167,6 +167,8 @@ public final class FakePayPal implements AutoCloseable {
   private final ConcurrentLinkedQueue<String> rateLimits = new ConcurrentLinkedQueue<>();
   private final Map<Integer, Runnable> beforePage = new ConcurrentHashMap<>();
   private final AtomicInteger expireTokens = new AtomicInteger();
+  private final List<java.util.Optional<String>> accountNumbers = new CopyOnWriteArrayList<>();
+  private final AtomicInteger searchAnswers = new AtomicInteger();
   private volatile Clock clock = Clock.systemUTC();
   private volatile String accountId = MERCHANT;
   private volatile Set<String> scopes = Set.of(SEARCH_SCOPE, BALANCES_SCOPE);
@@ -207,6 +209,28 @@ public final class FakePayPal implements AutoCloseable {
   public FakePayPal accountId(String id) {
     this.accountId = id;
     return this;
+  }
+
+  /**
+   * The {@code account_number} of the search answers from now on, one value per answer in turn, the
+   * last one repeating; null leaves the field out. Without this, it is the {@code account_id} of
+   * the balances.
+   */
+  public FakePayPal accountNumbers(String... values) {
+    accountNumbers.clear();
+    searchAnswers.set(0);
+    for (String value : values) {
+      accountNumbers.add(java.util.Optional.ofNullable(value));
+    }
+    return this;
+  }
+
+  private String accountNumber() {
+    if (accountNumbers.isEmpty()) {
+      return accountId;
+    }
+    int answer = Math.min(searchAnswers.getAndIncrement(), accountNumbers.size() - 1);
+    return accountNumbers.get(answer).orElse(null);
   }
 
   /** The scopes of every token issued from now on. */
@@ -464,7 +488,10 @@ public final class FakePayPal implements AutoCloseable {
     if (!details.isEmpty()) {
       answer.put("transaction_details", details);
     }
-    answer.put("account_number", accountId);
+    String accountNumber = accountNumber();
+    if (accountNumber != null) {
+      answer.put("account_number", accountNumber);
+    }
     answer.put("start_date", query.get("start_date"));
     answer.put("end_date", query.get("end_date"));
     if (lastRefreshed != null) {
