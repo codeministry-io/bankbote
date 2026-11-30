@@ -37,7 +37,7 @@ _DATA = (
 	(
 		"bankbote_transaction_code",
 		"Business Transaction Code",
-		"The three-digit business transaction code of the bank (GVC).",
+		"The three-digit business transaction code of the bank (GVC), or the event code (T-code) of a PayPal record.",
 		0,
 	),
 	(

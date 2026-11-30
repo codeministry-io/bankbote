@@ -102,7 +102,7 @@
 <script setup>
 import { computed } from "vue";
 import { useStore } from "../store.js";
-import { found_name_words, found_texts, marked_pieces, names_iban } from "../evidence.js";
+import { found_texts, marked_pieces, names_iban } from "../evidence.js";
 import { date_text, fact_text, is_known, money, signed_money } from "../format.js";
 
 const props = defineProps({ detail: { type: Object, required: true } });
@@ -113,7 +113,8 @@ const row = computed(() => props.detail.row);
 // the first rank.
 const store = useStore();
 const in_view = computed(() => {
-	const candidates = props.detail.candidates;
+	// Only what is on screen: a candidate behind "More" marks nothing until it is shown.
+	const candidates = store.visible_candidates;
 	const pointed = candidates.filter((candidate) => candidate.name === store.focused_candidate);
 	return pointed.length ? pointed : candidates.filter((candidate) => candidate.rank === 1);
 });
@@ -125,8 +126,9 @@ function show_document(voucher) {
 	store.show_document = true;
 }
 
-// Words of a name match in any order, each on its own.
-const name_words = computed(() => in_view.value.flatMap((candidate) => found_name_words(candidate.reasons)));
+// The words of the counterparty's name that matched, as the server gives them for the candidate in view; each
+// is marked on its own, in whatever order the name has them.
+const name_words = computed(() => in_view.value.flatMap((candidate) => candidate.name_words));
 
 function name_pieces(text) {
 	return marked_pieces(text, name_words.value);

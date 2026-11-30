@@ -7,6 +7,8 @@ import re
 from pathlib import Path
 from unittest import TestCase
 
+from bankbote.reconciliation import settings
+
 APP = Path(__file__).resolve().parents[1]
 ROOT = APP.parent
 MODULE = APP / "bankbote_reconciliation"
@@ -206,7 +208,10 @@ class SettingsDefinitionTest(TestCase):
 		compact = re.sub(r"\s+", "", script)
 		self.assertIn('set_query("transit_account"', compact)
 		self.assertIn('set_query("fee_account"', compact)
-		self.assertIn('account_type:["notin",["Bank","Cash"]]', compact)
+		listed = re.search(r"const NOT_A_TRANSIT = \[(.*?)\];", script, re.DOTALL)
+		self.assertIsNotNone(listed)
+		self.assertEqual(set(re.findall(r'"([^"]+)"', listed[1])), set(settings.NOT_A_TRANSIT_ACCOUNT))
+		self.assertIn('account_type:["notin",NOT_A_TRANSIT],root_type:"Asset"', compact)
 		self.assertIn('root_type:"Expense"', compact)
 		# Two account fields of the settings and three of the table of discount accounts.
 		self.assertEqual(compact.count("company:frm.doc.company"), 5)

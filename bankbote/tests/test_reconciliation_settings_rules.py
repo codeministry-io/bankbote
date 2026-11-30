@@ -26,10 +26,46 @@ class AccountTest(TestCase):
 			check(chosen, COMPANY)
 		self.assertEqual((refused.exception.message, refused.exception.arguments), (message, arguments))
 
-	def test_a_transit_account_of_the_company_that_is_no_bank_or_cash_account_is_taken(self):
-		for account_type in ("", None, "Temporary", "Receivable"):
+	def test_a_transit_account_of_the_company_that_is_an_asset_of_no_special_kind_is_taken(self):
+		for account_type in ("", None):
 			with self.subTest(account_type=account_type):
-				settings.check_transit_account(account(account_type=account_type), COMPANY)
+				self.assertIsNone(settings.check_transit_account(account(account_type=account_type), COMPANY))
+
+	def test_a_transit_account_of_a_kind_money_in_transit_cannot_be_is_refused_when_chosen(self):
+		for account_type in sorted(settings.NOT_A_TRANSIT_ACCOUNT - settings.BANK_OR_CASH):
+			with self.subTest(account_type=account_type):
+				chosen = account(account_type=account_type)
+				self.assert_refused(
+					settings.check_transit_account,
+					chosen,
+					settings.TRANSIT_OF_ANOTHER_KIND,
+					chosen.name,
+					account_type,
+				)
+		chosen = account(root_type="Liability")
+		self.assert_refused(
+			settings.check_transit_account, chosen, settings.TRANSIT_NOT_AN_ASSET, chosen.name
+		)
+
+	def test_a_transit_account_saved_before_the_rule_is_kept_with_a_warning(self):
+		self.assertEqual(
+			settings.check_transit_account(account(account_type="Payable"), COMPANY, kept=True),
+			(settings.TRANSIT_OF_ANOTHER_KIND, ("1360 Geldtransit - BBN", "Payable")),
+		)
+		self.assertEqual(
+			settings.check_transit_account(account(root_type="Liability"), COMPANY, kept=True),
+			(settings.TRANSIT_NOT_AN_ASSET, ("1360 Geldtransit - BBN",)),
+		)
+		self.assertIsNone(settings.check_transit_account(account(), COMPANY, kept=True))
+		chosen = account(account_type="Bank")
+		with self.assertRaises(Refused):
+			settings.check_transit_account(chosen, COMPANY, kept=True)
+
+	def test_the_kinds_include_those_of_a_counter_account(self):
+		self.assertLessEqual(
+			{"Tax", "Receivable", "Payable", "Bank", "Cash", "Stock"}, settings.NOT_A_TRANSIT_ACCOUNT
+		)
+		self.assertIn("Fixed Asset", settings.NOT_A_TRANSIT_ACCOUNT)
 
 	def test_a_transit_account_of_type_bank_or_cash_is_refused(self):
 		for account_type in ("Bank", "Cash"):

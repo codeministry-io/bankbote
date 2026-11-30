@@ -6,7 +6,7 @@ from datetime import date, timedelta
 from unittest import TestCase
 
 from bankbote import bank_transaction_fields
-from bankbote.reconciliation import allocation, discount, ranking, transfers, views
+from bankbote.reconciliation import allocation, discount, facts, ranking, transfers, views
 from bankbote.reconciliation.facts import UNKNOWN, Settings
 from bankbote.tests import discount_data as d
 from bankbote.tests import reconciliation_data as data
@@ -1199,3 +1199,23 @@ class AttachmentsTest(TestCase):
 			duplicate=False,
 		)
 		self.assertEqual(without["candidates"][0]["attachments"][0]["kind"], "print")
+
+
+class NameWordsViewTest(TestCase):
+	def test_a_candidate_names_the_words_of_the_row_its_name_reason_matched(self):
+		index = ranking.NameIndex([facts.PartyNames("Customer", "10001", "Example Customer", ())])
+		row = data.row(counterparty_name="CUSTOMER, EXAMPLE", counterparty_iban=UNKNOWN)
+		ranked = ranking.candidates(
+			row, invoices=[data.sales_invoice()], vouchers=[], parties=(), settings=SETTINGS, names=index
+		)
+		value = views.detail_view(
+			row,
+			account=data.GIRO,
+			ranked=ranked,
+			notes=(),
+			settings=SETTINGS,
+			proposal=False,
+			duplicate=False,
+		)
+		self.assertEqual(value["candidates"][0]["name_words"], ["CUSTOMER", "EXAMPLE"])
+		self.assertIn("name_words", views.KEYS["candidate"])

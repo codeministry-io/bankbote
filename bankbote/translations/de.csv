@@ -53,10 +53,10 @@ The mandate reference of a SEPA direct debit.,Die Mandatsreferenz einer SEPA-Las
 Creditor Identifier,Gläubiger-ID
 The creditor identifier of a SEPA direct debit.,Die Gläubiger-Identifikationsnummer einer SEPA-Lastschrift.
 Business Transaction Code,Geschäftsvorfallcode
-The three-digit business transaction code of the bank (GVC).,Der dreistellige Geschäftsvorfallcode der Bank (GVC).
+"The three-digit business transaction code of the bank (GVC), or the event code (T-code) of a PayPal record.","Der dreistellige Geschäftsvorfallcode der Bank (GVC) oder der Ereigniscode (T-Code) eines PayPal-Umsatzes."
 Transaction Code Addition,Textschlüsselergänzung
 What the bank adds to the business transaction code (Textschlüsselergänzung).,Was die Bank zum Geschäftsvorfallcode ergänzt (Textschlüsselergänzung).
-Purpose Code,Purpose Code
+Purpose Code,SEPA-Zweckcode
 The ISO 20022 purpose code of the payment.,Der Purpose Code der Zahlung nach ISO 20022.
 PayPal Bank Reference,Bankreferenz von PayPal
 "The reference of the bank for a deposit to or withdrawal from the PayPal balance, as on the bank account.","Die Referenz der Bank für eine Einzahlung auf das oder Auszahlung vom PayPal-Guthaben, wie am Bankkonto."
@@ -502,4 +502,12 @@ Pale and without a tick: this evidence is missing.,Blass und ohne Haken: Dieser 
 Counterparty: {0},Gegenseite: {0}
 Party: {0},Partei: {0}
 Name,Name
-The counterparty's name is the party's name,Der Name der Gegenseite ist der Name der Partei
+The transit account {0} is an account of the kind {1}. Choose an asset account for money in transit.,Das Transitkonto {0} ist ein Konto der Art {1}. Ein Aktivkonto für Geldtransit wählen.
+The transit account {0} is not an asset account. Choose an asset account for money in transit.,Das Transitkonto {0} ist kein Aktivkonto. Ein Aktivkonto für Geldtransit wählen.
+The counterparty's name {name} has the same words as the name of {party}: {words}.,Der Name der Gegenseite {name} hat dieselben Wörter wie der Name von {party}: {words}.
+The counterparty's name {name} contains every word of the name of {party}: {words}.,Der Name der Gegenseite {name} enthält jedes Wort des Namens von {party}: {words}.
+Every word of the counterparty's name {name} is in the name of {party}: {words}.,Jedes Wort des Namens der Gegenseite {name} steht im Namen von {party}: {words}.
+The counterparty's name {name} matches the name of {party} but for an initial: {words}.,Der Name der Gegenseite {name} stimmt bis auf eine Initiale mit dem Namen von {party} überein: {words}.
+"The name {name} fits several parties ({parties}), so it points to none of them.",Der Name {name} passt zu mehreren Parteien ({parties}) und weist daher auf keine von ihnen.
+"A tilde and a dashed border: weaker evidence, such as a name that matches but for an initial.","Tilde und gestrichelter Rand: schwächerer Hinweis, etwa ein Name, der bis auf eine Initiale passt."
+The words of the counterparty's name are those of the party's name,Die Wörter im Namen der Gegenseite sind die des Namens der Partei

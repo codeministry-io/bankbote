@@ -302,6 +302,7 @@ class CandidateView:
 	reasons: list[SentenceView]
 	weak: bool
 	closeness: int
+	name_words: list[str]
 	attachments: list[dict]
 
 
@@ -704,6 +705,7 @@ def _candidate(item: Ranked, files: Mapping | None = None) -> CandidateView:
 		reasons=[_reason(reason) for reason in candidate.reasons],
 		weak=item.weak,
 		closeness=candidate.closeness,
+		name_words=list(candidate.name_words),
 		attachments=attachments(
 			candidate.doctype, candidate.name, (files or {}).get((candidate.doctype, candidate.name), [])
 		),

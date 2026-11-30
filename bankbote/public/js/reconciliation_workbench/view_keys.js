@@ -50,6 +50,7 @@ export const VIEW_KEYS = {
 		"reasons",
 		"weak",
 		"closeness",
+		"name_words",
 		"attachments",
 	],
 	kind: ["code", "label", "available", "suggested", "reason"],
