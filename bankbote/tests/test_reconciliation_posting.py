@@ -367,8 +367,8 @@ class RefusalTest(PostingCase):
 		with mock.patch.object(posting, "after_post") as hook:
 			voucher = self.assert_posted(self.post(name, "bank_fee"))
 		((row, result, shown), _kwargs) = hook.call_args
-		self.assertEqual((row, result), (name, voucher | {"kind": "bank_fee"}))
-		self.assertEqual(shown["kind"], "bank_fee")
+		self.assertEqual((row, result), (name, voucher))
+		self.assertEqual(set(shown), {"candidates", "chosen", "preview_digest"})
 		other = s.bank_row(self.site.giro, -7.5)
 		before = self.counts()
 		with mock.patch.object(posting, "after_post", side_effect=RuntimeError("provider down")):
