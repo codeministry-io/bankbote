@@ -243,7 +243,11 @@ def cii(
 				x("ram:SellerOrderReferencedDocument", x("ram:IssuerAssignedID", "SO-9")),
 				x("ram:BuyerOrderReferencedDocument", x("ram:IssuerAssignedID", "PO-2027-11")),
 				x("ram:ContractReferencedDocument", x("ram:IssuerAssignedID", "CONTRACT-3")),
-				x("ram:SpecifiedProcuringProject", x("ram:ID", "PROJECT-8")),
+				x(
+					"ram:SpecifiedProcuringProject",
+					x("ram:ID", "PROJECT-8"),
+					x("ram:Name", "Project Reference"),
+				),
 			),
 			x(
 				"ram:ApplicableHeaderTradeDelivery",
@@ -329,8 +333,8 @@ def _ubl_line(
 			"cac:Item",
 			x("cbc:Description", f"Description of {name}"),
 			x("cbc:Name", name),
-			x("cac:SellersItemIdentification", x("cbc:ID", f"ART-{number}")),
 			x("cac:BuyersItemIdentification", x("cbc:ID", f"BUY-{number}")),
+			x("cac:SellersItemIdentification", x("cbc:ID", f"ART-{number}")),
 			x(
 				"cac:ClassifiedTaxCategory",
 				x("cbc:ID", "S"),
@@ -427,7 +431,7 @@ def ubl(
 			else []
 		),
 		x("cac:ContractDocumentReference", x("cbc:ID", "CONTRACT-3")),
-		x("cac:ProjectReference", x("cbc:ID", "PROJECT-8")),
+		*([] if credit_note else [x("cac:ProjectReference", x("cbc:ID", "PROJECT-8"))]),
 		_ubl_party(
 			"cac:AccountingSupplierParty",
 			"Muster Software GmbH",
@@ -443,8 +447,8 @@ def ubl(
 		),
 		x(
 			"cac:PayeeParty",
-			x("cac:PartyName", x("cbc:Name", "Payment Service Example Ltd")),
 			x("cac:PartyIdentification", x("cbc:ID", "PAYEE-1")),
+			x("cac:PartyName", x("cbc:Name", "Payment Service Example Ltd")),
 		),
 		x("cac:Delivery", x("cbc:ActualDeliveryDate", "2027-01-10")),
 		means,
