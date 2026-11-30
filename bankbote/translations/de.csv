@@ -505,3 +505,8 @@ Name,Name
 The counterparty's name is the party's name,Der Name der Gegenseite ist der Name der Partei
 The transit account {0} is an account of the kind {1}. Choose an asset account for money in transit.,Das Transitkonto {0} ist ein Konto der Art {1}. Ein Aktivkonto für Geldtransit wählen.
 The transit account {0} is not an asset account. Choose an asset account for money in transit.,Das Transitkonto {0} ist kein Aktivkonto. Ein Aktivkonto für Geldtransit wählen.
+The counterparty's name {name} has the same words as the name of {party}: {words}.,Der Name der Gegenseite {name} hat dieselben Wörter wie der Name von {party}: {words}.
+The counterparty's name {name} contains every word of the name of {party}: {words}.,Der Name der Gegenseite {name} enthält jedes Wort des Namens von {party}: {words}.
+Every word of the counterparty's name {name} is in the name of {party}: {words}.,Jedes Wort des Namens der Gegenseite {name} steht im Namen von {party}: {words}.
+The counterparty's name {name} matches the name of {party} but for an initial: {words}.,Der Name der Gegenseite {name} stimmt bis auf eine Initiale mit dem Namen von {party} überein: {words}.
+"The name {name} fits several parties ({parties}), so it points to none of them.",Der Name {name} passt zu mehreren Parteien ({parties}) und weist daher auf keine von ihnen.
