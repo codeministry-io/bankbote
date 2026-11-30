@@ -16,6 +16,7 @@ from frappe import _
 from frappe.utils import strip_html
 
 from bankbote.reconciliation import provider_contract as contract
+from bankbote.reconciliation import reading
 
 HOOK = "bankbote_reconciliation_providers"
 UNDO = "record_undo"
@@ -136,35 +137,26 @@ def proposals(names: Sequence[str]) -> dict:
 	return _proposals(found, names)
 
 
-def proposal_lookup(bank_transactions: Sequence[str]) -> dict:
-	"""For the list and the detail of the page: whether proposals are available in this request, the interface,
-	the notice for the person, and the rows that have an open proposal with its readable form. When a call fails
-	or is refused, no row has a proposal and the notice says so: the rows are reconciled by hand in this
-	request."""
-	names = contract.row_names(bank_transactions)
-	if names is None:
-		raise ValueError("bank_transactions is not a list of names")
+def proposal_lookup() -> reading.Proposals:
+	"""The provider as the reading of the site takes it (reading.Proposals): reading.NO_PROPOSALS without a provider
+	the workbench uses, so the list has no group of proposals; otherwise available, with a look-up that gives the
+	names of the rows that have an open proposal, asked in calls of at most 200 names. When a call fails or is
+	refused, the look-up gives no row, so every row is reconciled by hand in this request; the page learns why
+	from provider_api.proposals, which answers the workbench's refusal `provider_failed`."""
 	found = find()
 	if not found.status.available:
-		return _lookup(found.status, {})
-	answer = _proposals(found, names)
-	if not answer["ok"]:
-		return {
-			"available": False,
-			"interface": found.status.interface,
-			"message": _(contract.CALL_FAILED),
-			"proposals": {},
-		}
-	return _lookup(found.status, {name: value for name, value in answer["rows"].items() if value is not None})
+		return reading.NO_PROPOSALS
 
+	def lookup(bank_transactions: Sequence[str]) -> frozenset[str]:
+		names = contract.row_names(bank_transactions)
+		if names is None:
+			raise ValueError("bank_transactions is not a list of names")
+		answer = _proposals(found, names)
+		if not answer["ok"]:
+			return frozenset()
+		return frozenset(name for name, proposal in answer["rows"].items() if proposal is not None)
 
-def _lookup(status: contract.Status, found: dict) -> dict:
-	return {
-		"available": status.available,
-		"interface": status.interface,
-		"message": _notice(status),
-		"proposals": found,
-	}
+	return reading.Proposals(True, lookup)
 
 
 def call(method: str, *args: object) -> dict:
