@@ -7,7 +7,7 @@ at the page without a bench (a stubbed desk renders the built bundle with them) 
 
 import json
 import sys
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 
 from bankbote.reconciliation import allocation, discount, ranking, transfers, views
@@ -239,6 +239,34 @@ FILES = {
 		("f-0004", "invoice-4711.pdf", "files/invoice-4711.pdf", 30817),
 	),
 }
+# The fields of the documents without a file, as the site reads them for the facts above their print.
+DOCUMENTS = {
+	**{
+		(invoice.doctype, invoice.name): {
+			"supplier_name" if invoice.doctype == "Purchase Invoice" else "customer_name": invoice.party_name,
+			**(
+				{"bill_no": invoice.bill_no, "bill_date": invoice.posting_date - timedelta(days=2)}
+				if invoice.doctype == "Purchase Invoice"
+				else {"po_no": None}
+			),
+			"posting_date": invoice.posting_date,
+			"due_date": invoice.due_date,
+			"grand_total": invoice.outstanding,
+			"outstanding_amount": invoice.outstanding,
+			"currency": invoice.currency,
+		}
+		for invoice in INVOICES
+		if (invoice.doctype, invoice.name) not in FILES
+	},
+	("Journal Entry", "ACC-JV-2027-00012"): {
+		"posting_date": date(2027, 1, 14),
+		"cheque_no": "UMB-2027-0003",
+		"cheque_date": date(2027, 1, 14),
+		"total_debit": Decimal("95.00"),
+		"user_remark": "Rebooking of a payment received on the wrong customer account",
+		"currency": "EUR",
+	},
+}
 # The vouchers already reconciled with a row: (doctype, name, allocated amount, created here).
 VOUCHERS = {
 	"ACC-BTN-2027-00008": (
@@ -300,6 +328,7 @@ def samples() -> dict:
 			row_version=ROW_VERSION,
 			vouchers=VOUCHERS.get(row.name, ()),
 			files=FILES,
+			documents=DOCUMENTS,
 		)
 	supplier_row = ROWS[1]
 	passed = [

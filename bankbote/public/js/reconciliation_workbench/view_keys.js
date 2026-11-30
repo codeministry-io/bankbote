@@ -77,7 +77,7 @@ export const VIEW_KEYS = {
 	],
 	line: ["account", "debit", "credit", "party"],
 	voucher: ["doctype", "name", "amount", "created_here", "attachments"],
-	attachment: ["file_name", "url", "mime_type", "size", "kind"],
+	attachment: ["file_name", "url", "mime_type", "size", "kind", "facts", "currency"],
 	discount: ["invoice", "amount", "until", "parts"],
 	discount_part: ["account", "tax_accounts", "rate", "net", "tax"],
 	allocation: ["invoice", "outstanding", "allocated", "remainder"],

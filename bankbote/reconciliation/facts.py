@@ -234,7 +234,9 @@ class OpenInvoice:
 	"""A submitted Sales or Purchase Invoice with an outstanding amount. ``bill_no`` is the supplier's invoice
 	number of a Purchase Invoice and UNKNOWN for a Sales Invoice; ``due_date`` is None when there is none.
 	``details`` holds what an early payment discount needs; None when the site did not read them, and then no
-	discount is offered."""
+	discount is offered. ``invoice_date`` is the date printed on the document where it differs from the posting
+	date (the supplier's bill date of a Purchase Invoice), None without one; ``opening`` marks an opening item.
+	``issued`` is the day the invoice existed from: its invoice date, else its posting date."""
 
 	doctype: str
 	name: str
@@ -248,6 +250,8 @@ class OpenInvoice:
 	outstanding: Decimal
 	bill_no: Known[str] = UNKNOWN
 	details: InvoiceDetails | None = None
+	invoice_date: date | None = None
+	opening: bool = False
 
 	def __post_init__(self):
 		if self.doctype not in INVOICE_DIRECTIONS:
@@ -257,6 +261,10 @@ class OpenInvoice:
 	@property
 	def direction(self) -> str:
 		return INVOICE_DIRECTIONS[self.doctype]
+
+	@property
+	def issued(self) -> date:
+		return self.invoice_date or self.posting_date
 
 	@property
 	def discount_side(self) -> str:
