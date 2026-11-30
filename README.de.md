@@ -6,7 +6,7 @@ Bankbote liefert Kontoumsätze von einem [Hibiscus Server](https://github.com/wi
 
 Bankbote ist für Unternehmen und Unternehmensgruppen, die ihre Konten mit Hibiscus Server über FinTS/HBCI abrufen und mit ERPNext buchen, eine ERPNext-Installation je Unternehmen.
 
-> **Status: in Entwicklung, noch nicht einsatzfähig.** Gegen eine echte Bank und ein produktives ERPNext ist Bankbote noch nie gelaufen, die PayPal-Quelle nie gegen ein echtes PayPal-Konto. Bitte noch nicht mit echten Konten betreiben, außer zum Ausprobieren mit einer Kopie von ERPNext.
+> **Status: in Entwicklung, noch nicht einsatzfähig.** Gegen eine echte Bank und ein produktives ERPNext ist Bankbote noch nie gelaufen, die PayPal-Quelle bisher nur gegen ein einziges echtes PayPal-Konto mit einer Testinstallation von ERPNext als Ziel. Bitte noch nicht mit echten Konten betreiben, außer zum Ausprobieren mit einer Kopie von ERPNext.
 
 Das Wichtigste:
 

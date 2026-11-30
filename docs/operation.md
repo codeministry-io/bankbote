@@ -52,7 +52,7 @@ services:
 
 A health check by docker or compose (`HEALTHCHECK`, `healthcheck:`) does not work: it runs as a command inside the container, and the image has neither a shell nor `curl`.
 
-Outbound, Bankbote needs HTTPS to each ERPNext site and nothing else. A network policy can restrict outbound traffic to exactly these addresses.
+Outbound, Bankbote needs HTTPS to each ERPNext site and, with PayPal, to `api-m.paypal.com`, and nothing else. A network policy can restrict outbound traffic to exactly these addresses.
 
 ## Files
 
@@ -245,7 +245,7 @@ Not shown in this suite but in the tests of the app ([App](app.md)): 403 for a b
 
 ## PayPal
 
-> **The PayPal source has never run against a real PayPal account.** Before the first real run, go through the [checklist](paypal.md#checklist-before-the-first-real-run) on a copy of the site.
+> **The PayPal source has run against one real PayPal account so far.** Before the first run with an account of your own, go through the [checklist](paypal.md#checklist-before-the-first-real-run) on a copy of the site.
 
 1. At PayPal, in the Developer Dashboard, create a REST app just for Bankbote with the business account and write the client ID and secret each into a file, see [PayPal](paypal.md#scopes-and-the-app-at-paypal).
 2. Enter the merchant id (Payer ID) from PayPal's account settings under `bankbote.paypal.merchants[n].merchant-id`, and per currency an account under `bankbote.accounts` with `paypal`, `currency` and `target`, see [Configuration](configuration.md#paypal).

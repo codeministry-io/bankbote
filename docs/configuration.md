@@ -65,7 +65,7 @@ Without `bankbote.hibiscus`, Bankbote starts only if [PayPal](#paypal) is config
 
 ## PayPal
 
-One merchant (`merchants[n]`) per business account at PayPal; each is a source of its own. What PayPal delivers and how it arrives in ERPNext: [PayPal](paypal.md). **The source has never run against a real PayPal account.**
+One merchant (`merchants[n]`) per business account at PayPal; each is a source of its own. What PayPal delivers and how it arrives in ERPNext: [PayPal](paypal.md). **The source has run against one real PayPal account so far.**
 
 | Key | Default | Meaning and check |
 |---|---|---|
