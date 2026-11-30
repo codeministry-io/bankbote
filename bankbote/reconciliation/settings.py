@@ -51,7 +51,7 @@ DISCOUNT_ROW_ACCOUNT = (
 )
 LINE_ACCOUNT_ONLY_RECEIVED = (
 	"Row {0} of the discount accounts: booking on the account of the invoice line is only for discounts "
-	"received, on purchases whose tax the company owes as recipient. Untick it, or set the row to Received."
+	"received, on purchases whose tax the company owes as recipient. Untick it, or set the row to Received from suppliers."
 )
 LINE_ACCOUNT_NEEDS_TAX_ACCOUNT = (
 	"Row {0} of the discount accounts: booking on the account of the invoice line needs the tax account the "

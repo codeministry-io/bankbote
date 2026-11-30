@@ -41,8 +41,8 @@ INVOICE_DIRECTIONS = {SALES_INVOICE: IN, PURCHASE_INVOICE: OUT}
 
 # The side of an early payment discount: granted to a customer on a Sales Invoice, received from a supplier on a
 # Purchase Invoice. The values are those of the Select field of a Reconciliation Discount Account.
-GRANTED = "Granted"
-RECEIVED = "Received"
+GRANTED = "Granted to customers"
+RECEIVED = "Received from suppliers"
 DISCOUNT_SIDES = {SALES_INVOICE: GRANTED, PURCHASE_INVOICE: RECEIVED}
 # What a row of the discount accounts is looked up by: the tax account of a tax row of the invoice, or, for an
 # invoice line without tax, the line's own income or expense account.

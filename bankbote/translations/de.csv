@@ -257,7 +257,7 @@ Row {0} of the discount accounts: choose whether it is for a tax account or for 
 Row {0} of the discount accounts: choose the tax account of the invoices it is for.,"Zeile {0} der Skonto-Konten: das Steuerkonto der Rechnungen wählen, für die sie gilt."
 Row {0} of the discount accounts: choose the income or expense account of the invoice lines without tax it is for.,"Zeile {0} der Skonto-Konten: das Erlös- oder Aufwandskonto der Rechnungspositionen ohne Steuer wählen, für die sie gilt."
 Row {0} of the discount accounts: choose the discount account the net part of the discount is booked on.,"Zeile {0} der Skonto-Konten: das Skonto-Konto wählen, auf das der Nettoanteil des Skontos gebucht wird."
-"Row {0} of the discount accounts: booking on the account of the invoice line is only for discounts received, on purchases whose tax the company owes as recipient. Untick it, or set the row to Received.","Zeile {0} der Skonto-Konten: Buchen auf das Konto der Rechnungsposition gibt es nur für erhaltene Skonti auf Einkäufe, deren Steuer das Unternehmen als Leistungsempfänger schuldet. Den Haken entfernen oder die Zeile auf Erhalten stellen."
+"Row {0} of the discount accounts: booking on the account of the invoice line is only for discounts received, on purchases whose tax the company owes as recipient. Untick it, or set the row to Received from suppliers.","Zeile {0} der Skonto-Konten: Buchen auf das Konto der Rechnungsposition gibt es nur für erhaltene Skonti auf Einkäufe, deren Steuer das Unternehmen als Leistungsempfänger schuldet. Den Haken entfernen oder die Zeile auf Von Lieferanten erhalten stellen."
 "Row {0} of the discount accounts: booking on the account of the invoice line needs the tax account the company owes as recipient as its key. Untick it, or key the row by that tax account.","Zeile {0} der Skonto-Konten: Buchen auf das Konto der Rechnungsposition braucht als Schlüssel das Steuerkonto der Steuer, die das Unternehmen als Leistungsempfänger schuldet. Den Haken entfernen oder die Zeile nach diesem Steuerkonto schlüsseln."
 Rows {0} and {1} of the discount accounts are both for {2} on the same side. Keep one of them.,Die Zeilen {0} und {1} der Skonto-Konten gelten beide für {2} auf derselben Seite. Eine davon behalten.
 "The account {0} is no tax account. Choose the account the tax rows of the invoices book on: the output tax for discounts granted, the input tax or the tax owed as recipient for discounts received.","Das Konto {0} ist kein Steuerkonto. Das Konto wählen, auf das die Steuerzeilen der Rechnungen buchen: die Umsatzsteuer für gewährte Skonti, die Vorsteuer oder die als Leistungsempfänger geschuldete Steuer für erhaltene Skonti."
@@ -267,3 +267,53 @@ Rows {0} and {1} of the discount accounts are both for {2} on the same side. Kee
 The discount account {0} has no account number. Give it its number from the chart of accounts: a VAT return that assigns accounts by their numbers does not see an account without one.,"Das Skonto-Konto {0} hat keine Kontonummer. Ihm seine Nummer aus dem Kontenrahmen geben: eine Umsatzsteuer-Voranmeldung, die Konten nach ihrer Nummer zuordnet, sieht ein Konto ohne Nummer nicht."
 The discount account {0} is kept in {1}. Choose an account in the company currency {2}: a payment books its deductions only in the company currency.,Das Skonto-Konto {0} wird in {1} geführt. Ein Konto in der Unternehmenswährung {2} wählen: eine Zahlung bucht ihre Abzüge nur in der Unternehmenswährung.
 "The discount account {0} has the number {1}, which stands for no single tax rate. A VAT return that assigns accounts by their numbers may hold the return until the amount is on an account for one rate. Prefer the discount account for the rate of the tax account in this row.","Das Skonto-Konto {0} hat die Nummer {1}, die für keinen einzelnen Steuersatz steht. Eine Umsatzsteuer-Voranmeldung, die Konten nach ihrer Nummer zuordnet, hält die Meldung womöglich an, bis der Betrag auf einem Konto für einen Satz steht. Besser das Skonto-Konto für den Satz des Steuerkontos dieser Zeile nehmen."
+A group of the purchase costs; choose it in the form,Eine Gruppe der Wareneinkäufe bzw. Fremdleistungen; im Formular wählen
+A group of the revenue reductions; choose it in the form,Eine Gruppe der Erlösschmälerungen; im Formular wählen
+"A note for the bookkeeping, for example why the row is set up this way.","Eine Bemerkung der Buchhaltung, zum Beispiel warum die Zeile so eingerichtet ist."
+Account of the invoice line,Konto der Rechnungsposition
+Account without tax,Konto ohne Steuer
+Add {0} rows,{0} Zeilen hinzufügen
+Applies to,Gilt für
+Belongs in,Gehört in
+Book on the account of the invoice line,Auf das Konto der Rechnungsposition buchen
+Chart of accounts: {0},Kontenrahmen: {0}
+Choose the company first.,Zuerst das Unternehmen wählen.
+Close,Schließen
+Create the account,Konto anlegen
+Open the account,Konto öffnen
+Account number,Kontonummer
+Account name,Kontobezeichnung
+For account,Für Konto
+"Create them with the number shown, then propose again. The number matters: the VAT return recognises a discount account by its number. Nothing is created without you.",Sie mit der angezeigten Nummer anlegen und dann erneut vorschlagen lassen. Die Nummer zählt: die Umsatzsteuer-Voranmeldung erkennt ein Skonto-Konto an seiner Nummer. Ohne Sie wird nichts angelegt.
+Discount account,Skonto-Konto
+Discount accounts,Skonto-Konten
+Discount accounts the chart lacks,"Skonto-Konten, die im Kontenplan fehlen"
+Early payment discount,Skonto
+Exists but is disabled,"Vorhanden, aber deaktiviert"
+"Fills the table from the company's chart of accounts (SKR03 or SKR04) with the usual discount account for each tax account. It shows the rows before adding them, never changes a row already there, and lists the discount accounts the chart lacks.","Füllt die Tabelle aus dem Kontenplan des Unternehmens (SKR03 oder SKR04) mit dem üblichen Skonto-Konto je Steuerkonto. Zeigt die Zeilen, bevor sie hinzugefügt werden, ändert keine vorhandene Zeile und listet die Skonto-Konten, die im Kontenplan fehlen."
+"For each side and each tax account of the invoices, the account the net part of the discount is booked on. Lines without tax are keyed by their income or expense account.","Je Seite und je Steuerkonto der Rechnungen das Konto, auf das der Nettoanteil des Skontos gebucht wird. Positionen ohne Steuer werden nach ihrem Erlös- oder Aufwandskonto zugeordnet."
+Granted to customers: the discount customers take when they pay a sales invoice early. Received from suppliers: the discount the company takes when it pays a purchase invoice early.,"Kunden gewährt: das Skonto, das Kunden bei früher Zahlung einer Ausgangsrechnung abziehen. Von Lieferanten erhalten: das Skonto, das das Unternehmen bei früher Zahlung einer Eingangsrechnung abzieht."
+"No row to add: the table already has a row for every account the proposal knows, or the discount accounts are missing.","Keine Zeile hinzuzufügen: die Tabelle hat schon eine Zeile für jedes Konto, das der Vorschlag kennt, oder die Skonto-Konten fehlen."
+Note,Anmerkung
+"Only for purchases whose tax the company owes as recipient (reverse charge): the net part of the discount goes back to the expense account of the invoice line, which must be one of the accounts for such services. Leave the discount account empty then.","Nur für Einkäufe, deren Steuer das Unternehmen als Leistungsempfänger schuldet (§ 13b UStG): der Nettoanteil des Skontos geht auf das Aufwandskonto der Rechnungsposition zurück, das eines der Konten für solche Leistungen sein muss. Das Skonto-Konto bleibt dann leer."
+Propose discount accounts,Skonto-Konten vorschlagen
+Rate of the tax account,Satz des Steuerkontos
+Reconciliation Discount Account,Skonto-Konto
+Side,Seite
+"Tax Account: invoices whose tax rows book on the tax account of this row. Account Without Tax: invoice lines that carry no tax, by their income or expense account.","Steuerkonto: Rechnungen, deren Steuerzeilen auf das Steuerkonto dieser Zeile buchen. Konto ohne Steuer: Rechnungspositionen ohne Steuer, nach ihrem Erlös- oder Aufwandskonto."
+Tax account,Steuerkonto
+Taxed on payments received (cash accounting),Ist-Versteuerung (Steuer nach vereinnahmten Entgelten)
+"The account the net part of the discount is booked on, such as discounts granted at 19 %. It needs its account number from the chart of accounts. The tax part is booked on the tax account of the invoice.","Das Konto, auf das der Nettoanteil des Skontos gebucht wird, etwa gewährte Skonti 19 %. Es braucht seine Kontonummer aus dem Kontenrahmen. Der Steueranteil wird auf das Steuerkonto der Rechnung gebucht."
+"The chart of accounts of this company is neither SKR03 nor SKR04, so there is nothing to propose. Fill in the table by hand.","Der Kontenplan dieses Unternehmens ist weder SKR03 noch SKR04, daher gibt es nichts vorzuschlagen. Die Tabelle von Hand ausfüllen."
+"The income account (granted) or expense account (received) of invoice lines that carry no tax, such as tax-free intra-community supplies.","Das Erlöskonto (gewährt) oder Aufwandskonto (erhalten) von Rechnungspositionen ohne Steuer, etwa steuerfreie innergemeinschaftliche Lieferungen."
+"The rate stored on the tax account, shown to check the row. Some tax accounts of the German charts carry none.","Der am Steuerkonto hinterlegte Satz, zur Kontrolle der Zeile. Manche Steuerkonten der deutschen Kontenpläne haben keinen."
+The rows are added. Check them and save the settings.,Die Zeilen sind hinzugefügt. Sie prüfen und die Einstellungen speichern.
+"The tax account the tax rows of the invoices book on, such as output tax 19 % for sales or input tax 19 % for purchases. For reverse charge and intra-community acquisitions, the tax the company owes as recipient: the row that deducts.","Das Steuerkonto, auf das die Steuerzeilen der Rechnungen buchen, etwa Umsatzsteuer 19 % im Verkauf oder Vorsteuer 19 % im Einkauf. Bei § 13b und innergemeinschaftlichem Erwerb die Steuer, die das Unternehmen als Leistungsempfänger schuldet: die abziehende Zeile."
+These rows would be added,Diese Zeilen würden hinzugefügt
+"Tick this when the company pays VAT on the payments it receives rather than on its invoices. The workbench then books no early payment discount, since the treatment of the discount under cash accounting is not settled; book it with a manual voucher.","Anhaken, wenn das Unternehmen die Umsatzsteuer nach vereinnahmten statt nach vereinbarten Entgelten zahlt. Der Bankabgleich bucht dann kein Skonto, weil die Behandlung des Skontos bei Ist-Versteuerung nicht geklärt ist; das Skonto mit einem manuellen Beleg buchen."
+"When a customer or the company pays an invoice early and deducts the discount of its payment terms, the workbench books the discount: the net part on the discount account of the tax rate, the tax on the tax account of the invoice. It needs one row per tax account the company's invoices use. Without a row for an invoice's tax account, the workbench offers no discount for that invoice and says why.","Zahlt ein Kunde oder das Unternehmen eine Rechnung früh und zieht das Skonto aus den Zahlungsbedingungen ab, bucht der Bankabgleich das Skonto: den Nettoanteil auf das Skonto-Konto des Steuersatzes, die Steuer auf das Steuerkonto der Rechnung. Dafür braucht er eine Zeile je Steuerkonto, das die Rechnungen des Unternehmens nutzen. Ohne Zeile für das Steuerkonto einer Rechnung bietet er für diese Rechnung kein Skonto an und sagt, warum."
+"Which account the net part of an early payment discount is booked on, for the tax account of an invoice or for its lines without tax.","Auf welches Konto der Nettoanteil eines Skontos gebucht wird, für das Steuerkonto einer Rechnung oder für ihre Positionen ohne Steuer."
+Tax Account,Steuerkonto
+Account Without Tax,Konto ohne Steuer
+Granted to customers,Kunden gewährt
+Received from suppliers,Von Lieferanten erhalten
