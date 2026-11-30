@@ -645,7 +645,9 @@ def states(company: str, rows: Sequence[dict], proposals: Proposals) -> States:
 			order_by="creation asc",
 		):
 			note = strip_html(todo.description or "").strip()
-			held[todo.reference_name] = "\n".join(filter(None, (held.get(todo.reference_name), note)))
+			held[todo.reference_name] = "\n".join(
+				text for text in (held.get(todo.reference_name), note) if text
+			)
 	ids = sorted({(values.get("transaction_id") or "").strip() for values in rows} - {""})
 	duplicates = frozenset()
 	if ids:
