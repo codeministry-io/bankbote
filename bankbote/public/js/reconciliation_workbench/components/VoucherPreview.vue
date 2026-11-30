@@ -10,7 +10,7 @@
 
 		<div v-if="store.refusal" class="bankbote-refusal" role="alert">
 			<p>{{ store.refusal.message }}</p>
-			<button class="btn btn-default btn-xs" @click="store.reopen()">{{ __("Reload the bank transaction") }}</button>
+			<button class="btn btn-default btn-xs" @click="store.reload_selected()">{{ __("Reload the bank transaction") }}</button>
 		</div>
 
 		<ActionForm v-if="store.form" />

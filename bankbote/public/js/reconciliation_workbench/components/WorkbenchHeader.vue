@@ -81,11 +81,17 @@ defineExpose({ focus_search: () => search.value?.focus() });
 
 <style>
 .bankbote-header {
-	display: flex;
-	flex-wrap: wrap;
-	gap: var(--margin-md);
-	align-items: flex-end;
-	justify-content: space-between;
+	display: grid;
+	grid-template-columns: minmax(0, 1fr);
+	gap: var(--margin-sm) var(--margin-lg);
+	align-items: end;
+}
+
+/* Beside the filters only when there is room; the transit figures never push the filters off the page. */
+@media (min-width: 1280px) {
+	.bankbote-header {
+		grid-template-columns: minmax(0, 1fr) minmax(0, max-content);
+	}
 }
 
 .bankbote-filters {
@@ -93,21 +99,24 @@ defineExpose({ focus_search: () => search.value?.focus() });
 	flex-wrap: wrap;
 	gap: var(--margin-sm) var(--margin-md);
 	align-items: flex-end;
-	flex: 1 1 40rem;
+	min-width: 0;
 }
 
 .bankbote-field {
-	min-width: 11rem;
-	flex: 0 1 14rem;
+	flex: 1 1 11rem;
+	min-width: 9rem;
+	max-width: 16rem;
 }
 
 .bankbote-datefield {
-	min-width: 8rem;
-	flex: 0 1 9rem;
+	flex: 1 1 8rem;
+	min-width: 7.5rem;
+	max-width: 10rem;
 }
 
 .bankbote-search {
-	flex: 1 1 14rem;
+	flex: 2 1 14rem;
+	max-width: 28rem;
 }
 
 .bankbote-field .control-label {
@@ -118,9 +127,18 @@ defineExpose({ focus_search: () => search.value?.focus() });
 .bankbote-status {
 	display: flex;
 	flex-direction: column;
-	align-items: flex-end;
+	align-items: flex-start;
 	gap: 4px;
+	min-width: 0;
+	max-width: 32rem;
 	font-size: var(--text-sm);
+}
+
+@media (min-width: 1280px) {
+	.bankbote-status {
+		align-items: flex-end;
+		text-align: right;
+	}
 }
 
 .bankbote-transit {

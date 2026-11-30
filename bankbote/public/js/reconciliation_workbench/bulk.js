@@ -1,7 +1,7 @@
 // Bulk confirm: the marked bank transactions get one kind of voucher each, the person sees every voucher's
 // lines summed per account and the list of transactions, confirms once, and then reads for each transaction
 // whether it was posted or skipped, and why. The server checks and posts each one on its own.
-import { BULK_LIMIT, COUNTER_ACCOUNT_EXCLUDED } from "./store.js";
+import { BULK_LIMIT, counter_account_df } from "./store.js";
 import { add_amounts, date_text, fact_text, is_zero, money, signed_money } from "./format.js";
 
 const KINDS = {
@@ -17,21 +17,7 @@ function ask_account(store) {
 		const dialog = new frappe.ui.Dialog({
 			title: __("Counter account for the marked bank transactions"),
 			fields: [
-				{
-					fieldtype: "Link",
-					fieldname: "account",
-					label: __("Counter account"),
-					options: "Account",
-					reqd: 1,
-					get_query: () => ({
-						filters: {
-							company: store.company,
-							is_group: 0,
-							disabled: 0,
-							account_type: ["not in", COUNTER_ACCOUNT_EXCLUDED],
-						},
-					}),
-				},
+				counter_account_df(store.company, { fieldname: "account", reqd: 1 }),
 			],
 			primary_action_label: __("Show the vouchers"),
 			primary_action: ({ account }) => {
