@@ -135,6 +135,13 @@ def spread(total: Decimal, weights: Sequence[Decimal]) -> tuple[Decimal, ...]:
 	return tuple(parts)
 
 
+def expected_discount(grand_total: Decimal, term: PaymentTerm) -> Decimal:
+	"""The discount of a term: its amount, or its percentage of the grand total rounded half up to the cent."""
+	if term.discount_type == AMOUNT:
+		return term.discount
+	return round_cents(_WIDE.divide(_WIDE.multiply(money.to_decimal(grand_total), term.discount), _HUNDRED))
+
+
 @dataclass(frozen=True)
 class Group:
 	"""The lines of an invoice that carry the same tax rows. ``key`` is what the discount accounts are looked up by:
@@ -333,7 +340,10 @@ def offer(invoice: OpenInvoice, bank_date: date, settings: Settings) -> Offer | 
 		return None
 	if settings.cash_accounting:
 		return _refusal(invoice, CASH_ACCOUNTING)
-	if invoice.currency != details.company_currency:
+	if invoice.currency != details.company_currency or details.invoice_currency not in (
+		"",
+		details.company_currency,
+	):
 		return _refusal(invoice, FOREIGN_CURRENCY)
 	if len(terms) > 1:
 		return _refusal(invoice, SEVERAL_TERMS)
@@ -341,10 +351,7 @@ def offer(invoice: OpenInvoice, bank_date: date, settings: Settings) -> Offer | 
 	refused = _check_invoice(invoice, details, term, bank_date)
 	if refused is not None:
 		return refused
-	if term.discount_type == AMOUNT:
-		amount = term.discount
-	else:
-		amount = round_cents(_WIDE.divide(_WIDE.multiply(details.grand_total, term.discount), _HUNDRED))
+	amount = expected_discount(details.grand_total, term)
 	if amount >= invoice.outstanding:
 		return _refusal(invoice, DISCOUNT_TOO_HIGH)
 	if amount == 0:

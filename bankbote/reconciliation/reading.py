@@ -22,9 +22,10 @@ from frappe.query_builder.functions import Sum
 from frappe.utils import getdate, strip_html
 
 from bankbote import bank_transaction_fields
-from bankbote.reconciliation import allocation, money, ranking, transfers, views
+from bankbote.reconciliation import allocation, discount, money, ranking, transfers, views
 from bankbote.reconciliation.facts import (
 	BANK_TRANSACTION,
+	BY_TAX_ACCOUNT,
 	IN,
 	JOURNAL_ENTRY,
 	OUT,
@@ -33,10 +34,16 @@ from bankbote.reconciliation.facts import (
 	SALES_INVOICE,
 	UNKNOWN,
 	BankRow,
+	DiscountAccount,
+	InvoiceDetails,
+	InvoiceItem,
+	InvoiceTax,
+	ItemTax,
 	Known,
 	OpenInvoice,
 	OwnBankAccount,
 	PartyBankAccount,
+	PaymentTerm,
 	PostedVoucher,
 	Settings,
 	has_value,
@@ -44,6 +51,7 @@ from bankbote.reconciliation.facts import (
 )
 
 SETTINGS = "Reconciliation Settings"
+DISCOUNT_ACCOUNT = "Reconciliation Discount Account"
 PAGE_SIZE = 50
 MAX_ROWS = 500
 MAX_INVOICES = 2000
@@ -54,6 +62,8 @@ SERVICE_DAYS = 400
 MAX_SERVICE_ROWS = 2000
 MAX_LEGS = 500
 MAX_PARTY_ACCOUNTS = 5000
+# At most this many invoices have their details read for the reason of an early payment discount in one request.
+MAX_DISCOUNT_DETAILS = 100
 # A field another app may add to Bank Transaction to reserve a row for a voucher; read only where it exists.
 RESERVATION_FIELD = "reserved_voucher"
 # The tag a person's decision "not a duplicate" leaves on a row (settle_duplicate).
@@ -166,12 +176,39 @@ def require_settings(company: str) -> dict:
 			"transfer_window_days",
 			"sales_invoice_pattern",
 			"purchase_invoice_pattern",
+			"cash_accounting",
 		],
 		as_dict=True,
 	)
 	if not values or not values.enabled:
 		frappe.throw(_(NOT_SET_UP).format(company))
+	values.discount_accounts = frappe.get_all(
+		DISCOUNT_ACCOUNT,
+		filters={"parenttype": SETTINGS, "parent": company, "parentfield": "discount_accounts"},
+		fields=["side", "match_by", "tax_account", "item_account", "discount_account", "use_item_account"],
+		order_by="idx asc",
+	)
 	return values
+
+
+def _discount_accounts(rows: Iterable[dict]) -> tuple[DiscountAccount, ...]:
+	"""The rows of the table as the reconciliation uses them. The settings check them when they are saved; a row
+	that no longer fits, or a second one for the same side and account, is left out rather than trusted."""
+	found: dict[tuple[str, str], DiscountAccount] = {}
+	for row in rows:
+		by_tax = row.match_by == BY_TAX_ACCOUNT
+		try:
+			account = DiscountAccount(
+				row.side or "",
+				tax_account=(row.tax_account or "") if by_tax else "",
+				item_account="" if by_tax else (row.item_account or ""),
+				discount_account="" if row.use_item_account else (row.discount_account or ""),
+				use_item_account=bool(row.use_item_account),
+			)
+		except ValueError:
+			continue
+		found.setdefault((account.side, account.key), account)
+	return tuple(found.values())
 
 
 def _settings(values: dict, service_ibans: frozenset[str] = frozenset()) -> Settings:
@@ -182,6 +219,8 @@ def _settings(values: dict, service_ibans: frozenset[str] = frozenset()) -> Sett
 		sales_invoice_pattern=values.sales_invoice_pattern or "",
 		purchase_invoice_pattern=values.purchase_invoice_pattern or "",
 		payment_service_ibans=service_ibans,
+		discount_accounts=_discount_accounts(values.get("discount_accounts") or ()),
+		cash_accounting=bool(values.get("cash_accounting")),
 	)
 
 
@@ -569,6 +608,274 @@ def vouchers(
 	return found, more
 
 
+# What an invoice needs for its early payment discount, per doctype: the table of its taxes, the table of its
+# lines and the field of a line's account.
+DISCOUNT_TABLES = {
+	SALES_INVOICE: ("Sales Taxes and Charges", "Sales Invoice Item", "income_account"),
+	PURCHASE_INVOICE: ("Purchase Taxes and Charges", "Purchase Invoice Item", "expense_account"),
+}
+
+
+@dataclass(frozen=True)
+class Terms:
+	"""The grand total and the currency of an invoice and the terms of its payment schedule with a discount."""
+
+	grand_total: Decimal
+	currency: str
+	terms: tuple[PaymentTerm, ...]
+
+
+def discount_terms(company: str, doctype: str, names: Collection[str]) -> dict[str, Terms]:
+	"""The payment terms with a discount of the named invoices, which the person has read already; one query.
+	The payment schedule is a table of the invoice, so it is read with the invoice's rights, not through
+	frappe.get_list."""
+	if not names:
+		return {}
+	schedule = frappe.qb.DocType("Payment Schedule")
+	invoice = frappe.qb.DocType(doctype)
+	found: dict[str, Terms] = {}
+	for term in (
+		frappe.qb.from_(schedule)
+		.join(invoice)
+		.on(schedule.parent == invoice.name)
+		.select(
+			invoice.name,
+			invoice.grand_total,
+			invoice.currency,
+			schedule.outstanding,
+			schedule.discount_type,
+			schedule.discount,
+			schedule.discount_date,
+			schedule.discounted_amount,
+		)
+		.where(
+			(schedule.parenttype == doctype)
+			& (invoice.company == company)
+			& (invoice.name.isin(list(names)))
+			& (schedule.discount > 0)
+		)
+		.orderby(invoice.name)
+		.orderby(schedule.idx)
+	).run(as_dict=True):
+		before = found.get(term.name, Terms(money.to_decimal(term.grand_total), term.currency or "", ()))
+		found[term.name] = replace(
+			before,
+			terms=(
+				*before.terms,
+				PaymentTerm(
+					outstanding=term.outstanding or 0,
+					discount_type=term.discount_type or "Percentage",
+					discount=term.discount or 0,
+					discount_date=getdate(term.discount_date) if term.discount_date else None,
+					discounted_amount=term.discounted_amount or 0,
+				),
+			),
+		)
+	return found
+
+
+def _field_if_present(doctype: str, fieldname: str) -> list[str]:
+	return [fieldname] if frappe.get_meta(doctype).has_field(fieldname) else []
+
+
+def discount_details(
+	company: str, company_currency: str, doctype: str, terms: dict[str, Terms]
+) -> dict[str, InvoiceDetails]:
+	"""The details of the invoices whose discount terms are given: totals, taxes with their item-wise amounts,
+	lines with their accounts, credit notes and cost centre. Five queries for any number of invoices. Tables of
+	invoices the person has read are read with the invoice's rights; the credit notes only count."""
+	names = list(terms)
+	if not names:
+		return {}
+	taxes_doctype, items_doctype, account_field = DISCOUNT_TABLES[doctype]
+	headers = {
+		header.name: header
+		for header in frappe.get_all(
+			doctype,
+			filters={"name": ["in", names], "company": company},
+			fields=[
+				"name",
+				"base_rounding_adjustment",
+				"cost_center",
+				"discount_amount",
+				*_field_if_present(doctype, "is_cash_or_non_trade_discount"),
+				*_field_if_present(doctype, "apply_tds"),
+			],
+		)
+	}
+	tax_rows: dict[str, list[dict]] = {}
+	for tax in frappe.get_all(
+		taxes_doctype,
+		filters={"parenttype": doctype, "parentfield": "taxes", "parent": ["in", names]},
+		fields=[
+			"parent",
+			"name",
+			"account_head",
+			"rate",
+			"charge_type",
+			*_field_if_present(taxes_doctype, "add_deduct_tax"),
+			*_field_if_present(taxes_doctype, "category"),
+			*_field_if_present(taxes_doctype, "is_tax_withholding_account"),
+		],
+		order_by="parent asc, idx asc",
+	):
+		tax_rows.setdefault(tax.parent, []).append(tax)
+	item_taxes: dict[str, list[dict]] = {}
+	for detail in frappe.get_all(
+		"Item Wise Tax Detail",
+		filters={"parenttype": doctype, "parent": ["in", names]},
+		fields=["parent", "item_row", "tax_row", "rate", "amount"],
+	):
+		item_taxes.setdefault(detail.parent, []).append(detail)
+	line = frappe.qb.DocType(items_doctype)
+	account = frappe.qb.DocType("Account")
+	lines: dict[str, list[dict]] = {}
+	for item in (
+		frappe.qb.from_(line)
+		.left_join(account)
+		.on(account.name == line[account_field])
+		.select(
+			line.parent,
+			line.name,
+			line.base_net_amount,
+			line[account_field].as_("account"),
+			account.account_number,
+		)
+		.where((line.parenttype == doctype) & (line.parent.isin(names)))
+		.orderby(line.parent)
+		.orderby(line.idx)
+	).run(as_dict=True):
+		lines.setdefault(item.parent, []).append(item)
+	credited: dict[str, Decimal] = {}
+	for note in frappe.get_all(
+		doctype,
+		filters={"return_against": ["in", names], "docstatus": 1, "is_return": 1},
+		fields=["return_against", "grand_total"],
+	):
+		credited[note.return_against] = credited.get(note.return_against, money.ZERO) + abs(
+			money.to_decimal(note.grand_total)
+		)
+	found = {}
+	for name, header in headers.items():
+		details = _invoice_details(
+			header,
+			terms[name],
+			company_currency,
+			tax_rows.get(name, []),
+			item_taxes.get(name, []),
+			lines.get(name, []),
+			credited.get(name, money.ZERO),
+		)
+		if details is not None:
+			found[name] = details
+	return found
+
+
+def _invoice_details(
+	header: dict,
+	terms: Terms,
+	company_currency: str,
+	tax_rows: list[dict],
+	item_taxes: list[dict],
+	lines: list[dict],
+	credited: Decimal,
+) -> InvoiceDetails | None:
+	"""The details of one invoice; None when its item-wise tax details name a line or a tax row it does not have,
+	which then gets no discount rather than a wrong one."""
+	position = {tax.name: index for index, tax in enumerate(tax_rows)}
+	deducts = {tax.name: (tax.get("add_deduct_tax") == "Deduct") for tax in tax_rows}
+	by_line: dict[str, list[ItemTax]] = {item.name: [] for item in lines}
+	for detail in item_taxes:
+		if detail.tax_row not in position or detail.item_row not in by_line:
+			return None
+		amount = money.to_decimal(detail.amount or 0)
+		by_line[detail.item_row].append(
+			ItemTax(
+				tax=position[detail.tax_row],
+				rate=detail.rate or 0,
+				# ERPNext keeps the amount of a row that deducts negative; the facts take it as the row computes it.
+				amount=-amount if deducts[detail.tax_row] else amount,
+			)
+		)
+	return InvoiceDetails(
+		grand_total=terms.grand_total,
+		company_currency=company_currency,
+		terms=terms.terms,
+		taxes=tuple(
+			InvoiceTax(
+				account=tax.account_head,
+				rate=tax.rate or 0,
+				deduct=deducts[tax.name],
+				charge_type=tax.charge_type or "",
+				category=tax.get("category") or "Total",
+			)
+			for tax in tax_rows
+		),
+		items=tuple(
+			InvoiceItem(
+				account=item.account or "",
+				account_number=item.account_number or "",
+				net=item.base_net_amount or 0,
+				taxes=tuple(by_line[item.name]),
+			)
+			for item in lines
+		),
+		credited=credited,
+		rounding_adjustment=header.base_rounding_adjustment or 0,
+		cash_discount=bool(header.get("is_cash_or_non_trade_discount") and header.discount_amount),
+		withholding_tax=bool(header.get("apply_tds"))
+		or any(tax.get("is_tax_withholding_account") for tax in tax_rows),
+		cost_center=header.cost_center or "",
+		invoice_currency=terms.currency,
+	)
+
+
+def with_discount_details(
+	company: str,
+	company_currency: str,
+	found: Sequence[OpenInvoice],
+	wanted: Callable[[OpenInvoice, Terms], bool],
+) -> tuple[list[OpenInvoice], bool]:
+	"""The invoices, those with a discount term that ``wanted`` picks given their details, at most
+	MAX_DISCOUNT_DETAILS, and whether more were wanted. Nothing more is read for invoices without a discount
+	term, and nothing at all for a doctype without invoices."""
+	result = list(found)
+	more = False
+	for doctype in DISCOUNT_TABLES:
+		names = {invoice.name for invoice in found if invoice.doctype == doctype}
+		terms = discount_terms(company, doctype, names)
+		picked = {
+			invoice.name: terms[invoice.name]
+			for invoice in found
+			if invoice.doctype == doctype and invoice.name in terms and wanted(invoice, terms[invoice.name])
+		}
+		if len(picked) > MAX_DISCOUNT_DETAILS:
+			more = True
+			picked = dict(list(picked.items())[:MAX_DISCOUNT_DETAILS])
+		details = discount_details(company, company_currency, doctype, picked)
+		result = [
+			replace(invoice, details=details[invoice.name])
+			if invoice.doctype == doctype and invoice.name in details
+			else invoice
+			for invoice in result
+		]
+	return result, more
+
+
+def _discount_matches(rows: Sequence[BankRow]) -> Callable[[OpenInvoice, Terms], bool]:
+	"""Whether some row pays exactly the invoice's outstanding amount less the discount of its one discount term:
+	the only invoices whose candidate reason needs their details."""
+	amounts = {(row.direction, row.currency, row.unallocated) for row in rows}
+
+	def wanted(invoice: OpenInvoice, terms: Terms) -> bool:
+		if len(terms.terms) != 1:
+			return False
+		expected = invoice.outstanding - discount.expected_discount(terms.grand_total, terms.terms[0])
+		return (invoice.direction, invoice.currency, expected) in amounts
+
+	return wanted
+
+
 def read_site(company: str, start: date, end: date, *, with_candidates: bool = True) -> Site:
 	"""The settings, accounts and open rows of a company between the dates, widened by the transfer window so that
 	every counter leg of a row in the range is among them, and, for candidates, the open invoices, the posted
@@ -599,6 +906,12 @@ def read_site(company: str, start: date, end: date, *, with_candidates: bool = T
 		too_many = too_many or more
 	if too_many:
 		site.notes.append(views.note(views.TOO_MANY_INVOICES, limit=str(MAX_INVOICES)))
+	if settings.discount_accounts and not settings.cash_accounting:
+		site.invoices, more = with_discount_details(
+			company, site.company_currency, site.invoices, _discount_matches(site.rows)
+		)
+		if more:
+			site.notes.append(views.note(views.TOO_MANY_DISCOUNTS, limit=str(MAX_DISCOUNT_DETAILS)))
 	days = timedelta(days=VOUCHER_DAYS)
 	site.vouchers, more = vouchers(
 		company,
@@ -901,8 +1214,15 @@ def plan(values: dict, kind: str, choice: object, proposals: Proposals = NO_PROP
 		result.voucher = voucher
 		preview = views.assignment_preview(row, voucher, allocable)
 	elif kind == "pay_invoices":
-		result.allocation = _allocation(row, company, choice)
-		preview = views.payment_preview(row, result.allocation, account)
+		settlement = _settlement(row, company, company_currency, settings, choice)
+		result.allocation = settlement.allocation
+		preview = views.payment_preview(
+			row,
+			settlement.allocation,
+			account,
+			discounts=settlement.discounts,
+			refusals=settlement.refusals,
+		)
 	else:
 		counter_row = ""
 		if kind == "bank_fee":
@@ -1017,7 +1337,11 @@ def period_check(company: str, doctype: str, posting_date: date) -> dict:
 	return views.check(views.PERIOD, views.PERIOD_OPEN, date=day)
 
 
-def _allocation(row: BankRow, company: str, choice: dict) -> allocation.Allocation:
+def _settlement(
+	row: BankRow, company: str, company_currency: str, settings: Settings, choice: dict
+) -> discount.Settlement:
+	"""The payment of the chosen invoices, with the early payment discounts they allow on the bank date. The
+	details are read for every chosen invoice with a discount term, also to say why one gets none."""
 	chosen = choice.get("invoices")
 	if not isinstance(chosen, list) or not all(isinstance(item, dict) for item in chosen):
 		raise refuse("invalid_choice", INVALID_CHOICE)
@@ -1032,8 +1356,11 @@ def _allocation(row: BankRow, company: str, choice: dict) -> allocation.Allocati
 	missing = next(((doctype, name) for doctype, name in wanted if (doctype, name) not in found), None)
 	if missing:
 		raise refuse("invoice_not_open", INVOICE_NOT_OPEN, _(missing[0]), missing[1], company)
+	chosen, _more = with_discount_details(
+		company, company_currency, [found[key] for key in wanted], lambda invoice, terms: True
+	)
 	try:
-		return allocation.allocate(row, [found[key] for key in wanted])
+		return discount.settle(row, chosen, settings)
 	except allocation.Refused as refused:
 		raise refuse_sentence(refused.code, allocation.TEMPLATES[refused.code], refused.params) from None
 
