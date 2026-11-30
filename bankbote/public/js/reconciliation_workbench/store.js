@@ -106,6 +106,27 @@ function remember(values) {
 	return true;
 }
 
+function layout_key() {
+	return `bankbote.reconciliation_workbench.layout.${frappe.session.user}`;
+}
+
+function saved_layout() {
+	try {
+		return JSON.parse(window.localStorage.getItem(layout_key())) || {};
+	} catch (error) {
+		return {};
+	}
+}
+
+function remember_layout(values) {
+	try {
+		window.localStorage.setItem(layout_key(), JSON.stringify(values));
+	} catch (error) {
+		return false;
+	}
+	return true;
+}
+
 // The one state of the page. The header writes the selection; the list, the detail and the preview read it.
 // Everything that decides (groups, states, the actions a row allows, candidates, the voucher) comes from the
 // server; the store only remembers what the person chose and asks the server again.
@@ -149,8 +170,11 @@ const store = reactive({
 
 	show_more: false,
 	focused_candidate: null,
-	show_document: false,
 	document_index: 0,
+	document_focus: false,
+	proposal_checks_open: false,
+	document_zoom: 100,
+	document_width: saved_layout().document_width || 46,
 
 	get bank_accounts() {
 		const company = this.companies.find((company) => company.name === this.company);
@@ -191,14 +215,28 @@ const store = reactive({
 
 	// Whose document the document pane shows: the candidate the person chose or pointed at last, otherwise the
 	// first voucher already reconciled with the row, otherwise the first candidate.
+	// The one candidate the page is about: the one chosen, else the one pointed at with the mouse or a key, else
+	// the first strong one on screen. The document shows its file and the preview names it, so both speak of the
+	// same document; it is posted only once chosen.
+	get candidate_in_view() {
+		if (!this.detail) return null;
+		const candidates = this.detail.candidates;
+		const chosen = this.choice && candidates.find((candidate) => candidate.name === this.choice.key);
+		if (chosen) return chosen;
+		const invoice = this.invoices.length && candidates.find((candidate) => candidate.name === this.invoices[0].name);
+		if (invoice) return invoice;
+		const pointed = candidates.find((candidate) => candidate.name === this.focused_candidate);
+		if (pointed) return pointed;
+		return this.visible_candidates.find((candidate) => !candidate.weak) || null;
+	},
+
+	// A voucher already reconciled with the row that the person asked to see, else the candidate in view, else the
+	// first such voucher.
 	get document_owner() {
 		if (!this.detail) return null;
-		const candidate = this.detail.candidates.find((candidate) => candidate.name === this.focused_candidate);
-		if (candidate) return candidate;
 		const voucher = this.detail.vouchers.find((voucher) => voucher.name === this.focused_candidate);
 		if (voucher) return voucher;
-		if (this.detail.vouchers.length) return this.detail.vouchers[0];
-		return this.detail.candidates[0] || null;
+		return this.candidate_in_view || this.detail.vouchers[0] || null;
 	},
 
 	get documents() {
@@ -307,16 +345,18 @@ const store = reactive({
 
 	// keep: the row to select again; with force also when it is no longer in this group, such as a row taken up
 	// again. fallback: the row to select when keep is gone, such as the next row after a stale one.
-	async load_rows({ start = 0, append = false, keep = null, force = false, fallback = null } = {}) {
+	async load_rows({ start = 0, append = false, keep = null, force = false, fallback = null, pin = true } = {}) {
 		this.list_state = "loading";
-		const args = { ...this.filters(), group: this.group, start };
+		const args = { ...this.filters(), group: this.group, start, selected: this.selected };
+		const before = this.rows.map((row) => row.name).indexOf(this.selected);
 		try {
 			const list = await read("rows", args);
 			if (append && this.list) {
-				this.list = { groups: list.groups, rows: [...this.list.rows, ...list.rows] };
+				this.list = { ...list, rows: [...this.list.rows, ...list.rows] };
 			} else {
 				this.list = list;
 				this.start = start;
+				if (pin) this.pin_selected(list.selected, before);
 			}
 			if (append) this.start = start;
 			const first = this.first_group_with_rows();
@@ -352,15 +392,42 @@ const store = reactive({
 		this.clear_detail();
 	},
 
-	// A row that is no longer in the group on screen, such as one reconciled meanwhile, leaves the list.
-	drop_if_moved(name, group) {
-		if (!this.list || group === undefined || group === this.group) return;
-		this.list.rows = this.list.rows.filter((row) => row.name !== name);
+	// The open row stays where it was in the list while the person works on it, also when it now belongs to
+	// another group, which it shows; when the server says it is no open row of the filters any more, the page
+	// forgets it.
+	pin_selected(selected, before) {
+		if (!this.selected) return;
+		if (selected === null) {
+			if (!this.requested) this.selected = null;
+			return;
+		}
+		if (!selected || this.list.rows.some((row) => row.name === selected.name)) return;
+		const rows = this.list.rows.slice();
+		rows.splice(Math.max(0, Math.min(before, rows.length)), 0, selected);
+		this.list.rows = rows;
 	},
 
 	point_at(candidate) {
 		this.focused_candidate = candidate.name;
 		this.document_index = 0;
+	},
+
+	// The document large over the page, with the facts of the row beside it; the same key or Esc returns.
+	toggle_document_focus() {
+		if (!this.document_focus && !this.documents.length) return false;
+		this.document_focus = !this.document_focus;
+		this.document_zoom = 100;
+	},
+
+	zoom_document(step) {
+		if (!this.document_focus) return false;
+		this.document_zoom = Math.min(300, Math.max(50, this.document_zoom + step));
+	},
+
+	// The share of the page the document takes beside the booking, in percent, remembered in this browser.
+	set_document_width(percent) {
+		this.document_width = Math.round(Math.min(65, Math.max(30, percent)));
+		remember_layout({ document_width: this.document_width });
 	},
 
 	next_document() {
@@ -385,7 +452,8 @@ const store = reactive({
 		if (code === this.group) return;
 		this.group = code;
 		this.marked = [];
-		this.load_rows({ start: 0 });
+		// Opening another group leaves the row: it is not kept in a group it does not belong to.
+		this.load_rows({ start: 0, pin: false });
 	},
 
 	load_more() {
@@ -423,7 +491,6 @@ const store = reactive({
 			if (this.selected !== name) return;
 			this.detail = detail;
 			this.detail_state = "ready";
-			this.drop_if_moved(name, detail.group);
 			if (detail.row.state === "proposal" && this.provider.available) this.load_proposal(name);
 			this.preview_suggestion();
 		} catch (error) {
@@ -474,7 +541,7 @@ const store = reactive({
 			if (!first) return false;
 			if (first !== this.group || !this.rows.length) {
 				this.group = first;
-				this.load_rows({ start: 0 });
+				this.load_rows({ start: 0, pin: false });
 				return true;
 			}
 			if (!this.rows.some((row) => row.name === this.selected)) this.open(this.rows[0].name);

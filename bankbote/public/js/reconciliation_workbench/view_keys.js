@@ -5,7 +5,7 @@
 
 // The view models of bankbote/reconciliation/views.py, by the name views.KEYS gives them.
 export const VIEW_KEYS = {
-	list: ["groups", "rows", "notes", "total"],
+	list: ["groups", "rows", "notes", "total", "selected"],
 	group: ["code", "label", "count"],
 	row: [
 		"name",
@@ -33,6 +33,8 @@ export const VIEW_KEYS = {
 		"reserved_doctype",
 		"payment_service",
 		"actions",
+		"group",
+		"has_proposal",
 	],
 	fact: ["known", "value"],
 	field: ["fieldname", "label", "value", "kind"],
@@ -43,7 +45,10 @@ export const VIEW_KEYS = {
 		"kind",
 		"doctype",
 		"name",
-		"date",
+		"posting_date",
+		"invoice_date",
+		"due_date",
+		"opening",
 		"amount",
 		"party",
 		"party_name",

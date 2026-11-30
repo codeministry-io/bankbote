@@ -30,37 +30,50 @@
 					{{ __("Mark bank transactions with their checkbox or the space bar to confirm several at once.") }}
 				</span>
 			</div>
-			<div class="bankbote-panes" :class="{ 'with-document': wide }">
+			<div
+				ref="panes"
+				class="bankbote-panes"
+				:class="{ 'with-document': wide }"
+				:style="wide ? { '--bankbote-document-width': `${store.document_width}%` } : null"
+			>
 				<RowList />
-				<RowDetail ref="detail_pane" />
-				<div class="bankbote-right">
-					<div v-if="!wide" class="bankbote-switch" role="tablist" :aria-label="__('Booking or document')">
+				<!-- With room for the document, booking and preview share the middle column, so the document beside
+				them is wide enough to read; otherwise the preview has a column and the document opens large. -->
+				<div v-if="wide" class="bankbote-middle">
+					<RowDetail ref="detail_pane" />
+					<VoucherPreview />
+				</div>
+				<template v-else>
+					<RowDetail ref="detail_pane" />
+					<div class="bankbote-right">
 						<button
-							role="tab"
-							class="btn btn-xs"
-							:class="store.show_document ? 'btn-default' : 'btn-primary'"
-							:aria-selected="store.show_document ? 'false' : 'true'"
-							@click="store.show_document = false"
-						>
-							{{ __("Booking") }}
-						</button>
-						<button
-							role="tab"
-							class="btn btn-xs"
-							:class="store.show_document ? 'btn-primary' : 'btn-default'"
-							:aria-selected="store.show_document ? 'true' : 'false'"
-							@click="store.show_document = true"
+							v-if="store.documents.length"
+							class="btn btn-default btn-sm bankbote-open-document"
+							@click="store.toggle_document_focus()"
 						>
 							<kbd class="bankbote-key">v</kbd>
-							{{ __("Document") }}
-							<span v-if="store.documents.length" class="bankbote-count">{{ store.documents.length }}</span>
+							{{ __("Show the document large ({0} files)", [store.documents.length]) }}
 						</button>
+						<VoucherPreview />
 					</div>
-					<VoucherPreview v-show="wide || !store.show_document" />
-					<DocumentView v-if="!wide && store.show_document" />
-				</div>
+				</template>
+				<div
+					v-if="wide"
+					class="bankbote-divider"
+					role="separator"
+					aria-orientation="vertical"
+					tabindex="0"
+					:aria-label="__('Width of the document')"
+					:aria-valuenow="store.document_width"
+					aria-valuemin="30"
+					aria-valuemax="65"
+					@pointerdown="start_resize"
+					@keydown.left.prevent="store.set_document_width(store.document_width + 2)"
+					@keydown.right.prevent="store.set_document_width(store.document_width - 2)"
+				></div>
 				<DocumentView v-if="wide" />
 			</div>
+			<DocumentFocus v-if="store.document_focus" />
 		</template>
 	</div>
 </template>
@@ -76,6 +89,7 @@ import RowList from "./components/RowList.vue";
 import RowDetail from "./components/RowDetail.vue";
 import VoucherPreview from "./components/VoucherPreview.vue";
 import DocumentView from "./components/DocumentView.vue";
+import DocumentFocus from "./components/DocumentFocus.vue";
 
 const props = defineProps({ page: { type: Object, default: null } });
 
@@ -103,6 +117,10 @@ const actions = {
 	},
 	enter() {
 		if (store.focus === "list") return actions.open_detail();
+		// On a proposal of a rule with nothing chosen by hand, Enter is the primary action: confirm the proposal.
+		if (store.proposal && !store.choice && store.proposal.actions.confirm.allowed) {
+			return void store.confirm_proposal();
+		}
 		if (store.preview_state !== "ready") return false;
 		store.post();
 	},
@@ -138,8 +156,14 @@ const actions = {
 	},
 	document() {
 		if (!store.detail) return false;
-		store.show_document = !store.show_document;
+		return store.toggle_document_focus();
 	},
+	checks() {
+		if (!store.proposal) return false;
+		store.proposal_checks_open = !store.proposal_checks_open;
+	},
+	zooming: () => store.document_focus,
+	zoom: (step) => store.zoom_document(step),
 	next_file() {
 		return store.next_document();
 	},
@@ -147,6 +171,7 @@ const actions = {
 		header.value?.focus_search();
 	},
 	back() {
+		if (store.document_focus) return void store.toggle_document_focus();
 		if (store.form) return void store.close_form();
 		if (store.focus !== "detail") return false;
 		store.focus = "list";
@@ -165,7 +190,21 @@ function return_focus(event) {
 }
 
 // From this width the document has a column of its own beside the booking; below, the person switches.
-const WIDE = window.matchMedia("(min-width: 1700px)");
+const WIDE = window.matchMedia("(min-width: 1600px)");
+const panes = ref(null);
+
+// The divider between booking and document: dragging sets the document's share of the panes.
+function start_resize(event) {
+	const box = panes.value.getBoundingClientRect();
+	const move = (moved) => store.set_document_width(((box.right - moved.clientX) / box.width) * 100);
+	const stop = () => {
+		window.removeEventListener("pointermove", move);
+		window.removeEventListener("pointerup", stop);
+	};
+	window.addEventListener("pointermove", move);
+	window.addEventListener("pointerup", stop);
+	event.preventDefault();
+}
 const wide = ref(WIDE.matches);
 const follow_width = (event) => (wide.value = event.matches);
 WIDE.addEventListener("change", follow_width);
@@ -216,10 +255,47 @@ onMounted(() => {
 	}
 }
 
-@media (min-width: 1700px) {
+@media (min-width: 1600px) {
 	.bankbote-panes.with-document {
-		grid-template-columns: minmax(0, 0.85fr) minmax(0, 1.15fr) minmax(0, 0.9fr) minmax(0, 1.3fr);
+		grid-template-columns: minmax(15rem, 0.6fr) minmax(24rem, 1fr) 0.5rem var(--bankbote-document-width, 46%);
+		gap: var(--margin-md) var(--margin-sm);
 	}
+
+	.bankbote-middle {
+		display: flex;
+		flex-direction: column;
+		gap: var(--margin-md);
+		min-width: 0;
+		max-height: calc(100vh - 14rem);
+		overflow-y: auto;
+	}
+
+	.bankbote-middle > .bankbote-pane {
+		flex: 0 0 auto;
+		max-height: none;
+		overflow: visible;
+	}
+}
+
+.bankbote-divider {
+	align-self: stretch;
+	width: 0.5rem;
+	border-radius: var(--border-radius-full);
+	background: var(--border-color);
+	cursor: col-resize;
+	opacity: 0.5;
+}
+
+.bankbote-divider:hover,
+.bankbote-divider:focus-visible {
+	opacity: 1;
+	outline: none;
+	background: var(--primary-color);
+}
+
+.bankbote-open-document {
+	align-self: stretch;
+	text-align: left;
 }
 
 .bankbote-right {

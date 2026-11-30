@@ -53,7 +53,7 @@ The mandate reference of a SEPA direct debit.,Die Mandatsreferenz einer SEPA-Las
 Creditor Identifier,Gläubiger-ID
 The creditor identifier of a SEPA direct debit.,Die Gläubiger-Identifikationsnummer einer SEPA-Lastschrift.
 Business Transaction Code,Geschäftsvorfallcode
-"The three-digit business transaction code of the bank (GVC), or the event code (T-code) of a PayPal record.","Der dreistellige Geschäftsvorfallcode der Bank (GVC) oder der Ereigniscode (T-Code) eines PayPal-Umsatzes."
+"The three-digit business transaction code of the bank (GVC), or the event code (T-code) of a PayPal record.",Der dreistellige Geschäftsvorfallcode der Bank (GVC) oder der Ereigniscode (T-Code) eines PayPal-Umsatzes.
 Transaction Code Addition,Textschlüsselergänzung
 What the bank adds to the business transaction code (Textschlüsselergänzung).,Was die Bank zum Geschäftsvorfallcode ergänzt (Textschlüsselergänzung).
 Purpose Code,SEPA-Zweckcode
@@ -94,7 +94,7 @@ Fully reconciled,Abgeglichen
 Candidate found,Kandidat gefunden
 Nothing found,Nichts gefunden
 Bank fee,Bankgebühr
-Transfer leg,Umbuchungsbein
+Transfer leg,Umbuchung
 Counter account,Gegenkonto
 Open as draft,Als Entwurf öffnen
 Not known,Nicht bekannt
@@ -160,11 +160,11 @@ Preview,Vorschau
 Choose a candidate to see the voucher with its debit and credit lines before it is posted.,"Einen Kandidaten wählen, um den Beleg mit seinen Soll- und Habenzeilen vor dem Buchen zu sehen."
 {amount} of the bank transaction stays open.,{amount} der Banktransaktion bleiben offen.
 {amount} of {voucher} stays open for other bank transactions.,{amount} von {voucher} bleiben für andere Banktransaktionen offen.
-The other leg of this transfer is bank transaction {bank_transaction}.,Das andere Bein dieser Umbuchung ist die Banktransaktion {bank_transaction}.
+The other leg of this transfer is bank transaction {bank_transaction}.,Die Gegenbuchung dieser Umbuchung ist die Banktransaktion {bank_transaction}.
 {total} bank transactions are open in this date range; the list counts and shows the first {limit} by bank date. Narrow the date range to reach the others.,"In diesem Zeitraum sind {total} Banktransaktionen offen; die Liste zählt und zeigt die ersten {limit} nach Bankdatum. Den Zeitraum verkleinern, um die übrigen zu erreichen."
 "There are more than {limit} open invoices, so invoices may be missing among the candidates. Set an invoice pattern in the Reconciliation Settings or settle old invoices first.","Es gibt mehr als {limit} offene Rechnungen, daher können Rechnungen unter den Kandidaten fehlen. Ein Rechnungsmuster in den Abgleich-Einstellungen setzen oder zuerst alte Rechnungen erledigen."
 "There are more than {limit} uncleared payments and journal entries around this date, so some may be missing among the candidates. Reconcile the older ones first.","Um dieses Datum gibt es mehr als {limit} nicht abgeglichene Zahlungen und Buchungssätze, daher können einige unter den Kandidaten fehlen. Zuerst die älteren abgleichen."
-Only the latest {limit} entries on the transit account are checked for open legs.,Nur die letzten {limit} Buchungen auf dem Transitkonto werden auf offene Beine geprüft.
+Only the latest {limit} entries on the transit account are checked for open legs.,Nur die letzten {limit} Buchungen auf dem Transitkonto werden auf offene Umbuchungen geprüft.
 The bank date {date} is in an open period.,Das Bankdatum {date} liegt in einer offenen Periode.
 "The accounts of {company} are frozen up to {date}. Ask a person who may post in frozen periods, or ask for the date to be moved.","Die Konten von {company} sind bis {date} gesperrt. Eine Person fragen, die in gesperrten Perioden buchen darf, oder um Verschieben des Datums bitten."
 The books of {company} are closed up to {date} by a period closing voucher. Nothing can be posted on {posting_date}.,Die Bücher von {company} sind durch einen Periodenabschluss bis {date} geschlossen. Auf den {posting_date} kann nichts gebucht werden.
@@ -193,7 +193,7 @@ No transit account is set in the Reconciliation Settings. Ask an Accounts Manage
 Bank transaction {0} is not a bank transaction of {1} you may read.,"Die Banktransaktion {0} ist keine Banktransaktion von {1}, die Sie lesen dürfen."
 The account {0} is not an account of {1} you may read. Choose another one.,"Das Konto {0} ist kein Konto von {1}, das Sie lesen dürfen. Ein anderes wählen."
 The account {0} is a group or disabled account. Choose an account that takes entries.,Das Konto {0} ist ein Gruppenkonto oder deaktiviert. Ein bebuchbares Konto wählen.
-"The account {0} is a {1} account. The workbench books no tax, party, bank, cash or stock lines: pay an invoice, book a transfer leg, or enter an expense with input tax as a paid purchase invoice.","Das Konto {0} ist ein Konto der Art {1}. Der Bankabgleich bucht keine Steuer-, Partei-, Bank-, Kassen- oder Lagerzeilen: eine Rechnung bezahlen, ein Umbuchungsbein buchen oder eine Ausgabe mit Vorsteuer als bezahlte Eingangsrechnung erfassen."
+"The account {0} is a {1} account. The workbench books no tax, party, bank, cash or stock lines: pay an invoice, book a transfer leg, or enter an expense with input tax as a paid purchase invoice.","Das Konto {0} ist ein Konto der Art {1}. Der Bankabgleich bucht keine Steuer-, Partei-, Bank-, Kassen- oder Lagerzeilen: eine Rechnung bezahlen, eine Umbuchung buchen oder eine Ausgabe mit Vorsteuer als bezahlte Eingangsrechnung erfassen."
 The account {0} is kept in {1}. Choose an account in {2}.,Das Konto {0} wird in {1} geführt. Ein Konto in {2} wählen.
 This bank transaction has nothing left to reconcile.,Diese Banktransaktion hat nichts mehr abzugleichen.
 "More than one installed app provides rule proposals, and the workbench works with one only, so no proposals are shown. Reconcile by hand and ask your administrator to keep one of these apps.","Mehr als eine installierte App liefert Regelvorschläge, und der Bankabgleich arbeitet nur mit einer, daher werden keine Vorschläge angezeigt. Von Hand abgleichen und den Administrator bitten, nur eine dieser Apps zu behalten."
@@ -365,7 +365,7 @@ No candidate fits this bank transaction. Choose a kind of voucher below.,Kein Ka
 No voucher of this bank transaction is known here. Reload the row and try again.,Hier ist kein Beleg dieser Banktransaktion bekannt. Die Zeile neu laden und erneut versuchen.
 Not given,Nicht angegeben
 Nothing waiting: no bank transaction in this date range is waiting to be reconciled.,Nichts wartet: In diesem Zeitraum wartet keine Banktransaktion auf den Abgleich.
-Open legs,Offene Beine
+Open legs,Offene Umbuchungen
 Open the bank transaction,Banktransaktion öffnen
 "Open the bank transaction, or post the preview when it is open","Banktransaktion öffnen oder, wenn sie offen ist, die Vorschau buchen"
 Open the draft,Entwurf öffnen
@@ -531,3 +531,34 @@ Invoices of {party} dated more than {days} days after the bank date are not offe
 sales invoice,Ausgangsrechnung
 purchase invoice,Eingangsrechnung
 The app that provides rule proposals could not answer for {count} bank transactions; they are shown without a proposal.,Die App für Regelvorschläge konnte für {count} Banktransaktionen nicht antworten; sie stehen ohne Vorschlag da.
+Bank date,Bankdatum
+Candidate in view,Kandidat im Blick
+Choose it to see the voucher with its debit and credit lines.,"Ihn wählen, um den Beleg mit seinen Soll- und Habenzeilen zu sehen."
+Confirm and post,Bestätigen und buchen
+Counterparty,Gegenseite
+"Document, large","Dokument, groß"
+Large,Groß
+Larger,Größer
+Next file,Nächste Datei
+Post by hand instead,Stattdessen von Hand buchen
+Press {0} to choose it and see the voucher with its debit and credit lines.,"{0} drücken, um ihn zu wählen und den Beleg mit seinen Soll- und Habenzeilen zu sehen."
+Print of the sales invoice,Druck der Ausgangsrechnung
+Record the decision; nothing is posted,Entscheidung festhalten; gebucht wird nichts
+Show or hide the checks of a proposal,Prüfungen eines Vorschlags zeigen oder verbergen
+Show the document large ({0} files),Dokument groß zeigen ({0} Dateien)
+"Show the document large beside the facts of the row, or return",Dokument groß neben den Angaben der Zeile zeigen oder zurück
+Smaller,Kleiner
+Width of the document,Breite des Dokuments
+for {0},zu {0}
+{0} checks passed,{0} Prüfungen bestanden
+"{0} checks passed, {1} against","{0} Prüfungen bestanden, {1} dagegen"
+"{0} checks passed, {1} against, {2} not evaluated","{0} Prüfungen bestanden, {1} dagegen, {2} nicht bewertet"
+"{0} checks passed, {1} not evaluated","{0} Prüfungen bestanden, {1} nicht bewertet"
+Dated after the payment,Nach der Zahlung datiert
+Dates,Daten
+Now in: {0},Jetzt in: {0}
+Opening item,Eröffnungsposten
+Proposal waiting,Vorschlag wartet
+due {0},fällig {0}
+invoice of {0},Rechnung vom {0}
+posted {0},gebucht {0}

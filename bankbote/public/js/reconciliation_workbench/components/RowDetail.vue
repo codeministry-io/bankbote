@@ -19,8 +19,8 @@
 		<template v-else>
 			<RowFacts :detail="detail" />
 
-			<div v-if="detail.notes.length" class="bankbote-notes" role="note">
-				<p v-for="sentence in detail.notes" :key="sentence.code">{{ sentence_text(sentence) }}</p>
+			<div v-if="other_notes.length" class="bankbote-notes" role="note">
+				<p v-for="sentence in other_notes" :key="sentence.code">{{ sentence_text(sentence) }}</p>
 			</div>
 
 			<RowActions />
@@ -31,9 +31,12 @@
 				{{ __("Candidates") }}
 				<span v-if="detail.not_unique" class="bankbote-chip warning">{{ __("Not unique") }}</span>
 			</h5>
-			<p v-if="!detail.candidates.length" class="bankbote-note">
-				{{ __("No candidate fits this bank transaction. Choose a kind of voucher below.") }}
-			</p>
+			<div v-if="!detail.candidates.length" class="bankbote-nothing" role="note">
+				<p v-for="sentence in why_nothing" :key="sentence.code">{{ sentence_text(sentence, detail.row.currency) }}</p>
+				<p class="bankbote-muted">
+					{{ __("No candidate fits this bank transaction. Choose a kind of voucher below.") }}
+				</p>
+			</div>
 			<template v-else>
 				<div class="bankbote-candidate-legend">
 					<span></span>
@@ -108,7 +111,10 @@
 									><span v-if="mark.on" aria-hidden="true">{{ mark.weaker ? "~" : "✓" }}</span>{{ mark.short }}</span>
 								</span>
 								<span>{{ __(candidate.doctype) }}</span>
-								<span class="bankbote-date">{{ date_text(candidate.date) }}</span>
+								<span class="bankbote-date">{{ dates_text(candidate) }}</span>
+								<span v-if="dated_after_payment(candidate.reasons)" class="bankbote-chip warning">
+									{{ __("Dated after the payment") }}
+								</span>
 								<span v-if="days_text(candidate.closeness)" :title="__('Days between the bank date and the date of the document')">
 									{{ days_text(candidate.closeness) }}
 								</span>
@@ -200,7 +206,8 @@ import { useStore } from "../store.js";
 import { KIND_KEYS } from "../keyboard.js";
 import { counter_account_df } from "../store.js";
 import { add_amounts, compare_amounts, date_text, money, sentence_text, subtract_amounts } from "../format.js";
-import { evidence_legend, evidence_marks } from "../evidence.js";
+import { NOTHING_FOUND_NOTES, dated_after_payment, evidence_legend, evidence_marks } from "../evidence.js";
+import { candidate_dates } from "../format.js";
 import DeskControl from "./DeskControl.vue";
 import ProposalView from "./ProposalView.vue";
 import RowActions from "./RowActions.vue";
@@ -236,6 +243,14 @@ function is_strongest(candidate) {
 	return candidate.rank === 1 && !candidate.weak;
 }
 
+// Why nothing was found stands where the candidates would be; the other notes stay above.
+const why_nothing = computed(() => store.detail.notes.filter((sentence) => NOTHING_FOUND_NOTES.includes(sentence.code)));
+const other_notes = computed(() => store.detail.notes.filter((sentence) => !NOTHING_FOUND_NOTES.includes(sentence.code)));
+
+function dates_text(candidate) {
+	return candidate_dates(candidate);
+}
+
 const legend_open = ref(false);
 const legend = computed(() => evidence_legend());
 
@@ -256,7 +271,7 @@ const FILE_ICON = frappe.utils.icon("file", "sm");
 
 function show_document(candidate) {
 	store.point_at(candidate);
-	store.show_document = true;
+	store.document_focus = true;
 }
 const sum_state = computed(() => {
 	const order = compare_amounts(chosen_sum.value, store.detail.row.unallocated);
@@ -560,6 +575,19 @@ defineExpose({ focus_account: () => account_control.value?.focus() });
 	text-align: right;
 	white-space: nowrap;
 	font-variant-numeric: tabular-nums;
+}
+
+.bankbote-nothing {
+	padding: var(--padding-xs) var(--padding-sm);
+	border-left: 3px solid var(--alert-text-warning);
+	border-radius: var(--border-radius-sm);
+	background: var(--alert-bg-warning);
+	color: var(--alert-text-warning);
+	font-size: var(--text-sm);
+}
+
+.bankbote-nothing p {
+	margin: 0 0 var(--margin-xs);
 }
 
 .bankbote-meeting {

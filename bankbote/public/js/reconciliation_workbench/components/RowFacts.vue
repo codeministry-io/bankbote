@@ -123,7 +123,7 @@ const iban_found = computed(() => in_view.value.some((candidate) => names_iban(c
 
 function show_document(voucher) {
 	store.point_at(voucher);
-	store.show_document = true;
+	store.document_focus = true;
 }
 
 // The words of the counterparty's name that matched, as the server gives them for the candidate in view; each
