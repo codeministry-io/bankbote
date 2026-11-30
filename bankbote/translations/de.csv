@@ -160,3 +160,21 @@ Candidates,Kandidaten
 Choose a bank transaction in the list to see its candidates and the reasons for each.,"Eine Banktransaktion in der Liste wählen, um ihre Kandidaten mit den Gründen für jeden zu sehen."
 Preview,Vorschau
 Choose a candidate to see the voucher with its debit and credit lines before it is posted.,"Einen Kandidaten wählen, um den Beleg mit seinen Soll- und Habenzeilen vor dem Buchen zu sehen."
+{amount} of the bank transaction stays open.,{amount} der Banktransaktion bleiben offen.
+{amount} of {voucher} stays open for other bank transactions.,{amount} von {voucher} bleiben für andere Banktransaktionen offen.
+The other leg of this transfer is bank transaction {bank_transaction}.,Das andere Bein dieser Umbuchung ist die Banktransaktion {bank_transaction}.
+More than {limit} bank transactions are open in this date range; only the first {limit} are shown. Narrow the date range.,In diesem Zeitraum sind mehr als {limit} Banktransaktionen offen; nur die ersten {limit} werden gezeigt. Den Zeitraum verkleinern.
+"There are more than {limit} open invoices, so invoices may be missing among the candidates. Set an invoice pattern in the Reconciliation Settings or settle old invoices first.","Es gibt mehr als {limit} offene Rechnungen, daher können Rechnungen unter den Kandidaten fehlen. Ein Rechnungsmuster in den Abgleich-Einstellungen setzen oder zuerst alte Rechnungen erledigen."
+"There are more than {limit} uncleared payments and journal entries around this date, so some may be missing among the candidates. Reconcile the older ones first.","Um dieses Datum gibt es mehr als {limit} nicht abgeglichene Zahlungen und Buchungssätze, daher können einige unter den Kandidaten fehlen. Zuerst die älteren abgleichen."
+Only the latest {limit} entries on the transit account are checked for open legs.,Nur die letzten {limit} Buchungen auf dem Transitkonto werden auf offene Beine geprüft.
+The bank date {date} is in an open period.,Das Bankdatum {date} liegt in einer offenen Periode.
+"The accounts of {company} are frozen up to {date}. Ask a person who may post in frozen periods, or ask for the date to be moved.","Die Konten von {company} sind bis {date} gesperrt. Eine Person fragen, die in gesperrten Perioden buchen darf, oder um Verschieben des Datums bitten."
+The books of {company} are closed up to {date} by a period closing voucher. Nothing can be posted on {posting_date}.,Die Bücher von {company} sind durch einen Periodenabschluss bis {date} geschlossen. Auf den {posting_date} kann nichts gebucht werden.
+The accounting period {period} is closed for {doctype}. Nothing can be posted on {posting_date}; ask an Accounts Manager.,Die Buchungsperiode {period} ist für {doctype} geschlossen. Auf den {posting_date} kann nichts gebucht werden; einen Accounts Manager fragen.
+The bank transaction is open for posting.,Die Banktransaktion ist zum Buchen frei.
+The bank transaction is already fully reconciled. Reload the list.,Die Banktransaktion ist bereits vollständig abgeglichen. Die Liste neu laden.
+Draft {voucher} reserves this bank transaction. Open the draft and submit or delete it.,Der Entwurf {voucher} reserviert diese Banktransaktion. Den Entwurf öffnen und buchen oder löschen.
+The bank transaction is on hold. Release it before posting.,Die Banktransaktion ist zurückgestellt. Sie vor dem Buchen wieder aufnehmen.
+The bank transaction may be a duplicate. Settle it as a duplicate or as not a duplicate first.,Die Banktransaktion ist vielleicht eine Dublette. Sie zuerst als Dublette oder als keine Dublette erledigen.
+"The bank transaction is in the currency of the company, {currency}.","Die Banktransaktion ist in der Währung des Unternehmens, {currency}."
+"The bank transaction is in {currency}, the company books in {company_currency}. The workbench posts only in the currency of the company.","Die Banktransaktion ist in {currency}, das Unternehmen bucht in {company_currency}. Der Bankabgleich bucht nur in der Währung des Unternehmens."
