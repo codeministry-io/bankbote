@@ -316,3 +316,82 @@ class DiscountReasonTest(TestCase):
 	def test_an_invoice_without_a_discount_term_has_none(self):
 		(candidate,) = self.find(d.deposit(1166.20), data.sales_invoice())
 		self.assertEqual(codes(candidate), ["invoice_number_in_text", "party_iban", "within_payment_terms"])
+
+
+class WeakCandidatesTest(TestCase):
+	"""A candidate whose only evidence is the party's IBAN, with or without a date, is weak: it ranks below every
+	candidate with an amount, a number or a reference, and the page shows it behind a count."""
+
+	def test_an_iban_alone_is_weak_an_amount_or_a_number_is_strong(self):
+		row = data.row(description="Card payment")
+		invoices = [
+			data.sales_invoice(name="A", outstanding=11.9),
+			data.sales_invoice(name="B", outstanding=1190.0),
+		]
+		ranked = ranking.candidates(
+			row, invoices=invoices, vouchers=[], parties=data.PARTIES, settings=Settings()
+		)
+		self.assertEqual([(item.candidate.name, item.weak) for item in ranked], [("B", False), ("A", True)])
+		self.assertTrue(ranked[0].candidate.strong)
+
+	def test_sixty_invoices_of_the_party_with_other_amounts_are_all_weak(self):
+		row = data.row(description="Marketplace", unallocated=1190.0)
+		invoices = [
+			data.sales_invoice(name=f"M-{n:02}", outstanding=11.9 * (n + 1)) for n in range(60) if n != 99
+		]
+		ranked = ranking.candidates(
+			row, invoices=invoices, vouchers=[], parties=data.PARTIES, settings=Settings()
+		)
+		self.assertEqual(len(ranked), 60)
+		self.assertTrue(all(item.weak for item in ranked))
+
+
+class SeveralPartiesTest(TestCase):
+	SHARED = (
+		data.CUSTOMER_ACCOUNT,
+		ranking.PartyBankAccount(
+			party_type="Customer", party="10002", party_name="Other Customer", iban=data.CUSTOMER_IBAN
+		),
+	)
+
+	def test_an_iban_of_several_parties_is_no_evidence_for_any_of_them(self):
+		row = data.row(description="Payment", unallocated=999.0)
+		ranked = ranking.candidates(
+			row, invoices=[data.sales_invoice()], vouchers=[], parties=self.SHARED, settings=Settings()
+		)
+		self.assertEqual(ranked, ())
+
+	def test_it_is_said_as_a_note(self):
+		(note,) = ranking.notes(data.row(), self.SHARED)
+		self.assertEqual(note.code, "iban_of_several_parties")
+		self.assertEqual(
+			dict(note.params),
+			{"iban": "DE60…0003", "parties": "Example Customer (10001), Other Customer (10002)"},
+		)
+		self.assertEqual(ranking.notes(data.row(), data.PARTIES), ())
+		self.assertEqual(ranking.notes(data.row(counterparty_iban=UNKNOWN), self.SHARED), ())
+
+	def test_two_accounts_of_one_party_with_the_same_iban_still_count(self):
+		twice = (data.CUSTOMER_ACCOUNT, data.CUSTOMER_ACCOUNT)
+		ranked = ranking.candidates(
+			data.row(unallocated=999.0),
+			invoices=[data.sales_invoice()],
+			vouchers=[],
+			parties=twice,
+			settings=Settings(),
+		)
+		self.assertIn("party_iban", codes(ranked[0].candidate))
+		self.assertEqual(ranking.notes(data.row(), twice), ())
+
+
+class LaterInvoiceTest(TestCase):
+	def test_an_invoice_after_the_bank_date_only_within_the_window(self):
+		row = data.row()
+		window = ranking.LATER_INVOICE_DAYS
+		for days, found in ((0, True), (window, True), (window + 1, False), (365, False), (-400, True)):
+			with self.subTest(days=days):
+				invoice = data.sales_invoice(posting_date=row.date + timedelta(days=days), due_date=None)
+				ranked = ranking.candidates(
+					row, invoices=[invoice], vouchers=[], parties=data.PARTIES, settings=Settings()
+				)
+				self.assertEqual(bool(ranked), found)
