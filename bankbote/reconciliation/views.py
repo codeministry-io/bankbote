@@ -106,6 +106,7 @@ VOUCHER_STAYS_OPEN = "voucher_stays_open"
 COUNTER_LEG = "counter_leg"
 TOO_MANY_ROWS = "too_many_rows"
 TOO_MANY_INVOICES = "too_many_invoices"
+TOO_MANY_DISCOUNTS = "too_many_discounts"
 TOO_MANY_VOUCHERS = "too_many_vouchers"
 TOO_MANY_LEGS = "too_many_legs"
 
@@ -144,6 +145,10 @@ TEMPLATES = {
 	TOO_MANY_ROWS: (
 		"More than {limit} bank transactions are open in this date range; only the first {limit} are shown. "
 		"Narrow the date range."
+	),
+	TOO_MANY_DISCOUNTS: (
+		"More than {limit} open invoices match an amount less an early payment discount; the reason is given only "
+		"for the first {limit}. Narrow the date range."
 	),
 	TOO_MANY_INVOICES: (
 		"There are more than {limit} open invoices, so invoices may be missing among the candidates. "

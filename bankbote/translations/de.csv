@@ -437,3 +437,4 @@ Tax rate,Steuersatz
 Net,Netto
 Tax,Steuer
 until {0},bis {0}
+More than {limit} open invoices match an amount less an early payment discount; the reason is given only for the first {limit}. Narrow the date range.,Mehr als {limit} offene Rechnungen passen zu einem Betrag abzüglich Skonto; der Grund wird nur für die ersten {limit} angegeben. Den Zeitraum eingrenzen.

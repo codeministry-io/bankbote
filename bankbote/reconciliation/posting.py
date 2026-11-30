@@ -21,7 +21,7 @@ from frappe.desk.doctype.tag.tag import DocTags
 from frappe.desk.form import assign_to
 from frappe.utils import getdate, strip_html
 
-from bankbote.reconciliation import money, providers, reading, views
+from bankbote.reconciliation import discount, money, providers, reading, views
 from bankbote.reconciliation import provider_contract as contract
 from bankbote.reconciliation.allocation import Allocation
 from bankbote.reconciliation.facts import BANK_TRANSACTION, JOURNAL_ENTRY, OUT, PAYMENT_ENTRY
@@ -157,13 +157,34 @@ def _float(value: object) -> float:
 	return float(money.to_decimal(value))
 
 
-def deductions(allocation: Allocation) -> list[dict]:
-	"""The deduction rows of the payment: one per adjustment of a share, such as an early payment discount. The
-	allocation of the workbench adds none today."""
-	return [
-		{"account": adjustment.account, "amount": _float(adjustment.amount)}
+def deduction_cost_center(allocation: Allocation, company: str) -> str:
+	"""The cost centre of the deductions: that of the invoices with a discount when they share one, otherwise the
+	company's."""
+	centers = {
+		share.invoice.details.cost_center if share.invoice.details else ""
 		for share in allocation.shares
-		for adjustment in share.adjustments
+		if share.adjustments
+	}
+	if len(centers) == 1 and "" not in centers:
+		return centers.pop()
+	return frappe.get_cached_value("Company", company, "cost_center")
+
+
+def deductions(allocation: Allocation, direction: str, company: str) -> list[dict]:
+	"""The deduction rows of the payment: the early payment discounts of its invoices, one row per account with
+	the adjustments of all invoices added (discount.deduction_lines), positive for a payment received."""
+	lines = discount.deduction_lines(allocation, direction=direction, cost_center="")
+	if not lines:
+		return []
+	cost_center = deduction_cost_center(allocation, company)
+	return [
+		{
+			"account": line.account,
+			"amount": _float(line.amount),
+			"cost_center": cost_center,
+			"description": _(discount.DESCRIPTION).format(invoices=", ".join(line.invoices)),
+		}
+		for line in lines
 	]
 
 
@@ -199,12 +220,12 @@ def payment_entry(plan: Plan):
 			{
 				"reference_doctype": share.invoice.doctype,
 				"reference_name": share.invoice.name,
-				"allocated_amount": _float(share.allocated),
+				# The invoice is settled by the payment and its discount together; the deductions cover the discount.
+				"allocated_amount": _float(share.settled),
 			},
 		)
-	cost_center = frappe.get_cached_value("Company", plan.company, "cost_center")
-	for deduction in deductions(allocation):
-		entry.append("deductions", deduction | {"cost_center": cost_center})
+	for deduction in deductions(allocation, row.direction, plan.company):
+		entry.append("deductions", deduction)
 	return entry
 
 
@@ -313,14 +334,22 @@ def read_back(plan: Plan, doctype: str, name: str, unallocated_before: Decimal) 
 					reference.allocated_amount
 				)
 			wanted = {
-				(item["doctype"], item["invoice"]): money.to_decimal(item["allocated"])
+				(item["doctype"], item["invoice"]): money.to_decimal(item["outstanding"])
+				- money.to_decimal(item["remainder"])
 				for item in preview["allocations"]
 			}
 			if references != wanted or money.to_decimal(doc.unallocated_amount or 0) != money.to_decimal(
 				preview["unallocated"]
 			):
 				raise Mismatch("references")
-			if doc.get("taxes") or len(doc.get("deductions") or []) != len(deductions(plan.allocation)):
+			booked_deductions = sorted(
+				(item.account, money.to_decimal(item.amount)) for item in doc.get("deductions") or []
+			)
+			shown_deductions = sorted(
+				(item["account"], money.to_decimal(item["amount"]))
+				for item in deductions(plan.allocation, row.direction, plan.company)
+			)
+			if doc.get("taxes") or booked_deductions != shown_deductions:
 				raise Mismatch("deductions")
 		allocated = unallocated_before
 	else:
