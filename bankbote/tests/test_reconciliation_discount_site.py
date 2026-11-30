@@ -283,9 +283,10 @@ class WorkedExamplesTest(DiscountCase):
 		self.assertEqual(frappe.db.get_value("Sales Invoice", invoice, "status"), "Paid")
 		self.assertEqual(self.unallocated(row), 0)
 
-	def test_example_1_leaves_erpnexts_payment_schedule_with_only_the_tax_as_discounted(self):
-		"""ERPNext counts as discount only deductions on the company's default discount account, its round-off
-		account and the invoice's tax accounts (docs/reconciliation.md, "What ERPNext shows afterwards")."""
+	def test_example_1_leaves_erpnexts_payment_schedule_as_it_was(self):
+		"""ERPNext updates the payment schedule only for references that name a payment term, and the workbench's
+		references name none; with one, it would count only the tax part as discount (docs/reconciliation.md,
+		"What ERPNext shows afterwards")."""
 		invoice = self.sale()
 		row = s.bank_row(self.site.giro, 1166.20, iban=data.CUSTOMER_IBAN)
 		self.assert_posted(self.post(row, "pay_invoices", self.pay(row, ("Sales Invoice", invoice))))
@@ -294,7 +295,8 @@ class WorkedExamplesTest(DiscountCase):
 			filters={"parent": invoice, "parenttype": "Sales Invoice"},
 			fields=["discounted_amount", "paid_amount", "outstanding"],
 		)[0]
-		self.assertEqual((term.discounted_amount, term.paid_amount, term.outstanding), (3.8, 1186.2, 0))
+		self.assertEqual((term.discounted_amount, term.paid_amount, term.outstanding), (0, 0, 1190.0))
+		self.assertEqual(self.outstanding("Sales Invoice", invoice), 0)
 
 	def test_example_2_a_purchase_is_paid_less_3_percent(self):
 		invoice = s.purchase_invoice(
@@ -422,7 +424,8 @@ class WorkedExamplesTest(DiscountCase):
 					(self.site.giro_ledger, 1761.2, 0.0),
 					(self.accounts.granted_19, 20.0, 0.0),
 					(self.accounts.output_19, 3.8, 0.0),
-					(self.site.receivable, 0.0, 1785.0),
+					(self.site.receivable, 0.0, 1190.0),
+					(self.site.receivable, 0.0, 595.0),
 				]
 			),
 		)
@@ -471,6 +474,7 @@ class TestCasesInASiteTest(DiscountCase):
 		s.sales_invoice(
 			-119.0,
 			return_against=invoice,
+			update_outstanding_for_self=0,
 			disable_rounded_total=1,
 			items=[{"item_code": s.ITEM, "qty": -1, "rate": 100.0, "income_account": self.accounts.revenue}],
 			taxes=[
@@ -573,7 +577,10 @@ class TestCasesInASiteTest(DiscountCase):
 			disable_rounded_total=1,
 			items=[{"item_code": s.ITEM, "qty": 1, "rate": 1000.0, "income_account": self.accounts.supply}],
 		)
+		self.assertEqual(frappe.db.get_value("Sales Invoice", invoice, "grand_total"), 1000.0)
 		row = s.bank_row(self.site.giro, 990.0, iban=data.CUSTOMER_IBAN)
+		preview, _version = self.shown(row, "pay_invoices", self.pay(row, ("Sales Invoice", invoice)))
+		self.assertEqual(len(preview["discounts"]), 1, preview["notes"])
 		voucher = self.assert_posted(
 			self.post(row, "pay_invoices", self.pay(row, ("Sales Invoice", invoice)))
 		)
