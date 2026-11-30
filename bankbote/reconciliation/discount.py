@@ -95,10 +95,9 @@ TEMPLATES = {
 	AMOUNT_MISMATCH: "The amount is not the outstanding amount less the early payment discount of {discount} on "
 	"invoice {invoice}, so no discount is booked. " + _MANUAL,
 }
-TEXTS = tuple(TEMPLATES.values())
-
 # The deductions of a payment carry this description, translated and filled in by the module that posts them.
 DESCRIPTION = "Early payment discount on {invoices}"
+TEXTS = (*TEMPLATES.values(), DESCRIPTION)
 
 # The expense accounts of services whose tax the recipient owes (section 13b UStG), by their numbers in SKR03 and
 # SKR04, with input tax and without: only on these may a discount received be booked on the line's own account.

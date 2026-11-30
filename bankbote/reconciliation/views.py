@@ -18,7 +18,7 @@ from dataclasses import dataclass
 from decimal import Decimal
 
 from bankbote import bank_transaction_fields
-from bankbote.reconciliation import money
+from bankbote.reconciliation import discount, money
 from bankbote.reconciliation.allocation import Allocation
 from bankbote.reconciliation.facts import (
 	IN,
@@ -129,6 +129,8 @@ CHECKS = {
 	ROW: (ROW_FREE, ROW_RECONCILED, ROW_RESERVED, ROW_HELD, ROW_DUPLICATE),
 	CURRENCY: (CURRENCY_MATCHES, FOREIGN_CURRENCY),
 }
+DISCOUNT_SETTLES = "discount_settles"
+DISCOUNT_TAX_MONTH = "discount_tax_month"
 TEMPLATES = {
 	NO_FEE_ACCOUNT: "No fee account is set in the Reconciliation Settings.",
 	NO_TRANSIT_ACCOUNT: "No transit account is set in the Reconciliation Settings.",
@@ -177,6 +179,8 @@ TEMPLATES = {
 		"The bank transaction is in {currency}, the company books in {company_currency}. "
 		"The workbench posts only in the currency of the company."
 	),
+	DISCOUNT_SETTLES: "The amount settles the selected invoices with the early payment discount.",
+	DISCOUNT_TAX_MONTH: "The tax on the early payment discount is corrected in {month} (§ 17 (1) sentence 8 UStG).",
 }
 
 TEXTS = tuple(
@@ -343,6 +347,27 @@ class CheckView:
 
 
 @dataclass(frozen=True)
+class DiscountPartView:
+	"""One group of lines of an invoice with the same taxes: the account of the net part, the tax accounts
+	corrected, the rate, the part of the discount, its net part and its tax."""
+
+	account: str
+	tax_accounts: list[str]
+	rate: str
+	amount: str
+	net: str
+	tax: str
+
+
+@dataclass(frozen=True)
+class DiscountView:
+	invoice: str
+	amount: str
+	until: str
+	parts: list[DiscountPartView]
+
+
+@dataclass(frozen=True)
 class PreviewView:
 	kind: str
 	doctype: str
@@ -359,6 +384,7 @@ class PreviewView:
 	balanced: bool
 	allocations: list[AllocationView]
 	unallocated: str
+	discounts: list[DiscountView]
 	notes: list[SentenceView]
 	user_remark: str
 	checks: list[CheckView]
@@ -408,6 +434,8 @@ MODELS = {
 	"balance": BalanceView,
 	"leg": LegView,
 	"voucher": VoucherView,
+	"discount": DiscountView,
+	"discount_part": DiscountPartView,
 }
 # The keys of each view model, in order: the contract between this module and the page.
 KEYS = {name: tuple(field.name for field in dataclasses.fields(model)) for name, model in MODELS.items()}
@@ -662,6 +690,7 @@ def _preview(
 	party: str = "",
 	allocations: Sequence[AllocationView] = (),
 	unallocated: Decimal = money.ZERO,
+	discounts: Sequence[DiscountView] = (),
 	notes: Sequence[SentenceView] = (),
 	voucher: PostedVoucher | None = None,
 	user_remark: str = "",
@@ -685,6 +714,7 @@ def _preview(
 			balanced=debit == credit,
 			allocations=list(allocations),
 			unallocated=money.text(unallocated),
+			discounts=list(discounts),
 			notes=list(notes),
 			user_remark=user_remark.strip(),
 			checks=[],
@@ -693,16 +723,52 @@ def _preview(
 	)
 
 
-def payment_preview(row: BankRow, allocation: Allocation, bank_account: OwnBankAccount) -> dict:
+def _discount(item: discount.Discount) -> DiscountView:
+	return DiscountView(
+		invoice=item.invoice.name,
+		amount=money.text(item.amount),
+		until=item.until.isoformat(),
+		parts=[
+			DiscountPartView(
+				account=part.group.net_account,
+				tax_accounts=[account for account, _ in part.group.taxes],
+				rate=money.text(part.group.rate),
+				amount=money.text(part.amount),
+				net=money.text(part.net),
+				tax=money.text(part.tax),
+			)
+			for part in item.parts
+		],
+	)
+
+
+def payment_preview(
+	row: BankRow,
+	allocation: Allocation,
+	bank_account: OwnBankAccount,
+	*,
+	discounts: Sequence[discount.Discount] = (),
+	refusals: Sequence[discount.Refusal] = (),
+) -> dict:
 	"""The Payment Entry of an allocation: bank against the party's account, the shares and what stays open. It
-	is posted on the bank date with the row as its reference."""
+	is posted on the bank date with the row as its reference. With the discounts of a settlement (discount.py),
+	the party's account is credited or debited with what the invoices are settled by, and the deduction lines
+	book the discounts; the refusals say why an invoice that stays partly open gets none."""
 	amount = allocation.amount
+	settled = amount + money.total(
+		adjustment.amount for share in allocation.shares for adjustment in share.adjustments
+	)
 	bank = (bank_account.gl_account, amount, money.ZERO, "", "")
-	party = (allocation.party_account, money.ZERO, amount, allocation.party_type, allocation.party)
+	party = (allocation.party_account, money.ZERO, settled, allocation.party_type, allocation.party)
 	if row.direction == OUT:
 		bank = (bank_account.gl_account, money.ZERO, amount, "", "")
-		party = (allocation.party_account, amount, money.ZERO, allocation.party_type, allocation.party)
+		party = (allocation.party_account, settled, money.ZERO, allocation.party_type, allocation.party)
 	lines = [bank, party] if row.direction == IN else [party, bank]
+	lines += [
+		(line.account, max(line.amount, money.ZERO), max(-line.amount, money.ZERO), "", "")
+		for line in discount.deduction_lines(allocation, direction=row.direction, cost_center="")
+	]
+	lines.sort(key=lambda line: line[1] == 0)
 	notes = []
 	if allocation.unallocated > 0:
 		notes.append(
@@ -718,7 +784,10 @@ def payment_preview(row: BankRow, allocation: Allocation, bank_account: OwnBankA
 		if share.remainder > 0
 	]
 	if not notes:
-		notes.append(_sentence(SELECTION_EQUALS_AMOUNT))
+		notes.append(_sentence(DISCOUNT_SETTLES if discounts else SELECTION_EQUALS_AMOUNT))
+	notes += [SentenceView(refusal.code, refusal.template, dict(refusal.params)) for refusal in refusals]
+	if discounts:
+		notes.append(_sentence(DISCOUNT_TAX_MONTH, month=row.date.strftime("%m/%Y")))
 	return _preview(
 		row,
 		kind=PAYMENT,
@@ -737,6 +806,7 @@ def payment_preview(row: BankRow, allocation: Allocation, bank_account: OwnBankA
 			for share in allocation.shares
 		],
 		unallocated=allocation.unallocated,
+		discounts=[_discount(item) for item in discounts],
 		notes=notes,
 	)
 
