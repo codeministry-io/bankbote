@@ -1,56 +1,82 @@
 <template>
 	<div class="bankbote-header">
-		<label class="bankbote-field">
-			<span>{{ __("Company") }}</span>
-			<select
-				class="form-control input-xs"
-				:value="store.company"
-				@change="store.select_company($event.target.value)"
-			>
-				<option v-for="company in store.companies" :key="company.name" :value="company.name">
-					{{ company.name }}
-				</option>
-			</select>
-		</label>
-		<label class="bankbote-field">
-			<span>{{ __("Bank Account") }}</span>
-			<select v-model="store.bank_account" class="form-control input-xs">
-				<option value="">{{ __("All bank accounts") }}</option>
-				<option v-for="account in store.bank_accounts" :key="account.name" :value="account.name">
-					{{ account.iban ? `${account.label} · ${account.iban}` : account.label }}
-				</option>
-			</select>
-		</label>
-		<div class="bankbote-field">
-			<span>{{ __("Date range") }}</span>
-			<div class="bankbote-range">
-				<input
-					v-model="store.from_date"
-					type="date"
-					class="form-control input-xs"
-					:aria-label="__('First bank date')"
-					:max="store.to_date"
-				/>
-				<input
-					v-model="store.to_date"
-					type="date"
-					class="form-control input-xs"
-					:aria-label="__('Last bank date')"
-					:min="store.from_date"
-				/>
-			</div>
+		<div class="bankbote-filters">
+			<DeskControl
+				class="bankbote-field"
+				:df="{ fieldtype: 'Select', label: __('Company'), fieldname: 'company', options: company_options }"
+				:model-value="store.company"
+				@update:model-value="(value) => store.select_company(value)"
+			/>
+			<DeskControl
+				class="bankbote-field"
+				:df="{ fieldtype: 'Select', label: __('Bank Account'), fieldname: 'bank_account', options: account_options }"
+				:model-value="store.bank_account"
+				@update:model-value="(value) => store.set_filter('bank_account', value)"
+			/>
+			<DeskControl
+				class="bankbote-field bankbote-datefield"
+				:df="{ fieldtype: 'Date', label: __('First bank date'), fieldname: 'from_date' }"
+				:model-value="store.from_date"
+				@update:model-value="(value) => value && store.set_filter('from_date', value)"
+			/>
+			<DeskControl
+				class="bankbote-field bankbote-datefield"
+				:df="{ fieldtype: 'Date', label: __('Last bank date'), fieldname: 'to_date' }"
+				:model-value="store.to_date"
+				@update:model-value="(value) => value && store.set_filter('to_date', value)"
+			/>
+			<DeskControl
+				ref="search"
+				class="bankbote-field bankbote-search"
+				:df="{ fieldtype: 'Data', label: __('Search text, party or amount'), fieldname: 'search' }"
+				:model-value="store.search"
+				@update:model-value="(value) => store.set_filter('search', value.trim())"
+			/>
 		</div>
-		<label class="bankbote-field bankbote-search">
-			<span>{{ __("Search text, party or amount") }}</span>
-			<input v-model.trim="store.search" type="search" class="form-control input-xs" />
-		</label>
+		<div class="bankbote-status" aria-live="polite">
+			<div v-if="store.transit" class="bankbote-transit">
+				<span class="bankbote-label">{{ __("Transit account") }}</span>
+				<span v-if="!store.transit.balances.length" class="bankbote-amount">{{ money("0.00", "") }}</span>
+				<span v-for="balance in store.transit.balances" :key="balance.currency" class="bankbote-amount">
+					{{ money(balance.balance, balance.currency) }}
+				</span>
+				<span class="bankbote-label">{{ __("Open legs") }}</span>
+				<span class="bankbote-amount">{{ store.transit.open_legs.length }}</span>
+			</div>
+			<p v-for="notice in notices" :key="notice" class="bankbote-notice">{{ notice }}</p>
+		</div>
 	</div>
 </template>
 
 <script setup>
+import { computed, ref } from "vue";
 import { useStore } from "../store.js";
+import { money, sentence_text } from "../format.js";
+import DeskControl from "./DeskControl.vue";
 
 const store = useStore();
+const search = ref(null);
+
+const company_options = computed(() =>
+	store.companies.map((company) => ({ label: company.name, value: company.name }))
+);
+const account_options = computed(() => [
+	{ label: __("All bank accounts"), value: "" },
+	...store.bank_accounts.map((account) => ({
+		label: account.iban ? `${account.label} · ${account.iban}` : account.label,
+		value: account.name,
+	})),
+]);
+
+// What the server reports about the page itself: the state of the provider of rule proposals and the notes of
+// the transit account, such as a missing transit account in the settings.
+const notices = computed(() => [
+	...(store.provider.message ? [store.provider.message] : []),
+	...(store.provider_notice ? [store.provider_notice] : []),
+	...(store.transit ? store.transit.notes.map((sentence) => sentence_text(sentence)) : []),
+]);
+
+defineExpose({ focus_search: () => search.value?.focus() });
 </script>
 
 <style>
@@ -59,24 +85,66 @@ const store = useStore();
 	flex-wrap: wrap;
 	gap: var(--margin-md);
 	align-items: flex-end;
+	justify-content: space-between;
+}
+
+.bankbote-filters {
+	display: flex;
+	flex-wrap: wrap;
+	gap: var(--margin-sm) var(--margin-md);
+	align-items: flex-end;
+	flex: 1 1 40rem;
 }
 
 .bankbote-field {
-	display: flex;
-	flex-direction: column;
-	gap: 4px;
-	min-width: 12rem;
-	margin: 0;
+	min-width: 11rem;
+	flex: 0 1 14rem;
+}
+
+.bankbote-datefield {
+	min-width: 8rem;
+	flex: 0 1 9rem;
+}
+
+.bankbote-search {
+	flex: 1 1 14rem;
+}
+
+.bankbote-field .control-label {
 	font-size: var(--text-sm);
 	color: var(--text-muted);
 }
 
-.bankbote-range {
+.bankbote-status {
 	display: flex;
+	flex-direction: column;
+	align-items: flex-end;
 	gap: 4px;
+	font-size: var(--text-sm);
 }
 
-.bankbote-search {
-	flex: 1 1 16rem;
+.bankbote-transit {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 4px var(--margin-sm);
+	align-items: baseline;
+}
+
+.bankbote-label {
+	color: var(--text-muted);
+}
+
+.bankbote-amount {
+	font-variant-numeric: tabular-nums;
+	color: var(--text-color);
+	font-weight: var(--weight-medium);
+}
+
+.bankbote-notice {
+	margin: 0;
+	padding: 2px var(--padding-sm);
+	border-radius: var(--border-radius-sm);
+	background: var(--alert-bg-warning);
+	color: var(--alert-text-warning);
 }
 </style>

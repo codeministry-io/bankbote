@@ -272,7 +272,7 @@ public final class PayPalSource implements TransactionSource {
             false,
             PayPalDescription.gross(record, related),
             record.payerName(),
-            record.counterpartyAccountId(),
+            PayPalCounterparty.of(record, merchantId),
             record.eventCode(),
             id,
             "",

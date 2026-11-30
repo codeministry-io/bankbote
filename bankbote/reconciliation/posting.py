@@ -21,9 +21,9 @@ from frappe.desk.doctype.tag.tag import DocTags
 from frappe.desk.form import assign_to
 from frappe.utils import getdate, strip_html
 
-from bankbote.reconciliation import money, providers, reading, views
+from bankbote.reconciliation import discount, money, providers, reading, views
 from bankbote.reconciliation import provider_contract as contract
-from bankbote.reconciliation.allocation import Allocation
+from bankbote.reconciliation.allocation import Allocation, by_terms
 from bankbote.reconciliation.facts import BANK_TRANSACTION, JOURNAL_ENTRY, OUT, PAYMENT_ENTRY
 from bankbote.reconciliation.reading import Plan, Proposals, Refused, refuse
 
@@ -157,20 +157,83 @@ def _float(value: object) -> float:
 	return float(money.to_decimal(value))
 
 
-def deductions(allocation: Allocation) -> list[dict]:
-	"""The deduction rows of the payment: one per adjustment of a share, such as an early payment discount. The
-	allocation of the workbench adds none today."""
-	return [
-		{"account": adjustment.account, "amount": _float(adjustment.amount)}
+def deduction_cost_center(allocation: Allocation, company: str) -> str:
+	"""The cost centre of the deductions: that of the invoices with a discount when they share one, otherwise the
+	company's."""
+	centers = {
+		share.invoice.details.cost_center if share.invoice.details else ""
 		for share in allocation.shares
-		for adjustment in share.adjustments
+		if share.adjustments
+	}
+	if len(centers) == 1 and "" not in centers:
+		return centers.pop()
+	return frappe.get_cached_value("Company", company, "cost_center")
+
+
+def deductions(allocation: Allocation, direction: str, company: str) -> list[dict]:
+	"""The deduction rows of the payment: the early payment discounts of its invoices, one row per account with
+	the adjustments of all invoices added (discount.deduction_lines), positive for a payment received."""
+	lines = discount.deduction_lines(allocation, direction=direction, cost_center="")
+	if not lines:
+		return []
+	cost_center = deduction_cost_center(allocation, company)
+	return [
+		{
+			"account": line.account,
+			"amount": _float(line.amount),
+			"cost_center": cost_center,
+			"description": _(discount.DESCRIPTION).format(invoices=", ".join(line.invoices)),
+		}
+		for line in lines
 	]
 
 
-def payment_entry(plan: Plan):
+def schedules(allocation: Allocation) -> dict[tuple[str, str], list[dict]]:
+	"""The rows of the payment schedules of the invoices of the allocation in due order, by invoice. The invoices
+	were read with the person's rights; their schedule is a table of theirs."""
+	wanted = {(share.invoice.doctype, share.invoice.name) for share in allocation.shares}
+	found: dict[tuple[str, str], list[dict]] = {key: [] for key in wanted}
+	for row in frappe.get_all(
+		"Payment Schedule",
+		filters={
+			"parenttype": ["in", sorted({doctype for doctype, _name in wanted})],
+			"parent": ["in", sorted({name for _doctype, name in wanted})],
+		},
+		fields=["parenttype", "parent", "payment_term", "outstanding", "paid_amount", "discounted_amount"],
+		order_by="due_date asc, idx asc",
+	):
+		if (row.parenttype, row.parent) in found:
+			found[(row.parenttype, row.parent)].append(row)
+	return found
+
+
+def _nameable(terms: list[dict]) -> bool:
+	"""ERPNext updates a term by its name, so only a schedule whose rows each name a term of their own."""
+	names = [term.payment_term for term in terms]
+	return bool(names) and all(names) and len(set(names)) == len(names)
+
+
+def term_parts(allocation: Allocation, schedule: dict) -> list[tuple[str, str, str, Decimal]]:
+	"""(doctype, invoice, payment term, amount) of the references of the payment: what each invoice receives,
+	its discount included, to the terms of its schedule in due order, as ERPNext's own payment by terms; one
+	reference without a term for an invoice whose schedule names no terms."""
+	parts = []
+	for share in allocation.shares:
+		key = (share.invoice.doctype, share.invoice.name)
+		terms = schedule.get(key, [])
+		if _nameable(terms):
+			split = by_terms(share.settled, [(term.payment_term, term.outstanding) for term in terms])
+		else:
+			split = (("", share.settled),)
+		parts += [(*key, term, amount) for term, amount in split]
+	return parts
+
+
+def payment_entry(plan: Plan, schedule: dict | None = None):
 	"""A Payment Entry of the allocation on the bank date with the row as its reference: bank against the
-	party's account, each invoice its share, the rest unallocated."""
+	party's account, each invoice its share by the terms of its payment schedule, the rest unallocated."""
 	row, allocation = plan.row, plan.allocation
+	schedule = schedules(allocation) if schedule is None else schedule
 	pay = row.direction == OUT
 	entry = frappe.new_doc(PAYMENT_ENTRY)
 	entry.update(
@@ -193,18 +256,19 @@ def payment_entry(plan: Plan):
 			"remarks": remark(row.name),
 		}
 	)
-	for share in allocation.shares:
+	# An invoice is settled by the payment and its discount together; the deductions cover the discount.
+	for doctype, invoice, term, amount in term_parts(allocation, schedule):
 		entry.append(
 			"references",
 			{
-				"reference_doctype": share.invoice.doctype,
-				"reference_name": share.invoice.name,
-				"allocated_amount": _float(share.allocated),
+				"reference_doctype": doctype,
+				"reference_name": invoice,
+				"payment_term": term or None,
+				"allocated_amount": _float(amount),
 			},
 		)
-	cost_center = frappe.get_cached_value("Company", plan.company, "cost_center")
-	for deduction in deductions(allocation):
-		entry.append("deductions", deduction | {"cost_center": cost_center})
+	for deduction in deductions(allocation, row.direction, plan.company):
+		entry.append("deductions", deduction)
 	return entry
 
 
@@ -258,7 +322,37 @@ def _lines(lines) -> dict[tuple[str, str, str], tuple[Decimal, Decimal]]:
 	return found
 
 
-def read_back(plan: Plan, doctype: str, name: str, unallocated_before: Decimal) -> None:
+def _check_schedules(plan: Plan, before: dict) -> None:
+	"""Each named term of a paid invoice has its part less outstanding and as much more paid and discounted
+	together; every other term is as it was. How ERPNext splits a part between paid and discounted is its own:
+	it counts as discounted only deductions on the invoice's tax accounts, its round-off account and the
+	company's default discount account."""
+	parts = {
+		(doctype, invoice, term): amount
+		for doctype, invoice, term, amount in term_parts(plan.allocation, before)
+	}
+	after = schedules(plan.allocation)
+	for key, terms in before.items():
+		now = {term.payment_term: term for term in after[key]}
+		if len(now) != len(terms):
+			raise Mismatch("payment schedule")
+		for term in terms:
+			part = parts.get((*key, term.payment_term), money.ZERO) if term.payment_term else money.ZERO
+			changed = now.get(term.payment_term)
+			if changed is None:
+				raise Mismatch("payment schedule")
+			settled = money.to_decimal(term.paid_amount) + money.to_decimal(term.discounted_amount)
+			if (
+				money.to_decimal(changed.outstanding) != money.to_decimal(term.outstanding) - part
+				or money.to_decimal(changed.paid_amount) + money.to_decimal(changed.discounted_amount)
+				!= settled + part
+			):
+				raise Mismatch("payment schedule")
+
+
+def read_back(
+	plan: Plan, doctype: str, name: str, unallocated_before: Decimal, schedule: dict | None = None
+) -> None:
 	"""Compare what ERPNext booked with the preview, exactly; raise Mismatch on any difference."""
 	preview = plan.preview
 	row = plan.row
@@ -313,15 +407,24 @@ def read_back(plan: Plan, doctype: str, name: str, unallocated_before: Decimal) 
 					reference.allocated_amount
 				)
 			wanted = {
-				(item["doctype"], item["invoice"]): money.to_decimal(item["allocated"])
+				(item["doctype"], item["invoice"]): money.to_decimal(item["outstanding"])
+				- money.to_decimal(item["remainder"])
 				for item in preview["allocations"]
 			}
 			if references != wanted or money.to_decimal(doc.unallocated_amount or 0) != money.to_decimal(
 				preview["unallocated"]
 			):
 				raise Mismatch("references")
-			if doc.get("taxes") or len(doc.get("deductions") or []) != len(deductions(plan.allocation)):
+			booked_deductions = sorted(
+				(item.account, money.to_decimal(item.amount)) for item in doc.get("deductions") or []
+			)
+			shown_deductions = sorted(
+				(item["account"], money.to_decimal(item["amount"]))
+				for item in deductions(plan.allocation, row.direction, plan.company)
+			)
+			if doc.get("taxes") or booked_deductions != shown_deductions:
 				raise Mismatch("deductions")
+			_check_schedules(plan, schedule if schedule is not None else {})
 		allocated = unallocated_before
 	else:
 		allocated = money.to_decimal(preview["allocations"][0]["allocated"])
@@ -355,6 +458,7 @@ def _post(
 		sentence = failed[0]["sentence"]
 		raise reading.refuse_sentence(sentence["code"], sentence["template"], sentence["params"])
 	unallocated = plan.row.unallocated
+	schedule = schedules(plan.allocation) if kind == "pay_invoices" else None
 	shown = {
 		"candidates": reading.detail_of(values)["candidates"] if proposals.available else [],
 		"chosen": contract.chosen_references(kind, reading._choice(choice)),
@@ -363,7 +467,7 @@ def _post(
 	if kind == "assign_voucher":
 		doctype, voucher_name = plan.voucher.doctype, plan.voucher.name
 	else:
-		doc = voucher(plan)
+		doc = payment_entry(plan, schedule) if kind == "pay_invoices" else voucher(plan)
 		doc.insert()
 		doc.submit()
 		doctype, voucher_name = doc.doctype, doc.name
@@ -373,7 +477,7 @@ def _post(
 		is_new_voucher=kind != "assign_voucher",
 	)
 	try:
-		read_back(plan, doctype, voucher_name, unallocated)
+		read_back(plan, doctype, voucher_name, unallocated, schedule)
 	except Mismatch:
 		raise refuse("readback_mismatch", READBACK_MISMATCH) from None
 	result = {"doctype": doctype, "name": voucher_name}

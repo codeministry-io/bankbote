@@ -182,3 +182,38 @@ class AllocateWithAdjustmentsTest(TestCase):
 			allocation.allocate(
 				withdrawal(583.1), [first()], {("Purchase Invoice", "ACC-PINV-2027-00012"): DISCOUNT}
 			)
+
+
+class TermsTest(TestCase):
+	"""What an invoice receives goes to the terms of its payment schedule in due order, as ERPNext's own payment
+	allocates by terms: each term at most its outstanding amount, the earliest first."""
+
+	def test_one_term_takes_it_all(self):
+		self.assertEqual(allocation.by_terms(1190.0, [("Net 30", 1190.0)]), (("Net 30", Decimal(1190)),))
+
+	def test_several_terms_in_due_order(self):
+		self.assertEqual(
+			allocation.by_terms(1000.0, [("Half now", 500.0), ("Half later", 500.0)]),
+			(("Half now", Decimal(500)), ("Half later", Decimal(500))),
+		)
+
+	def test_a_partial_payment_settles_the_earliest_terms_first(self):
+		self.assertEqual(
+			allocation.by_terms(600.0, [("First", 500.0), ("Second", 300.0), ("Third", 200.0)]),
+			(("First", Decimal(500)), ("Second", Decimal(100))),
+		)
+
+	def test_a_settled_term_takes_nothing(self):
+		self.assertEqual(
+			allocation.by_terms(0.1, [("First", 0), ("Second", 0.3)]), (("Second", Decimal("0.1")),)
+		)
+
+	def test_what_no_term_takes_stays_without_a_term(self):
+		self.assertEqual(
+			allocation.by_terms(700.0, [("First", 500.0)]), (("First", Decimal(500)), ("", Decimal(200)))
+		)
+		self.assertEqual(allocation.by_terms(700.0, []), (("", Decimal(700)),))
+
+	def test_only_a_positive_amount(self):
+		with self.assertRaises(ValueError):
+			allocation.by_terms(0, [("First", 500.0)])

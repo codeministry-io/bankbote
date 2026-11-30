@@ -1196,6 +1196,109 @@ class PayPalSourceTest {
   }
 
   @Test
+  void theCounterpartyIsPayPalsIdOfTheOtherAccountOtherwiseThePayerIdOtherwiseThePayersEmail()
+      throws Exception {
+    paypal.balance("EUR", "0.00", "0.00", "0.00");
+    bare("1AB34567CD890123E", "2026-11-20T10:00:00Z", "-25.00", "T0003")
+        .info("paypal_account_id", "SHOPID0000001")
+        .payer("account_id", "PAYERID000001")
+        .payer("email_address", "shop@example.com")
+        .payer("payer_name", Map.of("alternate_full_name", "Example Shop GmbH"));
+    bare("2AB34567CD890123E", "2026-11-20T10:00:01Z", "-26.00", "T0003")
+        .payer("account_id", "PAYERID000002")
+        .payer("email_address", "shop@example.com")
+        .payer("payer_name", Map.of("alternate_full_name", "Example Shop GmbH"));
+    bare("3AB34567CD890123E", "2026-11-20T10:00:02Z", "-27.00", "T0006")
+        .payer("email_address", " Shop.Two@Example.com ")
+        .payer("payer_name", Map.of("alternate_full_name", "Example Shop Two GmbH"));
+
+    List<SourceTransaction> rows = booked(read(source("EUR"), "EUR"));
+
+    assertThat(rows)
+        .extracting(SourceTransaction::counterpartyAccount)
+        .containsExactly("SHOPID0000001", "PAYERID000002", "Shop.Two@Example.com");
+  }
+
+  @Test
+  void theEmailOfThePayerIsAssumedToBelongToTheCounterpartyOnlyOnARowThatNamesAPayer()
+      throws Exception {
+    paypal.balance("EUR", "0.00", "0.00", "0.00");
+    bare("1AB34567CD890123E", "2026-11-20T10:00:00Z", "25.00", "T0300")
+        .payer("email_address", "owner@example.com");
+    bare("2AB34567CD890123E", "2026-11-20T10:00:01Z", "-25.00", "T0003")
+        .payer("email_address", "shop@example.com")
+        .payer("payer_name", Map.of("alternate_full_name", "Example Shop GmbH"))
+        .fee("-0.35");
+
+    List<SourceTransaction> rows = booked(read(source("EUR"), "EUR"));
+
+    assertThat(rows)
+        .extracting(SourceTransaction::type, SourceTransaction::counterpartyAccount)
+        .containsExactly(
+            org.assertj.core.groups.Tuple.tuple("T0300", ""),
+            org.assertj.core.groups.Tuple.tuple("T0003", "shop@example.com"),
+            org.assertj.core.groups.Tuple.tuple("T0003-fee", ""));
+  }
+
+  @Test
+  void aPayPalIdThatIsTheMerchantsOwnIsAssumedToNameTheAccountItselfAndNamesNoCounterparty()
+      throws Exception {
+    paypal.balance("EUR", "0.00", "0.00", "0.00");
+    bare("1AB34567CD890123E", "2026-11-20T10:00:00Z", "-25.00", "T0003")
+        .payer("account_id", MERCHANT)
+        .payer("email_address", "shop@example.com")
+        .payer("payer_name", Map.of("alternate_full_name", "Example Shop GmbH"));
+    bare("2AB34567CD890123E", "2026-11-20T10:00:01Z", "-26.00", "T0003")
+        .info("paypal_account_id", MERCHANT.toLowerCase(java.util.Locale.ROOT))
+        .payer("account_id", "PAYERID000002")
+        .payer("payer_name", Map.of("alternate_full_name", "Example Shop GmbH"));
+
+    List<SourceTransaction> rows = booked(read(source("EUR"), "EUR"));
+
+    assertThat(rows).extracting(SourceTransaction::counterpartyAccount).containsExactly("", "");
+  }
+
+  @Test
+  void aMalformedIdOrEmailOrOneLongerThanTheFieldNamesNoCounterpartyAndNothingInItsPlace()
+      throws Exception {
+    paypal.balance("EUR", "0.00", "0.00", "0.00");
+    String[][] cases = {
+      {"SHOP ID 0001", "shop@example.com"},
+      {"SHOPID0000001SHOPID000000", "shop@example.com"},
+      {"SHOP-ID-0001", "shop@example.com"},
+      {null, "shop.example.com"},
+      {null, "shop@-example.com"},
+      {null, "shop @example.com"},
+      {null, "shop@exam\nple.com"},
+      {null, "a".repeat(129) + "@example.com"},
+    };
+    for (int i = 0; i < cases.length; i++) {
+      bare((i + 1) + "AB34567CD890123E", "2026-11-20T10:00:0" + i + "Z", "-1.00", "T0003")
+          .info("paypal_account_id", cases[i][0])
+          .payer("email_address", cases[i][1])
+          .payer("payer_name", Map.of("alternate_full_name", "Example Shop GmbH"));
+    }
+
+    List<SourceTransaction> rows = booked(read(source("EUR"), "EUR"));
+
+    assertThat(rows).hasSize(cases.length);
+    assertThat(rows).allSatisfy(row -> assertThat(row.counterpartyAccount()).isEmpty());
+  }
+
+  @Test
+  void anEmailOfTheLongestLengthTheFieldHoldsIsTheCounterparty() throws Exception {
+    paypal.balance("EUR", "0.00", "0.00", "0.00");
+    String email = "a".repeat(128) + "@example.com";
+    bare("1AB34567CD890123E", "2026-11-20T10:00:00Z", "-1.00", "T0003")
+        .payer("email_address", email)
+        .payer("payer_name", Map.of("alternate_full_name", "Example Shop GmbH"));
+
+    assertThat(booked(read(source("EUR"), "EUR")).getFirst().counterpartyAccount())
+        .hasSize(140)
+        .isEqualTo(email);
+  }
+
+  @Test
   void aCashBackBonusWithNothingButItsCodeSaysWhatItIs() throws Exception {
     paypal.balance("EUR", "0.00", "0.00", "0.00");
     bare("1AB34567CD890123E", "2026-11-20T10:00:00Z", "0.42", "T0801")
@@ -1289,6 +1392,40 @@ class PayPalSourceTest {
 
     assertThat(rich.getFirst().purpose()).isNotEqualTo(bareRows.getFirst().purpose());
     for (List<SourceTransaction> rows : List.of(rich, bareRows)) {
+      assertThat(
+              rows.stream()
+                  .map(row ->
+                      com.encircle360.oss.bankbote.delivery.TransactionIds.transactionId(
+                          key, row, 1))
+                  .toList())
+          .containsExactly(
+              "b1-p-587057dd27568ab7edebbbb36c64f48f-1", "b1-p-602e97d7a39594ed46f70cfd2788f530-1");
+    }
+  }
+
+  @Test
+  void theIdentifierOfARowIsTheSameWhetherItsCounterpartyIsAnIdAnEmailOrNone() throws Exception {
+    paypal.balance("EUR", "0.00", "0.00", "0.00");
+    Row record =
+        paypal
+            .transaction("1AB34567CD890123E", "2026-11-20T10:00:00Z", "119.00", "EUR")
+            .fee("-3.79")
+            .info("bank_reference_id", "1234567890123")
+            .info("sales_tax_amount", Map.of("currency_code", "EUR", "value", "19.00"))
+            .items(List.of(Map.of("item_name", "Example mug", "item_quantity", "3")));
+    AccountNumber key = PayPalSource.key(MERCHANT, "EUR");
+
+    List<SourceTransaction> byId = booked(read(source("EUR"), "EUR"));
+    record.info("paypal_account_id", null).payer("account_id", null);
+    List<SourceTransaction> byEmail = booked(read(source("EUR"), "EUR"));
+    record.payer("email_address", null);
+    List<SourceTransaction> none = booked(read(source("EUR"), "EUR"));
+
+    assertThat(byId.getFirst().counterpartyAccount()).isEqualTo("PAYERD890123E");
+    assertThat(byEmail.getFirst().counterpartyAccount())
+        .isEqualTo("buyer-1ab34567cd890123e@example.com");
+    assertThat(none.getFirst().counterpartyAccount()).isEmpty();
+    for (List<SourceTransaction> rows : List.of(byId, byEmail, none)) {
       assertThat(
               rows.stream()
                   .map(row ->

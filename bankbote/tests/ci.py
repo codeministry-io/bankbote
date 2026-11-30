@@ -77,7 +77,14 @@ def check_the_workbench():
 	built = Path(bundle.removeprefix("/")).read_text(encoding="utf-8")
 	# Frappe's build puts the styles of the Vue components in front of the script.
 	assert built.startswith("frappe.dom.set_style("), built[:80]
-	assert "bankbote.reconciliation.api.context" in built
+	for text in (
+		"bankbote.reconciliation.api.",
+		"bankbote.reconciliation.provider_api.",
+		'"post_many"',
+		"bankbote-panes",
+		"frappe.ui.keys.add_shortcut",
+	):
+		assert text in built, text
 
 
 def check_the_site_without_the_app():

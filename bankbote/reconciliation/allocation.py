@@ -175,3 +175,22 @@ def allocate(
 		shares.append(Share(invoice=invoice, allocated=allocated, adjustments=own))
 		left -= allocated
 	return Allocation(amount=row.unallocated, shares=tuple(shares))
+
+
+def by_terms(amount: object, terms: Sequence[tuple[str, object]]) -> tuple[tuple[str, Decimal], ...]:
+	"""What an invoice receives, given to the terms of its payment schedule as ERPNext's own payment allocates by
+	terms: ``terms`` are (payment term, outstanding amount) in due order, each term gets at most its outstanding
+	amount, the earliest first, and what no term takes is given back with the term "". Terms that take nothing are
+	left out."""
+	left = money.to_decimal(amount)
+	if left <= 0:
+		raise ValueError("only a positive amount goes to the terms of an invoice")
+	parts = []
+	for term, outstanding in terms:
+		part = min(left, max(money.to_decimal(outstanding), money.ZERO))
+		if part > 0:
+			parts.append((term, part))
+			left -= part
+	if left > 0:
+		parts.append(("", left))
+	return tuple(parts)

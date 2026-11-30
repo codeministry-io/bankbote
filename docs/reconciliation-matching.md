@@ -125,6 +125,8 @@ Each share of an invoice can carry adjustments besides the payment (code, amount
 
 Each leg of a transfer is booked on its own bank date against the transit account, so between the two dates the transit account holds the amount. `transfers.Leg` is one line on the transit account: `voucher`, `bank_transaction` (the row its voucher names, `""` when it names none), `bank_account` (that row's bank account), `date`, `direction` (`in` for a debit, money on its way from a bank account; `out` for a credit) and `amount`. `transfers.open_legs(legs, window)` returns the legs no other leg takes out again: two legs close each other when they are of different bank accounts (a leg without a bank account pairs with any), in opposite directions, of the same amount and currency, and at most `window` days apart. The pairs nearest in time are taken first, and each leg closes at most one other; the open legs come in the order of their dates.
 
+**By terms.** `allocation.by_terms(amount, terms)` gives what an invoice receives (its share with the discount) to the terms of its payment schedule, `terms` being (payment term, outstanding amount) in due order: each term at most its outstanding amount, the earliest first; what no term takes comes back with the term `""`, and a term that takes nothing is left out. Posting names these terms in the references of the payment.
+
 ## Rows, states and groups
 
 **State.** Where several apply, the first of these:
@@ -165,7 +167,7 @@ Every view model is a dict that `json.dumps` accepts. Dates are ISO texts (`"202
 
 **group**: `code`, `label` (English source text), `count`.
 
-**list**: `groups` (list of group), `rows` (list of row), `notes` (list of sentence: `too_many_rows`, `too_many_invoices`, `too_many_vouchers`, see below).
+**list**: `groups` (list of group), `rows` (list of row), `notes` (list of sentence: `too_many_rows`, `too_many_invoices`, `too_many_vouchers`, `too_many_discounts`, see below).
 
 **field**: `fieldname` (a field of the structured bank data), `label` (its English label), `value` (fact). A row lists every field of the app in the order of the app, also those the site does not have.
 
@@ -265,6 +267,7 @@ Every view model is a dict that `json.dumps` accepts. Dates are ISO texts (`"202
 | `too_many_rows` | `More than {limit} bank transactions are open in this date range; only the first {limit} are shown. Narrow the date range.` |
 | `too_many_invoices` | `There are more than {limit} open invoices, so invoices may be missing among the candidates. Set an invoice pattern in the Reconciliation Settings or settle old invoices first.` |
 | `too_many_vouchers` | `There are more than {limit} uncleared payments and journal entries around this date, so some may be missing among the candidates. Reconcile the older ones first.` |
+| `too_many_discounts` | `More than {limit} open invoices match an amount less an early payment discount; the reason is given only for the first {limit}. Narrow the date range.` |
 | `too_many_legs` | `Only the latest {limit} entries on the transit account are checked for open legs.` |
 | `period_open` | `The bank date {date} is in an open period.` |
 | `accounts_frozen` | `The accounts of {company} are frozen up to {date}. Ask a person who may post in frozen periods, or ask for the date to be moved.` |
@@ -280,8 +283,24 @@ Every view model is a dict that `json.dumps` accepts. Dates are ISO texts (`"202
 
 `views.shown(preview, checks)` adds the checks and the digest; `views.digest` computes the digest, `views.failed` returns the checks that did not pass. `views.duplicate_names` finds possible duplicates from (name, bank account, transaction id) as a query returns them.
 
-**discount**: `invoice`, `amount` (the discount of the invoice), `until` (its last day), `parts` (list of discount_part, by rate, the higher first).
+**discount**: the early payment discount of one invoice of a payment (`views.KEYS["discount"]`, in this order).
 
-**discount_part**: `account` (of the net part: the discount account, or the account of the invoice line), `tax_accounts` (the tax accounts corrected, two for a reverse charge or an acquisition), `rate`, `amount` (the part of the discount), `net`, `tax` (on each of the tax accounts).
+| Key | Value |
+|---|---|
+| `invoice` | the name of the invoice |
+| `amount` | the discount of the invoice, an amount text |
+| `until` | the last day of the discount, ISO date |
+| `parts` | list of discount_part, one per group of lines with the same taxes, the higher rate first |
+
+**discount_part**: one group of lines of an invoice (`views.KEYS["discount_part"]`, in this order).
+
+| Key | Value |
+|---|---|
+| `account` | the account of the net part: the discount account of the row of the settings, or the account of the invoice line for reverse charge |
+| `tax_accounts` | list of texts: the tax accounts corrected; empty without tax, two for reverse charge or an intra-community acquisition (the one that adds first) |
+| `rate` | the rate in percent as an amount text, `"0.00"` without tax |
+| `amount` | the part of the discount on this group |
+| `net` | its net part |
+| `tax` | its tax, on each of the tax accounts (corrected the other way on the one that deducts) |
 
 A payment received debits the bank's ledger account and credits the party's account; a payment made debits the party's account and credits the bank. With an early payment discount, the party's line carries what the invoices are settled by (the payment plus the discounts) and the deduction lines book the discounts, debit for a payment received and credit for a payment made, except a tax row that deducts, which goes the other way. A bank entry books the unallocated amount between the bank's ledger account and the counter account: the fee account for a bank fee, the transit account for a transfer leg, the account the person chooses for a counter account.

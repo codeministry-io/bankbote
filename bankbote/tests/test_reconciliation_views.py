@@ -950,3 +950,16 @@ class DiscountPreviewTest(TestCase):
 		for code in (views.DISCOUNT_SETTLES, views.DISCOUNT_TAX_MONTH):
 			with self.subTest(code=code):
 				self.assertIn(views.TEMPLATES[code], views.TEXTS)
+
+
+class DiscountNoteTest(TestCase):
+	def test_too_many_invoices_for_the_reason_of_an_early_payment_discount_is_a_note_of_the_list(self):
+		self.assertEqual(
+			views.note(views.TOO_MANY_DISCOUNTS, limit="100"),
+			{
+				"code": "too_many_discounts",
+				"template": "More than {limit} open invoices match an amount less an early payment discount; "
+				"the reason is given only for the first {limit}. Narrow the date range.",
+				"params": {"limit": "100"},
+			},
+		)
