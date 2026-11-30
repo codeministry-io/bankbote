@@ -53,7 +53,9 @@ from bankbote.reconciliation.facts import (
 SETTINGS = "Reconciliation Settings"
 DISCOUNT_ACCOUNT = "Reconciliation Discount Account"
 PAGE_SIZE = 50
-MAX_ROWS = 500
+# The open rows one list reads, counts and ranks; with the index of invoices a row costs little, so this is far
+# above any month of a company and stays a bound for a range of years.
+MAX_ROWS = 5000
 MAX_INVOICES = 2000
 MAX_VOUCHERS = 200
 VOUCHER_DAYS = 60
@@ -160,6 +162,30 @@ class Site:
 	rows: list[BankRow] = field(default_factory=list)
 	raw: dict[str, dict] = field(default_factory=dict)
 	notes: list[dict] = field(default_factory=list)
+	capped: bool = False
+	_index: ranking.InvoiceIndex | None = None
+	_by_amount: dict | None = None
+	_service_rows: list = field(default_factory=list)
+
+	def index(self) -> ranking.InvoiceIndex:
+		if self._index is None:
+			self._index = ranking.InvoiceIndex(self.invoices, self.settings)
+		return self._index
+
+	def others(self, row: BankRow) -> list[BankRow]:
+		"""The rows that can be the other side of a transfer of the row: those of the same amount (a counter leg),
+		and those at a payment service (a pair, whose amounts may differ); for a row at a payment service, all."""
+		account = self.account(row.bank_account)
+		if account is not None and account.is_payment_service:
+			return self.rows
+		if self._by_amount is None:
+			service = {item.name for item in self.accounts if item.is_payment_service}
+			self._by_amount = {}
+			self._service_rows = [item for item in self.rows if item.bank_account in service]
+			for item in self.rows:
+				self._by_amount.setdefault(item.amount, []).append(item)
+		found = {item.name: item for item in (*self._by_amount.get(row.amount, ()), *self._service_rows)}
+		return list(found.values())
 
 	def account(self, name: str) -> OwnBankAccount | None:
 		return next((account for account in self.accounts if account.name == name), None)
@@ -356,6 +382,20 @@ def _open_rows(company: str, accounts: Sequence[str], start: date, end: date) ->
 		],
 		MAX_ROWS + 1,
 	)
+
+
+def _count_open(company: str, bank_account: str | None, start: date, end: date) -> int:
+	"""How many open rows the range has, beyond what one list reads. The company is the person's (check_access);
+	the count names no row."""
+	filters = {
+		"company": company,
+		"docstatus": 1,
+		"unallocated_amount": [">", 0],
+		"date": ["between", [start, end]],
+	}
+	if bank_account:
+		filters["bank_account"] = bank_account
+	return frappe.db.count(BANK_TRANSACTION, filters)
 
 
 def _service_ibans(company: str, accounts: Sequence[OwnBankAccount], end: date) -> frozenset[str]:
@@ -894,8 +934,7 @@ def read_site(company: str, start: date, end: date, *, with_candidates: bool = T
 		rows=[row for row in (_bank_row(values, meta) for values in found[:MAX_ROWS]) if row is not None],
 		raw={values.name: values for values in found[:MAX_ROWS]},
 	)
-	if len(found) > MAX_ROWS:
-		site.notes.append(views.note(views.TOO_MANY_ROWS, limit=str(MAX_ROWS)))
+	site.capped = len(found) > MAX_ROWS
 	if not with_candidates:
 		return site
 	site.parties = _parties(company, site.rows)
@@ -1020,10 +1059,10 @@ def _matches(row: BankRow, search: str) -> bool:
 
 def _assess(row: BankRow, site: Site) -> tuple[tuple[ranking.Ranked, ...], tuple[ranking.Reason, ...]]:
 	account = site.account(row.bank_account)
-	findings = transfers.find(row, site.accounts, site.rows, site.settings)
+	findings = transfers.find(row, site.accounts, site.others(row), site.settings)
 	ranked = ranking.candidates(
 		row,
-		invoices=site.invoices,
+		invoices=site.index(),
 		vouchers=site.vouchers.get(account.gl_account, []) if account else [],
 		parties=site.parties,
 		settings=site.settings,
@@ -1046,6 +1085,16 @@ def list_rows(
 	"""The list view: every group with its count and one page of the rows of ``group``, by default of the first
 	group that has rows."""
 	site = read_site(company, from_date, to_date)
+	in_range = [
+		row
+		for row in site.rows
+		if from_date <= row.date <= to_date and (not bank_account or row.bank_account == bank_account)
+	]
+	total = len(in_range)
+	notes = list(site.notes)
+	if site.capped:
+		total = _count_open(company, bank_account, from_date, to_date)
+		notes.insert(0, views.note(views.TOO_MANY_ROWS, total=str(total), limit=str(MAX_ROWS)))
 	shown = [
 		row
 		for row in site.rows
@@ -1075,7 +1124,8 @@ def list_rows(
 			)
 			for row in page
 		],
-		site.notes,
+		notes,
+		total,
 	)
 
 

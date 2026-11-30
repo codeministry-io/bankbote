@@ -61,7 +61,19 @@ INVALID_DECISION = "Decide whether the bank transaction is a duplicate or not."
 NO_DRAFT_OF_AN_ASSIGNMENT = "An existing voucher is assigned, not drafted. Choose another kind."
 UNDONE_CANCELLED = "Cancelled in the Reconciliation Workbench for bank transaction {0}. Reason: {1}"
 UNDONE_UNLINKED = "Unlinked from bank transaction {0} in the Reconciliation Workbench. Reason: {1}"
-CANCELLED_AS_DUPLICATE = "Cancelled in the Reconciliation Workbench as a duplicate of {0}."
+CANCELLED_AS_DUPLICATE = "Cancelled in the Reconciliation Workbench as a duplicate of {0}. Reason: {1}"
+DUPLICATE_REASON_MISSING = (
+	"Give a reason why the bank transaction is a duplicate. It is kept as a comment on the cancelled bank "
+	"transaction."
+)
+WILL_CANCEL = (
+	"Bank transaction {0} will be cancelled as a duplicate of {1}. It disappears from every list and cannot be "
+	"restored from the workbench; {1} stays."
+)
+WILL_KEEP = (
+	"Bank transaction {0} will be marked as not a duplicate of {1}. Both stay, and neither is flagged again "
+	"because of the other."
+)
 SETTLED_AS_NOT_A_DUPLICATE = "Settled in the Reconciliation Workbench as not a duplicate of {0}."
 
 
@@ -490,6 +502,15 @@ def _post(
 	return {"doctype": doctype, "name": voucher_name}
 
 
+def _touches_transit(company: str, doctype: str, name: str) -> bool:
+	"""Whether the voucher has a General Ledger line on the transit account of the company: then the transit
+	view of the page's header changed."""
+	transit = frappe.db.get_value(reading.SETTINGS, company, "transit_account")
+	return bool(transit) and bool(
+		frappe.db.exists("GL Entry", {"voucher_type": doctype, "voucher_no": name, "account": transit})
+	)
+
+
 def post(
 	name: str,
 	kind: str,
@@ -506,10 +527,13 @@ def post(
 	)
 	if "voucher" not in answer:
 		return answer
+	values = reading.find_row(name)
+	voucher = answer["voucher"]
 	return {
 		"ok": True,
-		"voucher": answer["voucher"],
-		"row": reading.detail_of(reading.find_row(name), proposals),
+		"voucher": voucher,
+		"row": reading.detail_of(values, proposals),
+		"transit_changed": _touches_transit(values.company, voucher["doctype"], voucher["name"]),
 	}
 
 
@@ -522,6 +546,7 @@ def post_many(items: object, check, proposals: Proposals = reading.NO_PROPOSALS)
 	if len(items) > MAX_ITEMS:
 		return refuse("too_many", TOO_MANY, MAX_ITEMS).answer()
 	results = []
+	transit_changed = False
 	for index, item in enumerate(items):
 		name = str(item.get("bank_transaction") or "")
 		try:
@@ -538,6 +563,7 @@ def post_many(items: object, check, proposals: Proposals = reading.NO_PROPOSALS)
 		except (frappe.PermissionError, frappe.DoesNotExistError) as error:
 			answer = refuse("not_permitted", NOT_PERMITTED, _message(error)).answer()
 		if answer["ok"]:
+			transit_changed = transit_changed or answer["transit_changed"]
 			results.append({"bank_transaction": name, "ok": True, "voucher": answer["voucher"]})
 		else:
 			results.append(
@@ -548,7 +574,7 @@ def post_many(items: object, check, proposals: Proposals = reading.NO_PROPOSALS)
 					"message": answer["message"],
 				}
 			)
-	return {"ok": True, "results": results}
+	return {"ok": True, "results": results, "transit_changed": transit_changed}
 
 
 # ---------------------------------------------------------------------------------------------------------------
@@ -650,10 +676,12 @@ def undo(
 	answer = _guarded("bankbote_undo", lambda: {"undone": _undo(name, doctype, voucher_name, mode, reason)})
 	if "undone" not in answer:
 		return answer
+	values = reading.find_row(name)
 	return {
 		"ok": True,
-		"row": reading.detail_of(reading.find_row(name), proposals),
+		"row": reading.detail_of(values, proposals),
 		"reversal_date": answer["undone"]["reversal_date"],
+		"transit_changed": mode == "cancel" and _touches_transit(values.company, doctype, voucher_name),
 	}
 
 
@@ -782,9 +810,12 @@ def _twins(values: dict) -> list[str]:
 	)
 
 
-def _settle(name: str, decision: str) -> dict:
+def _settle(name: str, decision: str, reason: object) -> dict:
 	if decision not in DECISIONS:
 		raise refuse("invalid_decision", INVALID_DECISION)
+	reason = reason.strip() if isinstance(reason, str) else ""
+	if decision == "is_duplicate" and not reason:
+		raise refuse("reason_missing", DUPLICATE_REASON_MISSING)
 	values = lock(name)
 	if name not in _states(values).duplicates:
 		raise refuse("not_a_possible_duplicate", NOT_A_POSSIBLE_DUPLICATE)
@@ -799,15 +830,32 @@ def _settle(name: str, decision: str) -> dict:
 	if not frappe.has_permission(BANK_TRANSACTION, "cancel", doc=name):
 		frappe.throw(_(CANCEL_NOT_ALLOWED), frappe.PermissionError)
 	row.cancel()
-	row.add_comment("Comment", _(CANCELLED_AS_DUPLICATE).format(twins))
+	row.add_comment("Comment", _(CANCELLED_AS_DUPLICATE).format(twins, reason))
 	return {"row": None}
 
 
-def settle_duplicate(name: str, decision: str, proposals: Proposals = reading.NO_PROPOSALS) -> dict:
+def duplicate_options(values: dict) -> dict:
+	"""What settling the row will do, in words, for the page to ask before it settles: the other rows with its
+	transaction id, the sentence for each decision, and that "is_duplicate" needs a reason."""
+	if values.name not in _states(values).duplicates:
+		return refuse("not_a_possible_duplicate", NOT_A_POSSIBLE_DUPLICATE).answer()
+	twins = _twins(values)
+	return {
+		"ok": True,
+		"twins": twins,
+		"reason_required": True,
+		"is_duplicate": _(WILL_CANCEL).format(values.name, ", ".join(twins)),
+		"not_a_duplicate": _(WILL_KEEP).format(values.name, ", ".join(twins)),
+	}
+
+
+def settle_duplicate(
+	name: str, decision: str, proposals: Proposals = reading.NO_PROPOSALS, reason: object = None
+) -> dict:
 	"""Settle a possible duplicate. "is_duplicate" cancels the row, which ERPNext offers for a Bank Transaction
 	and which takes it out of every list, with a comment that names its twins; "not_a_duplicate" tags it, a
 	durable mark of Frappe's own that anyone can see and remove in the desk, with a comment as well."""
-	answer = _guarded("bankbote_settle", lambda: _settle(name, decision))
+	answer = _guarded("bankbote_settle", lambda: _settle(name, decision, reason))
 	if "row" not in answer:
 		return answer
 	row = reading.detail_of(reading.find_row(answer["row"]), proposals) if answer["row"] else None

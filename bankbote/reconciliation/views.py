@@ -143,8 +143,8 @@ TEMPLATES = {
 	VOUCHER_STAYS_OPEN: "{amount} of {voucher} stays open for other bank transactions.",
 	COUNTER_LEG: "The other leg of this transfer is bank transaction {bank_transaction}.",
 	TOO_MANY_ROWS: (
-		"More than {limit} bank transactions are open in this date range; only the first {limit} are shown. "
-		"Narrow the date range."
+		"{total} bank transactions are open in this date range; the list counts and shows the first {limit} by "
+		"bank date. Narrow the date range to reach the others."
 	),
 	TOO_MANY_DISCOUNTS: (
 		"More than {limit} open invoices match an amount less an early payment discount; the reason is given only "
@@ -280,6 +280,7 @@ class ListView:
 	groups: list[GroupView]
 	rows: list[RowView]
 	notes: list[SentenceView]
+	total: int
 
 
 @dataclass(frozen=True)
@@ -329,6 +330,7 @@ class DetailView:
 	notes: list[SentenceView]
 	vouchers: list[VoucherView]
 	row_version: str
+	group: str | None
 
 
 @dataclass(frozen=True)
@@ -624,8 +626,9 @@ def row_view(row: BankRow, *, account: OwnBankAccount | None, proposal: bool, du
 	return _plain(_row(row, account, proposal=proposal, duplicate=duplicate))
 
 
-def list_view(groups: list[dict], rows: list[dict], notes: Sequence[dict] = ()) -> dict:
-	return {"groups": groups, "rows": rows, "notes": list(notes)}
+def list_view(groups: list[dict], rows: list[dict], notes: Sequence[dict] = (), total: int = 0) -> dict:
+	"""``total`` is the number of open rows in the chosen range, also beyond what the list counted."""
+	return {"groups": groups, "rows": rows, "notes": list(notes), "total": total}
 
 
 def _candidate(item: Ranked) -> CandidateView:
@@ -721,6 +724,7 @@ def detail_view(
 				for doctype, name, amount, created_here in vouchers
 			],
 			row_version=row_version,
+			group=row_group(view.state, has_candidates=bool(strong)),
 		)
 	)
 
