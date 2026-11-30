@@ -39,14 +39,22 @@ class HeaderTest(TestCase):
 					{
 						"name": NORTH,
 						"bank_accounts": [
-							{"name": "Giro Nord - Testbank", "label": "Giro Nord", "iban": "DE33…0101"},
+							{
+								"name": "Giro Nord - Testbank",
+								"label": "Giro Nord",
+								"iban": "DE33 1234 5678 0000 0001 01",
+							},
 							{"name": "Tagesgeld - Testbank", "label": "Tagesgeld", "iban": None},
 						],
 					},
 					{
 						"name": SOUTH,
 						"bank_accounts": [
-							{"name": "Giro Süd - Testbank", "label": "Giro Süd", "iban": "DE22…0202"},
+							{
+								"name": "Giro Süd - Testbank",
+								"label": "Giro Süd",
+								"iban": "DE22 1234 5678 0000 0002 02",
+							},
 						],
 					},
 				],
@@ -80,7 +88,7 @@ class HeaderTest(TestCase):
 	def test_no_company_set_up_yet(self):
 		self.assertEqual(header.build([], [], can_set_up=True), {"companies": [], "can_set_up": True})
 
-	def test_an_iban_in_groups_is_masked_and_a_blank_one_is_none(self):
+	def test_an_iban_is_shown_in_groups_of_four_and_a_blank_one_is_none(self):
 		built = header.build(
 			[{"company": NORTH}],
 			[
@@ -95,7 +103,8 @@ class HeaderTest(TestCase):
 			can_set_up=False,
 		)
 		self.assertEqual(
-			[account["iban"] for account in built["companies"][0]["bank_accounts"]], ["DE33…0101", None]
+			[account["iban"] for account in built["companies"][0]["bank_accounts"]],
+			["DE33 1234 5678 0000 0001 01", None],
 		)
 
 	def test_never_holds_a_full_iban(self):

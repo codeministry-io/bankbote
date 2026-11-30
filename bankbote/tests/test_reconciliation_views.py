@@ -198,7 +198,7 @@ class RowViewTest(TestCase):
 			},
 		)
 		self.assertEqual((value["unallocated"], value["allocated"]), ("1190.00", "0.00"))
-		self.assertEqual(value["iban"], {"known": True, "value": "DE60…0003"})
+		self.assertEqual(value["iban"], {"known": True, "value": "DE60 1234 5678 0000 0000 03"})
 		self.assertEqual(value["counterparty"], {"known": True, "value": "Example Customer"})
 		self.assertEqual(value["suggested_party"], {"known": True, "value": "10001"})
 		self.assertEqual(
@@ -217,6 +217,7 @@ class RowViewTest(TestCase):
 			{
 				"fieldname": "bankbote_end_to_end_id",
 				"label": "End-to-End Reference",
+				"kind": "text",
 				"value": {"known": True, "value": "E2E-1"},
 			},
 		)
@@ -341,8 +342,8 @@ class DetailTest(TestCase):
 		ranked = ranking.candidates(
 			row,
 			invoices=[
-				data.sales_invoice(outstanding=5.0),
-				data.sales_invoice(name="RE-2027-0001", outstanding=6.0),
+				data.sales_invoice(),
+				data.sales_invoice(name="RE-2027-0001"),
 			],
 			vouchers=[],
 			parties=data.PARTIES,
@@ -963,3 +964,119 @@ class DiscountNoteTest(TestCase):
 				"params": {"limit": "100"},
 			},
 		)
+
+
+class FieldKindTest(TestCase):
+	def fields(self, **values) -> dict:
+		value = views.row_view(data.row(**values), account=data.GIRO, proposal=False, duplicate=False)
+		return {field["fieldname"]: field for field in value["fields"]}
+
+	def test_an_amount_is_a_plain_value_of_the_kind_amount(self):
+		fields = self.fields(
+			fields=(("bankbote_original_currency", "USD"), ("bankbote_original_amount", "1234.50"))
+		)
+		self.assertEqual(fields["bankbote_original_amount"]["kind"], "amount")
+		self.assertEqual(fields["bankbote_original_amount"]["value"], {"known": True, "value": "1234.50"})
+		self.assertEqual(fields["bankbote_original_currency"]["kind"], "text")
+
+	def test_an_original_amount_without_its_currency_is_not_given(self):
+		"""The column of an amount holds 0 where nothing was delivered; only the currency tells the two apart."""
+		for currency in ("", UNKNOWN):
+			with self.subTest(currency=currency):
+				values = (("bankbote_original_amount", "0.00"),)
+				if currency == "":
+					values += (("bankbote_original_currency", ""),)
+				fields = self.fields(fields=values)
+				self.assertEqual(fields["bankbote_original_amount"]["value"], {"known": True, "value": ""})
+
+
+class FullTextTest(TestCase):
+	def test_the_description_and_the_reference_are_shown_as_the_bank_gave_them(self):
+		value = views.row_view(
+			data.row(description=f"Transfer from {data.CUSTOMER_IBAN} thanks", reference_number="RENT"),
+			account=data.GIRO,
+			proposal=False,
+			duplicate=False,
+		)
+		self.assertEqual(value["description"]["value"], f"Transfer from {data.CUSTOMER_IBAN} thanks")
+		self.assertEqual(value["reference"]["value"], "RENT")
+
+	def test_a_candidate_says_how_close_it_is(self):
+		ranked = ranking.candidates(
+			data.row(), invoices=[data.sales_invoice()], vouchers=[], parties=data.PARTIES, settings=SETTINGS
+		)
+		(candidate,) = views.detail_view(
+			data.row(),
+			account=data.GIRO,
+			ranked=ranked,
+			notes=(),
+			settings=SETTINGS,
+			proposal=False,
+			duplicate=False,
+		)["candidates"]
+		self.assertEqual(candidate["closeness"], 0)
+
+
+class CandidateSplitTest(TestCase):
+	"""The detail shows the strong candidates; the weak ones, whose only evidence is the party's IBAN and a date,
+	and the strong ones beyond the first ten wait behind a count."""
+
+	def detail(self, ranked):
+		return views.detail_view(
+			data.row(),
+			account=data.GIRO,
+			ranked=ranked,
+			notes=(),
+			settings=SETTINGS,
+			proposal=False,
+			duplicate=False,
+		)
+
+	def ranked(self, strong: int, weak: int):
+		invoices = [data.sales_invoice(name=f"S-{index:02}", outstanding=1190.0) for index in range(strong)]
+		invoices += [
+			data.sales_invoice(name=f"W-{index:02}", outstanding=11.9 * (index + 2)) for index in range(weak)
+		]
+		return ranking.candidates(
+			data.row(description="Payment"),
+			invoices=invoices,
+			vouchers=[],
+			parties=data.PARTIES,
+			settings=SETTINGS,
+		)
+
+	def test_the_strong_first_at_most_ten_and_the_rest_behind_a_count(self):
+		value = self.detail(self.ranked(12, 60))
+		keys_of("detail", value, self)
+		self.assertEqual((value["shown_count"], value["more_count"]), (10, 62))
+		self.assertEqual(len(value["candidates"]), 60)
+		self.assertEqual([item["weak"] for item in value["candidates"][9:13]], [False, False, False, True])
+		self.assertTrue(value["not_unique"])
+
+	def test_only_weak_candidates_are_not_shown_as_an_equal_first_rank(self):
+		value = self.detail(self.ranked(0, 60))
+		self.assertEqual((value["shown_count"], value["more_count"], value["not_unique"]), (0, 60, False))
+		self.assertEqual(len(value["candidates"]), 50)
+		self.assertTrue(all(item["weak"] for item in value["candidates"]))
+
+	def test_one_strong_candidate_is_unique_whatever_the_weak_ones(self):
+		value = self.detail(self.ranked(1, 5))
+		self.assertEqual((value["shown_count"], value["not_unique"], value["more_count"]), (1, False, 5))
+
+	def test_the_first_rank_shared_by_weak_candidates_only_is_no_question(self):
+		row = data.row(description="")
+		weak = ranking.candidates(
+			row,
+			invoices=[
+				data.sales_invoice(outstanding=5.0),
+				data.sales_invoice(name="RE-2027-0001", outstanding=6.0),
+			],
+			vouchers=[],
+			parties=data.PARTIES,
+			settings=SETTINGS,
+		)
+		self.assertFalse(self.detail(weak)["not_unique"])
+
+	def test_strong_candidates(self):
+		self.assertTrue(views.has_strong(self.ranked(1, 5)))
+		self.assertFalse(views.has_strong(self.ranked(0, 5)))

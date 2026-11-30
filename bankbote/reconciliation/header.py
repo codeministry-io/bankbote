@@ -1,14 +1,14 @@
 """The header of the Reconciliation Workbench, without Frappe: the companies a person may reconcile and the bank
-accounts of each, with the IBAN masked as everywhere else in Bankbote."""
+accounts of each, with the IBAN in full in groups of four as everywhere on the page."""
 
 from collections.abc import Iterable, Mapping
 
 from bankbote.reconciliation import facts
 
 
-def _masked(iban: str | None) -> str | None:
+def _grouped(iban: str | None) -> str | None:
 	"""A bank account without an IBAN, such as one of a payment service, has none to show."""
-	return facts.mask_iban(iban) if iban and iban.strip() else None
+	return facts.group_iban(iban) if iban and iban.strip() else None
 
 
 def build(
@@ -23,7 +23,7 @@ def build(
 				{
 					"name": account["name"],
 					"label": account["account_name"] or account["name"],
-					"iban": _masked(account["iban"]),
+					"iban": _grouped(account["iban"]),
 				}
 			)
 	return {

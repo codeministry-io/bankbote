@@ -74,12 +74,10 @@ def normalise_iban(iban: str) -> str:
 	return "".join(iban.split()).upper()
 
 
-def mask_iban(iban: str) -> str:
-	"""The first and the last four characters; a value too short to keep anything hidden is masked completely."""
+def group_iban(iban: str) -> str:
+	"""The IBAN in full, in upper case and in groups of four characters, as it is read and checked."""
 	normalised = normalise_iban(iban)
-	if len(normalised) <= 8:
-		return "…"
-	return f"{normalised[:4]}…{normalised[-4:]}"
+	return " ".join(normalised[start : start + 4] for start in range(0, len(normalised), 4))
 
 
 def _exact(instance: object, *names: str) -> None:

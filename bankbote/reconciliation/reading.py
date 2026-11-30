@@ -1029,7 +1029,7 @@ def _assess(row: BankRow, site: Site) -> tuple[tuple[ranking.Ranked, ...], tuple
 		settings=site.settings,
 		others=findings.candidates,
 	)
-	return ranked, findings.notes
+	return ranked, (*ranking.notes(row, site.parties), *findings.notes)
 
 
 def list_rows(
@@ -1058,7 +1058,7 @@ def list_rows(
 	for row in shown:
 		row = with_state(row, found)
 		state = views.row_state(row, proposal=row.name in found.proposals)
-		has_candidates = state == views.OPEN and bool(_assess(row, site)[0])
+		has_candidates = state == views.OPEN and views.has_strong(_assess(row, site)[0])
 		placed.append((row, views.row_group(state, has_candidates=has_candidates)))
 	counts = views.groups((code for _row, code in placed), with_proposals=proposals.available)
 	if group is None:

@@ -9,7 +9,7 @@ import re
 import string
 from collections import Counter
 from collections.abc import Iterable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date
 from decimal import Decimal
 
@@ -21,6 +21,7 @@ from bankbote.reconciliation.facts import (
 	PartyBankAccount,
 	PostedVoucher,
 	Settings,
+	group_iban,
 	has_value,
 	normalise_iban,
 )
@@ -37,6 +38,7 @@ PARTY_IBAN = "party_iban"
 WITHIN_PAYMENT_TERMS = "within_payment_terms"
 WITHIN_TRANSFER_WINDOW = "within_transfer_window"
 COUNTERPART_MISSING = "counterpart_missing"
+IBAN_OF_SEVERAL_PARTIES = "iban_of_several_parties"
 
 # English sentence templates; the desk translates the template and then fills in the parameters.
 TEMPLATES = {
@@ -52,6 +54,7 @@ TEMPLATES = {
 	WITHIN_PAYMENT_TERMS: "The bank date is on or before the due date {due_date}.",
 	WITHIN_TRANSFER_WINDOW: "The two dates are {days} days apart, within the window of {window} days.",
 	COUNTERPART_MISSING: "The counterpart of this transfer is missing: no transaction with a matching bank reference was found.",
+	IBAN_OF_SEVERAL_PARTIES: "The IBAN {iban} is recorded for several parties ({parties}), so it points to none of them.",
 }
 TEXTS = tuple(TEMPLATES.values())
 
@@ -73,6 +76,12 @@ TIERS = {
 	WITHIN_TRANSFER_WINDOW: 5,
 }
 _SUPPORTING = 5
+# A reason of a tier up to this one is evidence of the document itself: the row names it, its number or reference
+# is in the text, or its amount is the row's. A candidate with only the party's IBAN and a date is weak.
+_STRONG = 3
+# An invoice dated after the bank row is a candidate only this many days after it: a payment made before the
+# invoice was written. A later invoice of the same amount is the next one of a recurring bill.
+LATER_INVOICE_DAYS = 31
 
 INVOICE = "invoice"
 VOUCHER = "voucher"
@@ -113,7 +122,11 @@ def reason(code: str, **params: str) -> Reason:
 
 @dataclass(frozen=True)
 class Candidate:
-	"""A document that may settle the row: an open invoice, a posted voucher, or another bank row (a transfer leg
+	"""``closeness`` is how many days the document lies from the bank row (see closeness), ``later`` that an
+	invoice is dated after the bank row, ``gap`` how far its amount is from the row's unallocated amount; they
+	order candidates of the same evidence and are no reason.
+
+	A document that may settle the row: an open invoice, a posted voucher, or another bank row (a transfer leg
 	or the row of a payment service). ``amount`` is the outstanding amount of an invoice and the amount of
 	anything else."""
 
@@ -126,6 +139,9 @@ class Candidate:
 	party_type: str = ""
 	party: str = ""
 	party_name: str = ""
+	closeness: int = 0
+	later: bool = False
+	gap: Decimal = Decimal(0)
 
 	@property
 	def key(self) -> tuple[bool, ...]:
@@ -133,12 +149,21 @@ class Candidate:
 		tiers = {item.tier for item in self.reasons}
 		return tuple(tier in tiers for tier in range(1, _SUPPORTING + 1))
 
+	@property
+	def strong(self) -> bool:
+		"""Whether a reason is evidence of the document itself, not only of its party and its date."""
+		return any(item.tier is not None and item.tier <= _STRONG for item in self.reasons)
+
 
 @dataclass(frozen=True)
 class Ranked:
 	candidate: Candidate
 	rank: int
 	unique: bool
+
+	@property
+	def weak(self) -> bool:
+		return not self.candidate.strong
 
 
 def tokens(text: str) -> tuple[str, ...]:
@@ -173,12 +198,37 @@ def invoice_number(invoice: OpenInvoice, settings: Settings) -> str | None:
 	return number
 
 
-def parties_of_iban(row: BankRow, parties: Iterable[PartyBankAccount]) -> tuple[PartyBankAccount, ...]:
-	"""The bank accounts of parties whose IBAN is exactly the counterparty IBAN of the row."""
+def _accounts_of_iban(row: BankRow, parties: Iterable[PartyBankAccount]) -> tuple[PartyBankAccount, ...]:
 	if not has_value(row.counterparty_iban):
 		return ()
 	iban = normalise_iban(row.counterparty_iban)
 	return tuple(account for account in parties if normalise_iban(account.iban) == iban)
+
+
+def _several(accounts: Sequence[PartyBankAccount]) -> bool:
+	return len({(account.party_type, account.party) for account in accounts}) > 1
+
+
+def parties_of_iban(row: BankRow, parties: Iterable[PartyBankAccount]) -> tuple[PartyBankAccount, ...]:
+	"""The bank accounts of the one party whose IBAN is exactly the counterparty IBAN of the row; none when the IBAN
+	is recorded for several parties, because then it is evidence for none of them."""
+	accounts = _accounts_of_iban(row, parties)
+	return () if _several(accounts) else accounts
+
+
+def notes(row: BankRow, parties: Iterable[PartyBankAccount]) -> tuple[Reason, ...]:
+	"""A note when the counterparty IBAN of the row is recorded for several parties."""
+	accounts = _accounts_of_iban(row, parties)
+	if not _several(accounts):
+		return ()
+	named = dict.fromkeys(f"{account.party_name} ({account.party})" for account in accounts)
+	return (
+		reason(
+			IBAN_OF_SEVERAL_PARTIES,
+			iban=group_iban(normalise_iban(row.counterparty_iban)),
+			parties=", ".join(named),
+		),
+	)
 
 
 def _party_reasons(party_type: str, party: str, accounts: Sequence[PartyBankAccount]) -> list[Reason]:
@@ -189,6 +239,26 @@ def _party_reasons(party_type: str, party: str, accounts: Sequence[PartyBankAcco
 	][:1]
 
 
+def invoice_closeness(invoice: OpenInvoice, bank_date: date) -> int:
+	"""Days between the bank date and the time an invoice is usually paid: 0 from its posting date to its due date
+	(its posting date alone without one), otherwise the days to the nearer of the two. Both together predict
+	better than either: a payment falls between the invoice and its due date, an early one near the invoice, a
+	late one past the due date."""
+	if bank_date < invoice.posting_date:
+		return (invoice.posting_date - bank_date).days
+	end = max(invoice.due_date or invoice.posting_date, invoice.posting_date)
+	return max((bank_date - end).days, 0)
+
+
+def _placed(candidate: Candidate, row: BankRow) -> Candidate:
+	"""A candidate of transfers.py or a voucher with its distance in days and in amount from the row."""
+	return replace(
+		candidate,
+		closeness=abs((candidate.date - row.date).days),
+		gap=abs(candidate.amount - row.unallocated),
+	)
+
+
 def invoice_candidates(
 	row: BankRow, invoices: Iterable[OpenInvoice], parties: Iterable[PartyBankAccount], settings: Settings
 ) -> tuple[Candidate, ...]:
@@ -197,6 +267,8 @@ def invoice_candidates(
 	found = []
 	for invoice in invoices:
 		if invoice.direction != row.direction or invoice.currency != row.currency or invoice.outstanding <= 0:
+			continue
+		if (invoice.posting_date - row.date).days > LATER_INVOICE_DAYS:
 			continue
 		reasons = []
 		number = invoice_number(invoice, settings)
@@ -221,6 +293,9 @@ def invoice_candidates(
 				party_type=invoice.party_type,
 				party=invoice.party,
 				party_name=invoice.party_name,
+				closeness=invoice_closeness(invoice, row.date),
+				later=invoice.posting_date > row.date,
+				gap=abs(invoice.outstanding - row.unallocated),
 			)
 		)
 	return tuple(candidate for candidate in found if _qualifies(candidate))
@@ -266,13 +341,16 @@ def _qualifies(candidate: Candidate) -> bool:
 
 
 def rank(candidates: Iterable[Candidate]) -> tuple[Ranked, ...]:
-	"""The candidates with a reason in the fixed order: tier by tier, then the oldest date first. Candidates with
-	the same reasons share a rank and are not unique."""
+	"""The candidates with a reason in the fixed order: tier by tier; within the same reasons an invoice dated
+	after the bank row last, then the closest in time, the closest amount, and the document type and name.
+	Candidates with the same reasons share a rank and are not unique."""
 	qualified = sorted(
 		(candidate for candidate in candidates if _qualifies(candidate)),
 		key=lambda candidate: (
 			tuple(not has for has in candidate.key),
-			candidate.date,
+			candidate.later,
+			candidate.closeness,
+			candidate.gap,
 			candidate.doctype,
 			candidate.name,
 		),
@@ -298,7 +376,7 @@ def candidates(
 	return rank(
 		(
 			*invoice_candidates(row, invoices, parties, settings),
-			*voucher_candidates(row, vouchers, parties),
-			*others,
+			*(_placed(candidate, row) for candidate in voucher_candidates(row, vouchers, parties)),
+			*(_placed(candidate, row) for candidate in others),
 		)
 	)
