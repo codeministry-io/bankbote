@@ -117,6 +117,11 @@ class TranslationsTest(TestCase):
 		texts = set(ranking.TEXTS) | set(allocation.TEXTS) | set(discount.TEXTS) | set(views.TEXTS)
 		self.assertEqual(sorted(texts - self.german.keys()), [])
 
+	def test_every_label_of_the_facts_above_a_print(self):
+		labels = {label for facts in views.DOCUMENT_FACTS.values() for _fieldname, label, _kind in facts}
+		self.assertEqual(sorted(labels - set(views.TEXTS)), [])
+		self.assertEqual(sorted(labels - self.german.keys()), [])
+
 	def test_the_connections_group_of_the_bank_account(self):
 		self.assertIn("Statements", self.german)
 
