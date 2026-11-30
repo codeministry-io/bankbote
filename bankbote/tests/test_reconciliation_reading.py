@@ -884,3 +884,54 @@ class TransitTest(ReadingCase):
 		frappe.db.set_value("Reconciliation Settings", COMPANY, "transit_account", None)
 		value = self.as_user(s.ACCOUNTANT, api.transit, COMPANY)
 		self.assertEqual((value["account"], codes(value["notes"])), ("", ["no_transit_account"]))
+
+
+class WeakCandidatesInASiteTest(ReadingCase):
+	"""The shapes found with real data, on invented data: a card debit with many invoices of its party, an IBAN
+	recorded for two parties, a recurring bill."""
+
+	def test_a_debit_with_only_invoices_of_its_party_is_in_nothing_found_with_its_weak_candidates(self):
+		for amount in (12.0, 1200.0, 0.5):
+			s.purchase_invoice(amount, bill_no=f"C-{amount}")
+		name = s.bank_row(
+			self.site.giro, -49.99, description="CARD 4711 MARKETPLACE", iban=data.SUPPLIER_IBAN
+		)
+		detail = self.detail(name)
+		self.assertEqual((detail["shown_count"], detail["more_count"], detail["not_unique"]), (0, 3, False))
+		self.assertTrue(all(item["weak"] for item in detail["candidates"]))
+		(row,) = self.rows(group="nothing_found")["rows"]
+		self.assertEqual(row["name"], name)
+
+	def test_an_iban_of_two_parties_gives_a_note_and_no_candidate_by_party(self):
+		s.sales_invoice(77.0)
+		frappe.get_doc(
+			{
+				"doctype": "Bank Account",
+				"account_name": "Zweitkunde shared",
+				"bank": helpers.BANK,
+				"iban": data.CUSTOMER_IBAN,
+				"party_type": "Customer",
+				"party": s.OTHER_CUSTOMER,
+			}
+		).insert()
+		name = s.bank_row(self.site.giro, 12.0, description="Payment", iban=data.CUSTOMER_IBAN)
+		detail = self.detail(name)
+		self.assertEqual(detail["candidates"], [])
+		self.assertEqual(codes(detail["notes"]), ["iban_of_several_parties"])
+		self.assertNotIn(data.CUSTOMER_IBAN, json.dumps(detail))
+
+	def test_the_next_invoice_of_a_recurring_bill_is_no_candidate_for_last_years_row(self):
+		s.sales_invoice(119.0, days_ago=5)
+		name = s.bank_row(self.site.giro, 119.0, description="Monthly fee", days_ago=370)
+		self.assertEqual(self.detail(name)["candidates"], [])
+
+	def test_the_description_shows_an_iban_masked(self):
+		name = s.bank_row(self.site.giro, -7.5, description=f"SEPA {data.CUSTOMER_IBAN} fee")
+		self.assertEqual(self.detail(name)["row"]["description"]["value"], "SEPA DE60…0003 fee")
+		self.assertNotIn(data.CUSTOMER_IBAN, json.dumps(self.rows(group="nothing_found")))
+
+	def test_an_original_amount_not_given_is_empty(self):
+		name = s.bank_row(self.site.giro, -7.5)
+		fields = {field["fieldname"]: field for field in self.detail(name)["row"]["fields"]}
+		self.assertEqual(fields["bankbote_original_amount"]["value"], {"known": True, "value": ""})
+		self.assertEqual(fields["bankbote_original_amount"]["kind"], "amount")
