@@ -1,5 +1,6 @@
 package com.encircle360.oss.bankbote.config;
 
+import com.encircle360.oss.bankbote.account.AccountKey;
 import com.encircle360.oss.bankbote.account.Iban;
 import com.encircle360.oss.bankbote.config.BankboteProperties.Account;
 import com.encircle360.oss.bankbote.config.BankboteProperties.Hibiscus;
@@ -82,12 +83,7 @@ public class BankboteConfiguration {
         properties.targets().stream().map(BankboteConfiguration::client).toList();
     List<Route> routes =
         properties.accounts().stream()
-            .map(account ->
-                new Route(
-                    account.paypal() == null
-                        ? Iban.parse(account.iban())
-                        : PayPalSource.key(account.paypal(), account.currency()),
-                    account.target()))
+            .map(account -> new Route(key(account), account.target()))
             .toList();
     Statements statements = properties.statements();
     Delivery delivery =
@@ -168,6 +164,16 @@ public class BankboteConfiguration {
       names.add(taken.add(name) ? name : name + "-" + (i + 1));
     }
     return names;
+  }
+
+  /** The key of a configured account, which {@link ConfigurationCheck} has found valid. */
+  private static AccountKey key(Account account) {
+    if (account.paypal() != null) {
+      return PayPalSource.key(account.paypal(), account.currency());
+    }
+    return account.accountNumber() != null
+        ? HibiscusSource.accountNumber(account.accountNumber())
+        : Iban.parse(account.iban());
   }
 
   private static ErpNextClient client(Target target) {

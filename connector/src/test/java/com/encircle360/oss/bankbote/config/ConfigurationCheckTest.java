@@ -133,6 +133,56 @@ class ConfigurationCheckTest {
   }
 
   @Test
+  void acceptsAnAccountOfHibiscusServerKnownByItsAccountNumber() {
+    assertThat(
+            problems(
+                properties(
+                    List.of(target("company-a", "https://erp-a.example.com")),
+                    List.of(
+                        new Account(A1, "company-a"),
+                        Account.withNumber("9999 1234 5678 0001", "company-a"),
+                        Account.withNumber("ab12", "company-a")))))
+        .isEmpty();
+  }
+
+  @Test
+  void refusesMalformedAccountNumbersWithoutRepeatingThem() {
+    List<String> problems =
+        problems(
+            properties(
+                List.of(target("company-a", "https://erp-a.example.com")),
+                List.of(
+                    new Account(A1, "9999123456780001", null, null, "company-a"),
+                    Account.withNumber("9999-1234-5678-0001", "company-a"),
+                    Account.withNumber("PAYPAL:AB2CDEFGH3JMN:EUR", "company-a"),
+                    Account.withNumber("de17 1234 5678 0000 0000 01", "company-a"),
+                    Account.withNumber(" ", "company-a"),
+                    new Account(null, "9999123456780002", null, "EUR", "company-a"),
+                    Account.withNumber("9999123456780003", null),
+                    Account.withNumber("9999123456780004", "company-x"),
+                    Account.withNumber("9999123456780005", "company-a"),
+                    Account.withNumber("9999 1234 5678 0005", "company-a"))));
+
+    assertThat(problems)
+        .containsExactly(
+            "bankbote.accounts[0] has both iban and account-number; an account has exactly one",
+            "bankbote.accounts[1].account-number: not a valid account number: only letters A to Z"
+                + " and digits are allowed, in segments separated by colons",
+            "bankbote.accounts[2].account-number: not an account number of Hibiscus Server: only"
+                + " letters A to Z and digits are allowed, without colons",
+            "bankbote.accounts[3].account-number: not an account number of Hibiscus Server: it is"
+                + " an IBAN",
+            "bankbote.accounts[4].account-number: not a valid account number: length must be"
+                + " between 1 and 30 characters",
+            "bankbote.accounts[5].currency belongs to a PayPal account only",
+            "bankbote.accounts[6].target is missing",
+            "bankbote.accounts[7] (99…04) is mapped to the unknown target company-x",
+            "bankbote.accounts: the account 99…05 is mapped 2 times");
+    assertThat(String.join("\n", problems))
+        .doesNotContain("99991234", "9999-1234", "AB2CDEFGH3JMN");
+  }
+
+  @Test
   void refusesMalformedAccounts() {
     assertThat(
             problems(

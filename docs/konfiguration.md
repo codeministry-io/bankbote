@@ -6,7 +6,7 @@ Bankbote liest seine Konfiguration wie jede Spring-Boot-Anwendung, aus drei Quel
 2. aus Umgebungsvariablen wie `BANKBOTE_LOOKBACK_DAYS=30`;
 3. aus `--bankbote.…=…` beim Start.
 
-Eine höhere Quelle überschreibt einen einzelnen Schlüssel einer niedrigeren. **Listen** wie `bankbote.targets` und `bankbote.accounts` überschreibt sie dagegen ganz: Spring bindet eine Liste vollständig aus der höchsten Quelle, die einen ihrer Einträge nennt, und mischt nicht. IBAN und Ziel eines Kontos müssen deshalb aus derselben Quelle kommen; am einfachsten steht jede Liste ganz in der Datei oder ganz in Umgebungsvariablen:
+Eine höhere Quelle überschreibt einen einzelnen Schlüssel einer niedrigeren. **Listen** wie `bankbote.targets` und `bankbote.accounts` überschreibt sie dagegen ganz: Spring bindet eine Liste vollständig aus der höchsten Quelle, die einen ihrer Einträge nennt, und mischt nicht. IBAN oder Kontonummer und Ziel eines Kontos müssen deshalb aus derselben Quelle kommen; am einfachsten steht jede Liste ganz in der Datei oder ganz in Umgebungsvariablen:
 
 ```bash
 BANKBOTE_ACCOUNTS_0_IBAN=DE17123456780000000001
@@ -38,7 +38,7 @@ Action:
 Correct the configuration under bankbote.*; every key is described in docs/konfiguration.md.
 ```
 
-Die Meldungen nennen Schlüssel, Pfade und maskierte IBANs, nie den Inhalt einer Datei. Fehler am Probe-Port und ein gesetzter `management.server.*` werden schon geprüft, bevor der Server angelegt wird, und erscheinen deshalb für sich, vor den übrigen.
+Die Meldungen nennen Schlüssel, Pfade und maskierte IBANs und Kontonummern, nie den Inhalt einer Datei. Fehler am Probe-Port und ein gesetzter `management.server.*` werden schon geprüft, bevor der Server angelegt wird, und erscheinen deshalb für sich, vor den übrigen.
 
 ## Allgemein
 
@@ -52,7 +52,7 @@ Die Meldungen nennen Schlüssel, Pfade und maskierte IBANs, nie den Inhalt einer
 
 ## Hibiscus Server
 
-Ohne `bankbote.hibiscus` startet Bankbote nur, wenn [PayPal](#paypal) konfiguriert ist; dann gibt es keine Konten mit IBAN und keine Kontoauszüge.
+Ohne `bankbote.hibiscus` startet Bankbote nur, wenn [PayPal](#paypal) konfiguriert ist; dann gibt es keine Konten mit `iban` oder `account-number` und keine Kontoauszüge.
 
 | Schlüssel | Vorgabe | Bedeutung und Prüfung |
 |---|---|---|
@@ -107,18 +107,19 @@ Mindestens ein Ziel ist nötig.
 
 ## Konten
 
-Ein Konto ist entweder ein Konto mit IBAN beim Hibiscus Server oder eine Währung eines PayPal-Geschäftskontos, nie beides.
+Ein Konto ist ein Konto beim Hibiscus Server, mit seiner IBAN oder, wenn es keine hat, mit seiner Kontonummer, oder eine Währung eines PayPal-Geschäftskontos. Es hat genau eines von `iban`, `account-number` und `paypal`.
 
 | Schlüssel | Bedeutung und Prüfung |
 |---|---|
 | `bankbote.accounts[n].iban` | IBAN des Kontos, mit oder ohne Leerzeichen; muss gültig sein. Braucht `bankbote.hibiscus` |
-| `bankbote.accounts[n].paypal` | statt `iban`: die Händler-ID eines unter `bankbote.paypal.merchants` konfigurierten Geschäftskontos |
+| `bankbote.accounts[n].account-number` | statt `iban`, für ein Konto, das der Hibiscus Server ohne IBAN hält, etwa ein Kartenkonto: seine Kontonummer, wie der Server sie nennt (`kontonummer`), mit oder ohne Leerzeichen. Höchstens 30 Zeichen aus `A`–`Z` und Ziffern, ohne Doppelpunkt, keine IBAN. Braucht `bankbote.hibiscus`. In ERPNext steht dieselbe Nummer im Feld *Bank Account No* (`bank_account_no`) des Bankkontos, siehe [Betrieb](betrieb.md#ein-konto-ohne-iban) |
+| `bankbote.accounts[n].paypal` | statt `iban` und `account-number`: die Händler-ID eines unter `bankbote.paypal.merchants` konfigurierten Geschäftskontos |
 | `bankbote.accounts[n].currency` | nur mit `paypal`: die Währung, ISO 4217 in Großbuchstaben mit fester Zahl von Nachkommastellen, etwa `EUR` |
 | `bankbote.accounts[n].target` | Name eines konfigurierten Ziels |
 
-Jede IBAN und jedes Paar aus Händler und Währung darf nur einmal vorkommen, auch nicht einmal je Ziel. Mindestens ein Konto ist nötig. Konten des Hibiscus Servers und Währungen eines Händlers, die hier fehlen, liefert Bankbote nirgendwohin; sie stehen als nicht zugeordnet im Bericht. In ERPNext gehört zu einem PayPal-Konto ein Bankkonto des Unternehmens ohne IBAN mit `PAYPAL:<HÄNDLER-ID>:<WÄHRUNG>` im Feld *Bank Account No* (`bank_account_no`), siehe [PayPal](paypal.md#einrichten-in-erpnext).
+Jede IBAN, jede Kontonummer und jedes Paar aus Händler und Währung darf nur einmal vorkommen, auch nicht einmal je Ziel. Eine Kontonummer ist für Bankbote ein Geheimnis wie eine IBAN: Meldungen beim Start, Log und Health-Endpunkt zeigen sie nur maskiert, eine Kartennummer etwa als `99…01`. Mindestens ein Konto ist nötig. Konten des Hibiscus Servers und Währungen eines Händlers, die hier fehlen, liefert Bankbote nirgendwohin; sie stehen als nicht zugeordnet im Bericht. In ERPNext gehört zu einem PayPal-Konto ein Bankkonto des Unternehmens ohne IBAN mit `PAYPAL:<HÄNDLER-ID>:<WÄHRUNG>` im Feld *Bank Account No* (`bank_account_no`), siehe [PayPal](paypal.md#einrichten-in-erpnext).
 
-Als Umgebungsvariablen kommt die ganze Liste aus ihnen, Konten mit IBAN und PayPal-Konten zusammen:
+Als Umgebungsvariablen kommt die ganze Liste aus ihnen, Konten mit IBAN, Konten mit Kontonummer und PayPal-Konten zusammen:
 
 ```bash
 BANKBOTE_ACCOUNTS_0_IBAN=DE17123456780000000001
@@ -126,6 +127,17 @@ BANKBOTE_ACCOUNTS_0_TARGET=unternehmen-a
 BANKBOTE_ACCOUNTS_1_PAYPAL=AB2CDEFGH3JMN
 BANKBOTE_ACCOUNTS_1_CURRENCY=EUR
 BANKBOTE_ACCOUNTS_1_TARGET=unternehmen-a
+BANKBOTE_ACCOUNTS_2_ACCOUNT_NUMBER=9999123456780001
+BANKBOTE_ACCOUNTS_2_TARGET=unternehmen-a
+```
+
+In der Datei:
+
+```yaml
+bankbote:
+  accounts:
+    - account-number: 9999 1234 5678 0001   # Kartenkonto von A, ohne IBAN
+      target: unternehmen-a
 ```
 
 ## Kontoauszüge

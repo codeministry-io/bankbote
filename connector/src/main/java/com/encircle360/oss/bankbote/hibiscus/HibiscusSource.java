@@ -1,6 +1,8 @@
 package com.encircle360.oss.bankbote.hibiscus;
 
 import com.encircle360.oss.bankbote.account.AccountKey;
+import com.encircle360.oss.bankbote.account.AccountNumber;
+import com.encircle360.oss.bankbote.account.Iban;
 import com.encircle360.oss.bankbote.source.SourceAccount;
 import com.encircle360.oss.bankbote.source.SourceEntries;
 import com.encircle360.oss.bankbote.source.SourceEntries.Unreadable;
@@ -13,6 +15,7 @@ import java.time.LocalDate;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 import java.util.regex.Pattern;
 import tools.jackson.databind.JsonNode;
 
@@ -24,6 +27,9 @@ import tools.jackson.databind.JsonNode;
  * <p>The beans hold every column of a transaction, among them {@code flags} with {@code
  * FLAG_NOTBOOKED}, which marks a pending transaction. The XML-RPC service {@code umsatz.list} does
  * not return the flags, which is why Bankbote reads the beans.
+ *
+ * <p>An account is known by its IBAN. One that Hibiscus holds without an IBAN, such as a card
+ * account, is known by its {@code kontonummer}, see {@link #accountNumber(String)}.
  */
 public final class HibiscusSource implements TransactionSource {
 
@@ -54,15 +60,56 @@ public final class HibiscusSource implements TransactionSource {
   public List<SourceAccount> accounts() throws SourceException {
     List<SourceAccount> accounts = new ArrayList<>();
     for (JsonNode node : client.list("hibiscus/konto/list")) {
-      accounts.add(new SourceAccount(text(node, "id"), text(node, "iban"), text(node, "waehrung")));
+      String id = text(node, "id");
+      String iban = text(node, "iban");
+      String currency = text(node, "waehrung");
+      Optional<AccountNumber> number =
+          iban.isBlank() ? plainNumber(text(node, "kontonummer")) : Optional.empty();
+      accounts.add(
+          number
+              .map(known -> SourceAccount.withNumber(id, known, currency))
+              .orElseGet(() -> new SourceAccount(id, iban, currency)));
     }
     return accounts;
   }
 
-  /** Hibiscus Server knows accounts by their IBAN; an account without one is never routed. */
+  /**
+   * The key of an account that Hibiscus Server holds without an IBAN: its {@code kontonummer} in
+   * upper case and without blanks, one segment of letters and digits. A colon is refused, so that
+   * no account of Hibiscus can carry the key of an account of another source, and so is an IBAN,
+   * which identifies an account only as the IBAN of the account.
+   *
+   * @throws IllegalArgumentException with a reason that never repeats the value
+   */
+  public static AccountNumber accountNumber(String text) {
+    AccountNumber number = AccountNumber.parse(text);
+    if (number.value().contains(":")) {
+      throw new IllegalArgumentException(
+          "not an account number of Hibiscus Server: only letters A to Z and digits are allowed,"
+              + " without colons");
+    }
+    if (Iban.tryParse(number.value()).isPresent()) {
+      throw new IllegalArgumentException("not an account number of Hibiscus Server: it is an IBAN");
+    }
+    return number;
+  }
+
+  /** An account whose number cannot be its key has none and is never routed. */
+  private static Optional<AccountNumber> plainNumber(String text) {
+    try {
+      return Optional.of(accountNumber(text));
+    } catch (IllegalArgumentException e) {
+      return Optional.empty();
+    }
+  }
+
+  /**
+   * Hibiscus Server holds accounts known by their IBAN and, without one, by a plain account number;
+   * a number in segments belongs to another source.
+   */
   @Override
   public boolean mayHold(AccountKey key) {
-    return key.kind() == AccountKey.Kind.IBAN;
+    return key.kind() == AccountKey.Kind.IBAN || !key.value().contains(":");
   }
 
   /**

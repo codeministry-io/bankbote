@@ -141,6 +141,56 @@ class BankboteConfigurationTest {
   }
 
   @Test
+  void bindsAnAccountKnownByItsAccountNumberFromEnvironmentVariables() {
+    BankboteProperties properties =
+        bind(
+            Map.of(
+                "BANKBOTE_ACCOUNTS_0_IBAN", "DE17123456780000000001",
+                "BANKBOTE_ACCOUNTS_0_TARGET", "company-a",
+                "BANKBOTE_ACCOUNTS_1_ACCOUNT_NUMBER", "9999123456780001",
+                "BANKBOTE_ACCOUNTS_1_TARGET", "company-a"));
+
+    assertThat(properties.accounts())
+        .containsExactly(
+            new Account("DE17123456780000000001", "company-a"),
+            Account.withNumber("9999123456780001", "company-a"));
+    assertThat(properties.accounts().get(1).accountNumber()).isEqualTo("9999123456780001");
+    assertThat(properties.accounts().get(1).iban()).isNull();
+  }
+
+  @Test
+  void buildsTheCoordinatorWithAnAccountKnownByItsAccountNumber() throws Exception {
+    Path pem = TestCertificate.create(dir, "hibiscus").pem();
+    Path file = Files.writeString(dir.resolve("secret"), "x");
+    Duration ten = Duration.ofSeconds(10);
+    BankboteProperties properties =
+        new BankboteProperties(
+            14,
+            null,
+            "Europe/Berlin",
+            "-",
+            Duration.ZERO,
+            new Hibiscus(URI.create("https://127.0.0.1:1"), pem, "admin", file, ten, ten),
+            List.of(
+                new Target(
+                    "company-a",
+                    URI.create("https://erp-a.example.com"),
+                    file,
+                    file,
+                    null,
+                    false,
+                    ten,
+                    ten)),
+            List.of(
+                new Account("DE17123456780000000001", "company-a"),
+                Account.withNumber("9999 1234 5678 0001", "company-a")));
+
+    try (RunCoordinator coordinator = new BankboteConfiguration().runCoordinator(properties)) {
+      assertThat(coordinator.running()).isFalse();
+    }
+  }
+
+  @Test
   void refusesAnInvalidConfiguration() {
     BankboteProperties properties =
         new BankboteProperties(14, null, "Europe/Berlin", "-", Duration.ZERO, null, null, null);

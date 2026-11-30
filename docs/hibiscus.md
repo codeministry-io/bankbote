@@ -80,6 +80,21 @@ Das Lesen ist ein eigener kleiner Client über `java.net.http` mit dem Baummodel
 
 Ein Umsatz, der sich nicht sicher lesen lässt, wird nie geliefert und in der Zusammenfassung als fehlgeschlagen gezählt; der Grund steht im Log, ohne Inhalt des Umsatzes.
 
+## Konten ohne IBAN
+
+Hibiscus hält auch Konten, die keine IBAN haben, etwa ein Kartenkonto. Bankbote erkennt ein solches Konto an seiner Kontonummer und liefert es wie jedes andere, siehe [Architektur](architektur.md#kontoschlüssel) und [Betrieb](betrieb.md#ein-konto-ohne-iban).
+
+- `hibiscus/sql/mysql-create.sql` (2.12.4, `2f610866`), Tabelle `konto`: `kontonummer VARCHAR(16) NOT NULL`, `unterkonto varchar(30) null`, `blz VARCHAR(15) NOT NULL`, `iban VARCHAR(40) NULL`, `bic VARCHAR(15) NULL`. Jedes Konto hat also eine Kontonummer, aber nicht jedes eine IBAN, und eindeutig ist in der Tabelle nur `id`: Zwei Konten können dieselbe Kontonummer tragen, bei zwei Banken oder mit verschiedenem `unterkonto`.
+- `JsonUtil` lässt eine leere Spalte weg (siehe oben): Ein Konto ohne IBAN hat in `konto/list` weder `iban` noch `bic`, aber `kontonummer` und `blz`. Gegen den laufenden Server geprüft, siehe [unten](#gegen-einen-laufenden-server-geprüft).
+
+**Regel in Bankbote:** Ist `iban` leer, ist die `kontonummer` der Schlüssel des Kontos, in Großbuchstaben und ohne Leerraum, wenn sie nur aus `A`–`Z` und Ziffern besteht und keine gültige IBAN ist; sonst hat das Konto keinen Schlüssel und kann nicht zugeordnet werden. Steht in `iban` etwas, gilt nur das, auch wenn es keine gültige IBAN ist. Bankleitzahl und Unterkonto gehören nicht zum Schlüssel; zwei Konten des Servers mit derselben Kontonummer und ohne IBAN bekommen beide nichts, und der Bericht nennt es.
+
+**An einem Hibiscus Server 2.13 mit dem Kartenkonto einer Bank beobachtet, nicht aus dem Quelltext belegt und nicht in einem Test nachgestellt, der eine Bank braucht:**
+
+- Das Kartenkonto steht in `konto/list` mit `id`, `kontonummer` (der Kartennummer), `blz`, `kundennummer`, `bezeichnung`, `name`, `waehrung` und `passport_class`, ohne `iban` und `bic`.
+- Seine Umsätze tragen nur `id`, `konto_id`, `datum`, `valuta`, `betrag`, `art`, `zweck` und `checksum`: keine `txid`, kein `empfaenger_name` oder `empfaenger_konto`, keine `customerref`, keine `primanota`, keinen `gvcode`. Bankbote liest daraus Buchungstag, Valuta, Betrag, Zweck und Art; die `transaction_id` ist von der Art `c` mit leerem Gegenkonto ([Architektur](architektur.md#konten-ohne-iban)), und `reference_number`, `bank_party_name` und die Felder des Gegenkontos bleiben in ERPNext leer. `checksum` liest Bankbote nicht.
+- ⚠️ **Ob ein Kartenumsatz noch vorgemerkt ist, zeigt der Server nicht:** `flags` fehlt auch bei einem Umsatz, den die Bank noch nicht gebucht hat. Bankbote hält ihn deshalb für gebucht und liefert ihn. Ändert die Bank beim Buchen Tag, Valuta, Betrag oder Zweck, kommt der gebuchte Umsatz als weiterer an, und der vorgemerkte bleibt in ERPNext stehen, bis ihn jemand storniert. Die Regel „Ein vorgemerkter Umsatz wird nie geliefert“ gilt für ein Kartenkonto also nur so weit, wie der Server vorgemerkte Umsätze kennzeichnet. Sobald er sie mit `FLAG_NOTBOOKED` liefert, greift die Regel unter [Vorgemerkte Umsätze](#vorgemerkte-umsätze) ohne Änderung an Bankbote.
+
 ## Vorgemerkte Umsätze
 
 - `hibiscus/src/de/willuhn/jameica/hbci/rmi/Umsatz.java`: `FLAG_NOTBOOKED = 1 << 1`, gespeichert in der Spalte `flags`.
@@ -156,7 +171,7 @@ Hibiscus ruft elektronische Kontoauszüge (PDF) über FinTS ab und legt jeden al
 
 Bankbote schickt `statement_year` und `statement_number` deshalb nur für einen Pfad unter dem Ordner des Kontos der Form `<Jahr>/<Jahr>-<Nummer>.<pdf|sta|iso>`, in dem beide Jahre gleich und vierstellig sind und die Nummer genau so geschrieben ist, wie `%03d` sie schreibt, und mindestens 1 ist (`statements/StatementNumber`, geprüft in `StatementNumberTest`). Jeder andere Pfad, auch einer mit `-00001`, mit großgeschriebener Endung oder mit einer weiteren Ebene, schickt keinen der beiden Werte. Die Nummer ist die, die Hibiscus führt: Hat die Bank keine geliefert, ist sie geschätzt oder `1`, und Bankbote kann das am Namen nicht erkennen. Die Kennung eines Auszugs bleibt sein Inhalt, nie Jahr und Nummer.
 
-**Was Bankbote daraus macht:** Die erste Ebene unter dem Verzeichnis ist die IBAN des Kontos, alles darunter gehört zu diesem Konto. Bankbote vergleicht den Namen des Ordners nach Normalisierung mit der IBAN, also auch mit Leerzeichen oder Kleinbuchstaben. Ordner-Vorlage und Ablageort müssen deshalb bleiben, wie sie sind, oder mit `${iban}` beginnen; ein Konto ohne IBAN landet in einem Ordner mit seiner Kontonummer, den Bankbote keinem Konto zuordnet und als Datei ohne Konto meldet.
+**Was Bankbote daraus macht:** Die erste Ebene unter dem Verzeichnis ist die IBAN des Kontos, alles darunter gehört zu diesem Konto. Bankbote vergleicht den Namen des Ordners nach Normalisierung mit der IBAN, also auch mit Leerzeichen oder Kleinbuchstaben. Ordner-Vorlage und Ablageort müssen deshalb bleiben, wie sie sind, oder mit `${iban}` beginnen; ein Konto ohne IBAN landet in einem Ordner mit seiner Kontonummer, den Bankbote keinem Konto zuordnet und als Datei ohne Konto meldet, auch wenn das Konto selbst über seine Kontonummer einem Ziel zugeordnet ist. Der Name des Ordners erscheint dabei weder im Log noch im Health-Endpunkt.
 
 **Den Abruf einschalten:**
 
@@ -174,6 +189,7 @@ Die Suite `hibiscusTest` (siehe [Entwicklung](entwicklung.md#integrationstests))
 | Zeilen, die neben dem Server in die Datenbank geschrieben werden, sieht er | **bestätigt:** sofort, ohne Neustart; Prüfsumme (`checksum`) und andere abgeleitete Spalten dürfen leer bleiben |
 | Anmeldung mit beliebigem Benutzernamen und dem Master-Passwort | **bestätigt**, mit einer Einschränkung: ein **leerer** Benutzername ergibt 401 wie ein falsches oder fehlendes Passwort. Bankbote startet deshalb nicht mehr mit leerem `bankbote.hibiscus.username` |
 | `konto/list` mit `id`, `iban`, `waehrung` | **bestätigt;** ein Konto ohne IBAN hat keinen Schlüssel `iban` |
+| Ein Konto ohne IBAN und BIC | **bestätigt:** `konto/list` nennt es mit `kontonummer` und `blz`, ohne `iban` und `bic`; ein Umsatz, der nur Buchungstag, Valuta, Betrag, Art und Zweck hat, kommt ohne `txid`, `empfaenger_name`, `empfaenger_konto` und `flags` und wird gelesen. Die Zeilen schreibt der Test selbst; was eine Bank für ein Kartenkonto liefert, ist damit nicht geprüft |
 | `datum` als `yyyy-MM-dd` | **bestätigt** |
 | `betrag` wie `Double.toString` | **bestätigt:** `-1234.56`, `7.1`, `-0.5`, `0.0`, ab zehn Millionen in Exponentenschreibweise, etwa `1.0E7`, `1.23456789E7`, `9.999999999E7`; Bankbote liest alle exakt |
 | `flags` mit `FLAG_NOTBOOKED` | **bestätigt:** `2` und `3` vorgemerkt, `0` und `1` gebucht, eine leere Spalte fehlt im JSON. Einen leeren Text kann die Spalte nicht halten, sie ist eine Zahl |

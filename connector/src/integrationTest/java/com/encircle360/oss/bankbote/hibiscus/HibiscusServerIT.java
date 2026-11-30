@@ -4,6 +4,7 @@ import static com.encircle360.oss.bankbote.integration.HibiscusFixtures.row;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.encircle360.oss.bankbote.account.AccountNumber;
 import com.encircle360.oss.bankbote.integration.HibiscusFixtures;
 import com.encircle360.oss.bankbote.integration.HibiscusServer;
 import com.encircle360.oss.bankbote.integration.ServerLogOnFailure;
@@ -172,7 +173,61 @@ class HibiscusServerIT {
             .collect(Collectors.toMap(SourceAccount::id, Function.identity()));
 
     assertThat(accounts.get(withIban)).isEqualTo(new SourceAccount(withIban, A1, "EUR"));
-    assertThat(accounts.get(withoutIban)).isEqualTo(new SourceAccount(withoutIban, "", "USD"));
+    assertThat(accounts.get(withoutIban))
+        .isEqualTo(SourceAccount.withNumber(withoutIban, AccountNumber.parse("0"), "USD"));
+  }
+
+  @Test
+  void anAccountWithoutIbanIsKnownByItsAccountNumberAndItsCardPaymentsAreRead() throws Exception {
+    String card = fixtures.accountWithNumber("9999123456780001", "EUR");
+    String payment =
+        fixtures.insert(
+            row(card, today().minusDays(1), -42.9)
+                .valueDate(today())
+                .type("Kartenzahlung")
+                .purpose("Beispielmarkt Musterstadt", null, null));
+
+    JsonNode listed = null;
+    for (JsonNode node : client("admin", password).list("hibiscus/konto/list")) {
+      if (node.get("id").asString().equals(card)) {
+        listed = node;
+      }
+    }
+    SourceAccount account =
+        source().accounts().stream()
+            .filter(candidate -> candidate.id().equals(card))
+            .findFirst()
+            .orElseThrow();
+    JsonNode raw = rawById(card, 3).get(payment);
+    SourceEntries entries = source().transactions(account, today().minusDays(3));
+
+    assertThat(listed).isNotNull();
+    assertThat(listed.get("kontonummer").asString()).isEqualTo("9999123456780001");
+    assertThat(listed.get("blz").asString()).isEqualTo("12345678");
+    assertThat(listed.has("iban")).isFalse();
+    assertThat(listed.has("bic")).isFalse();
+    assertThat(account)
+        .isEqualTo(SourceAccount.withNumber(card, AccountNumber.parse("9999123456780001"), "EUR"));
+    assertThat(source().mayHold(account.key().orElseThrow())).isTrue();
+    assertThat(raw.has("txid")).isFalse();
+    assertThat(raw.has("empfaenger_name")).isFalse();
+    assertThat(raw.has("empfaenger_konto")).isFalse();
+    assertThat(raw.has("flags")).isFalse();
+    assertThat(entries.unreadable()).isEmpty();
+    assertThat(entries.transactions())
+        .containsExactly(
+            new SourceTransaction(
+                payment,
+                today().minusDays(1),
+                today(),
+                new BigDecimal("-42.90"),
+                false,
+                "Beispielmarkt Musterstadt",
+                "",
+                "",
+                "Kartenzahlung",
+                "",
+                ""));
   }
 
   @Test

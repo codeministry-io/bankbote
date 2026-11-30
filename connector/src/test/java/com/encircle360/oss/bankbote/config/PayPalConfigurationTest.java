@@ -322,6 +322,38 @@ class PayPalConfigurationTest {
   }
 
   @Test
+  void anAccountHasEitherAnAccountNumberOrAPayPalMerchant() {
+    assertThat(
+            problems(
+                properties(
+                    hibiscus(),
+                    paypal(merchant(M1)),
+                    List.of(
+                        new Account(null, "9999123456780001", M1, "EUR", "company-a"),
+                        paypalAccount(M1, "EUR", "company-a")),
+                    null)))
+        .containsExactly(
+            "bankbote.accounts[0] has both account-number and paypal; an account has exactly"
+                + " one");
+  }
+
+  @Test
+  void anAccountWithAccountNumberNeedsHibiscusServer() {
+    assertThat(
+            problems(
+                properties(
+                    null,
+                    paypal(merchant(M1)),
+                    List.of(
+                        Account.withNumber("9999123456780001", "company-a"),
+                        paypalAccount(M1, "EUR", "company-a")),
+                    null)))
+        .containsExactly(
+            "bankbote.accounts[0] (99…01) is an account with account number, which needs"
+                + " bankbote.hibiscus");
+  }
+
+  @Test
   void anAccountWithIbanAndTheStatementsNeedHibiscusServer() throws IOException {
     Path statements = Files.createDirectory(dir.resolve("statements"));
 

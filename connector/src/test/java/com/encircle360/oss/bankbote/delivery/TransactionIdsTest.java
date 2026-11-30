@@ -495,7 +495,7 @@ class TransactionIdsTest {
   }
 
   @Test
-  void aTransactionOfAnAccountWithoutIbanMustIdentifyItselfAndAnIdentityMustBeComplete() {
+  void anIdentityMustBeCompleteAndATransactionWithoutOneIsIdentifiedByItsContent() {
     SourceTransaction plain = invoice("1", "");
     SourceTransaction noId = identified("2", "2026-11-20", "1", " -/ ", "m");
     SourceTransaction noDay =
@@ -518,16 +518,117 @@ class TransactionIdsTest {
     TransactionIds.Assignment assignment =
         TransactionIds.assign(WALLET, List.of(plain, noId, noDay, badPart, noPart));
 
-    assertThat(assignment.transactions()).isEmpty();
-    assertThat(assignment.transactionIds()).isEmpty();
+    assertThat(assignment.transactions()).containsExactly(plain);
+    assertThat(assignment.transactionIds())
+        .containsExactly(TransactionIds.key(WALLET, plain) + "-1");
+    assertThat(TransactionIds.key(WALLET, plain)).startsWith("b1-c-");
     assertThat(assignment.unreadable())
         .containsExactly(
-            new Unreadable(
-                "1", "does not identify itself, which an account without an IBAN requires"),
             new Unreadable("2", "has no id of the source"),
             new Unreadable("3", "has no day of the source"),
             new Unreadable("4", "has no part marker of lower case letters"),
             new Unreadable("5", "has no part marker of lower case letters"));
+  }
+
+  private static final AccountNumber CARD = AccountNumber.parse("9999123456780001");
+
+  /** A card payment as a source without counterparty and without an id of the bank gives it. */
+  private static SourceTransaction cardPayment(String id, String bankId) {
+    return new SourceTransaction(
+        id,
+        LocalDate.of(2026, 11, 21),
+        LocalDate.of(2026, 11, 23),
+        new BigDecimal("-42.90"),
+        false,
+        "Beispielmarkt Musterstadt",
+        "",
+        "",
+        "Card payment",
+        "",
+        bankId);
+  }
+
+  /**
+   * The vectors of the table in docs/architektur.md for an account known by its number; both must
+   * stay identical. Each hash is also derived independently of this code, as {@code printf '%s'
+   * 'b1|c|9999123456780001|2026-11-21|2026-11-23|-42.9||BEISPIELMARKTMUSTERSTADT' | sha256sum | cut
+   * -c1-32}.
+   */
+  @Test
+  void derivesTheDocumentedVectorsOfAnAccountKnownByItsNumber() {
+    assertThat(TransactionIds.transactionId(CARD, cardPayment("1", ""), 1))
+        .isEqualTo("b1-c-4f5c5cd8e8076ff4ee5dd929ab15995e-1");
+    assertThat(TransactionIds.transactionId(CARD, cardPayment("1", "NONREF"), 2))
+        .isEqualTo("b1-c-4f5c5cd8e8076ff4ee5dd929ab15995e-2");
+    assertThat(TransactionIds.transactionId(CARD, cardPayment("1", "TX-2026-0001"), 1))
+        .isEqualTo("b1-r-1391b3b2bd72c7ecaa8556a4969351c1-1");
+  }
+
+  @Test
+  void theCanonicalFormOfAnAccountKnownByItsNumberHoldsTheNumberWhereAnIbanAccountHoldsItsIban() {
+    assertThat(
+            TransactionIds.canonical(
+                "c",
+                CARD.value(),
+                "2026-11-21",
+                "2026-11-23",
+                TransactionIds.amount(new BigDecimal("-42.90")),
+                TransactionIds.text(""),
+                TransactionIds.text("Beispielmarkt Musterstadt")))
+        .isEqualTo("b1|c|9999123456780001|2026-11-21|2026-11-23|-42.9||BEISPIELMARKTMUSTERSTADT");
+    assertThat(
+            TransactionIds.canonical(
+                "r",
+                CARD.value(),
+                "2026-11-21",
+                TransactionIds.amount(new BigDecimal("-42.90")),
+                TransactionIds.text("TX-2026-0001")))
+        .isEqualTo("b1|r|9999123456780001|2026-11-21|-42.9|TX20260001");
+  }
+
+  @Test
+  void equalCardPaymentsOfADayAreNumberedInTheOrderOfTheSourceAndKeepTheirNumbers() {
+    SourceTransaction first = cardPayment("7", "");
+    SourceTransaction second = cardPayment("12", "");
+    SourceTransaction other =
+        new SourceTransaction(
+            "9",
+            LocalDate.of(2026, 11, 21),
+            LocalDate.of(2026, 11, 23),
+            new BigDecimal("-42.90"),
+            false,
+            "Beispielmarkt Neustadt",
+            "",
+            "",
+            "Card payment",
+            "",
+            "");
+    String key = TransactionIds.key(CARD, first);
+
+    TransactionIds.Assignment assignment =
+        TransactionIds.assign(CARD, List.of(second, other, first));
+
+    assertThat(assignment.transactions()).containsExactly(second, other, first);
+    assertThat(assignment.transactionIds())
+        .containsExactly(key + "-2", TransactionIds.key(CARD, other) + "-1", key + "-1");
+    assertThat(assignment.unreadable()).isEmpty();
+    assertThat(assignment.withBankId()).isZero();
+
+    SourceTransaction third = cardPayment("15", "");
+    assertThat(TransactionIds.assign(CARD, List.of(third, second, first)).transactionIds())
+        .containsExactly(key + "-3", key + "-2", key + "-1");
+  }
+
+  @Test
+  void theSameTransactionOfTwoAccountsKnownByNumberOrIbanHasDifferentIdentifiers() {
+    AccountNumber otherCard = AccountNumber.parse("9999123456780002");
+
+    assertThat(TransactionIds.key(CARD, cardPayment("1", "")))
+        .isNotEqualTo(TransactionIds.key(otherCard, cardPayment("1", "")))
+        .isNotEqualTo(TransactionIds.key(A1, cardPayment("1", "")));
+    assertThat(TransactionIds.key(CARD, cardPayment("1", "TX-1")))
+        .isNotEqualTo(TransactionIds.key(otherCard, cardPayment("1", "TX-1")))
+        .isNotEqualTo(TransactionIds.key(A1, cardPayment("1", "TX-1")));
   }
 
   @Test
