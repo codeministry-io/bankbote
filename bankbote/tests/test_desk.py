@@ -110,3 +110,28 @@ class BankAccountConnectionsTest(IntegrationTestCase):
 			found["count"], frappe.db.count("Bank Statement", {"bank_account": self.accounts.south})
 		)
 		self.assertGreaterEqual(found["count"], 2)
+
+
+class WorkbenchTest(IntegrationTestCase):
+	def test_the_page_is_installed_for_the_accounting_in_the_module_of_the_reconciliation(self):
+		page = frappe.get_doc("Page", "reconciliation-workbench")
+		self.assertEqual(
+			(page.module, page.title, page.standard),
+			("Bankbote Reconciliation", "Reconciliation Workbench", "Yes"),
+		)
+		self.assertEqual(sorted(row.role for row in page.roles), ["Accounts Manager", "Accounts User"])
+		self.assertTrue(
+			frappe.db.exists("Module Def", {"name": "Bankbote Reconciliation", "app_name": "bankbote"})
+		)
+		self.assertEqual(frappe.get_meta("Reconciliation Settings").module, "Bankbote Reconciliation")
+
+	def test_the_page_opens_for_an_accounts_user(self):
+		helpers.make_user(helpers.READER, ["Accounts User"])
+		page = frappe.get_doc("Page", "reconciliation-workbench")
+		frappe.set_user(helpers.READER)
+		try:
+			self.assertTrue(page.is_permitted())
+		finally:
+			frappe.set_user("Administrator")
+		page.load_assets()
+		self.assertIn('frappe.require("reconciliation_workbench.bundle.js")', page.script)

@@ -1,0 +1,121 @@
+"""The methods of the Reconciliation Workbench in a site: what the header gets, for whom, and who is refused."""
+
+import frappe
+from frappe.tests import IntegrationTestCase
+
+from bankbote.reconciliation import api
+from bankbote.tests import helpers
+from bankbote.tests.helpers import NORTH, SOUTH, request
+
+CONTEXT = "/api/method/bankbote.reconciliation.api.context"
+NORTH_ACCOUNT = {"name": f"Giro Nord - {helpers.BANK}", "label": "Giro Nord", "iban": "DE33…0101"}
+SOUTH_ACCOUNT = {"name": f"Giro Süd - {helpers.BANK}", "label": "Giro Süd", "iban": "DE22…0202"}
+
+
+class ContextTest(IntegrationTestCase):
+	@classmethod
+	def setUpClass(cls):
+		super().setUpClass()
+		helpers.make_reconciliation_accounts()
+		helpers.make_settings(NORTH)
+		helpers.make_settings(SOUTH)
+		cls.reader = helpers.api_token(helpers.READER)
+		cls.reader_north = helpers.api_token(helpers.READER_NORTH_ONLY)
+		cls.manager = helpers.api_token(helpers.MANAGER)
+		cls.service = helpers.api_token(helpers.SERVICE)
+
+	def tearDown(self):
+		frappe.set_user("Administrator")
+		frappe.db.rollback()
+		super().tearDown()
+
+	def context_as(self, user: str) -> dict:
+		frappe.set_user(user)
+		try:
+			return api.context()
+		finally:
+			frappe.set_user("Administrator")
+
+	def test_an_accounts_user_gets_the_companies_with_their_bank_accounts_and_masked_ibans(self):
+		response = request("GET", CONTEXT, self.reader)
+		self.assertEqual(response.status, 200, response.text)
+		self.assertEqual(
+			response.message,
+			{
+				"companies": [
+					{"name": NORTH, "bank_accounts": [NORTH_ACCOUNT]},
+					{"name": SOUTH, "bank_accounts": [SOUTH_ACCOUNT]},
+				],
+				"can_set_up": False,
+			},
+		)
+		for secret in (helpers.NORTH_IBAN, helpers.SOUTH_IBAN, helpers.SUPPLIER_IBAN, "0000000101"):
+			self.assertNotIn(secret, response.text)
+
+	def test_a_user_permission_on_a_company_leaves_only_that_company(self):
+		response = request("GET", CONTEXT, self.reader_north)
+		self.assertEqual(response.status, 200, response.text)
+		self.assertEqual([company["name"] for company in response.message["companies"]], [NORTH])
+
+	def test_the_accounts_manager_may_set_up_a_company(self):
+		response = request("GET", CONTEXT, self.manager)
+		self.assertEqual(response.status, 200, response.text)
+		self.assertTrue(response.message["can_set_up"])
+
+	def test_a_company_with_disabled_settings_or_none_is_not_offered(self):
+		frappe.db.set_value("Reconciliation Settings", SOUTH, "enabled", 0)
+		self.assertEqual(
+			[company["name"] for company in self.context_as(helpers.READER)["companies"]], [NORTH]
+		)
+		frappe.db.delete("Reconciliation Settings")
+		self.assertEqual(self.context_as(helpers.MANAGER), {"companies": [], "can_set_up": True})
+
+	def test_a_disabled_bank_account_is_not_offered(self):
+		frappe.db.set_value("Bank Account", NORTH_ACCOUNT["name"], "disabled", 1)
+		(north, _south) = self.context_as(helpers.READER)["companies"]
+		self.assertEqual(north["bank_accounts"], [])
+
+	def test_the_service_user_is_refused(self):
+		response = request("GET", CONTEXT, self.service)
+		self.assertEqual(response.status, 403, response.text)
+		self.assertIn(api.NOT_A_WORKBENCH_USER, response.text)
+		self.assertIsNone(response.message)
+
+	def test_a_request_without_a_login_is_refused(self):
+		self.assertEqual(request("GET", CONTEXT).status, 403)
+
+
+class AccessTest(IntegrationTestCase):
+	@classmethod
+	def setUpClass(cls):
+		super().setUpClass()
+		helpers.make_data()
+
+	def tearDown(self):
+		frappe.set_user("Administrator")
+		super().tearDown()
+
+	def test_an_accounts_user_may_read_and_change_bank_transactions_of_any_company(self):
+		frappe.set_user(helpers.READER)
+		for right in ("read", "write"):
+			for company in (None, NORTH, SOUTH):
+				with self.subTest(right=right, company=company):
+					api.check_access(right, company)
+
+	def test_a_user_permission_on_a_company_refuses_the_other_companies(self):
+		frappe.set_user(helpers.READER_NORTH_ONLY)
+		api.check_access("read", NORTH)
+		with self.assertRaises(frappe.PermissionError) as refused:
+			api.check_access("read", SOUTH)
+		self.assertIn(api.COMPANY_NOT_ALLOWED, str(refused.exception))
+
+	def test_a_user_without_an_accounting_role_is_refused_even_with_rights_on_bank_transactions(self):
+		frappe.set_user(helpers.SERVICE)
+		for right in ("read", "write"):
+			with self.subTest(right=right), self.assertRaises(frappe.PermissionError) as refused:
+				api.check_access(right)
+			self.assertIn(api.NOT_A_WORKBENCH_USER, str(refused.exception))
+
+	def test_only_read_and_write_are_checked(self):
+		with self.assertRaises(ValueError):
+			api.check_access("submit")

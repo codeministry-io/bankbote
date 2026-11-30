@@ -50,10 +50,13 @@ def make_company(name: str, abbr: str) -> str:
 	return name
 
 
-def _assets(company: str) -> str:
+ROOTS = {"Asset": "Assets", "Expense": "Expenses", "Income": "Income"}
+
+
+def _root(company: str, root_type: str) -> str:
 	existing = frappe.db.get_value(
 		"Account",
-		{"company": company, "is_group": 1, "root_type": "Asset", "parent_account": ["is", "not set"]},
+		{"company": company, "is_group": 1, "root_type": root_type, "parent_account": ["is", "not set"]},
 	)
 	if existing:
 		return existing
@@ -61,13 +64,36 @@ def _assets(company: str) -> str:
 		{
 			"doctype": "Account",
 			"company": company,
-			"account_name": "Assets",
+			"account_name": ROOTS[root_type],
 			"is_group": 1,
-			"root_type": "Asset",
+			"root_type": root_type,
 		}
 	)
 	root.flags.ignore_mandatory = True
 	return root.insert(ignore_permissions=True).name
+
+
+def _assets(company: str) -> str:
+	return _root(company, "Asset")
+
+
+def make_account(company: str, name: str, root_type: str, account_type: str = "", disabled: int = 0) -> str:
+	"""A ledger account below the root of its type, made once."""
+	abbr = frappe.db.get_value("Company", company, "abbr")
+	docname = f"{name} - {abbr}"
+	if not frappe.db.exists("Account", docname):
+		frappe.get_doc(
+			{
+				"doctype": "Account",
+				"company": company,
+				"account_name": name,
+				"parent_account": _root(company, root_type),
+				"root_type": root_type,
+				"account_type": account_type,
+				"disabled": disabled,
+			}
+		).insert(ignore_permissions=True)
+	return docname
 
 
 def make_bank_account(name: str, company: str | None, iban: str) -> str:
@@ -127,6 +153,48 @@ def make_data() -> Accounts:
 	make_user(MANAGER, ["Accounts Manager"])
 	frappe.db.commit()  # nosemgrep: frappe-manual-commit -- the requests of the tests run in their own connection
 	return accounts
+
+
+@dataclass(frozen=True)
+class ReconciliationAccounts:
+	transit: str
+	cash: str
+	bank: str
+	group: str
+	disabled: str
+	fee: str
+	income: str
+	transit_south: str
+
+
+def make_reconciliation_accounts() -> ReconciliationAccounts:
+	"""Ledger accounts of the company North of every kind the Reconciliation Settings tell apart, and a transit
+	account of the company South."""
+	make_data()
+	accounts = ReconciliationAccounts(
+		transit=make_account(NORTH, "Geldtransit", "Asset"),
+		cash=make_account(NORTH, "Kasse", "Asset", account_type="Cash"),
+		bank=frappe.db.get_value("Bank Account", f"Giro Nord - {BANK}", "account"),
+		group=_assets(NORTH),
+		disabled=make_account(NORTH, "Altes Transitkonto", "Asset", disabled=1),
+		fee=make_account(NORTH, "Bankgebühren", "Expense"),
+		income=make_account(NORTH, "Zinserträge", "Income"),
+		transit_south=make_account(SOUTH, "Geldtransit", "Asset"),
+	)
+	frappe.db.commit()  # nosemgrep: frappe-manual-commit -- the requests of the tests run in their own connection
+	return accounts
+
+
+def make_settings(company: str, enabled: int = 1) -> str:
+	"""Reconciliation Settings of a company, committed, with the window it has by default."""
+	if frappe.db.exists("Reconciliation Settings", company):
+		frappe.db.set_value("Reconciliation Settings", company, "enabled", enabled)
+	else:
+		frappe.get_doc({"doctype": "Reconciliation Settings", "company": company, "enabled": enabled}).insert(
+			ignore_permissions=True
+		)
+	frappe.db.commit()  # nosemgrep: frappe-manual-commit -- the requests of the tests run in their own connection
+	return company
 
 
 def make_pdf(text: str | None = None) -> bytes:
