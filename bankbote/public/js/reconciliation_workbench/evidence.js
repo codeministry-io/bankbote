@@ -1,6 +1,7 @@
-// The evidence of a candidate as four marks in a fixed order, each lit when the server gave a reason of its
-// kind: the number in the text, the exact amount, the IBAN of the party, the date. The marks only sort the
-// server's reasons for the eye; which reasons there are, and the ranking, are the server's.
+// The evidence of a candidate as marks in a fixed order, each lit when the server gave a reason of its kind: the
+// number in the text, the exact amount, the IBAN of the party, the date, the name. The marks only sort the
+// server's reasons for the eye; which reasons there are, and the ranking, are the server's. This table is the one
+// place that maps reason codes to marks.
 const MARKS = [
 	{
 		code: "number",
@@ -25,6 +26,15 @@ const MARKS = [
 		short: () => __("Term"),
 		label: () => __("The bank date is within the payment terms or the transfer window"),
 		reasons: ["within_payment_terms", "within_transfer_window"],
+	},
+	{
+		code: "name",
+		short: () => __("Name"),
+		label: () => __("The counterparty's name is the party's name"),
+		// The server's reason codes for a matching name, and the parameter that names the matched words, are
+		// entered here once the server has them.
+		reasons: [],
+		words: [],
 	},
 ];
 
@@ -52,6 +62,20 @@ export function found_texts(reasons) {
 		}
 	}
 	return texts;
+}
+
+// The words of the counterparty's name a candidate was found by, to mark them on the row.
+export function found_name_words(reasons) {
+	const mark = MARKS.find((mark) => mark.code === "name");
+	const words = [];
+	for (const sentence of reasons) {
+		if (!mark.reasons.includes(sentence.code)) continue;
+		for (const key of mark.words) {
+			const value = sentence.params && sentence.params[key];
+			if (value) words.push(...String(value).split(/[\s,]+/).filter(Boolean));
+		}
+	}
+	return words;
 }
 
 export function names_iban(reasons) {

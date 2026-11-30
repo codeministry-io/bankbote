@@ -8,7 +8,10 @@
 				{{ signed_money(row.amount, row.currency, row.direction) }}
 			</strong>
 			<span class="bankbote-date">{{ date_text(row.date) }}</span>
-			<strong>{{ fact_text(row.counterparty) }}</strong>
+			<strong v-if="is_known(row.counterparty)">
+				<component :is="piece.hit ? 'mark' : 'span'" v-for="(piece, index) in name_pieces(row.counterparty.value)" :key="index">{{ piece.text }}</component>
+			</strong>
+			<strong v-else>{{ fact_text(row.counterparty) }}</strong>
 			<span class="bankbote-chip">{{ __(row.state_label) }}</span>
 			<span v-if="row.possible_duplicate" class="bankbote-chip danger">{{ __("Possible duplicate") }}</span>
 			<span v-if="row.payment_service" class="bankbote-chip">{{ __("Payment service") }}</span>
@@ -99,7 +102,7 @@
 <script setup>
 import { computed } from "vue";
 import { useStore } from "../store.js";
-import { found_texts, marked_pieces, names_iban } from "../evidence.js";
+import { found_name_words, found_texts, marked_pieces, names_iban } from "../evidence.js";
 import { date_text, fact_text, is_known, money, signed_money } from "../format.js";
 
 const props = defineProps({ detail: { type: Object, required: true } });
@@ -120,6 +123,13 @@ const iban_found = computed(() => in_view.value.some((candidate) => names_iban(c
 function show_document(voucher) {
 	store.point_at(voucher);
 	store.show_document = true;
+}
+
+// Words of a name match in any order, each on its own.
+const name_words = computed(() => in_view.value.flatMap((candidate) => found_name_words(candidate.reasons)));
+
+function name_pieces(text) {
+	return marked_pieces(text, name_words.value);
 }
 
 function pieces(text) {

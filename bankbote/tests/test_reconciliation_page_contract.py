@@ -39,6 +39,8 @@ NESTED = {
 	("preview", "checks"): "check",
 	("check", "sentence"): "sentence",
 	("result", "voucher"): "voucher",
+	("candidate", "attachments"): "attachment",
+	("voucher", "attachments"): "attachment",
 	("result", "row"): "detail",
 	("item", "voucher"): "voucher",
 	("context", "companies"): "company",
