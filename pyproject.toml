@@ -74,6 +74,9 @@ testpaths = [
     "bankbote/tests/test_reconciliation_allocation.py",
     "bankbote/tests/test_reconciliation_views.py",
     "bankbote/tests/test_reconciliation_boundary.py",
+    "bankbote/tests/test_reconciliation_settings_rules.py",
+    "bankbote/tests/test_reconciliation_header.py",
+    "bankbote/tests/test_reconciliation_files.py",
 ]
 addopts = "--strict-markers"
 
@@ -90,6 +93,8 @@ source = [
     "bankbote.reconciliation.transfers",
     "bankbote.reconciliation.allocation",
     "bankbote.reconciliation.views",
+    "bankbote.reconciliation.settings",
+    "bankbote.reconciliation.header",
 ]
 branch = true
 

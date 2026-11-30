@@ -112,9 +112,12 @@ The tests with Frappe create invented companies, bank accounts and users and com
 | `test_bank_statement.py` | what Accounts User, Accounts Manager and the service user see and may do, User Permissions on Company, deleting with the file, a statement created by hand through the REST API, the unique index |
 | `test_api.py` | `ping` and `deliver_statement` over HTTP with every status of the [API](app.md#api), simultaneous requests, removal of the file |
 | `test_role.py` | permissions of the role, standard permissions of the other roles, role created by hand, second migrate |
-| `test_desk.py` | workspace, sidebar, ERPNext dock, block and connections on the bank account in a site |
+| `test_desk.py` | workspace, sidebar, ERPNext dock, block, the page of the workbench and connections on the bank account in a site |
+| `test_reconciliation_settings_rules.py`, `test_reconciliation_header.py` | the rules of the Reconciliation Settings and the header of the workbench without a bench (`bankbote/reconciliation/settings.py`, `header.py`, covered to 100%) |
+| `test_reconciliation_files.py` | module, DocType, page and Vue bundle of the workbench from their files, and that the transport imports nothing of it |
+| `test_reconciliation_settings.py`, `test_reconciliation_api.py` | the settings in a site with their rules and permissions; `context` and `check_access` over HTTP and directly |
 
-Before the installation, the job `frappe` in `app.yml` creates the role `Bankbote` by hand, as the connector's instructions used to require, installs the app, runs `bench migrate` twice and then compares the permissions on Bank Transaction and Bank Account (`bankbote/tests/ci.py`), runs the tests with coverage, removes the app and checks the site without it.
+Before the installation, the job `frappe` in `app.yml` creates the role `Bankbote` by hand, as the connector's instructions used to require, installs the app, runs `bench migrate` twice and then compares the permissions on Bank Transaction and Bank Account (`bankbote/tests/ci.py`), builds the assets of the app with `bench build --app bankbote` and checks the page, the DocType and the bundle of the workbench, runs the tests with coverage, removes the app and checks the site without it.
 
 **Icons:** `bankbote/tests/desk_symbols.txt` lists the symbols of the sprites of Frappe 16.61.0 and ERPNext 16.61.0. For a new version, list the `<symbol>` elements with `id` `icon-…` or `es-…` again from the files under `app_include_icons` in their `hooks.py`.
 

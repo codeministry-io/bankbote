@@ -1,0 +1,162 @@
+"""The DocType Reconciliation Settings in a site: one per company, the rules its controller enforces with their
+messages, the history of its changes, and who may read and change it."""
+
+import frappe
+from frappe.tests import IntegrationTestCase
+
+from bankbote.reconciliation import settings
+from bankbote.tests import helpers
+from bankbote.tests.helpers import NORTH, SOUTH
+
+DOCTYPE = "Reconciliation Settings"
+
+
+class ReconciliationSettingsTest(IntegrationTestCase):
+	@classmethod
+	def setUpClass(cls):
+		super().setUpClass()
+		cls.accounts = helpers.make_reconciliation_accounts()
+
+	def tearDown(self):
+		frappe.set_user("Administrator")
+		frappe.db.rollback()
+		super().tearDown()
+
+	def new(self, company: str = NORTH, **values):
+		"""Settings not yet saved; those another test committed for the company are gone until the rollback."""
+		frappe.db.delete(DOCTYPE, {"company": company})
+		return frappe.get_doc({"doctype": DOCTYPE, "company": company, **values})
+
+	def assert_refused(self, doc, message: str, *arguments: str):
+		with self.assertRaises(frappe.ValidationError) as refused:
+			doc.insert()
+		self.assertIn(message.format(*arguments), str(refused.exception))
+
+	def test_valid_settings_are_named_by_their_company_and_keep_the_defaults(self):
+		doc = self.new(
+			transit_account=self.accounts.transit,
+			fee_account=self.accounts.fee,
+			sales_invoice_pattern=r" RE-\d{4}-\d{4} ",
+		).insert()
+		self.assertEqual(doc.name, NORTH)
+		self.assertEqual((doc.enabled, doc.transfer_window_days), (1, 5))
+		self.assertEqual(doc.sales_invoice_pattern, r"RE-\d{4}-\d{4}")
+		self.assertIsNone(doc.purchase_invoice_pattern)
+
+	def test_settings_without_accounts_are_valid(self):
+		self.assertEqual(self.new().insert().name, NORTH)
+
+	def test_a_company_has_one_settings(self):
+		self.new().insert()
+		with self.assertRaises(frappe.DuplicateEntryError):
+			frappe.get_doc({"doctype": DOCTYPE, "company": NORTH}).insert()
+
+	def test_the_company_cannot_change(self):
+		"""The rules check the accounts against the company the settings are named by, never a new one."""
+		doc = self.new(transit_account=self.accounts.transit).insert()
+		doc.company = SOUTH
+		doc.save()
+		self.assertEqual((doc.name, doc.company), (NORTH, NORTH))
+		self.assertEqual(frappe.db.get_value(DOCTYPE, NORTH, "company"), NORTH)
+
+	def test_a_bank_or_cash_account_is_no_transit_account(self):
+		for account in (self.accounts.bank, self.accounts.cash):
+			with self.subTest(account=account):
+				self.assert_refused(
+					self.new(transit_account=account), settings.TRANSIT_IS_BANK_OR_CASH, account
+				)
+
+	def test_an_account_of_another_company_a_group_or_a_disabled_account_is_refused(self):
+		for account, message, arguments in (
+			(self.accounts.transit_south, settings.ACCOUNT_OF_ANOTHER_COMPANY, (NORTH,)),
+			(self.accounts.group, settings.ACCOUNT_IS_A_GROUP, ()),
+			(self.accounts.disabled, settings.ACCOUNT_IS_DISABLED, ()),
+		):
+			for field in ("transit_account", "fee_account"):
+				with self.subTest(account=account, field=field):
+					self.assert_refused(self.new(**{field: account}), message, account, *arguments)
+
+	def test_the_fee_account_is_an_expense_account(self):
+		self.assert_refused(
+			self.new(fee_account=self.accounts.income), settings.FEE_NOT_AN_EXPENSE, self.accounts.income
+		)
+		self.assert_refused(
+			self.new(fee_account=self.accounts.transit), settings.FEE_NOT_AN_EXPENSE, self.accounts.transit
+		)
+
+	def test_the_window_is_one_to_thirty_one_days(self):
+		for days in (0, -3, 32):
+			with self.subTest(days=days):
+				self.assert_refused(self.new(transfer_window_days=days), settings.WINDOW_INVALID)
+		self.assertEqual(self.new(transfer_window_days="7").insert().transfer_window_days, 7)
+
+	def test_a_pattern_must_be_a_valid_regular_expression_that_needs_a_character(self):
+		self.assert_refused(
+			self.new(sales_invoice_pattern="RE-(\\d"),
+			settings.SALES_PATTERN_INVALID,
+			"missing ), unterminated subpattern at position 3",
+		)
+		self.assert_refused(
+			self.new(purchase_invoice_pattern="[0-9"),
+			settings.PURCHASE_PATTERN_INVALID,
+			"unterminated character set at position 0",
+		)
+		self.assertEqual(self.new(purchase_invoice_pattern="\\d*").insert().purchase_invoice_pattern, "\\d*")
+
+	def test_a_message_reaches_the_user_in_german(self):
+		frappe.local.lang = "de"
+		try:
+			self.assert_refused(
+				self.new(transit_account=self.accounts.bank),
+				"Das Transitkonto {0} ist ein Bank- oder Kassenkonto.",
+				self.accounts.bank,
+			)
+		finally:
+			frappe.local.lang = "en"
+
+	def test_changes_are_tracked(self):
+		doc = self.new().insert()
+		doc.transfer_window_days = 3
+		# Frappe writes no versions in tests unless asked to (Document.save, ignore_version).
+		doc.save(ignore_version=False)
+		self.assertTrue(frappe.db.exists("Version", {"ref_doctype": DOCTYPE, "docname": NORTH}))
+
+
+class ReconciliationSettingsPermissionTest(IntegrationTestCase):
+	@classmethod
+	def setUpClass(cls):
+		super().setUpClass()
+		helpers.make_reconciliation_accounts()
+		helpers.make_user(helpers.READER, ["Accounts User"])
+		helpers.make_settings(NORTH)
+		helpers.make_settings(SOUTH)
+
+	def tearDown(self):
+		frappe.db.rollback()
+		super().tearDown()
+
+	def allowed(self, user: str, right: str, company: str = NORTH) -> bool:
+		return bool(frappe.has_permission(DOCTYPE, right, doc=frappe.get_doc(DOCTYPE, company), user=user))
+
+	def test_the_accounts_manager_keeps_the_settings(self):
+		for right in ("read", "write", "create", "delete"):
+			with self.subTest(right=right):
+				self.assertTrue(self.allowed(helpers.MANAGER, right))
+
+	def test_the_accounts_user_reads_them_and_changes_nothing(self):
+		self.assertTrue(self.allowed(helpers.READER, "read"))
+		for right in ("write", "create", "delete"):
+			with self.subTest(right=right):
+				self.assertFalse(self.allowed(helpers.READER, right))
+
+	def test_a_user_permission_on_a_company_hides_the_settings_of_the_others(self):
+		self.assertTrue(self.allowed(helpers.READER_NORTH_ONLY, "read", NORTH))
+		self.assertFalse(self.allowed(helpers.READER_NORTH_ONLY, "read", SOUTH))
+		frappe.set_user(helpers.READER_NORTH_ONLY)
+		try:
+			self.assertEqual(frappe.get_list(DOCTYPE, pluck="name"), [NORTH])
+		finally:
+			frappe.set_user("Administrator")
+
+	def test_the_service_user_does_not_see_them(self):
+		self.assertFalse(self.allowed(helpers.SERVICE, "read"))

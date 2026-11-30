@@ -55,7 +55,7 @@ The creditor identifier of a SEPA direct debit.,Die Gläubiger-Identifikationsnu
 Business Transaction Code,Geschäftsvorfallcode
 The three-digit business transaction code of the bank (GVC).,Der dreistellige Geschäftsvorfallcode der Bank (GVC).
 Transaction Code Addition,Textschlüsselergänzung
-What the bank adds to the business transaction code (Textschlüsselergänzung).,"Was die Bank zum Geschäftsvorfallcode ergänzt (Textschlüsselergänzung)."
+What the bank adds to the business transaction code (Textschlüsselergänzung).,Was die Bank zum Geschäftsvorfallcode ergänzt (Textschlüsselergänzung).
 Purpose Code,Purpose Code
 The ISO 20022 purpose code of the payment.,Der Purpose Code der Zahlung nach ISO 20022.
 PayPal Bank Reference,Bankreferenz von PayPal
@@ -107,3 +107,56 @@ The selected invoices add up to the amount.,Die gewählten Rechnungen ergeben zu
 {amount} stays with {party} as unallocated credit.,{amount} bleibt als nicht zugeordnetes Guthaben bei {party}.
 {amount} of invoice {invoice} stays outstanding.,{amount} von Rechnung {invoice} bleiben offen.
 "Bank reconciliation, bank transaction {bank_transaction}","Bankabgleich, Banktransaktion {bank_transaction}"
+Reconciliation Workbench,Bankabgleich
+Reconciliation Setup,Abgleich einrichten
+Bank reconciliation,Bankabgleich
+Bankbote Reconciliation,Abgleich
+Reconciliation Settings,Abgleich-Einstellungen
+"Which accounts the Reconciliation Workbench books to for one company, and how it finds the two sides of a transfer.",Auf welche Konten der Bankabgleich für ein Unternehmen bucht und wie er die beiden Seiten einer Umbuchung findet.
+"The company these settings are for. Each company has settings of its own, and the company cannot be changed later.","Das Unternehmen, für das diese Einstellungen gelten. Jedes Unternehmen hat eigene Einstellungen, und das Unternehmen lässt sich später nicht ändern."
+Use in the workbench,Im Bankabgleich verwenden
+"When ticked, the Reconciliation Workbench offers this company. Untick it to hide the company there without losing these settings.","Wenn angehakt, bietet der Bankabgleich dieses Unternehmen an. Den Haken entfernen, um das Unternehmen dort auszublenden, ohne diese Einstellungen zu verlieren."
+Booking accounts,Buchungskonten
+Transit account,Transitkonto
+"Money that moves between two of the company's own accounts, for example from the current account to the savings account, is booked through this account, each side on its own bank date. Its balance shows what is still on the way. Choose an account for money in transit; a bank or cash account cannot be used. Without it, the workbench offers no transfers between own accounts.","Geld, das zwischen zwei eigenen Konten des Unternehmens wechselt, zum Beispiel vom Girokonto aufs Tagesgeldkonto, wird über dieses Konto gebucht, jede Seite an ihrem eigenen Bankdatum. Sein Saldo zeigt, was noch unterwegs ist. Ein Konto für Geldtransit wählen; ein Bank- oder Kassenkonto geht nicht. Ohne dieses Konto bietet der Bankabgleich keine Umbuchungen zwischen eigenen Konten an."
+Bank fee account,Konto für Bankgebühren
+"The expense account that bank fees and the fees of payment services are booked to, without tax. Without it, the workbench offers no booking of fees.","Das Aufwandskonto, auf das Bankgebühren und Gebühren von Zahlungsdiensten ohne Steuer gebucht werden. Ohne dieses Konto bietet der Bankabgleich keine Buchung von Gebühren an."
+Transfers between own accounts,Umbuchungen zwischen eigenen Konten
+Transfer window in days,Zeitfenster für Umbuchungen in Tagen
+How many days apart the two sides of a transfer between the company's own accounts may be booked by the banks and still be shown as a pair. A whole number from 1 to 31.,"Wie viele Tage die Banken die beiden Seiten einer Umbuchung zwischen eigenen Konten auseinander buchen dürfen, damit sie noch als Paar angezeigt werden. Eine ganze Zahl von 1 bis 31."
+Advanced: invoice numbers,Erweitert: Rechnungsnummern
+Usually these stay empty: the workbench looks for the number of each open invoice in the text of a bank transaction. Fill one in only to look for invoice numbers of one form alone; the own number of an invoice that does not match is then not looked for.,"Meist bleiben diese Felder leer: Der Bankabgleich sucht die Nummer jeder offenen Rechnung im Text einer Banktransaktion. Nur ausfüllen, um allein nach Rechnungsnummern einer Form zu suchen; die eigene Nummer einer Rechnung, die nicht passt, wird dann nicht gesucht."
+Pattern for sales invoice numbers,Muster für Nummern von Ausgangsrechnungen
+A regular expression that the number of a sales invoice must match completely before the workbench looks for it in a text. Example: RE-\d{4}-\d{4} matches RE-2027-0003. Leave it empty to look for the number of every open sales invoice.,"Ein regulärer Ausdruck, auf den die Nummer einer Ausgangsrechnung vollständig passen muss, bevor der Bankabgleich sie in einem Text sucht. Beispiel: RE-\d{4}-\d{4} passt auf RE-2027-0003. Leer lassen, um nach der Nummer jeder offenen Ausgangsrechnung zu suchen."
+Pattern for purchase invoice numbers,Muster für Nummern von Eingangsrechnungen
+"A regular expression that the invoice number of a supplier must match completely before the workbench looks for it in a text. Example: \d{5,} matches numbers of five digits or more. Leave it empty to look for the supplier invoice number of every open purchase invoice.","Ein regulärer Ausdruck, auf den die Rechnungsnummer eines Lieferanten vollständig passen muss, bevor der Bankabgleich sie in einem Text sucht. Beispiel: \d{5,} passt auf Nummern mit fünf oder mehr Ziffern. Leer lassen, um nach der Rechnungsnummer des Lieferanten jeder offenen Eingangsrechnung zu suchen."
+The account {0} belongs to another company. Choose an account of {1}.,Das Konto {0} gehört zu einem anderen Unternehmen. Ein Konto von {1} wählen.
+The account {0} is a group account. Choose an account below it that takes entries.,Das Konto {0} ist ein Gruppenkonto. Ein bebuchbares Konto darunter wählen.
+"The account {0} is disabled. Choose an account in use, or enable this one first.",Das Konto {0} ist deaktiviert. Ein Konto in Gebrauch wählen oder dieses zuerst aktivieren.
+"The transit account {0} is a bank or cash account. Choose an account of another type, such as one for money in transit.","Das Transitkonto {0} ist ein Bank- oder Kassenkonto. Ein Konto anderer Art wählen, etwa eines für Geldtransit."
+The fee account {0} is not an expense account. Choose an expense account for bank fees.,Das Gebührenkonto {0} ist kein Aufwandskonto. Ein Aufwandskonto für Bankgebühren wählen.
+The transfer window must be a whole number of days from 1 to 31.,Das Zeitfenster für Umbuchungen muss eine ganze Zahl von Tagen von 1 bis 31 sein.
+The pattern for sales invoice numbers is not a valid regular expression ({0}). Correct it or leave the field empty.,Das Muster für Nummern von Ausgangsrechnungen ist kein gültiger regulärer Ausdruck ({0}). Es korrigieren oder das Feld leer lassen.
+The pattern for purchase invoice numbers is not a valid regular expression ({0}). Correct it or leave the field empty.,Das Muster für Nummern von Eingangsrechnungen ist kein gültiger regulärer Ausdruck ({0}). Es korrigieren oder das Feld leer lassen.
+The Reconciliation Workbench is open to the roles Accounts User and Accounts Manager. Ask your administrator for one of them.,Der Bankabgleich steht den Rollen Accounts User und Accounts Manager offen. Den Administrator um eine davon bitten.
+"You may not read bank transactions, so the Reconciliation Workbench has nothing to show you.","Sie dürfen keine Banktransaktionen lesen, daher kann der Bankabgleich Ihnen nichts zeigen."
+"You may not change bank transactions, so you cannot reconcile them.",Sie dürfen keine Banktransaktionen ändern und können sie daher nicht abgleichen.
+You may not work with the bank transactions of this company.,Sie dürfen nicht mit den Banktransaktionen dieses Unternehmens arbeiten.
+Loading the workbench…,Der Bankabgleich wird geladen …
+"The workbench could not be loaded. Reload the page; if that does not help, ask your administrator.","Der Bankabgleich ließ sich nicht laden. Die Seite neu laden; hilft das nicht, den Administrator fragen."
+Reload,Neu laden
+No company is set up for reconciliation yet.,Noch ist kein Unternehmen für den Abgleich eingerichtet.
+Create the Reconciliation Settings of a company to start. They name the accounts the workbench books to.,"Zum Start die Abgleich-Einstellungen eines Unternehmens anlegen. Sie nennen die Konten, auf die der Bankabgleich bucht."
+Set up a company,Unternehmen einrichten
+Ask an Accounts Manager to create the Reconciliation Settings of your company.,"Einen Accounts Manager bitten, die Abgleich-Einstellungen Ihres Unternehmens anzulegen."
+All bank accounts,Alle Bankkonten
+Date range,Zeitraum
+First bank date,Erstes Bankdatum
+Last bank date,Letztes Bankdatum
+"Search text, party or amount","Text, Gegenseite oder Betrag suchen"
+This version of Bankbote does not list bank transactions here yet.,Diese Version von Bankbote listet hier noch keine Banktransaktionen.
+No bank transaction in this date range is waiting to be reconciled.,In diesem Zeitraum wartet keine Banktransaktion auf den Abgleich.
+Candidates,Kandidaten
+Choose a bank transaction in the list to see its candidates and the reasons for each.,"Eine Banktransaktion in der Liste wählen, um ihre Kandidaten mit den Gründen für jeden zu sehen."
+Preview,Vorschau
+Choose a candidate to see the voucher with its debit and credit lines before it is posted.,"Einen Kandidaten wählen, um den Beleg mit seinen Soll- und Habenzeilen vor dem Buchen zu sehen."
