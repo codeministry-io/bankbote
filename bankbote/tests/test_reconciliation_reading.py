@@ -184,7 +184,15 @@ class ListTest(ReadingCase):
 		with mock.patch.object(reading, "MAX_ROWS", 2), mock.patch.object(reading, "MAX_INVOICES", 1):
 			value = self.rows(group="nothing_found")
 		self.assertEqual(codes(value["notes"]), ["too_many_rows", "too_many_invoices"])
-		self.assertEqual(len(value["rows"]), 2)
+		self.assertEqual(value["notes"][0]["params"], {"total": "3", "limit": "2"})
+		self.assertEqual((len(value["rows"]), value["total"]), (2, 3))
+
+	def test_the_counts_and_the_total_cover_the_whole_range(self):
+		for index in range(7):
+			s.bank_row(self.site.giro, -1.0 - index, description=f"Row {index}", days_ago=index * 30)
+		value = self.rows(from_date=str(s.day(400)))
+		self.assertEqual((value["total"], value["groups"][1]["count"]), (7, 7))
+		self.assertEqual(value["notes"], [])
 
 	def test_a_list_costs_the_same_number_of_queries_for_few_and_for_many_rows(self):
 		def queries() -> int:

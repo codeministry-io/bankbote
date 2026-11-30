@@ -451,3 +451,58 @@ class ClosenessTest(TestCase):
 		self.assertEqual(
 			[(item.candidate.name, item.candidate.closeness) for item in ranked], [("NEAR", 1), ("FAR", 40)]
 		)
+
+
+class InvoiceIndexTest(TestCase):
+	"""The index of open invoices looks up those that can be a candidate by number, amount, party or discount, so a
+	list ranks each row against a few invoices instead of all; it finds exactly what the full scan finds."""
+
+	def invoices(self):
+		found = [
+			data.sales_invoice(name=f"RE-2027-{n:04}", outstanding=10.0 + n, party=f"1{n:04}", due_date=None)
+			for n in range(300)
+		]
+		found += [
+			data.sales_invoice(name="RE-2027-9000", outstanding=1190.0),
+			data.purchase_invoice(bill_no="4711 A"),
+			data.purchase_invoice(name="ACC-PINV-2027-00099", bill_no=""),
+			d.sale_19(invoice_values={"name": "RE-2027-9001", "party": "19001"}),
+		]
+		return found
+
+	def test_the_same_candidates_as_the_full_scan(self):
+		invoices = self.invoices()
+		index = ranking.InvoiceIndex(invoices, d.SKR03)
+		rows = [
+			d.deposit(1166.20, description="Payment", counterparty_iban=UNKNOWN),
+			data.row(),
+			data.row(description="RE-2027-0042 and RE 2027 0007", unallocated=17.0, deposit=17.0),
+			data.row(
+				deposit=0,
+				withdrawal=595.0,
+				unallocated=595.0,
+				description="bill 4711 a",
+				counterparty_iban=data.SUPPLIER_IBAN,
+			),
+			data.row(description="", reference_number="RE-2027-0100", counterparty_iban=UNKNOWN),
+			data.row(unallocated=1190.0, description="nothing"),
+		]
+		for row in rows:
+			with self.subTest(row=row.description):
+				self.assertEqual(
+					ranking.candidates(
+						row, invoices=index, vouchers=[], parties=data.PARTIES, settings=d.SKR03
+					),
+					ranking.candidates(
+						row, invoices=invoices, vouchers=[], parties=data.PARTIES, settings=d.SKR03
+					),
+				)
+
+	def test_the_pool_holds_only_what_can_qualify(self):
+		invoices = self.invoices()
+		index = ranking.InvoiceIndex(invoices, Settings())
+		pool = index.pool(
+			data.row(description="RE-2027-0042", unallocated=11.0, deposit=11.0, counterparty_iban=UNKNOWN),
+			(),
+		)
+		self.assertEqual([invoice.name for invoice in pool], ["RE-2027-0001", "RE-2027-0042", "RE-2027-9001"])

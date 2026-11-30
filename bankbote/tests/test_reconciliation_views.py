@@ -157,7 +157,7 @@ class GroupsTest(TestCase):
 		self.assertEqual(value["notes"], [])
 
 	def test_the_list_with_a_note(self):
-		value = views.list_view([], [], [views.note("too_many_rows", limit="500")])
+		value = views.list_view([], [], [views.note("too_many_rows", total="612", limit="500")])
 		keys_of("list", value, self)
 		self.assertEqual(
 			value["notes"],
@@ -165,7 +165,7 @@ class GroupsTest(TestCase):
 				{
 					"code": "too_many_rows",
 					"template": views.TEMPLATES["too_many_rows"],
-					"params": {"limit": "500"},
+					"params": {"total": "612", "limit": "500"},
 				}
 			],
 		)
@@ -1080,3 +1080,33 @@ class CandidateSplitTest(TestCase):
 	def test_strong_candidates(self):
 		self.assertTrue(views.has_strong(self.ranked(1, 5)))
 		self.assertFalse(views.has_strong(self.ranked(0, 5)))
+
+
+class GroupOfTheDetailTest(TestCase):
+	def detail(self, row, ranked=()):
+		return views.detail_view(
+			row,
+			account=data.GIRO,
+			ranked=ranked,
+			notes=(),
+			settings=SETTINGS,
+			proposal=False,
+			duplicate=False,
+		)
+
+	def test_the_detail_names_the_group_the_list_has_the_row_in(self):
+		strong = ranking.candidates(
+			data.row(), invoices=[data.sales_invoice()], vouchers=[], parties=data.PARTIES, settings=SETTINGS
+		)
+		self.assertEqual(self.detail(data.row(), strong)["group"], "candidate_found")
+		self.assertEqual(self.detail(data.row())["group"], "nothing_found")
+		self.assertEqual(self.detail(data.row(hold_note="x"))["group"], "held")
+		self.assertIsNone(self.detail(data.row(unallocated=0))["group"])
+
+
+class ListTotalTest(TestCase):
+	def test_the_list_says_how_many_rows_the_range_has(self):
+		value = views.list_view(views.groups([], with_proposals=False), [], total=7)
+		keys_of("list", value, self)
+		self.assertEqual(value["total"], 7)
+		self.assertEqual(views.list_view([], [])["total"], 0)
