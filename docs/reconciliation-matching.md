@@ -44,11 +44,11 @@ All candidates are for the row's company. The texts searched are the row's descr
 
 **Tokens.** A text is split into runs of letters and digits; case does not matter. A number or reference is found in a text when its tokens appear in the text's tokens next to each other and in the same order. `RE-2027-0003` is found in `Invoice RE-2027-0003, thank you` and in `RE 2027 0003`, but not in `RE-2027-00031`; `4711` is not found in `47110`. A number without letters or digits is never found. There is no fuzzy comparison of any kind.
 
-**Open invoices.** Submitted Sales Invoices for a deposit, submitted Purchase Invoices for a withdrawal, in the row's currency, with an outstanding amount above zero. The number of a Sales Invoice is its name, the number of a Purchase Invoice is the supplier's `bill_no`; a Purchase Invoice without one has no number. When the settings hold a pattern for the kind of invoice, a number counts only if it matches the pattern completely (a regular expression), so short numbers such as `12` can be kept out of the search.
+**Open invoices.** Submitted Sales Invoices for a deposit, submitted Purchase Invoices for a withdrawal, in the row's currency, with an outstanding amount above zero. The number of a Sales Invoice is its name, the number of a Purchase Invoice is the supplier's `bill_no`; a Purchase Invoice without one has no number. When the settings hold a pattern for the kind of invoice, a number counts only if it matches the pattern completely (a regular expression), so short numbers such as `12` can be kept out of the search. An invoice dated after the bank date is a candidate only up to `ranking.LATER_INVOICE_DAYS` (31) days after it, a payment made before the invoice was written; a later one of the same amount is the next invoice of a recurring bill, not this one. An invoice dated before the bank date is a candidate whatever its age.
 
 **Posted vouchers.** Submitted Payment Entries and Journal Entries on the ledger account of the bank account, without a clearance date, in the row's direction and currency.
 
-**The party.** The party of a row is found only through the **exact IBAN**: the row's counterparty IBAN, without spaces and in upper case, equal to the IBAN of a bank account of an enabled customer or supplier. The party ERPNext's own matching sets on the row (by name, among others) is shown, but is never a reason.
+**The party.** The party of a row is found only through the **exact IBAN**: the row's counterparty IBAN, without spaces and in upper case, equal to the IBAN of a bank account of an enabled customer or supplier. The party ERPNext's own matching sets on the row (by name, among others) is shown, but is never a reason. When the IBAN is recorded for several parties, it is evidence for none of them: no candidate gets the reason `party_iban`, and the row gets the note `iban_of_several_parties` instead.
 
 **Counter leg of a transfer.** When the counterparty IBAN of a row is the IBAN of another own bank account, a row of that account in the opposite direction, with the same amount, at most `transfer_window_days` days before or after, is a counter leg.
 
@@ -57,6 +57,8 @@ All candidates are for the row's company. The texts searched are the row's descr
 **The IBANs of a payment service are learnt, not configured.** `transfers.service_ibans` returns the counterparty IBANs (normalised) of bank rows that are paired with a service row as above: a service row of one of the three T-codes whose bank reference appears as whole tokens in a text of a bank row of the opposite direction. The reading on the site passes it the rows of the last 400 days (see [Reconciliation Workbench](reconciliation.md#what-the-workbench-reads)); the result is `payment_service_ibans`. Each text is split into tokens once and the references are looked up by their first token, so the cost grows with the number of rows, not with rows times references.
 
 A candidate appears only with at least one reason of tiers 1 to 4 (see below). A candidate without a reason, or with only a reason of tier 5, does not appear.
+
+**Strong and weak.** A candidate with a reason of tiers 1 to 3 (the row is named, a number or reference is in the text, the own account by its IBAN, the amount) is **strong**: there is evidence of the document itself. A candidate whose only reasons are the party's IBAN and a date is **weak**: it says only that the party is the right one, as for a card or marketplace debit against which every invoice of the party would qualify. By the fixed ranking a weak candidate always comes after every strong one. Only a strong candidate puts a row into "Candidate found"; a row with weak candidates only is in "Nothing found", and the detail shows its weak candidates behind a count (see `shown_count` below).
 
 ## Reasons
 
@@ -81,6 +83,7 @@ A note of a row, not a reason of a candidate:
 | Code | Template |
 |---|---|
 | `counterpart_missing` | `The counterpart of this transfer is missing: no transaction with a matching bank reference was found.` |
+| `iban_of_several_parties` | `The IBAN {iban} is recorded for several parties ({parties}), so it points to none of them.` |
 
 ## Ranking
 
@@ -169,7 +172,7 @@ Every view model is a dict that `json.dumps` accepts. Dates are ISO texts (`"202
 
 **list**: `groups` (list of group), `rows` (list of row), `notes` (list of sentence: `too_many_rows`, `too_many_invoices`, `too_many_vouchers`, `too_many_discounts`, see below).
 
-**field**: `fieldname` (a field of the structured bank data), `label` (its English label), `value` (fact). A row lists every field of the app in the order of the app, also those the site does not have.
+**field**: `fieldname` (a field of the structured bank data), `label` (its English label, which the page translates), `kind` (`amount` for a plain decimal text the page formats, `text` otherwise), `value` (fact). A row lists every field of the app in the order of the app, also those the site does not have. The original amount is known and empty (`""`) when the row has no original currency: its column holds 0 where nothing was delivered.
 
 **row**:
 
@@ -181,7 +184,8 @@ Every view model is a dict that `json.dumps` accepts. Dates are ISO texts (`"202
 | `amount`, `unallocated`, `allocated` | amounts, without sign |
 | `counterparty` | fact: the counterparty's name |
 | `iban` | fact: the counterparty IBAN, masked to its first and last four characters (`DE60…0003`); a value of eight characters or fewer is masked completely (`…`) |
-| `description`, `reference`, `transaction_id`, `transaction_type` | facts |
+| `description`, `reference` | facts; every IBAN in them is masked as the IBAN fact is (`facts.mask_ibans_in`: a run that begins like an IBAN, written compact or in groups of four, whose check digits are right) |
+| `transaction_id`, `transaction_type` | facts |
 | `suggested_party_type`, `suggested_party` | facts: the party ERPNext's own matching set; shown, never a reason |
 | `fields` | list of field |
 | `state`, `state_label` | see the table of states |
@@ -205,10 +209,11 @@ Every view model is a dict that `json.dumps` accepts. Dates are ISO texts (`"202
 | `amount` | outstanding amount of an invoice (the page labels it "Outstanding amount"), amount of anything else |
 | `party_type`, `party`, `party_name` | `""` where there is none |
 | `reasons` | list of sentence, in the order of their tiers |
+| `weak` | `true` when the candidate is weak (only the party's IBAN and a date) |
 
 **kind**: `code`, `label`, `available` (boolean), `suggested` (boolean), `reason` (sentence why it is not available, or `null`).
 
-**detail**: `row` (row), `candidates` (list of candidate, ranked), `not_unique` (the first rank is shared), `kinds` (list of kind, empty when the row does not allow `post`), `notes` (list of sentence, such as `counterpart_missing` and the notes of the list), `vouchers` (list of voucher: the vouchers reconciled with the row, in the order ERPNext keeps them), `row_version` (the version of the row the detail was built from; a posting presents it again and is refused when the row has changed since).
+**detail**: `row` (row), `candidates` (list of candidate, ranked, strong before weak, at most 60), `shown_count` (how many of them the page shows at once: the strong ones, at most 10), `more_count` (how many candidates the row has beyond those, also beyond the 60 sent; the page shows a count it can expand), `not_unique` (the first rank among the strong candidates is shared; weak candidates never make a row "not unique"), `kinds` (list of kind, empty when the row does not allow `post`), `notes` (list of sentence, such as `counterpart_missing` and the notes of the list), `vouchers` (list of voucher: the vouchers reconciled with the row, in the order ERPNext keeps them), `row_version` (the version of the row the detail was built from; a posting presents it again and is refused when the row has changed since).
 
 **preview**: the voucher the page would post.
 
