@@ -55,7 +55,7 @@ The symbols: ● proposal, ◐ partly reconciled, ✎ reserved, ⏸ on hold, ⚠
 
 **Dates and nothing found.** Each candidate names its dates in one line: "invoice of …", "due …", or "posted …", and "Opening item" for an opening item. A candidate dated after the bank date is marked "Dated after the payment" and lights no mark. Where no candidate fits, the server's sentences say what was looked for and not found: no party by IBAN or name, the party's open items only of the other kind, none of this amount with the nearest, the amount on invoices of other parties, invoices dated too long after the bank date.
 
-**The document.** The page shows the document of the candidate in view: the one chosen, else the one pointed at, else the first strong one on screen (or a voucher already reconciled with the row that the person asked to see). The preview speaks of the same candidate: until it is chosen, the preview names it and the key that chooses it, and nothing is posted. The document is a PDF in the browser's own viewer, an image as an image, several files switchable, the document's print marked as not the original when nothing is attached. Which print depends on the document. A Sales Invoice prints in the site's default print format, because that is the invoice as the customer received it, which is what the bookkeeper compares with the customer's payment. A Purchase Invoice, Payment Entry or Journal Entry prints in Frappe's generic format `Standard`, without letterhead: an internal view of the voucher with the fields ERPNext marks as printable (for a Purchase Invoice the supplier's name, due date, lines, taxes and totals; ERPNext hides the supplier's invoice number and date from print). It never uses the site's default format for these documents, because a default meant for sending can be a format that refuses the document, such as a format for self-billing invoices that prints only a purchase invoice marked as self-billing. For a Purchase Invoice the page adds that no original is attached. Above every print, the page lists the key facts of the document, whole and in the person's language, because the generic print leaves out what ERPNext marks as not printed: for a Purchase Invoice the supplier, the supplier's invoice number, invoice date, posting date, due date, gross amount and outstanding amount; for a Sales Invoice the customer, invoice date, due date, the customer's purchase order, gross amount and outstanding amount; for a Payment Entry the party, posting date, reference, reference date and amount; for a Journal Entry the posting date, reference, reference date, total and remark. None of ERPNext's own formats is a better internal view: "Purchase Invoice Classic", "Modern" and "Bordered" print the posting date, but neither the supplier's invoice number nor its date, and they render through the Chromium-based generator; "Purchase Auditing Voucher", "Bank and Cash Payment Voucher" and "Journal Auditing Voucher" print the creation date as the date, or the posting date, without the supplier's number, with fixed English labels and unformatted amounts. The print of an own Sales Invoice is labelled as such ("Print of the sales invoice"). A file whose name does not carry the document's number shows the number beside it. From 1,600 pixels the document has a column of its own beside the booking, with the preview under the transaction; a divider between them sets the document's width (30 to 65 %, also with the arrow keys), and the browser remembers it per person. A PDF opens fitted to the width, without the viewer's toolbar where the viewer allows it. `v` shows the document large over most of the window with the row's amount, date, counterparty, IBAN, reference and description and the candidate in view beside it, at every width; `+` and `-` zoom, `v` or `Esc` return to where the keys were. Below 1,600 pixels a button above the preview opens the large document. A document loads only when it shows and stops loading when the person moves on.
+**The document.** The page shows the document of the candidate in view: the one chosen, else the one pointed at, else the first strong one on screen (or a voucher already reconciled with the row that the person asked to see). The preview speaks of the same candidate: until it is chosen, the preview names it and the key that chooses it, and nothing is posted. The document is a PDF in the browser's own viewer, an image as an image, several files switchable, the document's print marked as not the original when nothing is attached. Which print depends on the document. A Sales Invoice prints in the site's default print format, because that is the invoice as the customer received it, which is what the bookkeeper compares with the customer's payment. A Purchase Invoice, Payment Entry or Journal Entry prints in Frappe's generic format `Standard`, without letterhead: an internal view of the voucher with the fields ERPNext marks as printable (for a Purchase Invoice the supplier's name, due date, lines, taxes and totals; ERPNext hides the supplier's invoice number and date from print). It never uses the site's default format for these documents, because a default meant for sending can be a format that refuses the document, such as a format for self-billing invoices that prints only a purchase invoice marked as self-billing. For a Purchase Invoice the page adds that no original is attached. Above every print, the page lists the key facts of the document, whole and in the person's language, because the generic print leaves out what ERPNext marks as not printed: for a Purchase Invoice the supplier, the supplier's invoice number, invoice date, posting date, due date, gross amount and outstanding amount; for a Sales Invoice the customer, invoice date, due date, the customer's purchase order, gross amount and outstanding amount; for a Payment Entry the party, posting date, reference, reference date and amount; for a Journal Entry the posting date, reference, reference date, total and remark. None of ERPNext's own formats is a better internal view: "Purchase Invoice Classic", "Modern" and "Bordered" print the posting date, but neither the supplier's invoice number nor its date, and they render through the Chromium-based generator; "Purchase Auditing Voucher", "Bank and Cash Payment Voucher" and "Journal Auditing Voucher" print the creation date as the date, or the posting date, without the supplier's number, with fixed English labels and unformatted amounts. The print of an own Sales Invoice is labelled as such ("Print of the sales invoice"). A file whose name does not carry the document's number shows the number beside it. From 1,600 pixels the document has a column of its own beside the booking, with the preview under the transaction; a divider between them sets the document's width (30 to 65 %, also with the arrow keys), and the browser remembers it per person. A PDF opens fitted to the width, without the viewer's toolbar where the viewer allows it. `v` shows the document large over most of the window with the row's amount, date, counterparty, IBAN, reference and description and the candidate in view beside it, at every width; `+` and `-` zoom, `v` or `Esc` return to where the keys were. Below 1,600 pixels a button above the preview opens the large document. A document loads only when it shows and stops loading when the person moves on. Each document also has its data as a second view, which the toggle "Data | Image" and the key `m` switch ([The data of a document](#the-data-of-a-document)); a candidate or voucher whose attached file is an e-invoice carries the chip "E-invoice".
 
 **The preview** on the right shows the voucher the server would post: its type, posting date (always the bank date) and party, the lines with debit and credit and their totals, the allocations to invoices with what remains of each, what stays unallocated, for a payment with an early payment discount a block of its own per invoice with the discount, the date it runs until and its deduction lines (discount account with the tax accounts corrected, tax rate, net and tax), the notes, the checks, the reference and the remark. **Post and reconcile** posts exactly this preview: the server builds it again and posts only when it is the same and the row has not changed since it was loaded. After posting, the list moves to the next row, and the bar "Posted last" above the preview offers to undo the voucher. A refusal of the server stays in the preview pane with its message and "Reload the bank transaction", which loads the list again and selects the row when it is still open, otherwise the row after it.
 
@@ -93,7 +93,8 @@ The keys work when no input field has the focus, only on this page, and act on t
 | `u` | undo (with a reason) |
 | `v` | show the document large beside the facts of the row, or return |
 | `+`, `-` | zoom the large document |
-| `f` | next file of the document |
+| `f` | next file of the document (in the image view) |
+| `m` | show the document as its data or as its image |
 | `i` | show or hide the checks of a proposal of a rule |
 | `/` | search |
 | `?` | the table of shortcuts |
@@ -313,6 +314,7 @@ A company is read only when its settings are enabled; otherwise the methods refu
 | parties | Bank Accounts of enabled customers and suppliers whose IBAN is exactly a counterparty IBAN of the rows; one that names a company counts only for that company |
 | open invoices | submitted Sales and Purchase Invoices of the company with an outstanding amount above 0, no credit notes, oldest first, at most 2,000 of each (note `too_many_invoices`) |
 | posted vouchers | submitted Payment Entries and Journal Entries of the company without a clearance date that book on the ledger account of an own bank account, posted up to 60 days before or after, at most 200 of each (note `too_many_vouchers`) |
+| data of the documents | for the documents of a detail only: e-invoices among their files (at most 15 files of the first 12 documents), the answers of a provider of document data, and the fields, lines and tax rows of the invoices ([The data of a document](#the-data-of-a-document)) |
 | IBANs of the payment service | learnt from the data: the counterparty IBANs of bank rows of the last 400 days paired with a service row by its bank reference, at most 2,000 rows; no query when the company has no account at a payment service ([details](reconciliation-matching.md#how-candidates-are-found)) |
 | reserved | a draft Journal Entry whose reference number (`cheque_no`) or a draft Payment Entry whose `reference_no` is the name of the row; or, where the site has it, a field `reserved_voucher` another app may add to Bank Transaction |
 | on hold | an open ToDo (Frappe's own assignment) on the row; its description is the note |
@@ -327,7 +329,7 @@ Parameters: `company`, `from_date`, `to_date` (bank dates), optional `bank_accou
 
 ### `GET /api/method/bankbote.reconciliation.api.row`
 
-Parameter: `bank_transaction`. Returns the detail view model with the ranked candidates and their reasons, the kinds of voucher without a candidate, the notes, the vouchers already reconciled with it (`vouchers`, each with `created_here`), the group of the list the row is in now (`group`, `null` once it is reconciled, so the page drops it from the list), and `row_version`. Each candidate that is an invoice, Payment Entry or Journal Entry, and each reconciled voucher the person may read, carries its `attachments`: the files attached to it, newest first, at most five, each with file name, URL as Frappe serves it, mime type, size and the kind `original`; a document without a file gets its print as PDF through Frappe's `download_pdf`, of the kind `print`, which is not the original: a Sales Invoice with `doctype` and `name` only, so in the site's default print format; a Purchase Invoice, Payment Entry or Journal Entry with `format=Standard` and `no_letterhead=1` as well, so in Frappe's generic format without letterhead, whatever default the site has set. Frappe 16 resolves `format=Standard` to its generic print and passes `no_letterhead` on to the print view, which leaves out the letterhead; without `language` the print is in the language of the person reading. A print also carries `facts`, the key facts of its document as fields (`fieldname`, `label`, `kind` of `text`, `date` or `amount`, `value`), with `currency` for the amounts; the fields are read with one query per kind of document among those without a file, and an original carries none. Frappe serves a private file only to a person who may read the document. The files of all documents of a detail cost one query.
+Parameter: `bank_transaction`. Returns the detail view model with the ranked candidates and their reasons, the kinds of voucher without a candidate, the notes, the vouchers already reconciled with it (`vouchers`, each with `created_here`), the group of the list the row is in now (`group`, `null` once it is reconciled, so the page drops it from the list), and `row_version`. Each candidate that is an invoice, Payment Entry or Journal Entry, and each reconciled voucher the person may read, carries its `attachments`: the files attached to it, newest first, at most five, each with file name, URL as Frappe serves it, mime type, size and the kind `original`; a document without a file gets its print as PDF through Frappe's `download_pdf`, of the kind `print`, which is not the original: a Sales Invoice with `doctype` and `name` only, so in the site's default print format; a Purchase Invoice, Payment Entry or Journal Entry with `format=Standard` and `no_letterhead=1` as well, so in Frappe's generic format without letterhead, whatever default the site has set. Frappe 16 resolves `format=Standard` to its generic print and passes `no_letterhead` on to the print view, which leaves out the letterhead; without `language` the print is in the language of the person reading. A print also carries `facts`, the key facts of its document as fields (`fieldname`, `label`, `kind` of `text`, `date` or `amount`, `value`), with `currency` for the amounts; the fields are read with one query per kind of document among those without a file, and an original carries none. Frappe serves a private file only to a person who may read the document. The files of all documents of a detail cost one query. Each also carries `data`, the data of its document as [The data of a document](#the-data-of-a-document) describes it, or `null`.
 
 ### `GET /api/method/bankbote.reconciliation.api.preview`
 
@@ -365,7 +367,7 @@ Each method costs a fixed number of database queries, whatever the number of row
 | Method | Queries |
 |---|---|
 | `rows` | 17, one more (a count) when the range has more than 5,000 open rows (one fewer per party type no row's IBAN belongs to; one more with a payment service account); with discount accounts in the settings, up to two more for the discount terms (one per kind of open invoice), and up to five more per kind of invoice with an invoice whose amount less its discount a row pays |
-| `row` | 19 to 20, one of them for the attachments of every document, plus two for each voucher already reconciled with the row; the same additions for discounts as `rows` |
+| `row` | 19 to 20, one of them for the attachments of every document, plus two for each voucher already reconciled with the row; the same additions for discounts as `rows`; for the data of the documents three more per kind of invoice among them (fields, lines, tax rows), and one for each file read as an e-invoice candidate, at most 15, whatever the number of candidates. The reading of the files from disk and the calls of a provider are no queries |
 | `preview` | 12 to 13; for `pay_invoices`, one more per kind of invoice chosen, and five more per kind with a chosen invoice with a discount term |
 | `transit` | 5 |
 
@@ -454,6 +456,267 @@ Each starts with `check_access` (read to look; write to confirm and reject). The
 | `…provider_api.rule_draft(decision)` | POST | read | the answer of `rule_draft` above; it changes no bank transaction, and the provider decides who may write rules |
 
 Every method of the page (`rows`, `row`, `preview` and every write) takes the provider once per request as `providers.proposal_lookup()`, a `reading.Proposals`: `reading.NO_PROPOSALS` without a provider the workbench uses (no group "Proposal of a rule"), otherwise available with a look-up that gives the names of the rows with an open proposal, asked in calls of at most 200 names. When a call fails or is refused, the look-up gives no row, so every row is reconciled by hand in this request; the page learns why from `provider_api.proposals`, which then answers `provider_failed` with the notice.
+## The data of a document
+
+A document shown beside the booking has two views, which the person switches: its **data**, laid out like an invoice sheet, and its **image**, the original file or the print as before. The toggle "Data | Image" (*Daten | Belegbild*) is in the head of the document pane, in the large view too; the key `m` switches, and the choice is remembered per person in the browser, like the width of the document. The data is first when the document has the data of an e-invoice; for every other document the image is first, and the person turns to the data when it helps. A document without data has the image only, and the Data button says why it is off.
+
+The sheet shows what the source gives, and leaves out what it does not give: the head (type, number, dates, references, the invoices it refers to), the seller, the buyer and, when there is one, the payee with their identifiers, the lines as a table (position, item, quantity and unit, unit price, VAT, net amount), the allowances and charges, the VAT breakdown per rate beside the totals (net, VAT, gross, prepaid, amount due), the payment (means, reference, terms, due date, early payment discounts, the account to pay to with IBAN in groups of four, BIC and holder, or the mandate, creditor identifier and debited account of a direct debit) and the notes. Amounts are right-aligned in the currency of the document, long item descriptions wrap, and no number or IBAN is cut. A line above the sheet says where the data comes from, and for the data of an e-invoice also where the posted document says something else.
+
+### Where the data comes from
+
+| Source | When | Label on the page |
+|---|---|---|
+| `e_invoice` | a file attached to the document is an e-invoice of EN 16931 | "E-invoice", with the file, its syntax and whether the XML is a file or inside a PDF |
+| `provider` | an app named under the hook `bankbote_document_data_providers` has data for the document, and it has no e-invoice | "Read by an app", with the app's own label and its note on confidence |
+| `posted_document` | a Sales Invoice or Purchase Invoice with neither of the two | "Posted document": what ERPNext holds, not what the document says |
+
+The first that exists wins, in this order. A Payment Entry or Journal Entry has data only from an e-invoice or a provider; otherwise it keeps the key facts above its print, and the Data button is off. Nothing of this is read for the list: only the detail of the row that is open reads it, once per request.
+
+### E-invoices
+
+A file attached to the document is read as an e-invoice when it is one of
+
+- a UN/CEFACT Cross Industry Invoice (root `rsm:CrossIndustryInvoice`, namespace `urn:un:unece:uncefact:data:standard:CrossIndustryInvoice:100`),
+- an OASIS UBL 2.1 `Invoice` or `CreditNote`,
+- a PDF with such an XML embedded, as the hybrid formats carry it. The XML is looked for under the names `factur-x.xml`, `zugferd-invoice.xml` (any case), `xrechnung.xml` and `ubl-invoice.xml` first, then in any other embedded file whose name ends in `.xml`; at most 20 embedded files are looked at, and the first one that is an e-invoice counts.
+
+Only files with the extension `.xml` or `.pdf` are looked at, newest first; the first that is an e-invoice gives the data. No file above 10 MiB (`einvoice.MAX_BYTES`) is read, nor an XML inside a PDF above it. The reader is `bankbote/reconciliation/einvoice.py`, a module without Frappe: it takes the bytes of a file and answers the data, or none and the reason (`too_large`, `not_xml`, `doctype`, `not_an_einvoice`, `incomplete`, `unreadable_amount`, `too_many_lines`, `unreadable_pdf`, `encrypted_pdf`, `no_embedded_xml`). It never raises. Amounts it cannot read as exact decimals make the whole document unreadable instead of showing a wrong number; a date that is none is left out.
+
+**Safe against hostile XML.** An XML document is parsed with Python's expat and refused when it has a DOCTYPE at all, so no entity (internal, external or a bomb that expands) is ever declared, expanded or fetched; the standard library is used because `defusedxml`, which would do the same, is not among the dependencies of Frappe 16 (`pyproject.toml` of v16.61.0 lists `pypdf==6.21.4` on line 27 and nothing for XML), and the app adds none. The XML inside a PDF is read with `pypdf`, the PDF library Frappe 16 pins, so the app adds no dependency. pypdf limits what a stream may inflate to; an encrypted PDF is not read.
+
+**Business terms.** The names BT-n and BG-n are those of EN 16931-1:2017; the paths are those of its syntax bindings. Taken over: document number BT-1, issue date BT-2, type code BT-3 (380 invoice, 381 credit note, 383 debit note, 384 corrected invoice, 386 prepayment invoice, 389 self-billed invoice, 326 partial invoice, 261 self-billed credit note; another code is shown as a number), currency BT-5, buyer reference BT-10, project BT-11, contract BT-12, order BT-13, sales order BT-14, preceding invoices BG-3, delivery date BT-72, invoicing period BG-14, seller BG-4, buyer BG-7 and payee BG-10 with their names, trading names, identifiers, VAT identifier BT-31, tax number BT-32, registration BT-30, address and contact, the payment instructions BG-16 with the credit transfers BG-17 and the direct debit BG-19 (mandate BT-89, creditor identifier BT-90, debited account BT-91) kept apart, the payment terms BT-20 and the due date BT-9 (in a UBL credit note from `PaymentMeans/PaymentDueDate`, as the standard binds it), allowances and charges BG-20, BG-21 and of the lines BG-27, BG-28, the totals BG-22, the VAT breakdown BG-23 with category, rate, exemption reason and code, and the lines BG-25 with quantity and unit code, net price, line net amount and VAT category and rate. The creditor identifier of a UBL invoice is the seller's identifier with the scheme `SEPA`; it is shown only for a direct debit. The unit codes of UN/ECE Recommendation 20 that Bankbote has a word for are `C62` unit, `H87` piece, `HUR` hour, `MIN` minute, `DAY` day, `WEE` week, `MON` month, `ANN` year, `KGM` kilogram, `GRM` gram, `TNE` tonne, `LTR` litre, `MTR` metre, `KMT` kilometre, `MTK` square metre, `MTQ` cubic metre, `KWH` kilowatt hour, `SET` set, `PR` pair, `LS` lump sum, `BX` box and `PA` packet; any other code is shown as it is. The payment means (UNTDID 4461) and VAT categories (UNTDID 5305) have words in the same way. The words are translated.
+
+An early payment discount comes from the structured lines of the German CIUS in the payment terms (`#SKONTO#TAGE=14#PROZENT=2.00#BASISBETRAG=100.00#`), which then do not appear a second time in the terms, and from the discount terms of the Cross Industry Invoice (`ApplicableTradePaymentDiscountTerms`).
+
+**Evidence.** Frappe: a file is read from disk the way Frappe itself resolves it, through `File.get_full_path` (`frappe/core/doctype/file/file.py`, line 829, which refuses a path outside the files directories) and only when it is not remote (`is_remote_file`, line 89); `File.get_content` (line 791) is not used, because it decodes text and an XML with its own encoding must reach the parser as bytes. The permission is that of the candidate or voucher the file is attached to, which the person has read ([What is read](#what-is-read)). The bindings were checked against the validation artefacts of CEN/TC 434 ([eInvoicing-EN16931](https://github.com/ConnectingEurope/eInvoicing-EN16931), commit `b17b2695e5e3e021945c38658326b78a76f80f84`): the rule `CII-SR-497` of `cii/schematron/preprocessed/EN16931-CII-validation-preprocessed.sch` (line 826, the mandate under `SpecifiedTradePaymentTerms`), the rules `UBL-CR-412` and `UBL-CR-440` of `ubl/schematron/preprocessed/EN16931-UBL-validation-preprocessed.sch` (lines 800 and 827, the due date of a credit note and the payer's account of a mandate), the scheme `SEPA` in the same file, and the element `CreditorReferenceID` of the Cross Industry Invoice schema D16B (`CrossIndustryInvoice_ReusableAggregateBusinessInformationEntity_100pD16B.xsd`, line 367). The invented invoices of the tests (`bankbote/tests/einvoice_samples.py`) validate against the Cross Industry Invoice schema D16B of that repository and against the OASIS UBL 2.1 schemas for `Invoice` and `CreditNote`, which was checked once with an XML Schema validator outside the repository and is not part of the tests.
+
+### The posted document
+
+For a Sales Invoice or Purchase Invoice with no e-invoice and no provider's data, the data is what ERPNext holds, read with six queries at most for all the invoices of a detail (three per kind: the fields, the lines and the tax rows): the party and the company, the number (the name of a sales invoice; the supplier's own number `bill_no` of a purchase invoice, which Frappe's print leaves out), the issue date (the supplier's `bill_date`; the posting date of a sales invoice), the posting date, the due date, the customer's purchase order, the items with quantity, unit, rate and amount, the tax rows with their rates and amounts, the totals (net, taxes, grand total, advance, rounding, outstanding) and a discount on the document. A return is a credit note. The fields are those of ERPNext 16's DocTypes `Sales Invoice`, `Purchase Invoice`, their item tables and `Sales Taxes and Charges` / `Purchase Taxes and Charges` (`erpnext/accounts/doctype/*/…json`, tag v16.0.0). A document with more than 1,000 items has no data of this kind, and neither has one whose tables were cut by the limit of 20,000 rows for the whole detail.
+
+### Where the posted document says something else
+
+When the data is an e-invoice and the posted document is a Sales Invoice or Purchase Invoice, the data carries `differences`: the invoice number (the sales invoice's name, the purchase invoice's `bill_no`) and the gross amount of the posted document, each only when both sides give it, the amounts only when both are in one currency. The page says it in one line with both values and compares nothing else.
+
+### What is read, and when
+
+The detail of a row reads the data of the documents it shows: first its reconciled vouchers, then its candidates in the order of the page. Files and providers are looked at for the first 12 documents only (`document_sources.MAX_DOCUMENTS`), and at most 15 files are read in one request (`MAX_FILES`); every other invoice has the data of its posted document, which costs three queries per kind however many invoices there are. A file is read and parsed once per request, a provider is asked once per document and request. Reading the files costs one query for the File each, which the table of [costs](#cost) names. Nothing is written.
+
+### The structure of the data
+
+The data of a document is one tree of the models below, in the answers of `row` as `data` of every candidate and every voucher (`null` when there is none). Texts are plain texts of at most 2,000 characters. An **amount** is an exact decimal text with two places at least (`"1190.00"`, `"0.125"`), a **decimal** a quantity or rate as an exact text with the places it was given (`"2.500"`, `"19"`), a **date** an ISO text (`"2027-01-15"`), an **iban** an IBAN in groups of four or another account number as it is, an **account** the same for an account that may be either. What a source does not give is `""`, `[]` or `null`, and the page leaves it out. `lines` has at most 1,000 entries, every other list at most 100. The page declares every key in `view_keys.js` and reads it; `views.KEYS` and `views.NESTED` list them, and the contract tests keep the three in step.
+
+**`DocumentData`**
+
+| Key | Type | From a provider | Meaning |
+|---|---|---|---|
+| `source` | text | no, Bankbote sets it | `e_invoice`, `provider` or `posted_document` |
+| `label` | text | yes, as `source` | the provider's `source`: where its data comes from |
+| `confidence` | text | yes, as `confidence` | the provider's note on how far to trust it |
+| `file` | text | no, Bankbote sets it | the File an e-invoice was read from |
+| `file_name` | text | no, Bankbote sets it | its file name |
+| `syntax` | text | no, Bankbote sets it | `cii` or `ubl` |
+| `container` | text | no, Bankbote sets it | `xml`, or `pdf` when the XML is embedded in a PDF |
+| `type_code` | text | yes | the code of the document type (BT-3, UNTDID 1001) |
+| `type` | text | no, Bankbote sets it | the word for the code, when Bankbote knows it |
+| `number` | text | yes | the invoice number (BT-1) |
+| `issue_date` | date | yes | the date of issue (BT-2) |
+| `posting_date` | date | yes | the posting date in ERPNext (posted document and providers only) |
+| `currency` | text | yes | the currency code of the amounts (BT-5) |
+| `buyer_reference` | text | yes | BT-10 |
+| `order_reference` | text | yes | the purchase order (BT-13) |
+| `sales_order_reference` | text | yes | the sales order (BT-14) |
+| `contract_reference` | text | yes | BT-12 |
+| `project_reference` | text | yes | BT-11 |
+| `preceding` | list of PrecedingData | yes | the invoices this one refers to (BG-3) |
+| `delivery_date` | date | yes | the actual delivery date (BT-72) |
+| `period_start` | date | yes | the start of the invoicing period (BT-73) |
+| `period_end` | date | yes | its end (BT-74) |
+| `seller` | PartyData or null | yes | BG-4 |
+| `buyer` | PartyData or null | yes | BG-7 |
+| `payee` | PartyData or null | yes | BG-10, only when it is not the seller |
+| `lines` | list of LineData | yes | the lines (BG-25), at most 1,000 |
+| `adjustments` | list of AdjustmentData | yes | the allowances and charges of the document (BG-20, BG-21) |
+| `vat` | list of VatData | yes | the VAT breakdown (BG-23) |
+| `totals` | TotalsData or null | yes | the totals (BG-22) |
+| `payment` | PaymentData or null | yes | the payment instructions (BG-16) |
+| `notes` | list of text | yes | the notes of the invoice (BT-22) |
+| `differences` | list of DifferenceData | no, Bankbote sets it | where the posted document says something else; only on e-invoice data, see below |
+
+**`PartyData`**
+
+| Key | Type | From a provider | Meaning |
+|---|---|---|---|
+| `name` | text | yes | the name (BT-27, BT-44) |
+| `trade_name` | text | yes | the trading name (BT-28, BT-45) |
+| `vat_id` | text | yes | the VAT identifier (BT-31, BT-48) |
+| `tax_number` | text | yes | the tax registration identifier (BT-32) |
+| `legal_id` | text | yes | the legal registration identifier (BT-30, BT-47), with its scheme as `scheme: value` |
+| `identifiers` | list of text | yes | other identifiers (BT-29, BT-46, BT-60) as `scheme: value` |
+| `address` | list of text | yes | the lines of the address, the last of them the country code |
+| `contact_name` | text | yes | the contact (BT-41, BT-56) |
+| `phone` | text | yes | BT-42, BT-57 |
+| `email` | text | yes | BT-43, BT-58 |
+
+**`AdjustmentData`**
+
+| Key | Type | From a provider | Meaning |
+|---|---|---|---|
+| `charge` | flag | yes | true for a charge, false for an allowance |
+| `amount` | amount | yes | BT-92, BT-99, BT-136, BT-141 |
+| `base_amount` | amount | yes | the amount the percentage is of |
+| `percent` | decimal | yes | the percentage |
+| `reason` | text | yes | the reason in words |
+| `reason_code` | text | yes | the reason code |
+| `vat_category` | text | yes | the VAT category code of the document-level adjustment |
+| `vat_rate` | decimal | yes | its rate |
+
+**`LineData`**
+
+| Key | Type | From a provider | Meaning |
+|---|---|---|---|
+| `position` | text | yes | the line identifier (BT-126) |
+| `item` | text | yes | the item name (BT-153) |
+| `description` | text | yes | BT-154 |
+| `seller_item_id` | text | yes | BT-155 |
+| `buyer_item_id` | text | yes | BT-156 |
+| `quantity` | decimal | yes | BT-129, with the decimal places it has |
+| `unit` | text | yes | the unit code (BT-130, UN/ECE Recommendation 20) |
+| `unit_word` | text | no, Bankbote sets it | the word for the code, when Bankbote knows it |
+| `unit_price` | amount | yes | the net price (BT-146) |
+| `price_base_quantity` | decimal | yes | the quantity the price is for (BT-149), when it is not one |
+| `line_net` | amount | yes | BT-131 |
+| `vat_category` | text | yes | BT-151 |
+| `vat_rate` | decimal | yes | BT-152 |
+| `note` | text | yes | BT-127 |
+| `adjustments` | list of AdjustmentData | yes | the allowances and charges of the line (BG-27, BG-28) |
+
+**`VatData`**
+
+| Key | Type | From a provider | Meaning |
+|---|---|---|---|
+| `category` | text | yes | the category code (BT-118) |
+| `category_word` | text | no, Bankbote sets it | the word for the code |
+| `rate` | decimal | yes | BT-119 |
+| `taxable_amount` | amount | yes | BT-116 |
+| `tax_amount` | amount | yes | BT-117 |
+| `exemption_reason` | text | yes | BT-120 |
+| `exemption_code` | text | yes | BT-121 |
+| `description` | text | yes | the tax row of a posted document, which has no category |
+
+**`TotalsData`**
+
+| Key | Type | From a provider | Meaning |
+|---|---|---|---|
+| `lines_net` | amount | yes | BT-106 |
+| `allowances` | amount | yes | BT-107 |
+| `charges` | amount | yes | BT-108 |
+| `net` | amount | yes | the amount without VAT (BT-109) |
+| `vat` | amount | yes | BT-110 |
+| `gross` | amount | yes | the amount with VAT (BT-112) |
+| `prepaid` | amount | yes | BT-113 |
+| `rounding` | amount | yes | BT-114 |
+| `due` | amount | yes | the amount due for payment (BT-115) |
+
+**`AccountData`**
+
+| Key | Type | From a provider | Meaning |
+|---|---|---|---|
+| `iban` | iban | yes | the IBAN in groups of four (BT-84), when the account is one |
+| `account` | text | yes | any other account number |
+| `bic` | text | yes | BT-86 |
+| `holder` | text | yes | BT-85 |
+| `bank` | text | yes | the name of the bank |
+
+**`DirectDebitData`**
+
+| Key | Type | From a provider | Meaning |
+|---|---|---|---|
+| `mandate` | text | yes | BT-89 |
+| `creditor_id` | text | yes | BT-90 |
+| `debited_account` | account | yes | BT-91, an IBAN in groups of four |
+
+**`DiscountTermData`**
+
+| Key | Type | From a provider | Meaning |
+|---|---|---|---|
+| `days` | decimal | yes | pay within so many days |
+| `percent` | decimal | yes | the discount in percent |
+| `base_amount` | amount | yes | the amount it is of |
+| `amount` | amount | yes | the discount as an amount |
+| `until` | date | yes | pay until this date |
+
+**`PaymentData`**
+
+| Key | Type | From a provider | Meaning |
+|---|---|---|---|
+| `means_code` | text | yes | BT-81, UNTDID 4461 |
+| `means` | text | no, Bankbote sets it | the word for the code |
+| `means_text` | text | yes | BT-82 |
+| `reference` | text | yes | the remittance information (BT-83) |
+| `terms` | text | yes | BT-20, without the structured discount lines |
+| `due_date` | date | yes | BT-9 |
+| `credit_transfers` | list of AccountData | yes | the accounts to pay to (BG-17) |
+| `direct_debit` | DirectDebitData or null | yes | BG-19, kept apart from the credit transfer |
+| `discounts` | list of DiscountTermData | yes | the early payment discounts the terms give |
+
+**`PrecedingData`**
+
+| Key | Type | From a provider | Meaning |
+|---|---|---|---|
+| `number` | text | yes | BT-25 |
+| `date` | date | yes | BT-26 |
+
+**`DifferenceData`**
+
+| Key | Type | From a provider | Meaning |
+|---|---|---|---|
+| `subject` | text | no, Bankbote sets it | `number` or `gross` |
+| `posted` | text | no, Bankbote sets it | what the posted document says |
+| `document` | text | no, Bankbote sets it | what the e-invoice says |
+
+A provider cannot set a key marked "no, Bankbote sets it": the word of a code is Bankbote's, the source and the file are known to Bankbote, and the differences are computed from the posted document.
+
+### Providers of document data
+
+Another app can supply structured data for a document, for example data read from a scanned invoice. It names one object under the hook `bankbote_document_data_providers` in its `hooks.py`, the way a provider of rule proposals does under `bankbote_reconciliation_providers`:
+
+```python
+bankbote_document_data_providers = ["scan_reader.integrations.bankbote.DOCUMENT_DATA"]
+```
+
+Bankbote reads `frappe.get_hooks("bankbote_document_data_providers")` when it needs the data of a document, resolves each entry with `frappe.get_attr` and imports nothing of the provider app. Several providers are asked in the order of the hook, and the first that has data for a document gives it; a document with an e-invoice is not asked at all, because its data wins. The object has two methods, called in the person's request and transaction, which must not write, commit or roll back:
+
+- `describe()` answers `{"app": "<name>", "interface": 1}` (a non-empty text and the integer 1; other keys such as `version` are ignored). Bankbote asks once per request. A provider that does not answer so, or speaks another interface, is not used.
+- `document_data(doctype, name)` is asked for a Sales Invoice, Purchase Invoice, Payment Entry or Journal Entry the person may read, and answers `None` when it has no data for the document, or a mapping with the keys of `DocumentData` above marked "yes" in the column "From a provider" and two more: `source`, a non-empty text of at most 80 characters that says where the data comes from ("Scan reader, page 1"), which the page shows, and `confidence`, an optional text of at most 300 characters that says how far to trust it. Keys the interface does not name are dropped. Every key is optional; an answer that has a `source` and nothing else is no data.
+
+An answer is refused as a whole, never repaired, when it is not a mapping, has no `source`, has a text, a list or a `lines` beyond the limits above, a text where a flag is expected, an amount or quantity that is no exact decimal (`"12,50"`, a float), or a date that is not `YYYY-MM-DD` or does not exist. A provider that raises, answers something else or does not describe itself is ignored for that document and logged once per request in the Error Log with the title "Bankbote: a provider of document data failed"; the page shows the data of the next source and never breaks, and no message of the provider reaches the person. The data of a provider is shown with its label and its note on confidence, and never passes for the e-invoice of the supplier.
+
+An answer, as the contract test checks it:
+
+```json
+{
+	"source": "Scan reader, page 1",
+	"confidence": "Read from a scan; check the amounts.",
+	"type_code": "380",
+	"number": "S-77",
+	"issue_date": "2027-01-20",
+	"currency": "EUR",
+	"seller": {"name": "Muster Software GmbH", "vat_id": "DE123456789", "address": ["Beispielweg 1", "10115 Berlin"]},
+	"buyer": {"name": "Beispiel Handel AG"},
+	"lines": [
+		{"position": "1", "item": "Consulting", "quantity": "2.5", "unit": "HUR", "unit_price": "80.00", "line_net": "200.00", "vat_category": "S", "vat_rate": "19"}
+	],
+	"vat": [{"category": "S", "rate": "19", "taxable_amount": "200.00", "tax_amount": "38.00"}],
+	"totals": {"net": "200.00", "vat": "38.00", "gross": "238.00", "due": "238.00"},
+	"payment": {"means_code": "58", "due_date": "2027-02-19", "credit_transfers": [{"iban": "DE33123456780000000004", "bic": "EXAMPLEXXX"}]}
+}
+```
+
+### What the data of a document does not check against a real site
+
+The e-invoice reader is tested with invented invoices in both syntaxes, a credit note, a direct debit and the same in a PDF, and the invented invoices validate against the schemas of the standard; no real invoice of a supplier was read, so profiles of the hybrid formats that fill other fields than these are not known to show them all. The posted document is read with the field names of ERPNext 16 as its DocTypes define them; the queries and the files run in the tests with a site (`test_reconciliation_document_data_site.py`), which need a bench and run in the CI's site. How the sheet looks in a browser has been looked at only with the stubbed desk of the harness (`bankbote.tests.workbench_samples`), not in a real desk.
+
 ## What the workbench books and how
 
 Every write is a `POST` to `bankbote.reconciliation.api`, runs as the person who is logged in and starts with `check_access("write", company)`: a person who has only the role `Bankbote` is refused everywhere. Beyond that, the rights of the voucher's DocType apply to the person, because the voucher is inserted, submitted and cancelled as the person (create, submit and cancel on Payment Entry or Journal Entry, cancel on Bank Transaction to settle a duplicate). A permission Frappe or ERPNext refuses is an exception (403); every other refusal is a normal answer `{"ok": false, "reason": "<code>", "message": "<translated sentence>"}`. Posting is `bankbote/reconciliation/posting.py`.
@@ -567,5 +830,9 @@ The module adds no field to an ERPNext document, no hook on ERPNext documents, n
 | Every kind of voucher with date, reference, remark (also in German), lines and allocations; capping and unallocated credit; partial payment; an invoice with a discount term but no discount account paid without a discount; transfer legs on their own dates; a partly reconciled row; every refusal; two people on one row; ERPNext's own guard; a voucher other than the preview rolled back; the hook after posting; the rights of the voucher's DocType; `post_many`; undo by cancelling and unlinking, with an immutable ledger, in a closed period, with a link stored as "Matched"; the vouchers of a row; drafts, holds and duplicates | `test_reconciliation_posting.py` in a site |
 | Every key the page reads is a key of its view model in `views.KEYS`, is declared in `view_keys.js` and is read; the page calls only whitelisted methods | `test_reconciliation_page_contract.py` without a bench |
 | The keys of the page, and that they leave the desk's shortcuts free | `test_reconciliation_files.py` without a bench |
+| The data of a document: the structure, what a provider's answer may be and what is refused of it, the posted document, the differences, the order of the sources; the table of this page equals the structure | `test_reconciliation_document_data.py`, `test_reconciliation_document_data_contract.py` without a bench (`document_data.py`, covered to 100%) |
+| Reading e-invoices: both syntaxes, a credit note, a direct debit, an allowance, two VAT rates, XML in a PDF, every input that is none, and hostile XML (entities, DOCTYPE) | `test_reconciliation_einvoice.py` with invented invoices (`einvoice_samples.py`) without a bench (`einvoice.py`, covered to 100%) |
+| The data of the documents of a detail in a site: e-invoice, provider, posted document, their order, a file that is gone, a provider that fails, the budgets, the queries | `test_reconciliation_document_data_site.py` with a fake provider (`document_data_fake_provider.py`) |
+| Which view the page shows and what it remembers; the toggle, the key, the sheet's tables and colours | `test_reconciliation_data_view.py` (runs `data_view.js` with Node), `test_reconciliation_page_contract.py` |
 
 What no test checks yet: how the page and the proposal of discount accounts look and behave in a browser; there is no browser test in the CI, and adding one would be a new dependency. The VAT return of a company is not checked against the discounts booked: that needs the app that makes it. `python -m bankbote.tests.workbench_samples` writes sample view models of every state, built by `views.py` from the invented test data, for looking at the built bundle without a bench.

@@ -1,4 +1,5 @@
 import { reactive } from "vue";
+import { can_switch, effective_view, other_view, valid_choice } from "./data_view.js";
 
 const API = "bankbote.reconciliation.api.";
 const PROVIDER = "bankbote.reconciliation.provider_api.";
@@ -118,9 +119,11 @@ function saved_layout() {
 	}
 }
 
+// What the person arranged on the page: the width of the document and the view it opens in. One value is
+// changed without losing the other.
 function remember_layout(values) {
 	try {
-		window.localStorage.setItem(layout_key(), JSON.stringify(values));
+		window.localStorage.setItem(layout_key(), JSON.stringify({ ...saved_layout(), ...values }));
 	} catch (error) {
 		return false;
 	}
@@ -175,6 +178,8 @@ const store = reactive({
 	proposal_checks_open: false,
 	document_zoom: 100,
 	document_width: saved_layout().document_width || 46,
+	// "data" or "image" once the person has chosen; until then the document decides (data_view.js).
+	document_view_choice: valid_choice(saved_layout().document_view),
 
 	get bank_accounts() {
 		const company = this.companies.find((company) => company.name === this.company);
@@ -241,6 +246,19 @@ const store = reactive({
 
 	get documents() {
 		return this.document_owner ? this.document_owner.attachments : [];
+	},
+
+	// The data of the document in view, when the server read some, and the view the pane shows.
+	get document_data() {
+		return this.document_owner ? this.document_owner.data : null;
+	},
+
+	get document_view() {
+		return effective_view(this.document_owner, this.document_view_choice);
+	},
+
+	get can_switch_view() {
+		return can_switch(this.document_owner);
 	},
 
 	async load() {
@@ -430,8 +448,27 @@ const store = reactive({
 		remember_layout({ document_width: this.document_width });
 	},
 
+	// The person's choice of view, remembered in this browser; it holds for every document that has data.
+	set_document_view(view) {
+		if (!this.can_switch_view || !valid_choice(view)) return false;
+		this.document_view_choice = view;
+		remember_layout({ document_view: view });
+	},
+
+	toggle_document_view() {
+		if (!this.can_switch_view) return false;
+		this.set_document_view(other_view(this.document_view));
+	},
+
+	// From the data to the file it was read from.
+	show_data_file() {
+		const at = this.documents.findIndex((attachment) => attachment.name === this.document_data.file);
+		if (at >= 0) this.document_index = at;
+		this.set_document_view("image");
+	},
+
 	next_document() {
-		if (!this.documents.length) return false;
+		if (!this.documents.length || this.document_view === "data") return false;
 		this.document_index = (this.document_index + 1) % this.documents.length;
 	},
 

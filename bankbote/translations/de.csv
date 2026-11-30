@@ -562,3 +562,135 @@ Proposal waiting,Vorschlag wartet
 due {0},fällig {0}
 invoice of {0},Rechnung vom {0}
 posted {0},gebucht {0}
+Account holder,Kontoinhaber
+Allowance,Nachlass
+Allowances,Nachlässe
+Allowances and charges,Nachlässe und Zuschläge
+Amount due,Zahlbetrag
+An e-invoice is attached; its data shows beside the booking.,Eine E-Rechnung ist angehängt; ihre Daten stehen neben der Buchung.
+Article no. {0},Artikelnr. {0}
+BIC,BIC
+Bank name,Kreditinstitut
+Bank card,Bankkarte
+Billing period,Abrechnungszeitraum
+Buyer,Käufer
+Buyer reference,Referenz des Käufers
+Canary Islands tax,Steuer der Kanarischen Inseln
+Cash,Barzahlung
+Category,Kategorie
+Charge,Zuschlag
+Charges,Zuschläge
+Cheque,Scheck
+Clearing between partners,Verrechnung zwischen Partnern
+Contact,Kontakt
+Contract reference,Vertragsreferenz
+Corrected invoice,Rechnungskorrektur
+Credit card,Kreditkarte
+Credit note,Gutschrift
+Credit transfer,Überweisung
+Creditor identifier,Gläubiger-Identifikationsnummer
+Currency,Währung
+Data,Daten
+Data from {0}.,Daten von {0}.
+Data of the document,Daten des Belegs
+"Data of the posted document: what ERPNext holds, not what the document says.","Daten des gebuchten Belegs: was ERPNext gespeichert hat, nicht was im Beleg selbst steht."
+"Data read from {0} ({1}, {2}).","Daten aus {0} gelesen ({1}, {2})."
+Debit card,Debitkarte
+Debit note,Belastungsanzeige
+Debit transfer,Debitüberweisung
+Debited account,Belastetes Konto
+Delivery date,Lieferdatum
+Direct debit,Lastschrift
+Document of type {0},Beleg vom Typ {0}
+E-invoice,E-Rechnung
+Email,E-Mail
+Exempt from tax,Steuerbefreit
+Export outside the EU,Ausfuhr außerhalb der EU
+Identifier,Kennung
+Image,Belegbild
+Intra-community supply,Innergemeinschaftliche Lieferung
+Item,Artikel
+Line,Pos.
+Lines of the document,Positionen des Belegs
+Mandate,Mandat
+Net amount,Nettobetrag
+No data could be read for this document.,Für diesen Beleg konnten keine Daten gelesen werden.
+Not defined,Nicht festgelegt
+Notes,Hinweise
+Order reference,Bestellreferenz
+Outside the scope of tax,Nicht steuerbar
+Partial invoice,Teilrechnung
+Pay to,Zahlen an
+Payee,Zahlungsempfänger
+Payment,Zahlung
+Payment means,Zahlungsart
+Payment reference,Verwendungszweck
+Payment terms,Zahlungsbedingungen
+Payment to a bank account,Zahlung auf ein Bankkonto
+Phone,Telefon
+Posted document,Gebuchter Beleg
+Preceding invoice,Vorherige Rechnung
+Prepaid,Bereits bezahlt
+Prepayment invoice,Vorauszahlungsrechnung
+Project reference,Projektreferenz
+Quantity,Menge
+Rate,Satz
+Read by an app,Von einer App gelesen
+Registration,Registrierung
+Reverse charge,Steuerschuldnerschaft des Leistungsempfängers
+Rounding,Rundung
+SEPA credit transfer,SEPA-Überweisung
+SEPA direct debit,SEPA-Lastschrift
+Sales order reference,Auftragsreferenz
+Self-billed credit note,Gutschrift im Gutschriftverfahren
+Self-billed invoice,Rechnung im Gutschriftverfahren
+Seller,Verkäufer
+Seller and buyer,Verkäufer und Käufer
+Show the document as,Beleg anzeigen als
+Show the document as its data or as its image,Beleg als Daten oder als Belegbild zeigen
+Show the file,Datei zeigen
+Standard rate,Regelsteuersatz
+Standing agreement,Dauerauftrag
+Tax for Ceuta and Melilla,Steuer für Ceuta und Melilla
+Tax number,Steuernummer
+Taxable amount,Bemessungsgrundlage
+The posted document differs from the e-invoice: {0}.,Der gebuchte Beleg weicht von der E-Rechnung ab: {0}.
+Total of the lines,Summe der Positionen
+Unit price,Einzelpreis
+VAT,USt.
+VAT ID,USt-IdNr.
+VAT amount,USt-Betrag
+VAT breakdown,Aufschlüsselung der Umsatzsteuer
+XML file,XML-Datei
+XML inside a PDF,XML in einem PDF
+Your article no. {0},Ihre Artikelnr. {0}
+Zero rate,Nullsatz
+box,Karton
+cubic metre,Kubikmeter
+day,Tag
+gram,Gramm
+"gross amount {0}, the e-invoice has {1}","Bruttobetrag {0}, die E-Rechnung hat {1}"
+hour,Stunde
+"invoice number {0}, the e-invoice has {1}","Rechnungsnummer {0}, die E-Rechnung hat {1}"
+kilogram,Kilogramm
+kilometre,Kilometer
+kilowatt hour,Kilowattstunde
+litre,Liter
+lump sum,Pauschale
+metre,Meter
+minute,Minute
+month,Monat
+of {0},vom {0}
+on {0},auf {0}
+packet,Packung
+pair,Paar
+per {0},je {0}
+piece,Stück
+set,Satz
+square metre,Quadratmeter
+tonne,Tonne
+unit,Einheit
+week,Woche
+year,Jahr
+{0} if paid until {1},{0} bei Zahlung bis {1}
+{0} if paid within {1} days,{0} bei Zahlung innerhalb von {1} Tagen

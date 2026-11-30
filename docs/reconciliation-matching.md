@@ -284,6 +284,7 @@ Every view model is a dict that `json.dumps` accepts. Dates are ISO texts (`"202
 | `name_words` | the words of the row's counterparty name, as the row writes them, that a name reason matched, for the page to mark; `[]` without a name reason |
 | `closeness` | days between the bank date and the document, as described under [Ranking](#ranking); 0 is as close as can be; a hint for the person, no reason and no score |
 | `attachments` | list of attachment for an invoice, Payment Entry or Journal Entry, empty for a bank row |
+| `data` | the data of the document of the candidate (`document_data`, see [The data of a document](reconciliation.md#the-data-of-a-document)), or `null` |
 
 **kind**: `code`, `label`, `available` (boolean), `suggested` (boolean), `reason` (sentence why it is not available, or `null`).
 
@@ -314,7 +315,7 @@ Every view model is a dict that `json.dumps` accepts. Dates are ISO texts (`"202
 
 **allocation**: `doctype`, `invoice`, `outstanding`, `allocated`, `remainder`. For an assignment, the one allocation is the voucher: `invoice` is its name, `outstanding` the amount of it still unallocated on the bank's ledger account, `allocated` what goes to the row (at most the row's unallocated amount, as ERPNext allocates it), `remainder` what stays for other rows.
 
-**voucher**: `doctype`, `name`, `amount` (what it gives the row), `created_here` (whether the workbench created it; see [Undo](reconciliation.md#undo)), `attachments` (list of attachment, as plain objects).
+**voucher**: `doctype`, `name`, `amount` (what it gives the row), `created_here` (whether the workbench created it; see [Undo](reconciliation.md#undo)), `attachments` (list of attachment, as plain objects), `data` (the data of the voucher's document, or `null`).
 
 **attachment**: a file of a document the page shows next to the row (`views.attachments`): `name` (the File, `""` for a print), `file_name`, `url`, `mime_type` (from the file name), `size` (bytes, `null` for a print), `kind` (`original`, or `print` for the document's standard print as PDF, offered when it has no file). At most five per document, newest first. The candidate and voucher view models hold them as plain objects, not as nested view models, so a page that does not show them yet stays within its contract.
 

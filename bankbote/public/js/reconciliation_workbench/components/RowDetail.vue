@@ -119,6 +119,13 @@
 									{{ days_text(candidate.closeness) }}
 								</span>
 								<span v-if="!candidate.unique" class="bankbote-chip warning">{{ __("Not unique") }}</span>
+								<span
+									v-if="candidate.data && candidate.data.source === 'e_invoice'"
+									class="bankbote-chip"
+									:title="__('An e-invoice is attached; its data shows beside the booking.')"
+								>
+									{{ __("E-invoice") }}
+								</span>
 								<button
 									v-if="candidate.attachments.length"
 									type="button"
