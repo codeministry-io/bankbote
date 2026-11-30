@@ -1,22 +1,33 @@
 """Every text of the app a user reads has its German row in translations/de.csv: the labels and descriptions of the
-DocType, the labels of the menu and of the connections, and every message of the API and the controller."""
+DocTypes, the titles of the pages, the texts of the scripts and Vue components, the labels of the menu and of the
+connections, and every message of the APIs and the controllers."""
 
 import ast
 import csv
 import json
+import re
+import string
 from pathlib import Path
 from unittest import TestCase
 
-from bankbote import about, rules
+from bankbote import about, bank_transaction_fields, rules
+from bankbote.reconciliation import allocation, discount, provider_contract, ranking, settings, views
 
 APP = Path(__file__).resolve().parents[1]
 TRANSLATIONS = APP / "translations" / "de.csv"
 DOCTYPES = APP / "bankbote" / "doctype"
+RECONCILIATION = APP / "bankbote_reconciliation"
 SOURCES_WITH_MESSAGES = (
 	APP / "api.py",
 	DOCTYPES / "bank_statement" / "bank_statement.py",
 	APP / "dashboard.py",
+	APP / "reconciliation" / "api.py",
+	APP / "reconciliation" / "reading.py",
+	APP / "reconciliation" / "posting.py",
 )
+SCRIPTS = (APP / "public" / "js", RECONCILIATION)
+# A text the desk translates in a script: __("…") or __('…'), the way Frappe's own extraction finds it.
+SCRIPT_TEXT = re.compile(r"""\b__\(\s*(["'])(.+?)\1\s*[,)]""")
 
 
 def translations() -> dict[str, str]:
@@ -40,9 +51,30 @@ def messages(path: Path) -> set[str]:
 	return found
 
 
+def placeholders(text: str) -> list[str]:
+	"""The named placeholders of a sentence template, which the desk fills after translating it."""
+	return sorted(name for _, name, _, _ in string.Formatter().parse(text) if name)
+
+
+def script_texts() -> set[str]:
+	return {
+		match[1]
+		for folder in SCRIPTS
+		for path in folder.rglob("*")
+		if path.suffix in {".js", ".vue"}
+		for match in SCRIPT_TEXT.findall(path.read_text(encoding="utf-8"))
+	}
+
+
+def page_titles() -> set[str]:
+	return {
+		json.loads(path.read_text(encoding="utf-8"))["title"] for path in RECONCILIATION.glob("page/*/*.json")
+	}
+
+
 def doctype_texts() -> set[str]:
 	texts = set()
-	for path in DOCTYPES.glob("*/*.json"):
+	for path in (*DOCTYPES.glob("*/*.json"), *RECONCILIATION.glob("doctype/*/*.json")):
 		definition = json.loads(path.read_text(encoding="utf-8"))
 		texts |= {definition["name"], definition.get("description") or ""}
 		for field in definition["fields"]:
@@ -57,10 +89,32 @@ class TranslationsTest(TestCase):
 	def test_every_label_and_description_of_the_doctype(self):
 		self.assertEqual(sorted(doctype_texts() - self.german.keys()), [])
 
+	def test_every_label_and_description_of_the_custom_fields_on_bank_transaction(self):
+		self.assertEqual(sorted(set(bank_transaction_fields.TEXTS) - self.german.keys()), [])
+
+	def test_every_title_of_a_page_and_every_text_of_a_script(self):
+		self.assertGreater(len(script_texts()), 10)
+		self.assertEqual(sorted((page_titles() | script_texts()) - self.german.keys()), [])
+
+	def test_the_names_of_the_reconciliation_as_the_glossary_has_them(self):
+		self.assertEqual(
+			[
+				self.german[name]
+				for name in ("Bankbote Reconciliation", "Reconciliation Workbench", "Reconciliation Settings")
+			],
+			["Abgleich", "Bankabgleich", "Abgleich-Einstellungen"],
+		)
+
 	def test_every_message(self):
-		texts = set(rules.MESSAGES) | set(about.TEXTS)
+		texts = (
+			set(rules.MESSAGES) | set(about.TEXTS) | set(settings.MESSAGES) | set(provider_contract.MESSAGES)
+		)
 		for path in SOURCES_WITH_MESSAGES:
 			texts |= messages(path)
+		self.assertEqual(sorted(texts - self.german.keys()), [])
+
+	def test_every_label_and_sentence_template_of_the_reconciliation(self):
+		texts = set(ranking.TEXTS) | set(allocation.TEXTS) | set(discount.TEXTS) | set(views.TEXTS)
 		self.assertEqual(sorted(texts - self.german.keys()), [])
 
 	def test_the_connections_group_of_the_bank_account(self):
@@ -81,3 +135,4 @@ class TranslationsTest(TestCase):
 		for english, german in self.german.items():
 			with self.subTest(text=english):
 				self.assertEqual(english.count("{0}"), german.count("{0}"))
+				self.assertEqual(placeholders(english), placeholders(german))

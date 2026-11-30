@@ -10,12 +10,19 @@ import java.util.List;
  * @param error the error that stopped deliveries to the target in this run, or null
  * @param statementMode how statements go to the target, {@code attachment} or {@code document}, or
  *     null when statements are not delivered
+ * @param note what the target does not store of the structured bank data, or null; never a failure
  */
 public record TargetReport(
-    String name, List<AccountReport> accounts, String error, String statementMode) {
+    String name, List<AccountReport> accounts, String error, String statementMode, String note) {
 
   public TargetReport {
     accounts = List.copyOf(accounts);
+  }
+
+  /** The report of a target that stores everything it was sent. */
+  public TargetReport(
+      String name, List<AccountReport> accounts, String error, String statementMode) {
+    this(name, accounts, error, statementMode, null);
   }
 
   /** The report of a target without statements. */

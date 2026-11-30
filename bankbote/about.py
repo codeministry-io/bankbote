@@ -17,7 +17,7 @@ LINKS = (
 	("Source Code", REPOSITORY),
 	("Documentation", f"{REPOSITORY}/blob/main/docs/app.md"),
 	("Report a Problem", f"{REPOSITORY}/issues"),
-	("Disclaimer", f"{REPOSITORY}#haftungsausschluss"),
+	("Disclaimer", f"{REPOSITORY}#disclaimer"),
 )
 TITLE = "About Bankbote"
 LICENCE = "Bankbote is free software (AGPL-3.0) by encircle360 GmbH and all contributors."

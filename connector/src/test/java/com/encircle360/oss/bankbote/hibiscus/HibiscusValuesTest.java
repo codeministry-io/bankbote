@@ -150,4 +150,14 @@ class HibiscusValuesTest {
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessage("value date is neither yyyy-MM-dd nor dd.MM.yyyy");
   }
+
+  @Test
+  void anIdentifierIsStrippedAndASepaPlaceholderIsNone() {
+    assertThat(HibiscusValues.identifier(" MANDATE-0001 ")).isEqualTo("MANDATE-0001");
+    assertThat(HibiscusValues.identifier("NOTPROVIDED")).isEmpty();
+    assertThat(HibiscusValues.identifier("nonref")).isEmpty();
+    assertThat(HibiscusValues.identifier("")).isEmpty();
+    assertThat(HibiscusValues.identifier(null)).isEmpty();
+    assertThat(HibiscusValues.identifier("NOTPROVIDED-1")).isEqualTo("NOTPROVIDED-1");
+  }
 }

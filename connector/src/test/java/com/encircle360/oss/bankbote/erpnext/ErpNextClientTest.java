@@ -809,4 +809,130 @@ class ErpNextClientTest {
       assertThat(elsewhere.requests()).isEmpty();
     }
   }
+
+  @Test
+  void sendsTheStructuredFieldsItIsGivenInTheInsertBesideTheFieldsOfErpNext() throws Exception {
+    erp.withApp();
+    Map<String, String> fields = new java.util.LinkedHashMap<>();
+    fields.put(StructuredFields.END_TO_END_ID, "E2E-1");
+    fields.put(StructuredFields.TRANSACTION_CODE, "105");
+    BankTransactionDocument document = document("b1-c-1");
+    BankTransactionDocument structured =
+        new BankTransactionDocument(
+            document.date(),
+            document.bankAccount(),
+            document.currency(),
+            document.description(),
+            document.referenceNumber(),
+            document.transactionId(),
+            document.deposit(),
+            document.withdrawal(),
+            document.transactionType(),
+            document.bankPartyName(),
+            document.bankPartyIban(),
+            document.bankPartyAccountNumber(),
+            fields);
+    fields.clear();
+
+    client.insertSubmitted(structured);
+
+    JsonNode body = JsonMapper.builder().build().readTree(erp.requests().getLast().body());
+    assertThat(body.get("bankbote_end_to_end_id").asString()).isEqualTo("E2E-1");
+    assertThat(body.get("bankbote_transaction_code").asString()).isEqualTo("105");
+    assertThat(body.get("reference_number").asString()).isEqualTo("E2E-1");
+    assertThat(erp.transactions().getFirst().get("bankbote_transaction_code").asString())
+        .isEqualTo("105");
+    assertThat(structured.structuredFields())
+        .containsExactly(
+            Map.entry(StructuredFields.END_TO_END_ID, "E2E-1"),
+            Map.entry(StructuredFields.TRANSACTION_CODE, "105"));
+    assertThat(structured.toString()).isEqualTo("BankTransactionDocument[transactionId=b1-c-1]");
+    assertThat(document.structuredFields()).isEmpty();
+  }
+
+  @Test
+  void thePingNamesTheCustomFieldsOfBankTransactionTheAppHolds() throws Exception {
+    erp.withApp();
+
+    BankboteApp app = client.ping();
+
+    assertThat(app.refusal()).isNull();
+    assertThat(app.withoutFields()).isNull();
+    assertThat(app.bankTransactionFields()).isEqualTo(FakeErpNext.APP_FIELDS);
+    assertThat(StructuredFields.FILLED).isSubsetOf(FakeErpNext.APP_FIELDS);
+    app.require();
+  }
+
+  @Test
+  void aPingWithoutTheAppNamesNoFieldsAndKeepsTheRefusalForTheStatements() throws Exception {
+    BankboteApp app = client.ping();
+
+    assertThat(app.bankTransactionFields()).isEmpty();
+    assertThat(app.withoutFields()).isEqualTo("it has no Bankbote app");
+    assertThat(app.refusal().kind()).isEqualTo(Kind.REJECTED);
+    assertThat(app.refusal().status()).isEqualTo(417);
+    assertThatThrownBy(app::require).isSameAs(app.refusal());
+  }
+
+  @Test
+  void anOlderAppAnotherApiAndAnAnswerBankboteCannotReadNameNoFieldsWithoutAnError()
+      throws Exception {
+    erp.withApp(1, null);
+    BankboteApp older = client.ping();
+    assertThat(older.refusal()).isNull();
+    assertThat(older.bankTransactionFields()).isEmpty();
+    assertThat(older.withoutFields()).isEqualTo("its Bankbote app is older and has none");
+
+    erp.withApp(2);
+    BankboteApp other = client.ping();
+    assertThat(other.bankTransactionFields()).isEmpty();
+    assertThat(other.withoutFields()).isEqualTo("its Bankbote app speaks API 2");
+    assertThat(other.refusal().kind()).isEqualTo(Kind.INCONSISTENT);
+
+    for (String answer :
+        List.of(
+            "<html>pong</html>",
+            "[]",
+            "{\"message\":\"pong\"}",
+            "{\"message\":{\"app\":\"other\",\"api\":1}}",
+            "{\"message\":{\"app\":\"bankbote\",\"api\":\"1\"}}")) {
+      erp.override(request -> Response.json(200, answer));
+      BankboteApp unreadable = client.ping();
+      assertThat(unreadable.bankTransactionFields()).as(answer).isEmpty();
+      assertThat(unreadable.withoutFields())
+          .as(answer)
+          .isEqualTo("its Bankbote app answered the ping with something Bankbote cannot read");
+      assertThat(unreadable.refusal())
+          .as(answer)
+          .hasMessage(
+              "ERPNext company-a answered the ping of the Bankbote app with something Bankbote"
+                  + " cannot read");
+    }
+    for (String fields : List.of("\"bankbote_end_to_end_id\"", "[\"bankbote_end_to_end_id\",1]")) {
+      erp.override(request ->
+          Response.json(
+              200,
+              "{\"message\":{\"app\":\"bankbote\",\"api\":1,\"bank_transaction_fields\":"
+                  + fields
+                  + "}}"));
+      BankboteApp unreadable = client.ping();
+      assertThat(unreadable.refusal()).as(fields).isNull();
+      assertThat(unreadable.bankTransactionFields()).as(fields).isEmpty();
+      assertThat(unreadable.withoutFields())
+          .as(fields)
+          .isEqualTo("its Bankbote app names them in a way Bankbote cannot read");
+    }
+  }
+
+  @Test
+  void aPingThatCannotBeAnsweredFailsAsAnyOtherRequest() {
+    erp.override(request -> Response.json(503, "{}"));
+    assertThatThrownBy(client::ping)
+        .isInstanceOfSatisfying(
+            ErpNextException.class, e -> assertThat(e.kind()).isEqualTo(Kind.UNAVAILABLE));
+    erp.override(request -> Response.json(401, "{}"));
+    assertThatThrownBy(client::ping)
+        .isInstanceOfSatisfying(
+            ErpNextException.class, e -> assertThat(e.kind()).isEqualTo(Kind.AUTHENTICATION));
+  }
 }

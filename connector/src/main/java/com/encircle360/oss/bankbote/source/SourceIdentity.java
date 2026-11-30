@@ -6,7 +6,7 @@ import java.time.LocalDate;
  * What a transaction that identifies itself hands over for its identifier: a source that gives
  * every record a stable id of its own needs neither complete days nor a stable order, unlike the
  * running numbers of the other kinds. Bankbote derives the identifier of kind {@code p} from it,
- * see {@code docs/architektur.md}.
+ * see {@code docs/architecture.md}.
  *
  * <p>{@link #toString()} leaves out the id: it belongs to the source and stays out of logs.
  *

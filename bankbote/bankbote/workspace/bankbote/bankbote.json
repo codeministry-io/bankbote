@@ -1,6 +1,6 @@
 {
  "charts": [],
- "content": "[{\"id\": \"bbhead0001\", \"type\": \"header\", \"data\": {\"text\": \"<span class=\\\"h4\\\"><b>Bank Statements</b></span>\", \"col\": 12}}, {\"id\": \"bbshort0001\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Bank Statements\", \"col\": 4}}, {\"id\": \"bbshort0002\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Bank Transactions\", \"col\": 4}}, {\"id\": \"bbshort0003\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Bank Accounts\", \"col\": 4}}, {\"id\": \"bbspace0001\", \"type\": \"spacer\", \"data\": {\"col\": 12}}, {\"id\": \"bbabout0001\", \"type\": \"custom_block\", \"data\": {\"custom_block_name\": \"Über Bankbote\", \"col\": 12}}]",
+ "content": "[{\"id\": \"bbhead0001\", \"type\": \"header\", \"data\": {\"text\": \"<span class=\\\"h4\\\"><b>Bank Statements</b></span>\", \"col\": 12}}, {\"id\": \"bbshort0001\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Bank Statements\", \"col\": 4}}, {\"id\": \"bbshort0002\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Bank Transactions\", \"col\": 4}}, {\"id\": \"bbshort0003\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Bank Accounts\", \"col\": 4}}, {\"id\": \"bbhead0002\", \"type\": \"header\", \"data\": {\"text\": \"<span class=\\\"h4\\\"><b>Bank reconciliation</b></span>\", \"col\": 12}}, {\"id\": \"bbshort0004\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Reconciliation Workbench\", \"col\": 4}}, {\"id\": \"bbshort0005\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Reconciliation Setup\", \"col\": 4}}, {\"id\": \"bbspace0001\", \"type\": \"spacer\", \"data\": {\"col\": 12}}, {\"id\": \"bbabout0001\", \"type\": \"custom_block\", \"data\": {\"custom_block_name\": \"Über Bankbote\", \"col\": 12}}]",
  "creation": "2026-11-28 12:00:00.000000",
  "custom_blocks": [
   {
@@ -17,7 +17,7 @@
  "is_hidden": 0,
  "label": "Bankbote",
  "links": [],
- "modified": "2026-11-28 12:00:00.000000",
+ "modified": "2026-11-30 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "Bankbote",
  "name": "Bankbote",
@@ -62,6 +62,19 @@
    "doc_view": "List",
    "label": "Bank Accounts",
    "link_to": "Bank Account",
+   "type": "DocType"
+  },
+  {
+   "color": "Grey",
+   "label": "Reconciliation Workbench",
+   "link_to": "reconciliation-workbench",
+   "type": "Page"
+  },
+  {
+   "color": "Grey",
+   "doc_view": "List",
+   "label": "Reconciliation Setup",
+   "link_to": "Reconciliation Settings",
    "type": "DocType"
   }
  ],

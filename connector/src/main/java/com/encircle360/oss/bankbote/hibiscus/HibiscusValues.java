@@ -133,6 +133,15 @@ final class HibiscusValues {
         .orElse("");
   }
 
+  /**
+   * An identifier of a SEPA payment as Hibiscus Server holds it: stripped, and empty for the
+   * placeholders SEPA uses for none, which Hibiscus stores as they come.
+   */
+  static String identifier(String value) {
+    String text = value == null ? "" : value.strip();
+    return NO_REFERENCE.contains(text.toUpperCase(Locale.ROOT)) ? "" : text;
+  }
+
   /** The non-blank lines of the parts, each stripped, one per line. */
   static String joinLines(String... parts) {
     List<String> lines = new ArrayList<>();

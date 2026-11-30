@@ -1,9 +1,9 @@
 name: App
 
 # The Frappe app at the root of the repository: its tests without a bench, the Frappe semgrep rules, and its tests
-# in a real Frappe 16 and ERPNext 16 site, with a role made by hand before the install, two migrates and the site
-# after the app is removed. A change to the connector alone starts none of it; its version is the one exception,
-# because the app carries the same version.
+# in a real Frappe 16 and ERPNext 16 site, with a role made by hand before the install, two migrates, the bundle of
+# the Reconciliation Workbench built by Frappe and the site after the app is removed. A change to the connector
+# alone starts none of it; its version is the one exception, because the app carries the same version.
 on:
   push:
     branches: [main]
@@ -165,6 +165,14 @@ jobs:
           (cd sites && ../env/bin/python -m bankbote.tests.ci test_site write_rights "$RUNNER_TEMP/rights-migrated-again.json")
           diff "$RUNNER_TEMP/rights-installed.json" "$RUNNER_TEMP/rights-migrated.json"
           diff "$RUNNER_TEMP/rights-migrated.json" "$RUNNER_TEMP/rights-migrated-again.json"
+
+      - name: Build the bundle of the app and check the workbench
+        # bench get-app built the assets once already; building here again makes a Vue component that does not
+        # compile fail this step by name, and the check reads the bundle Frappe's build wrote.
+        working-directory: /home/runner/frappe-bench
+        run: |
+          bench build --app bankbote
+          (cd sites && ../env/bin/python -m bankbote.tests.ci test_site check_the_workbench)
 
       - name: Run the Frappe tests with coverage
         working-directory: /home/runner/frappe-bench

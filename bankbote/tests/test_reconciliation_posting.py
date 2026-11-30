@@ -1,0 +1,783 @@
+"""Posting in a site as the person who reconciles: every kind of voucher, every refusal, undoing, drafts, holds
+and duplicates, two people on one row, and the pitfalls of ERPNext's posting functions found on a real site."""
+
+import json
+from unittest import mock
+
+import frappe
+from frappe.desk.form import assign_to
+from frappe.permissions import update_permission_property
+from frappe.utils import getdate
+
+from bankbote.reconciliation import api, posting, reading
+from bankbote.tests import helpers
+from bankbote.tests import reconciliation_data as data
+from bankbote.tests import reconciliation_site as s
+from bankbote.tests.reconciliation_site import COMPANY
+from bankbote.tests.test_reconciliation_reading import ReadingCase
+
+REMARK = "Bank reconciliation, bank transaction {0}"
+
+
+class PostingCase(ReadingCase):
+	def tearDown(self):
+		super().tearDown()
+		for doctype in ("Journal Entry", "Payment Entry", "Bank Transaction"):
+			frappe.clear_cache(doctype=doctype)
+
+	def shown(self, name: str, kind: str, choice: dict | None = None, user: str = s.ACCOUNTANT) -> tuple:
+		preview = self.preview(name, kind, choice, user)
+		self.assertNotIn("ok", preview, preview)
+		return preview, self.detail(name, user)["row_version"]
+
+	def post(
+		self, name: str, kind: str, choice: dict | None = None, user: str = s.ACCOUNTANT, **changes
+	) -> dict:
+		preview, version = self.shown(name, kind, choice, user)
+		values = {
+			"bank_transaction": name,
+			"kind": kind,
+			"choice": json.dumps(choice or {}),
+			"preview_digest": preview["preview_digest"],
+			"row_version": version,
+		} | changes
+		return self.as_user(user, api.post, **values)
+
+	def assert_posted(self, answer: dict) -> dict:
+		self.assertTrue(answer["ok"], answer)
+		return answer["voucher"]
+
+	def assert_refused(self, answer: dict, reason: str, message: str = ""):
+		self.assertEqual((answer["ok"], answer["reason"]), (False, reason), answer)
+		self.assertIn(message, answer["message"])
+
+	def gl(self, doctype: str, name: str) -> list[tuple]:
+		return sorted(
+			(entry.account, entry.debit, entry.credit, entry.party or "", str(entry.posting_date))
+			for entry in frappe.get_all(
+				"GL Entry",
+				filters={"voucher_type": doctype, "voucher_no": name, "is_cancelled": 0},
+				fields=["account", "debit", "credit", "party", "posting_date"],
+			)
+		)
+
+	def unallocated(self, name: str) -> float:
+		return frappe.db.get_value("Bank Transaction", name, "unallocated_amount")
+
+	def take(self, doctype: str, right: str):
+		"""The right of Accounts User on the DocType taken away until the rollback."""
+		update_permission_property(doctype, "Accounts User", 0, right, 0)
+		frappe.clear_cache(doctype=doctype)
+
+
+class KindsTest(PostingCase):
+	def test_an_existing_voucher_is_assigned_and_cleared(self):
+		payment = s.payment(self.site, 300.0, reference_no="ABC-1")
+		name = s.bank_row(self.site.giro, 300.0, reference="ABC-1")
+		answer = self.post(name, "assign_voucher", {"doctype": "Payment Entry", "name": payment})
+		self.assertEqual(self.assert_posted(answer), {"doctype": "Payment Entry", "name": payment})
+		self.assertEqual(
+			(answer["row"]["row"]["state"], answer["row"]["row"]["unallocated"]), ("reconciled", "0.00")
+		)
+		self.assertEqual(frappe.db.get_value("Payment Entry", payment, "clearance_date"), s.day(3))
+
+	def test_a_payment_of_one_invoice_on_the_bank_date_with_the_row_as_its_reference(self):
+		invoice = s.sales_invoice(1190.0)
+		name = s.bank_row(
+			self.site.giro, 1190.0, description=f"RE {invoice}", iban=data.CUSTOMER_IBAN, days_ago=5
+		)
+		voucher = self.assert_posted(
+			self.post(name, "pay_invoices", {"invoices": [{"doctype": "Sales Invoice", "name": invoice}]})
+		)
+		entry = frappe.get_doc("Payment Entry", voucher["name"])
+		self.assertEqual(
+			(
+				entry.docstatus,
+				entry.payment_type,
+				entry.posting_date,
+				entry.reference_no,
+				entry.reference_date,
+			),
+			(1, "Receive", s.day(5), name, s.day(5)),
+		)
+		self.assertEqual(entry.remarks, REMARK.format(name))
+		self.assertEqual(entry.bank_account, self.site.giro)
+		self.assertFalse(entry.get("created_from_bank_transaction"))
+		self.assertEqual(
+			self.gl("Payment Entry", entry.name),
+			[
+				(self.site.receivable, 0.0, 1190.0, s.CUSTOMER, str(s.day(5))),
+				(self.site.giro_ledger, 1190.0, 0.0, "", str(s.day(5))),
+			],
+		)
+		self.assertEqual(frappe.db.get_value("Sales Invoice", invoice, "outstanding_amount"), 0)
+		self.assertEqual(self.unallocated(name), 0)
+
+	def test_several_invoices_are_capped_each_and_the_rest_stays_with_the_party(self):
+		first = s.purchase_invoice(595.0, bill_no="4711")
+		second = s.purchase_invoice(357.0, bill_no="4712")
+		name = s.bank_row(self.site.giro, -1000.0, description="4711 4712", iban=data.SUPPLIER_IBAN)
+		choice = {
+			"invoices": [
+				{"doctype": "Purchase Invoice", "name": first},
+				{"doctype": "Purchase Invoice", "name": second},
+			]
+		}
+		voucher = self.assert_posted(self.post(name, "pay_invoices", choice))
+		entry = frappe.get_doc("Payment Entry", voucher["name"])
+		self.assertEqual(entry.payment_type, "Pay")
+		self.assertEqual(
+			[(item.reference_name, item.allocated_amount) for item in entry.references],
+			[(first, 595.0), (second, 357.0)],
+		)
+		self.assertEqual(entry.unallocated_amount, 48.0)
+		self.assertEqual(
+			[
+				frappe.db.get_value("Purchase Invoice", invoice, "outstanding_amount")
+				for invoice in (first, second)
+			],
+			[0, 0],
+		)
+		self.assertEqual(self.unallocated(name), 0)
+
+	def test_a_partial_payment_leaves_the_rest_of_the_invoice_open(self):
+		invoice = s.sales_invoice(1190.0)
+		name = s.bank_row(self.site.giro, 1000.0, iban=data.CUSTOMER_IBAN)
+		self.assert_posted(
+			self.post(name, "pay_invoices", {"invoices": [{"doctype": "Sales Invoice", "name": invoice}]})
+		)
+		self.assertEqual(frappe.db.get_value("Sales Invoice", invoice, "outstanding_amount"), 190.0)
+
+	def test_an_invoice_with_an_early_payment_discount_is_paid_without_one(self):
+		"""The cash discount is built elsewhere; ERPNext's get_payment_entry would deduct it on its own when the
+		reference date falls in the discount period."""
+		if not frappe.db.exists("Payment Term", "Bankbote 2 % 10 days"):
+			frappe.get_doc(
+				{
+					"doctype": "Payment Term",
+					"payment_term_name": "Bankbote 2 % 10 days",
+					"invoice_portion": 100,
+					"due_date_based_on": "Day(s) after invoice date",
+					"credit_days": 30,
+					"discount_type": "Percentage",
+					"discount": 2,
+					"discount_validity_based_on": "Day(s) after invoice date",
+					"discount_validity": 10,
+				}
+			).insert()
+			frappe.get_doc(
+				{
+					"doctype": "Payment Terms Template",
+					"template_name": "Bankbote 2 % 10 days",
+					"terms": [{"payment_term": "Bankbote 2 % 10 days", "invoice_portion": 100}],
+				}
+			).insert()
+		invoice = s.sales_invoice(1000.0, days_ago=4, payment_terms_template="Bankbote 2 % 10 days")
+		name = s.bank_row(self.site.giro, 980.0, iban=data.CUSTOMER_IBAN, days_ago=2)
+		voucher = self.assert_posted(
+			self.post(name, "pay_invoices", {"invoices": [{"doctype": "Sales Invoice", "name": invoice}]})
+		)
+		entry = frappe.get_doc("Payment Entry", voucher["name"])
+		self.assertEqual((entry.deductions, entry.paid_amount), ([], 980.0))
+		self.assertEqual(frappe.db.get_value("Sales Invoice", invoice, "outstanding_amount"), 20.0)
+
+	def test_a_bank_fee_and_a_booking_on_a_counter_account(self):
+		fee = s.bank_row(self.site.giro, -7.5, days_ago=4)
+		voucher = self.assert_posted(self.post(fee, "bank_fee"))
+		entry = frappe.get_doc("Journal Entry", voucher["name"])
+		self.assertEqual(
+			(
+				entry.voucher_type,
+				entry.posting_date,
+				entry.cheque_no,
+				entry.cheque_date,
+				entry.user_remark,
+				entry.remark,
+			),
+			("Bank Entry", s.day(4), fee, s.day(4), REMARK.format(fee), REMARK.format(fee)),
+		)
+		self.assertEqual(
+			sorted((line.account, line.debit, line.credit) for line in entry.accounts),
+			sorted([(self.site.fee, 7.5, 0.0), (self.site.giro_ledger, 0.0, 7.5)]),
+		)
+		self.assertEqual(entry.accounts[0].cost_center, self.site.cost_center)
+		rent = s.bank_row(self.site.giro, -800.0)
+		voucher = self.assert_posted(
+			self.post(rent, "bank_entry", {"account": self.site.rent, "remark": "March"})
+		)
+		self.assertEqual(
+			frappe.db.get_value("Journal Entry", voucher["name"], "user_remark"),
+			f"{REMARK.format(rent)}: March",
+		)
+
+	def test_the_two_legs_of_a_transfer_each_on_its_own_bank_date(self):
+		out = s.bank_row(self.site.giro, -500.0, iban=data.SAVINGS_IBAN, days_ago=4)
+		into = s.bank_row(self.site.savings, 500.0, iban=data.GIRO_IBAN, days_ago=2)
+		first = self.assert_posted(self.post(out, "transfer_leg", {"counter_row": into}))
+		self.assertEqual(
+			self.as_user(s.ACCOUNTANT, api.transit, COMPANY)["balances"],
+			[{"currency": "EUR", "balance": "500.00"}],
+		)
+		second = self.assert_posted(self.post(into, "transfer_leg", {"counter_row": out}))
+		self.assertEqual(
+			[frappe.db.get_value("Journal Entry", item["name"], "posting_date") for item in (first, second)],
+			[s.day(4), s.day(2)],
+		)
+		transit = self.as_user(s.ACCOUNTANT, api.transit, COMPANY)
+		self.assertEqual(
+			(transit["balances"], transit["open_legs"]), ([{"currency": "EUR", "balance": "0.00"}], [])
+		)
+
+	def test_a_partly_reconciled_row_books_only_what_is_still_open(self):
+		name = s.bank_row(self.site.giro, -300.0)
+		self.assign(name, "Payment Entry", s.payment(self.site, 100.0, payment_type="Pay"))
+		voucher = self.assert_posted(self.post(name, "bank_entry", {"account": self.site.rent}))
+		self.assertEqual(frappe.db.get_value("Journal Entry", voucher["name"], "total_debit"), 200.0)
+		self.assertEqual(self.unallocated(name), 0)
+
+	def test_the_remark_is_in_the_language_of_the_person_and_recognised_in_any(self):
+		name = s.bank_row(self.site.giro, -7.5)
+		with mock.patch.object(frappe.local, "lang", "de"):
+			voucher = self.assert_posted(self.post(name, "bank_fee"))
+		self.assertEqual(
+			frappe.db.get_value("Journal Entry", voucher["name"], "user_remark"),
+			f"Bankabgleich, Banktransaktion {name}",
+		)
+		with mock.patch.object(frappe.local, "lang", "en"):
+			options = self.as_user(helpers.MANAGER, api.undo_options, name, "Journal Entry", voucher["name"])
+		self.assertTrue(options["created_here"])
+
+
+class RefusalTest(PostingCase):
+	def test_a_row_changed_since_it_was_shown_is_refused_and_nothing_is_posted(self):
+		name = s.bank_row(self.site.giro, -7.5)
+		preview, version = self.shown(name, "bank_fee")
+		frappe.db.set_value("Bank Transaction", name, "description", "changed")
+		before = self.counts()
+		answer = self.as_user(
+			s.ACCOUNTANT, api.post, name, "bank_fee", "{}", preview["preview_digest"], version
+		)
+		self.assert_refused(answer, "row_changed", "has changed since it was shown")
+		self.assertEqual(self.counts(), before)
+
+	def test_a_preview_other_than_the_one_shown_is_refused(self):
+		name = s.bank_row(self.site.giro, -7.5)
+		self.assert_refused(
+			self.post(name, "bank_fee", preview_digest="0" * 64), "preview_changed", "would now differ"
+		)
+		shown, version = self.shown(name, "bank_fee")
+		frappe.db.set_value("Reconciliation Settings", COMPANY, "fee_account", self.site.rent)
+		answer = self.as_user(
+			s.ACCOUNTANT, api.post, name, "bank_fee", "{}", shown["preview_digest"], version
+		)
+		self.assert_refused(answer, "preview_changed")
+
+	def test_a_failed_check_refuses_with_its_reason(self):
+		held = s.bank_row(self.site.giro, -7.5, days_ago=10)
+		assign_to.add(
+			{"assign_to": [s.ACCOUNTANT], "doctype": "Bank Transaction", "name": held, "description": "Wait"}
+		)
+		self.assert_refused(self.post(held, "bank_fee"), "row_held", "on hold")
+		frozen = s.bank_row(self.site.giro, -7.5, days_ago=10)
+		frappe.db.set_value("Company", COMPANY, "accounts_frozen_till_date", s.day(5))
+		self.assert_refused(self.post(frozen, "bank_fee"), "accounts_frozen", "are frozen up to")
+		frappe.db.set_value("Company", COMPANY, "accounts_frozen_till_date", None)
+		frappe.get_doc(
+			{
+				"doctype": "Accounting Period",
+				"period_name": "Bankbote closed",
+				"company": COMPANY,
+				"start_date": s.day(15),
+				"end_date": s.day(5),
+				"closed_documents": [{"document_type": "Journal Entry", "closed": 1}],
+			}
+		).insert()
+		self.assert_refused(self.post(frozen, "bank_fee"), "accounting_period_closed", "is closed for")
+
+	def test_two_people_on_one_row_book_it_once(self):
+		name = s.bank_row(self.site.giro, -7.5)
+		preview, version = self.shown(name, "bank_fee")
+		first = self.as_user(
+			s.ACCOUNTANT, api.post, name, "bank_fee", "{}", preview["preview_digest"], version
+		)
+		second = self.as_user(
+			helpers.MANAGER, api.post, name, "bank_fee", "{}", preview["preview_digest"], version
+		)
+		self.assert_posted(first)
+		self.assert_refused(second, "row_changed")
+		self.assertEqual(frappe.db.count("Journal Entry", {"cheque_no": name}), 1)
+
+	def test_erpnexts_own_guard_against_a_row_already_reconciled_rolls_everything_back(self):
+		name = s.bank_row(self.site.giro, -7.5)
+		frappe.set_user(s.ACCOUNTANT)
+		stale = reading.plan(reading.find_row(name), "bank_fee", "{}")
+		frappe.set_user("Administrator")
+		self.assign(name, "Payment Entry", s.payment(self.site, 7.5, payment_type="Pay"))
+		version = str(frappe.db.get_value("Bank Transaction", name, "modified"))
+		before = self.counts()
+		with mock.patch.object(reading, "plan", return_value=stale):
+			answer = self.as_user(
+				s.ACCOUNTANT, api.post, name, "bank_fee", "{}", stale.preview["preview_digest"], version
+			)
+		self.assert_refused(answer, "erpnext_refused", "already fully reconciled")
+		self.assertEqual(self.counts(), before)
+		self.assertEqual(frappe.db.count("Journal Entry", {"cheque_no": name}), 0)
+		self.assertFalse(
+			[message for message in frappe.local.message_log if "already fully reconciled" in str(message)]
+		)
+
+	def test_a_voucher_other_than_the_preview_is_rolled_back(self):
+		name = s.bank_row(self.site.giro, -7.5)
+		real = posting.journal_entry
+		before = self.counts()
+
+		def other_remark(plan):
+			entry = real(plan)
+			entry.user_remark = "Something else"
+			return entry
+
+		def other_lines(plan):
+			entry = real(plan)
+			entry.append(
+				"accounts",
+				{
+					"account": self.site.rent,
+					"debit_in_account_currency": 1,
+					"cost_center": self.site.cost_center,
+				},
+			)
+			entry.append(
+				"accounts",
+				{
+					"account": self.site.fee,
+					"credit_in_account_currency": 1,
+					"cost_center": self.site.cost_center,
+				},
+			)
+			return entry
+
+		for change in (other_remark, other_lines):
+			with self.subTest(change=change.__name__), mock.patch.object(posting, "journal_entry", change):
+				self.assert_refused(self.post(name, "bank_fee"), "readback_mismatch", "nothing was posted")
+		self.assertEqual(self.counts(), before)
+		self.assertEqual(self.unallocated(name), 7.5)
+
+	def test_the_hook_after_posting_gets_what_was_shown_and_rolls_back_when_it_fails(self):
+		name = s.bank_row(self.site.giro, -7.5)
+		with mock.patch.object(posting, "after_post") as hook:
+			voucher = self.assert_posted(self.post(name, "bank_fee"))
+		((row, result, shown), _kwargs) = hook.call_args
+		self.assertEqual((row, result), (name, voucher))
+		self.assertEqual(set(shown), {"candidates", "chosen", "preview_digest"})
+		other = s.bank_row(self.site.giro, -7.5)
+		before = self.counts()
+		with mock.patch.object(posting, "after_post", side_effect=RuntimeError("provider down")):
+			self.assert_refused(self.post(other, "bank_fee"), "after_post_failed", "provider down")
+		self.assertEqual(self.counts(), before)
+		self.assertIsNone(posting.after_post(name, voucher, shown))
+
+
+class PermissionTest(PostingCase):
+	def test_the_service_user_and_another_company_are_refused_for_every_write(self):
+		name = s.bank_row(self.site.giro, -7.5)
+		south = s.bank_row(f"Giro Süd - {helpers.BANK}", 10.0, company=helpers.SOUTH)
+		calls = (
+			(api.post, {"kind": "bank_fee", "choice": "{}", "preview_digest": "", "row_version": ""}),
+			(
+				api.undo,
+				{"voucher_doctype": "Journal Entry", "voucher_name": "x", "mode": "cancel", "reason": "x"},
+			),
+			(api.undo_options, {"voucher_doctype": "Journal Entry", "voucher_name": "x"}),
+			(api.draft, {"kind": "bank_fee", "choice": "{}"}),
+			(api.hold, {"note": "x"}),
+			(api.release, {}),
+			(api.settle_duplicate, {"decision": "is_duplicate"}),
+		)
+		for method, values in calls:
+			with self.subTest(method=method.__name__):
+				with self.assertRaises(frappe.PermissionError):
+					self.as_user(helpers.SERVICE, method, bank_transaction=name, **values)
+				with self.assertRaises((frappe.PermissionError, frappe.DoesNotExistError)):
+					self.as_user(s.ACCOUNTANT_HERE_ONLY, method, bank_transaction=south, **values)
+		with self.assertRaises(frappe.PermissionError):
+			self.as_user(helpers.SERVICE, api.post_many, items="[]")
+
+	def test_the_rights_of_the_vouchers_doctype_apply_to_the_person(self):
+		name = s.bank_row(self.site.giro, -7.5)
+		preview, version = self.shown(name, "bank_fee")
+		self.take("Journal Entry", "submit")
+		before = self.counts()
+		with self.assertRaises(frappe.PermissionError):
+			self.as_user(s.ACCOUNTANT, api.post, name, "bank_fee", "{}", preview["preview_digest"], version)
+		self.assertEqual(self.counts(), before)
+
+	def test_without_the_right_to_cancel_the_voucher_cannot_be_cancelled(self):
+		name = s.bank_row(self.site.giro, -7.5)
+		voucher = self.assert_posted(self.post(name, "bank_fee"))
+		self.take("Journal Entry", "cancel")
+		options = self.as_user(s.ACCOUNTANT, api.undo_options, name, "Journal Entry", voucher["name"])
+		self.assertEqual(options["modes"], [])
+		answer = self.as_user(
+			s.ACCOUNTANT, api.undo, name, "Journal Entry", voucher["name"], "cancel", "wrong"
+		)
+		self.assert_refused(answer, "mode_not_possible")
+
+
+class ManyTest(PostingCase):
+	def test_each_item_is_posted_on_its_own(self):
+		good = s.bank_row(self.site.giro, -7.5)
+		stale = s.bank_row(self.site.giro, -2.9)
+		south = s.bank_row(f"Giro Süd - {helpers.BANK}", -10.0, company=helpers.SOUTH)
+		items = []
+		for name in (good, stale):
+			preview, version = self.shown(name, "bank_fee")
+			items.append(
+				{
+					"bank_transaction": name,
+					"kind": "bank_fee",
+					"choice": {},
+					"preview_digest": preview["preview_digest"],
+					"row_version": version,
+				}
+			)
+		items[1]["row_version"] = "old"
+		items.append(
+			{
+				"bank_transaction": south,
+				"kind": "bank_fee",
+				"choice": {},
+				"preview_digest": "",
+				"row_version": "",
+			}
+		)
+		answer = self.as_user(s.ACCOUNTANT_HERE_ONLY, api.post_many, json.dumps(items))
+		self.assertTrue(answer["ok"])
+		results = answer["results"]
+		self.assertEqual(
+			[(item["bank_transaction"], item["ok"]) for item in results],
+			[(good, True), (stale, False), (south, False)],
+		)
+		self.assertEqual(results[0]["voucher"]["doctype"], "Journal Entry")
+		self.assertEqual((results[1]["reason"], results[2]["reason"]), ("row_changed", "not_permitted"))
+		self.assertEqual(self.unallocated(stale), 2.9)
+
+	def test_at_most_a_hundred_and_only_a_list_of_items(self):
+		self.assert_refused(
+			self.as_user(s.ACCOUNTANT, api.post_many, json.dumps([{}] * 101)), "too_many", "At most 100"
+		)
+		self.assert_refused(self.as_user(s.ACCOUNTANT, api.post_many, json.dumps({"a": 1})), "invalid_choice")
+		self.assertEqual(
+			self.as_user(s.ACCOUNTANT, api.post_many, []),
+			{"ok": True, "results": [], "transit_changed": False},
+		)
+
+
+class UndoTest(PostingCase):
+	def test_a_voucher_created_here_is_cancelled_with_the_reason_as_a_comment(self):
+		name = s.bank_row(self.site.giro, -7.5, days_ago=4)
+		voucher = self.assert_posted(self.post(name, "bank_fee"))["name"]
+		options = self.as_user(s.ACCOUNTANT, api.undo_options, name, "Journal Entry", voucher)
+		self.assertEqual(
+			options, {"ok": True, "modes": ["cancel"], "reversal_date": str(s.day(4)), "created_here": True}
+		)
+		self.assert_refused(
+			self.as_user(s.ACCOUNTANT, api.undo, name, "Journal Entry", voucher, "unlink", "x"),
+			"mode_not_possible",
+		)
+		self.assert_refused(
+			self.as_user(s.ACCOUNTANT, api.undo, name, "Journal Entry", voucher, "cancel", "  "),
+			"reason_missing",
+		)
+		answer = self.as_user(
+			s.ACCOUNTANT, api.undo, name, "Journal Entry", voucher, "cancel", "Wrong account"
+		)
+		self.assertEqual(
+			(answer["ok"], answer["reversal_date"], answer["row"]["row"]["state"]),
+			(True, str(s.day(4)), "open"),
+		)
+		self.assertEqual(frappe.db.get_value("Journal Entry", voucher, "docstatus"), 2)
+		self.assertIn(
+			"Wrong account",
+			frappe.db.get_value(
+				"Comment",
+				{"reference_doctype": "Journal Entry", "reference_name": voucher, "comment_type": "Comment"},
+				"content",
+			),
+		)
+		self.assertEqual(self.unallocated(name), 7.5)
+
+	def test_with_an_immutable_ledger_the_reversal_is_booked_today(self):
+		name = s.bank_row(self.site.giro, -7.5, days_ago=4)
+		voucher = self.assert_posted(self.post(name, "bank_fee"))["name"]
+		frappe.db.set_single_value("Accounts Settings", "enable_immutable_ledger", 1)
+		frappe.clear_document_cache("Accounts Settings", "Accounts Settings")
+		self.assertEqual(
+			self.as_user(s.ACCOUNTANT, api.undo_options, name, "Journal Entry", voucher)["reversal_date"],
+			str(getdate()),
+		)
+		answer = self.as_user(s.ACCOUNTANT, api.undo, name, "Journal Entry", voucher, "cancel", "Wrong")
+		self.assertEqual(answer["reversal_date"], str(getdate()))
+		dates = {
+			str(entry.posting_date)
+			for entry in frappe.get_all("GL Entry", filters={"voucher_no": voucher}, fields=["posting_date"])
+		}
+		self.assertEqual(dates, {str(s.day(4)), str(getdate())})
+
+	def test_a_cancellation_in_a_closed_period_is_refused(self):
+		name = s.bank_row(self.site.giro, -7.5, days_ago=10)
+		voucher = self.assert_posted(self.post(name, "bank_fee"))["name"]
+		frappe.db.set_value("Company", COMPANY, "accounts_frozen_till_date", s.day(5))
+		answer = self.as_user(s.ACCOUNTANT, api.undo, name, "Journal Entry", voucher, "cancel", "Wrong")
+		self.assert_refused(answer, "accounts_frozen")
+		self.assertEqual(frappe.db.get_value("Journal Entry", voucher, "docstatus"), 1)
+
+	def test_a_voucher_reconciled_elsewhere_can_be_cancelled_or_only_unlinked(self):
+		payment = s.payment(self.site, 300.0, reference_no="ABC")
+		name = s.bank_row(self.site.giro, 300.0)
+		self.assign(name, "Payment Entry", payment)
+		options = self.as_user(s.ACCOUNTANT, api.undo_options, name, "Payment Entry", payment)
+		self.assertEqual((options["modes"], options["created_here"]), (["cancel", "unlink"], False))
+		answer = self.as_user(s.ACCOUNTANT, api.undo, name, "Payment Entry", payment, "unlink", "Other row")
+		self.assertTrue(answer["ok"])
+		self.assertEqual(
+			frappe.db.get_value("Payment Entry", payment, ["docstatus", "clearance_date"]), (1, None)
+		)
+		self.assertEqual(self.unallocated(name), 300.0)
+		self.assertIn(
+			"Other row",
+			frappe.db.get_value("Comment", {"reference_name": payment, "comment_type": "Comment"}, "content"),
+		)
+
+	def test_never_rely_on_the_reconciliation_type_another_app_may_leave_as_matched(self):
+		name = s.bank_row(self.site.giro, -7.5)
+		voucher = self.assert_posted(self.post(name, "bank_fee"))["name"]
+		frappe.db.set_value("Bank Transaction Payments", {"parent": name}, "reconciliation_type", "Matched")
+		options = self.as_user(s.ACCOUNTANT, api.undo_options, name, "Journal Entry", voucher)
+		self.assertEqual((options["modes"], options["created_here"]), (["cancel"], True))
+		self.assertTrue(
+			self.as_user(s.ACCOUNTANT, api.undo, name, "Journal Entry", voucher, "cancel", "x")["ok"]
+		)
+		self.assertEqual(frappe.db.get_value("Journal Entry", voucher, "docstatus"), 2)
+
+	def test_a_voucher_not_linked_with_the_row(self):
+		name = s.bank_row(self.site.giro, -7.5)
+		self.assert_refused(
+			self.as_user(s.ACCOUNTANT, api.undo_options, name, "Journal Entry", "x"), "not_linked"
+		)
+		self.assert_refused(
+			self.as_user(s.ACCOUNTANT, api.undo, name, "Journal Entry", "x", "cancel", "x"), "not_linked"
+		)
+		self.assertFalse(reading.created_here(name, "Sales Invoice", "x"))
+
+
+class VouchersOfTheRowTest(PostingCase):
+	def test_the_detail_lists_every_voucher_of_the_row_and_whether_it_was_created_here(self):
+		name = s.bank_row(self.site.giro, -300.0)
+		payment = s.payment(self.site, 100.0, payment_type="Pay", reference_no="OUT")
+		self.assign(name, "Payment Entry", payment)
+		voucher = self.assert_posted(self.post(name, "bank_entry", {"account": self.site.rent}))["name"]
+		self.assertEqual(
+			[
+				{key: item[key] for key in ("doctype", "name", "amount", "created_here")}
+				for item in self.detail(name)["vouchers"]
+			],
+			[
+				{"doctype": "Payment Entry", "name": payment, "amount": "100.00", "created_here": False},
+				{"doctype": "Journal Entry", "name": voucher, "amount": "200.00", "created_here": True},
+			],
+		)
+		self.assertEqual(self.detail(s.bank_row(self.site.giro, -1.0))["vouchers"], [])
+
+
+class DraftHoldDuplicateTest(PostingCase):
+	def test_a_draft_names_the_row_and_reserves_it(self):
+		name = s.bank_row(self.site.giro, -7.5)
+		answer = self.as_user(s.ACCOUNTANT, api.draft, name, "bank_fee", "{}")
+		self.assertEqual((answer["ok"], answer["doctype"]), (True, "Journal Entry"))
+		self.assertEqual(
+			frappe.db.get_value("Journal Entry", answer["name"], ["docstatus", "cheque_no"]), (0, name)
+		)
+		row = self.detail(name)["row"]
+		self.assertEqual(
+			(row["state"], row["reserved_by"], row["reserved_doctype"]),
+			("reserved", answer["name"], "Journal Entry"),
+		)
+		self.assert_refused(self.as_user(s.ACCOUNTANT, api.draft, name, "bank_fee", "{}"), "row_reserved")
+		invoice = s.purchase_invoice(10.0, bill_no="1")
+		other = s.bank_row(self.site.giro, -10.0)
+		answer = self.as_user(
+			s.ACCOUNTANT,
+			api.draft,
+			other,
+			"pay_invoices",
+			json.dumps({"invoices": [{"doctype": "Purchase Invoice", "name": invoice}]}),
+		)
+		self.assertEqual(
+			frappe.db.get_value("Payment Entry", answer["name"], ["docstatus", "reference_no"]), (0, other)
+		)
+		self.assert_refused(
+			self.as_user(s.ACCOUNTANT, api.draft, other, "assign_voucher", "{}"), "no_draft_of_an_assignment"
+		)
+
+	def test_a_bank_entry_without_a_counter_account_is_drafted_with_the_bank_line_only(self):
+		name = s.bank_row(self.site.giro, -7.5, days_ago=4)
+		answer = self.as_user(s.ACCOUNTANT, api.draft, name, "bank_entry", "{}")
+		entry = frappe.get_doc("Journal Entry", answer["name"])
+		self.assertEqual(
+			(
+				entry.docstatus,
+				entry.voucher_type,
+				entry.posting_date,
+				entry.cheque_no,
+				entry.cheque_date,
+				entry.user_remark,
+			),
+			(0, "Bank Entry", s.day(4), name, s.day(4), REMARK.format(name)),
+		)
+		self.assertEqual(
+			[(line.account, line.debit, line.credit) for line in entry.accounts],
+			[(self.site.giro_ledger, 0.0, 7.5)],
+		)
+		self.assertEqual(self.detail(name)["row"]["state"], "reserved")
+		held = s.bank_row(self.site.giro, -7.5)
+		assign_to.add(
+			{"assign_to": [s.ACCOUNTANT], "doctype": "Bank Transaction", "name": held, "description": "Wait"}
+		)
+		self.assert_refused(self.as_user(s.ACCOUNTANT, api.draft, held, "bank_entry", "{}"), "row_held")
+		self.assert_refused(self.preview(name, "bank_entry", {}), "invalid_choice")
+
+	def test_a_draft_is_made_also_in_a_closed_period(self):
+		name = s.bank_row(self.site.giro, -7.5, days_ago=10)
+		frappe.db.set_value("Company", COMPANY, "accounts_frozen_till_date", s.day(5))
+		self.assertTrue(self.as_user(s.ACCOUNTANT, api.draft, name, "bank_fee", "{}")["ok"])
+
+	def test_hold_and_release_with_frappes_own_assignment(self):
+		name = s.bank_row(self.site.giro, -7.5)
+		self.assert_refused(self.as_user(s.ACCOUNTANT, api.hold, name, " "), "note_missing")
+		self.assert_refused(self.as_user(s.ACCOUNTANT, api.release, name), "not_held")
+		answer = self.as_user(s.ACCOUNTANT, api.hold, name, "Ask <b>the</b> boss")
+		self.assertEqual(
+			(answer["ok"], answer["row"]["row"]["state"], answer["row"]["row"]["hold_note"]),
+			(True, "held", "Ask <b>the</b> boss"),
+		)
+		self.assertEqual(
+			frappe.db.get_value("ToDo", {"reference_name": name, "status": "Open"}, "allocated_to"),
+			s.ACCOUNTANT,
+		)
+		self.assert_refused(self.as_user(s.ACCOUNTANT, api.hold, name, "again"), "already_held")
+		answer = self.as_user(helpers.MANAGER, api.release, name)
+		self.assertEqual(answer["row"]["row"]["state"], "open")
+		self.assertFalse(frappe.db.exists("ToDo", {"reference_name": name, "status": "Open"}))
+		reconciled = s.bank_row(self.site.giro, -7.5)
+		self.assign(reconciled, "Payment Entry", s.payment(self.site, 7.5, payment_type="Pay"))
+		self.assert_refused(self.as_user(s.ACCOUNTANT, api.hold, reconciled, "x"), "row_reconciled")
+
+	def test_not_a_duplicate_leaves_a_tag_and_a_comment(self):
+		first = s.bank_row(self.site.giro, -7.5, transaction_id="dup-1")
+		second = s.bank_row(self.site.giro, -7.5, transaction_id="dup-1")
+		self.assert_refused(
+			self.as_user(s.ACCOUNTANT, api.settle_duplicate, first, "maybe"), "invalid_decision"
+		)
+		answer = self.as_user(s.ACCOUNTANT, api.settle_duplicate, first, "not_a_duplicate")
+		self.assertFalse(answer["row"]["row"]["possible_duplicate"])
+		self.assertFalse(self.detail(second)["row"]["possible_duplicate"])
+		self.assertIn(reading.NOT_A_DUPLICATE, frappe.db.get_value("Bank Transaction", first, "_user_tags"))
+		self.assertIn(
+			second,
+			frappe.db.get_value("Comment", {"reference_name": first, "comment_type": "Comment"}, "content"),
+		)
+		self.assert_refused(
+			self.as_user(s.ACCOUNTANT, api.settle_duplicate, first, "not_a_duplicate"),
+			"not_a_possible_duplicate",
+		)
+
+	def test_a_duplicate_is_cancelled_by_a_person_who_may_cancel_bank_transactions(self):
+		first = s.bank_row(self.site.giro, -7.5, transaction_id="dup-2")
+		second = s.bank_row(self.site.giro, -7.5, transaction_id="dup-2")
+		with self.assertRaises(frappe.PermissionError):
+			self.as_user(s.ACCOUNTANT, api.settle_duplicate, second, "is_duplicate", "Delivered twice")
+		self.assert_refused(
+			self.as_user(helpers.MANAGER, api.settle_duplicate, second, "is_duplicate", "  "),
+			"reason_missing",
+		)
+		answer = self.as_user(
+			helpers.MANAGER, api.settle_duplicate, second, "is_duplicate", "Delivered twice"
+		)
+		self.assertEqual(answer, {"ok": True, "row": None})
+		self.assertIn(
+			"Delivered twice",
+			frappe.db.get_value("Comment", {"reference_name": second, "comment_type": "Comment"}, "content"),
+		)
+		self.assertEqual(
+			frappe.db.get_value("Bank Transaction", second, ["docstatus", "status"]), (2, "Cancelled")
+		)
+		self.assertIn(
+			first,
+			frappe.db.get_value("Comment", {"reference_name": second, "comment_type": "Comment"}, "content"),
+		)
+		self.assertFalse(self.detail(first)["row"]["possible_duplicate"])
+
+	def test_a_reconciled_duplicate_is_not_cancelled(self):
+		first = s.bank_row(self.site.giro, -7.5, transaction_id="dup-3")
+		s.bank_row(self.site.giro, -7.5, transaction_id="dup-3")
+		self.assign(first, "Payment Entry", s.payment(self.site, 7.5, payment_type="Pay"))
+		self.assert_refused(
+			self.as_user(helpers.MANAGER, api.settle_duplicate, first, "is_duplicate", "Twice"),
+			"duplicate_reconciled",
+		)
+
+
+class DuplicateOptionsTest(PostingCase):
+	def test_the_page_can_say_what_settling_will_do_before_it_does(self):
+		first = s.bank_row(self.site.giro, -7.5, transaction_id="dup-9")
+		second = s.bank_row(self.site.giro, -7.5, transaction_id="dup-9")
+		options = self.as_user(s.ACCOUNTANT, api.duplicate_options, second)
+		self.assertEqual((options["ok"], options["twins"], options["reason_required"]), (True, [first], True))
+		self.assertIn(second, options["is_duplicate"])
+		self.assertIn("cannot be restored", options["is_duplicate"])
+		self.assertIn(first, options["is_duplicate"])
+		self.assertIn(first, options["not_a_duplicate"])
+		alone = s.bank_row(self.site.giro, -7.5, transaction_id="dup-10")
+		self.assert_refused(
+			self.as_user(s.ACCOUNTANT, api.duplicate_options, alone), "not_a_possible_duplicate"
+		)
+
+
+class AfterAWriteTest(PostingCase):
+	def test_a_reconciled_row_is_in_no_group_and_the_transit_flag_says_whether_to_reload_the_header(self):
+		fee = s.bank_row(self.site.giro, -7.5)
+		answer = self.post(fee, "bank_fee")
+		self.assertEqual((answer["row"]["group"], answer["transit_changed"]), (None, False))
+		self.assertNotIn(
+			fee,
+			[
+				row["name"]
+				for group in ("candidate_found", "nothing_found")
+				for row in self.rows(group=group)["rows"]
+			],
+		)
+		out = s.bank_row(self.site.giro, -500.0)
+		answer = self.post(out, "transfer_leg")
+		self.assertTrue(answer["transit_changed"])
+		voucher = answer["voucher"]["name"]
+		undone = self.as_user(s.ACCOUNTANT, api.undo, out, "Journal Entry", voucher, "cancel", "Wrong")
+		self.assertEqual((undone["transit_changed"], undone["row"]["group"]), (True, "nothing_found"))
+		other = s.bank_row(self.site.giro, -7.5)
+		voucher = self.post(other, "bank_fee")["voucher"]["name"]
+		undone = self.as_user(s.ACCOUNTANT, api.undo, other, "Journal Entry", voucher, "cancel", "Wrong")
+		self.assertFalse(undone["transit_changed"])
+		rows = [s.bank_row(self.site.giro, -500.0), s.bank_row(self.site.giro, -2.0)]
+		items = []
+		for name, kind in zip(rows, ("transfer_leg", "bank_fee"), strict=True):
+			preview, version = self.shown(name, kind)
+			items.append(
+				{
+					"bank_transaction": name,
+					"kind": kind,
+					"choice": {},
+					"preview_digest": preview["preview_digest"],
+					"row_version": version,
+				}
+			)
+		self.assertTrue(self.as_user(s.ACCOUNTANT, api.post_many, json.dumps(items))["transit_changed"])
+		self.assertFalse(self.as_user(s.ACCOUNTANT, api.post_many, json.dumps([]))["transit_changed"])

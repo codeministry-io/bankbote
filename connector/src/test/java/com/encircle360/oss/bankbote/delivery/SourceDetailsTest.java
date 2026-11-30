@@ -108,6 +108,16 @@ class SourceDetailsTest {
     assertThat(new SourceDetails(0, 0, Balance.DIFFERS, true).failsTheRun()).isTrue();
     assertThat(new SourceDetails(0, 0, Balance.DIFFERS, false).failsTheRun()).isFalse();
     assertThat(new SourceDetails(0, 0, Balance.MATCHES, true).failsTheRun()).isFalse();
+    assertThat(new SourceDetails(0, 0, Balance.MATCHES, true))
+        .isEqualTo(new SourceDetails(0, 0, 0, 0, 0, Balance.MATCHES, true));
+    assertThat(new SourceDetails(1, 2, 3, 4, 5, Balance.MATCHES, true))
+        .extracting(
+            SourceDetails::denied,
+            SourceDetails::holds,
+            SourceDetails::releases,
+            SourceDetails::unresolvedReleases,
+            SourceDetails::outsideWindow)
+        .containsExactly(1, 2, 3, 4, 5);
     assertThat(new SourceReport("hibiscus", 1, null).notes()).isEmpty();
     assertThat(new AccountReport("DE17…0001", 1, 1, 0, 0, 0, 0, null).details()).isNull();
   }
@@ -126,7 +136,7 @@ class SourceDetailsTest {
             0,
             null,
             null,
-            new SourceDetails(2, 1, Balance.NOT_CHECKED, true));
+            new SourceDetails(2, 3, 4, 5, 1, Balance.NOT_CHECKED, true));
     RunReport report =
         new RunReport(
             null,
@@ -153,6 +163,7 @@ class SourceDetailsTest {
                 + " three years and begins 2023-11-28")
         .contains(
             "target b account WALLET:AB…MN:EUR: found 3, delivered 1, existing 1, pending 1,"
-                + " failed 0, with bank id 0; denied 2, outside window 1, balance not checked");
+                + " failed 0, with bank id 0; denied 2, holds 3, releases 4, unresolved releases 5,"
+                + " outside window 1, balance not checked");
   }
 }

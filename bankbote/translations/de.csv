@@ -45,3 +45,461 @@ Source Code,Quelltext
 Documentation,Dokumentation
 Report a Problem,Fehler melden
 Disclaimer,Haftungsausschluss
+Structured Bank Data,Strukturierte Bankdaten
+End-to-End Reference,Ende-zu-Ende-Referenz
+"The SEPA end-to-end reference the payer gave, as the bank delivered it.","Die SEPA-Ende-zu-Ende-Referenz, die der Zahler angegeben hat, wie die Bank sie geliefert hat."
+Mandate Reference,Mandatsreferenz
+The mandate reference of a SEPA direct debit.,Die Mandatsreferenz einer SEPA-Lastschrift.
+Creditor Identifier,Gläubiger-ID
+The creditor identifier of a SEPA direct debit.,Die Gläubiger-Identifikationsnummer einer SEPA-Lastschrift.
+Business Transaction Code,Geschäftsvorfallcode
+The three-digit business transaction code of the bank (GVC).,Der dreistellige Geschäftsvorfallcode der Bank (GVC).
+Transaction Code Addition,Textschlüsselergänzung
+What the bank adds to the business transaction code (Textschlüsselergänzung).,Was die Bank zum Geschäftsvorfallcode ergänzt (Textschlüsselergänzung).
+Purpose Code,Purpose Code
+The ISO 20022 purpose code of the payment.,Der Purpose Code der Zahlung nach ISO 20022.
+PayPal Bank Reference,Bankreferenz von PayPal
+"The reference of the bank for a deposit to or withdrawal from the PayPal balance, as on the bank account.","Die Referenz der Bank für eine Einzahlung auf das oder Auszahlung vom PayPal-Guthaben, wie am Bankkonto."
+Related PayPal Transaction,Zugehörige PayPal-Transaktion
+The id of the PayPal transaction this one relates to.,"Die ID der PayPal-Transaktion, auf die sich diese bezieht."
+Original Currency,Originalwährung
+"The currency of the original amount, where the source states one.","Die Währung des Originalbetrags, wo die Quelle einen nennt."
+Original Amount,Originalbetrag
+"The amount in its original currency, without sign, where the source states one.","Der Betrag in seiner Originalwährung, ohne Vorzeichen, wo die Quelle einen nennt."
+{voucher} names this bank transaction as its reference.,{voucher} nennt diese Banktransaktion als Referenz.
+Invoice number {number} is in the description or reference.,Rechnungsnummer {number} steht im Verwendungszweck oder in der Referenz.
+The reference {reference} is the reference of {voucher}.,Die Referenz {reference} ist die Referenz von {voucher}.
+The bank reference {reference} of {service_transaction} is in the description of {bank_transaction}.,Die Bankreferenz {reference} von {service_transaction} steht im Verwendungszweck von {bank_transaction}.
+The counterparty IBAN {iban} is the own bank account {bank_account}.,Die IBAN der Gegenseite {iban} ist das eigene Bankkonto {bank_account}.
+The amount equals the outstanding amount of {amount}.,Der Betrag ist gleich dem offenen Betrag von {amount}.
+The amount equals the amount of {document}.,Der Betrag ist gleich dem Betrag von {document}.
+The IBAN is a bank account of {party}.,Die IBAN ist ein Bankkonto von {party}.
+The bank date is on or before the due date {due_date}.,Das Bankdatum liegt am oder vor dem Fälligkeitsdatum {due_date}.
+"The two dates are {days} days apart, within the window of {window} days.","Die beiden Daten liegen {days} Tage auseinander, innerhalb des Fensters von {window} Tagen."
+The counterpart of this transfer is missing: no transaction with a matching bank reference was found.,Das Gegenstück dieser Umbuchung fehlt: Es wurde keine Transaktion mit passender Bankreferenz gefunden.
+Select at least one invoice.,Wählen Sie mindestens eine Rechnung.
+Invoice {invoice} is selected twice.,Rechnung {invoice} ist zweimal gewählt.
+Invoice {invoice} does not fit the direction of the bank transaction.,Rechnung {invoice} passt nicht zur Richtung der Banktransaktion.
+Invoice {invoice} is in another currency than the bank transaction.,Rechnung {invoice} hat eine andere Währung als die Banktransaktion.
+Invoice {invoice} has no outstanding amount.,Rechnung {invoice} hat keinen offenen Betrag.
+One payment pays the invoices of one party; invoice {invoice} belongs to another party.,Eine Zahlung begleicht die Rechnungen einer Partei; Rechnung {invoice} gehört zu einer anderen Partei.
+Invoice {invoice} is booked on another party account; pay it separately.,Rechnung {invoice} ist auf einem anderen Personenkonto gebucht; bezahlen Sie sie getrennt.
+The amount is used up before invoice {invoice}; deselect it.,Der Betrag ist vor Rechnung {invoice} aufgebraucht; wählen Sie sie ab.
+Not reconciled,Nicht abgeglichen
+Proposal of a rule,Vorschlag einer Regel
+Partly reconciled,Teilweise abgeglichen
+Reserved by draft,Reserviert durch Entwurf
+Put on hold,Zurückgestellt
+Fully reconciled,Abgeglichen
+Candidate found,Kandidat gefunden
+Nothing found,Nichts gefunden
+Bank fee,Bankgebühr
+Transfer leg,Umbuchungsbein
+Counter account,Gegenkonto
+Open as draft,Als Entwurf öffnen
+Not known,Nicht bekannt
+Not unique,Nicht eindeutig
+Possible duplicate,Mögliche Dublette
+Outstanding amount,Offener Betrag
+No fee account is set in the Reconciliation Settings.,In den Abgleich-Einstellungen ist kein Gebührenkonto eingetragen.
+No transit account is set in the Reconciliation Settings.,In den Abgleich-Einstellungen ist kein Transitkonto eingetragen.
+The selected invoices add up to the amount.,Die gewählten Rechnungen ergeben zusammen den Betrag.
+{amount} stays with {party} as unallocated credit.,{amount} bleibt als nicht zugeordnetes Guthaben bei {party}.
+{amount} of invoice {invoice} stays outstanding.,{amount} von Rechnung {invoice} bleiben offen.
+"Bank reconciliation, bank transaction {bank_transaction}","Bankabgleich, Banktransaktion {bank_transaction}"
+Reconciliation Workbench,Bankabgleich
+Reconciliation Setup,Abgleich einrichten
+Bank reconciliation,Bankabgleich
+Bankbote Reconciliation,Abgleich
+Reconciliation Settings,Abgleich-Einstellungen
+"Which accounts the Reconciliation Workbench books to for one company, and how it finds the two sides of a transfer.",Auf welche Konten der Bankabgleich für ein Unternehmen bucht und wie er die beiden Seiten einer Umbuchung findet.
+"The company these settings are for. Each company has settings of its own, and the company cannot be changed later.","Das Unternehmen, für das diese Einstellungen gelten. Jedes Unternehmen hat eigene Einstellungen, und das Unternehmen lässt sich später nicht ändern."
+Use in the workbench,Im Bankabgleich verwenden
+"When ticked, the Reconciliation Workbench offers this company. Untick it to hide the company there without losing these settings.","Wenn angehakt, bietet der Bankabgleich dieses Unternehmen an. Den Haken entfernen, um das Unternehmen dort auszublenden, ohne diese Einstellungen zu verlieren."
+Booking accounts,Buchungskonten
+Transit account,Transitkonto
+"Money that moves between two of the company's own accounts, for example from the current account to the savings account, is booked through this account, each side on its own bank date. Its balance shows what is still on the way. Choose an account for money in transit; a bank or cash account cannot be used. Without it, the workbench offers no transfers between own accounts.","Geld, das zwischen zwei eigenen Konten des Unternehmens wechselt, zum Beispiel vom Girokonto aufs Tagesgeldkonto, wird über dieses Konto gebucht, jede Seite an ihrem eigenen Bankdatum. Sein Saldo zeigt, was noch unterwegs ist. Ein Konto für Geldtransit wählen; ein Bank- oder Kassenkonto geht nicht. Ohne dieses Konto bietet der Bankabgleich keine Umbuchungen zwischen eigenen Konten an."
+Bank fee account,Konto für Bankgebühren
+"The expense account that bank fees and the fees of payment services are booked to, without tax. Without it, the workbench offers no booking of fees.","Das Aufwandskonto, auf das Bankgebühren und Gebühren von Zahlungsdiensten ohne Steuer gebucht werden. Ohne dieses Konto bietet der Bankabgleich keine Buchung von Gebühren an."
+Transfers between own accounts,Umbuchungen zwischen eigenen Konten
+Transfer window in days,Zeitfenster für Umbuchungen in Tagen
+How many days apart the two sides of a transfer between the company's own accounts may be booked by the banks and still be shown as a pair. A whole number from 1 to 31.,"Wie viele Tage die Banken die beiden Seiten einer Umbuchung zwischen eigenen Konten auseinander buchen dürfen, damit sie noch als Paar angezeigt werden. Eine ganze Zahl von 1 bis 31."
+Advanced: invoice numbers,Erweitert: Rechnungsnummern
+Usually these stay empty: the workbench looks for the number of each open invoice in the text of a bank transaction. Fill one in only to look for invoice numbers of one form alone; the own number of an invoice that does not match is then not looked for.,"Meist bleiben diese Felder leer: Der Bankabgleich sucht die Nummer jeder offenen Rechnung im Text einer Banktransaktion. Nur ausfüllen, um allein nach Rechnungsnummern einer Form zu suchen; die eigene Nummer einer Rechnung, die nicht passt, wird dann nicht gesucht."
+Pattern for sales invoice numbers,Muster für Nummern von Ausgangsrechnungen
+A regular expression that the number of a sales invoice must match completely before the workbench looks for it in a text. Example: RE-\d{4}-\d{4} matches RE-2027-0003. Leave it empty to look for the number of every open sales invoice.,"Ein regulärer Ausdruck, auf den die Nummer einer Ausgangsrechnung vollständig passen muss, bevor der Bankabgleich sie in einem Text sucht. Beispiel: RE-\d{4}-\d{4} passt auf RE-2027-0003. Leer lassen, um nach der Nummer jeder offenen Ausgangsrechnung zu suchen."
+Pattern for purchase invoice numbers,Muster für Nummern von Eingangsrechnungen
+"A regular expression that the invoice number of a supplier must match completely before the workbench looks for it in a text. Example: \d{5,} matches numbers of five digits or more. Leave it empty to look for the supplier invoice number of every open purchase invoice.","Ein regulärer Ausdruck, auf den die Rechnungsnummer eines Lieferanten vollständig passen muss, bevor der Bankabgleich sie in einem Text sucht. Beispiel: \d{5,} passt auf Nummern mit fünf oder mehr Ziffern. Leer lassen, um nach der Rechnungsnummer des Lieferanten jeder offenen Eingangsrechnung zu suchen."
+The account {0} belongs to another company. Choose an account of {1}.,Das Konto {0} gehört zu einem anderen Unternehmen. Ein Konto von {1} wählen.
+The account {0} is a group account. Choose an account below it that takes entries.,Das Konto {0} ist ein Gruppenkonto. Ein bebuchbares Konto darunter wählen.
+"The account {0} is disabled. Choose an account in use, or enable this one first.",Das Konto {0} ist deaktiviert. Ein Konto in Gebrauch wählen oder dieses zuerst aktivieren.
+"The transit account {0} is a bank or cash account. Choose an account of another type, such as one for money in transit.","Das Transitkonto {0} ist ein Bank- oder Kassenkonto. Ein Konto anderer Art wählen, etwa eines für Geldtransit."
+The fee account {0} is not an expense account. Choose an expense account for bank fees.,Das Gebührenkonto {0} ist kein Aufwandskonto. Ein Aufwandskonto für Bankgebühren wählen.
+The transfer window must be a whole number of days from 1 to 31.,Das Zeitfenster für Umbuchungen muss eine ganze Zahl von Tagen von 1 bis 31 sein.
+The pattern for sales invoice numbers is not a valid regular expression ({0}). Correct it or leave the field empty.,Das Muster für Nummern von Ausgangsrechnungen ist kein gültiger regulärer Ausdruck ({0}). Es korrigieren oder das Feld leer lassen.
+The pattern for purchase invoice numbers is not a valid regular expression ({0}). Correct it or leave the field empty.,Das Muster für Nummern von Eingangsrechnungen ist kein gültiger regulärer Ausdruck ({0}). Es korrigieren oder das Feld leer lassen.
+The Reconciliation Workbench is open to the roles Accounts User and Accounts Manager. Ask your administrator for one of them.,Der Bankabgleich steht den Rollen Accounts User und Accounts Manager offen. Den Administrator um eine davon bitten.
+"You may not read bank transactions, so the Reconciliation Workbench has nothing to show you.","Sie dürfen keine Banktransaktionen lesen, daher kann der Bankabgleich Ihnen nichts zeigen."
+"You may not change bank transactions, so you cannot reconcile them.",Sie dürfen keine Banktransaktionen ändern und können sie daher nicht abgleichen.
+You may not work with the bank transactions of this company.,Sie dürfen nicht mit den Banktransaktionen dieses Unternehmens arbeiten.
+Loading the workbench…,Der Bankabgleich wird geladen …
+"The workbench could not be loaded. Reload the page; if that does not help, ask your administrator.","Der Bankabgleich ließ sich nicht laden. Die Seite neu laden; hilft das nicht, den Administrator fragen."
+Reload,Neu laden
+No company is set up for reconciliation yet.,Noch ist kein Unternehmen für den Abgleich eingerichtet.
+Create the Reconciliation Settings of a company to start. They name the accounts the workbench books to.,"Zum Start die Abgleich-Einstellungen eines Unternehmens anlegen. Sie nennen die Konten, auf die der Bankabgleich bucht."
+Set up a company,Unternehmen einrichten
+Ask an Accounts Manager to create the Reconciliation Settings of your company.,"Einen Accounts Manager bitten, die Abgleich-Einstellungen Ihres Unternehmens anzulegen."
+All bank accounts,Alle Bankkonten
+Date range,Zeitraum
+First bank date,Erstes Bankdatum
+Last bank date,Letztes Bankdatum
+"Search text, party or amount","Text, Gegenseite oder Betrag suchen"
+Candidates,Kandidaten
+Choose a bank transaction in the list to see its candidates and the reasons for each.,"Eine Banktransaktion in der Liste wählen, um ihre Kandidaten mit den Gründen für jeden zu sehen."
+Preview,Vorschau
+Choose a candidate to see the voucher with its debit and credit lines before it is posted.,"Einen Kandidaten wählen, um den Beleg mit seinen Soll- und Habenzeilen vor dem Buchen zu sehen."
+{amount} of the bank transaction stays open.,{amount} der Banktransaktion bleiben offen.
+{amount} of {voucher} stays open for other bank transactions.,{amount} von {voucher} bleiben für andere Banktransaktionen offen.
+The other leg of this transfer is bank transaction {bank_transaction}.,Das andere Bein dieser Umbuchung ist die Banktransaktion {bank_transaction}.
+{total} bank transactions are open in this date range; the list counts and shows the first {limit} by bank date. Narrow the date range to reach the others.,"In diesem Zeitraum sind {total} Banktransaktionen offen; die Liste zählt und zeigt die ersten {limit} nach Bankdatum. Den Zeitraum verkleinern, um die übrigen zu erreichen."
+"There are more than {limit} open invoices, so invoices may be missing among the candidates. Set an invoice pattern in the Reconciliation Settings or settle old invoices first.","Es gibt mehr als {limit} offene Rechnungen, daher können Rechnungen unter den Kandidaten fehlen. Ein Rechnungsmuster in den Abgleich-Einstellungen setzen oder zuerst alte Rechnungen erledigen."
+"There are more than {limit} uncleared payments and journal entries around this date, so some may be missing among the candidates. Reconcile the older ones first.","Um dieses Datum gibt es mehr als {limit} nicht abgeglichene Zahlungen und Buchungssätze, daher können einige unter den Kandidaten fehlen. Zuerst die älteren abgleichen."
+Only the latest {limit} entries on the transit account are checked for open legs.,Nur die letzten {limit} Buchungen auf dem Transitkonto werden auf offene Beine geprüft.
+The bank date {date} is in an open period.,Das Bankdatum {date} liegt in einer offenen Periode.
+"The accounts of {company} are frozen up to {date}. Ask a person who may post in frozen periods, or ask for the date to be moved.","Die Konten von {company} sind bis {date} gesperrt. Eine Person fragen, die in gesperrten Perioden buchen darf, oder um Verschieben des Datums bitten."
+The books of {company} are closed up to {date} by a period closing voucher. Nothing can be posted on {posting_date}.,Die Bücher von {company} sind durch einen Periodenabschluss bis {date} geschlossen. Auf den {posting_date} kann nichts gebucht werden.
+The accounting period {period} is closed for {doctype}. Nothing can be posted on {posting_date}; ask an Accounts Manager.,Die Buchungsperiode {period} ist für {doctype} geschlossen. Auf den {posting_date} kann nichts gebucht werden; einen Accounts Manager fragen.
+The bank transaction is open for posting.,Die Banktransaktion ist zum Buchen frei.
+The bank transaction is already fully reconciled. Reload the list.,Die Banktransaktion ist bereits vollständig abgeglichen. Die Liste neu laden.
+Draft {voucher} reserves this bank transaction. Open the draft and submit or delete it.,Der Entwurf {voucher} reserviert diese Banktransaktion. Den Entwurf öffnen und buchen oder löschen.
+The bank transaction is on hold. Release it before posting.,Die Banktransaktion ist zurückgestellt. Sie vor dem Buchen wieder aufnehmen.
+The bank transaction may be a duplicate. Settle it as a duplicate or as not a duplicate first.,Die Banktransaktion ist vielleicht eine Dublette. Sie zuerst als Dublette oder als keine Dublette erledigen.
+"The bank transaction is in the currency of the company, {currency}.","Die Banktransaktion ist in der Währung des Unternehmens, {currency}."
+"The bank transaction is in {currency}, the company books in {company_currency}. The workbench posts only in the currency of the company.","Die Banktransaktion ist in {currency}, das Unternehmen bucht in {company_currency}. Der Bankabgleich bucht nur in der Währung des Unternehmens."
+Not a duplicate,Keine Dublette
+The Reconciliation Workbench is not set up for {0}. Ask an Accounts Manager to enable its Reconciliation Settings.,"Der Bankabgleich ist für {0} nicht eingerichtet. Einen Accounts Manager bitten, die Abgleich-Einstellungen zu aktivieren."
+"Bank transaction {0} was not found, or you may not read it.","Die Banktransaktion {0} wurde nicht gefunden, oder Sie dürfen sie nicht lesen."
+Bank transaction {0} is not submitted. Only submitted bank transactions are reconciled.,Die Banktransaktion {0} ist nicht gebucht. Nur gebuchte Banktransaktionen werden abgeglichen.
+This kind of voucher is not offered. Choose one the page offers and try again.,Diese Belegart wird nicht angeboten. Eine der angebotenen wählen und erneut versuchen.
+The choice for this voucher is incomplete. Choose again on the page.,Die Auswahl für diesen Beleg ist unvollständig. Auf der Seite erneut wählen.
+{0} {1} is not an open invoice of {2} any more. Reload the bank transaction and choose again.,{0} {1} ist keine offene Rechnung von {2} mehr. Die Banktransaktion neu laden und erneut wählen.
+{0} {1} is not a submitted voucher of {2}. Reload the bank transaction and choose again.,{0} {1} ist kein gebuchter Beleg von {2}. Die Banktransaktion neu laden und erneut wählen.
+"{0} {1} does not book on the bank account of this bank transaction, so it cannot settle it.",{0} {1} bucht nicht auf das Bankkonto dieser Banktransaktion und kann sie daher nicht ausgleichen.
+"{0} {1} books in the other direction than this bank transaction, so it cannot settle it.",{0} {1} bucht in die andere Richtung als diese Banktransaktion und kann sie daher nicht ausgleichen.
+{0} {1} is fully reconciled with other bank transactions already.,{0} {1} ist bereits vollständig mit anderen Banktransaktionen abgeglichen.
+{0} {1} is already assigned to this bank transaction.,{0} {1} ist dieser Banktransaktion bereits zugeordnet.
+No fee account is set in the Reconciliation Settings. Ask an Accounts Manager to set one.,"In den Abgleich-Einstellungen ist kein Gebührenkonto gesetzt. Einen Accounts Manager bitten, eines zu setzen."
+No transit account is set in the Reconciliation Settings. Ask an Accounts Manager to set one.,"In den Abgleich-Einstellungen ist kein Transitkonto gesetzt. Einen Accounts Manager bitten, eines zu setzen."
+Bank transaction {0} is not a bank transaction of {1} you may read.,"Die Banktransaktion {0} ist keine Banktransaktion von {1}, die Sie lesen dürfen."
+The account {0} is not an account of {1} you may read. Choose another one.,"Das Konto {0} ist kein Konto von {1}, das Sie lesen dürfen. Ein anderes wählen."
+The account {0} is a group or disabled account. Choose an account that takes entries.,Das Konto {0} ist ein Gruppenkonto oder deaktiviert. Ein bebuchbares Konto wählen.
+"The account {0} is a {1} account. The workbench books no tax, party, bank, cash or stock lines: pay an invoice, book a transfer leg, or enter an expense with input tax as a paid purchase invoice.","Das Konto {0} ist ein Konto der Art {1}. Der Bankabgleich bucht keine Steuer-, Partei-, Bank-, Kassen- oder Lagerzeilen: eine Rechnung bezahlen, ein Umbuchungsbein buchen oder eine Ausgabe mit Vorsteuer als bezahlte Eingangsrechnung erfassen."
+The account {0} is kept in {1}. Choose an account in {2}.,Das Konto {0} wird in {1} geführt. Ein Konto in {2} wählen.
+This bank transaction has nothing left to reconcile.,Diese Banktransaktion hat nichts mehr abzugleichen.
+"More than one installed app provides rule proposals, and the workbench works with one only, so no proposals are shown. Reconcile by hand and ask your administrator to keep one of these apps.","Mehr als eine installierte App liefert Regelvorschläge, und der Bankabgleich arbeitet nur mit einer, daher werden keine Vorschläge angezeigt. Von Hand abgleichen und den Administrator bitten, nur eine dieser Apps zu behalten."
+"The app that provides rule proposals does not say which interface it speaks, so its proposals are not shown. Reconcile by hand and ask your administrator to check that app.","Die App, die Regelvorschläge liefert, sagt nicht, welche Schnittstelle sie spricht, daher werden ihre Vorschläge nicht angezeigt. Von Hand abgleichen und den Administrator bitten, diese App zu prüfen."
+"The app {0} speaks interface {1} for rule proposals, this Bankbote knows {2}: update one of the two apps. Until then, reconcile by hand.","Die App {0} spricht für Regelvorschläge Schnittstelle {1}, dieses Bankbote kennt {2}: eine der beiden Apps aktualisieren. Bis dahin von Hand abgleichen."
+"The app that provides rule proposals did not answer as expected, so its proposals are not available this time. You can still reconcile by hand; if this happens again, ask your administrator.","Die App, die Regelvorschläge liefert, hat nicht wie erwartet geantwortet, daher stehen ihre Vorschläge diesmal nicht zur Verfügung. Von Hand abgleichen geht weiterhin; passiert das wieder, den Administrator fragen."
+"No app that provides rule proposals is installed, so there are no proposals to confirm or reject. Reconcile by hand.","Es ist keine App installiert, die Regelvorschläge liefert, daher gibt es keine Vorschläge zum Bestätigen oder Ablehnen. Von Hand abgleichen."
+"Nothing was booked, because the app that provides rule proposals could not record the booking: {0}","Es wurde nichts gebucht, weil die App, die Regelvorschläge liefert, die Buchung nicht festhalten konnte: {0}"
+"Nothing was booked, because the app that provides rule proposals could not record the booking. Try again; if this happens again, ask your administrator.","Es wurde nichts gebucht, weil die App, die Regelvorschläge liefert, die Buchung nicht festhalten konnte. Erneut versuchen; passiert das wieder, den Administrator fragen."
+Name the bank transactions as a list of their names.,Die Banktransaktionen als Liste ihrer Namen angeben.
+"The bank transaction has changed since it was shown, perhaps by another person. Reload it and check the preview again.","Die Banktransaktion hat sich seit der Anzeige geändert, vielleicht durch eine andere Person. Sie neu laden und die Vorschau erneut prüfen."
+The voucher would now differ from the preview you saw. Look at the new preview and post again.,Der Beleg würde jetzt von der gezeigten Vorschau abweichen. Die neue Vorschau ansehen und erneut buchen.
+"ERPNext would have posted something other than the preview showed, so nothing was posted. Reload the bank transaction; if this happens again, open it as a draft and check the voucher.","ERPNext hätte etwas anderes gebucht, als die Vorschau zeigte, daher wurde nichts gebucht. Die Banktransaktion neu laden; geschieht das erneut, sie als Entwurf öffnen und den Beleg prüfen."
+"ERPNext refused the voucher, so nothing was posted: {0}","ERPNext hat den Beleg abgelehnt, daher wurde nichts gebucht: {0}"
+"Recording the posting failed, so nothing was posted: {0}","Das Festhalten der Buchung ist fehlgeschlagen, daher wurde nichts gebucht: {0}"
+At most {0} bank transactions can be posted at once. Select fewer.,Höchstens {0} Banktransaktionen können auf einmal gebucht werden. Weniger auswählen.
+You may not post this bank transaction: {0},Sie dürfen diese Banktransaktion nicht buchen: {0}
+{0} {1} is not reconciled with this bank transaction. Reload it.,{0} {1} ist nicht mit dieser Banktransaktion abgeglichen. Sie neu laden.
+This voucher cannot be undone this way. Choose one of the ways offered.,Dieser Beleg lässt sich so nicht rückgängig machen. Einen der angebotenen Wege wählen.
+Give a reason. It is kept as a comment on the voucher.,Einen Grund angeben. Er bleibt als Kommentar am Beleg.
+"Give a note, so that others know why the bank transaction waits.","Eine Notiz angeben, damit andere wissen, warum die Banktransaktion wartet."
+The bank transaction is already on hold.,Die Banktransaktion ist bereits zurückgestellt.
+The bank transaction is not on hold.,Die Banktransaktion ist nicht zurückgestellt.
+The bank transaction is not a possible duplicate. Reload it.,Die Banktransaktion ist keine mögliche Dublette. Sie neu laden.
+"The bank transaction is reconciled, at least in part. Undo its vouchers before you settle it as a duplicate.","Die Banktransaktion ist zumindest teilweise abgeglichen. Ihre Belege rückgängig machen, bevor sie als Dublette erledigt wird."
+"Only a person who may cancel bank transactions, such as an Accounts Manager, can settle one as a duplicate.","Nur eine Person, die Banktransaktionen stornieren darf, etwa ein Accounts Manager, kann eine als Dublette erledigen."
+Decide whether the bank transaction is a duplicate or not.,"Entscheiden, ob die Banktransaktion eine Dublette ist oder nicht."
+"An existing voucher is assigned, not drafted. Choose another kind.","Ein vorhandener Beleg wird zugeordnet, nicht als Entwurf angelegt. Eine andere Belegart wählen."
+Cancelled in the Reconciliation Workbench for bank transaction {0}. Reason: {1},Im Bankabgleich für die Banktransaktion {0} storniert. Grund: {1}
+Unlinked from bank transaction {0} in the Reconciliation Workbench. Reason: {1},Im Bankabgleich von der Banktransaktion {0} gelöst. Grund: {1}
+Cancelled in the Reconciliation Workbench as a duplicate of {0}. Reason: {1},Im Bankabgleich als Dublette von {0} storniert. Grund: {1}
+Settled in the Reconciliation Workbench as not a duplicate of {0}.,Im Bankabgleich als keine Dublette von {0} erledigt.
+"No early payment discount is booked for a company taxed on payments received (cash accounting). If a discount applies, book it with a manual voucher.","Für ein Unternehmen mit Ist-Versteuerung wird kein Skonto gebucht. Steht ein Skonto zu, diesen mit einem manuellen Beleg buchen."
+"Invoice {invoice} is in another currency than the company; an early payment discount is booked only in the company currency. If a discount applies, book it with a manual voucher.","Rechnung {invoice} lautet auf eine andere Währung als die des Unternehmens; Skonto wird nur in der Unternehmenswährung gebucht. Steht ein Skonto zu, diesen mit einem manuellen Beleg buchen."
+"Invoice {invoice} has more than one early payment discount in its payment schedule. If a discount applies, book it with a manual voucher.","Der Zahlungsplan der Rechnung {invoice} enthält mehr als ein Skonto. Steht ein Skonto zu, diesen mit einem manuellen Beleg buchen."
+An early payment discount is already booked on invoice {invoice}.,Auf Rechnung {invoice} ist bereits Skonto gebucht.
+"The early payment discount of invoice {invoice} has no last day. If a discount applies, book it with a manual voucher.","Das Skonto der Rechnung {invoice} hat kein Fristende. Steht ein Skonto zu, diesen mit einem manuellen Beleg buchen."
+"The early payment discount of invoice {invoice} ran until {date}; the bank date is later, so no discount is booked. If a discount applies, book it with a manual voucher.","Die Skontofrist der Rechnung {invoice} lief bis {date}; das Bankdatum liegt später, daher wird kein Skonto gebucht. Steht ein Skonto zu, diesen mit einem manuellen Beleg buchen."
+"Invoice {invoice} has a credit note; no early payment discount is booked after a credit note. If a discount applies, book it with a manual voucher.","Zu Rechnung {invoice} gibt es eine Gutschrift; nach einer Gutschrift wird kein Skonto gebucht. Steht ein Skonto zu, diesen mit einem manuellen Beleg buchen."
+"Part of invoice {invoice} is already paid or settled; no early payment discount is booked after a partial payment. If a discount applies, book it with a manual voucher.","Rechnung {invoice} ist bereits teilweise bezahlt oder ausgeglichen; nach einer Teilzahlung wird kein Skonto gebucht. Steht ein Skonto zu, diesen mit einem manuellen Beleg buchen."
+"Invoice {invoice} is payable in instalments; no early payment discount is booked on an instalment. If a discount applies, book it with a manual voucher.","Rechnung {invoice} ist in Raten zahlbar; auf eine Rate wird kein Skonto gebucht. Steht ein Skonto zu, diesen mit einem manuellen Beleg buchen."
+"The total of invoice {invoice} is rounded; no early payment discount is booked on a rounded total. If a discount applies, book it with a manual voucher.","Der Gesamtbetrag der Rechnung {invoice} ist gerundet; auf einen gerundeten Gesamtbetrag wird kein Skonto gebucht. Steht ein Skonto zu, diesen mit einem manuellen Beleg buchen."
+"Invoice {invoice} carries a cash or non-trade discount already. If a discount applies, book it with a manual voucher.","Rechnung {invoice} enthält bereits einen Barzahlungs- oder Sonderrabatt. Steht ein Skonto zu, diesen mit einem manuellen Beleg buchen."
+"Tax is withheld on invoice {invoice}. If a discount applies, book it with a manual voucher.","Auf Rechnung {invoice} wird Steuer einbehalten. Steht ein Skonto zu, diesen mit einem manuellen Beleg buchen."
+"The tax row on {account} of invoice {invoice} is not calculated on the net total, or counts towards the valuation. If a discount applies, book it with a manual voucher.","Die Steuerzeile auf {account} der Rechnung {invoice} wird nicht auf den Nettobetrag berechnet oder zählt zur Bewertung. Steht ein Skonto zu, diesen mit einem manuellen Beleg buchen."
+"Invoice {invoice} combines taxes on {account} in a way the early payment discount cannot be split by. If a discount applies, book it with a manual voucher.","Rechnung {invoice} kombiniert Steuern auf {account} so, dass sich das Skonto nicht danach aufteilen lässt. Steht ein Skonto zu, diesen mit einem manuellen Beleg buchen."
+"The lines and taxes of invoice {invoice} do not add up to its total. If a discount applies, book it with a manual voucher.","Positionen und Steuern der Rechnung {invoice} ergeben nicht ihren Gesamtbetrag. Steht ein Skonto zu, diesen mit einem manuellen Beleg buchen."
+"The early payment discount of invoice {invoice} is not less than its outstanding amount. If a discount applies, book it with a manual voucher.","Das Skonto der Rechnung {invoice} ist nicht kleiner als ihr offener Betrag. Steht ein Skonto zu, diesen mit einem manuellen Beleg buchen."
+"No discount account is set for {account} (invoice {invoice}). Add one under Early payment discount in the Reconciliation Settings, or book the discount with a manual voucher.",Für {account} (Rechnung {invoice}) ist kein Skonto-Konto eingetragen. Eines in den Abgleich-Einstellungen unter Skonto eintragen oder das Skonto mit einem manuellen Beleg buchen.
+"The discount on invoice {invoice} is to be booked on the account of the invoice line, but {account} is no account for services whose tax the company owes as recipient. If a discount applies, book it with a manual voucher.","Das Skonto der Rechnung {invoice} soll auf das Konto der Position gebucht werden, aber {account} ist kein Konto für Leistungen, deren Steuer das Unternehmen als Leistungsempfänger schuldet. Steht ein Skonto zu, diesen mit einem manuellen Beleg buchen."
+"The amount is less than the outstanding amount of invoice {invoice} less its early payment discount of {discount}; no discount is booked on a partial payment. If a discount applies, book it with a manual voucher.","Der Betrag ist kleiner als der offene Betrag der Rechnung {invoice} abzüglich ihres Skontos von {discount}; auf eine Teilzahlung wird kein Skonto gebucht. Steht ein Skonto zu, diesen mit einem manuellen Beleg buchen."
+"The amount is not the outstanding amount less the early payment discount of {discount} on invoice {invoice}, so no discount is booked. If a discount applies, book it with a manual voucher.","Der Betrag ist nicht der offene Betrag abzüglich des Skontos von {discount} auf Rechnung {invoice}, daher wird kein Skonto gebucht. Steht ein Skonto zu, diesen mit einem manuellen Beleg buchen."
+The amount equals the outstanding amount less the early payment discount until {date}.,Der Betrag ist gleich dem offenen Betrag abzüglich Skonto bis {date}.
+Early payment discount on {invoices},Skonto auf {invoices}
+The amount settles the selected invoices with the early payment discount.,Der Betrag gleicht die gewählten Rechnungen mit dem Skonto aus.
+The tax on the early payment discount is corrected in {month} (§ 17 (1) sentence 8 UStG).,Die Steuer auf das Skonto wird im Monat {month} berichtigt (§ 17 Abs. 1 Satz 8 UStG).
+Row {0} of the discount accounts: choose whether the discount is granted to customers or received from suppliers.,"Zeile {0} der Skonto-Konten: wählen, ob das Skonto Kunden gewährt oder von Lieferanten erhalten wird."
+Row {0} of the discount accounts: choose whether it is for a tax account or for an account without tax.,"Zeile {0} der Skonto-Konten: wählen, ob sie für ein Steuerkonto oder für ein Konto ohne Steuer gilt."
+Row {0} of the discount accounts: choose the tax account of the invoices it is for.,"Zeile {0} der Skonto-Konten: das Steuerkonto der Rechnungen wählen, für die sie gilt."
+Row {0} of the discount accounts: choose the income or expense account of the invoice lines without tax it is for.,"Zeile {0} der Skonto-Konten: das Erlös- oder Aufwandskonto der Rechnungspositionen ohne Steuer wählen, für die sie gilt."
+Row {0} of the discount accounts: choose the discount account the net part of the discount is booked on.,"Zeile {0} der Skonto-Konten: das Skonto-Konto wählen, auf das der Nettoanteil des Skontos gebucht wird."
+"Row {0} of the discount accounts: booking on the account of the invoice line is only for discounts received, on purchases whose tax the company owes as recipient. Untick it, or set the row to Received from suppliers.","Zeile {0} der Skonto-Konten: Buchen auf das Konto der Rechnungsposition gibt es nur für erhaltene Skonti auf Einkäufe, deren Steuer das Unternehmen als Leistungsempfänger schuldet. Den Haken entfernen oder die Zeile auf Von Lieferanten erhalten stellen."
+"Row {0} of the discount accounts: booking on the account of the invoice line needs the tax account the company owes as recipient as its key. Untick it, or key the row by that tax account.","Zeile {0} der Skonto-Konten: Buchen auf das Konto der Rechnungsposition braucht als Schlüssel das Steuerkonto der Steuer, die das Unternehmen als Leistungsempfänger schuldet. Den Haken entfernen oder die Zeile nach diesem Steuerkonto schlüsseln."
+Rows {0} and {1} of the discount accounts are both for {2} on the same side. Keep one of them.,Die Zeilen {0} und {1} der Skonto-Konten gelten beide für {2} auf derselben Seite. Eine davon behalten.
+"The account {0} is no tax account. Choose the account the tax rows of the invoices book on: the output tax for discounts granted, the input tax or the tax owed as recipient for discounts received.","Das Konto {0} ist kein Steuerkonto. Das Konto wählen, auf das die Steuerzeilen der Rechnungen buchen: die Umsatzsteuer für gewährte Skonti, die Vorsteuer oder die als Leistungsempfänger geschuldete Steuer für erhaltene Skonti."
+"The account {0} is no income account. For discounts granted, choose the income account of the invoice lines without tax.",Das Konto {0} ist kein Erlöskonto. Für gewährte Skonti das Erlöskonto der Rechnungspositionen ohne Steuer wählen.
+"The account {0} is no expense account. For discounts received, choose the expense account of the invoice lines without tax.",Das Konto {0} ist kein Aufwandskonto. Für erhaltene Skonti das Aufwandskonto der Rechnungspositionen ohne Steuer wählen.
+"The discount account {0} is no income or expense account, or it is a tax, bank, cash, receivable or payable account. Choose an income or expense account for discounts.","Das Skonto-Konto {0} ist kein Erlös- oder Aufwandskonto, oder es ist ein Steuer-, Bank-, Kassen-, Forderungs- oder Verbindlichkeitenkonto. Ein Erlös- oder Aufwandskonto für Skonti wählen."
+The discount account {0} has no account number. Give it its number from the chart of accounts: a VAT return that assigns accounts by their numbers does not see an account without one.,"Das Skonto-Konto {0} hat keine Kontonummer. Ihm seine Nummer aus dem Kontenrahmen geben: eine Umsatzsteuer-Voranmeldung, die Konten nach ihrer Nummer zuordnet, sieht ein Konto ohne Nummer nicht."
+The discount account {0} is kept in {1}. Choose an account in the company currency {2}: a payment books its deductions only in the company currency.,Das Skonto-Konto {0} wird in {1} geführt. Ein Konto in der Unternehmenswährung {2} wählen: eine Zahlung bucht ihre Abzüge nur in der Unternehmenswährung.
+"The discount account {0} has the number {1}, which stands for no single tax rate. A VAT return that assigns accounts by their numbers may hold the return until the amount is on an account for one rate. Prefer the discount account for the rate of the tax account in this row.","Das Skonto-Konto {0} hat die Nummer {1}, die für keinen einzelnen Steuersatz steht. Eine Umsatzsteuer-Voranmeldung, die Konten nach ihrer Nummer zuordnet, hält die Meldung womöglich an, bis der Betrag auf einem Konto für einen Satz steht. Besser das Skonto-Konto für den Satz des Steuerkontos dieser Zeile nehmen."
+A group of the purchase costs; choose it in the form,Eine Gruppe der Wareneinkäufe bzw. Fremdleistungen; im Formular wählen
+A group of the revenue reductions; choose it in the form,Eine Gruppe der Erlösschmälerungen; im Formular wählen
+"A note for the bookkeeping, for example why the row is set up this way.","Eine Bemerkung der Buchhaltung, zum Beispiel warum die Zeile so eingerichtet ist."
+Account of the invoice line,Konto der Rechnungsposition
+Account without tax,Konto ohne Steuer
+Add {0} rows,{0} Zeilen hinzufügen
+Applies to,Gilt für
+Belongs in,Gehört in
+Book on the account of the invoice line,Auf das Konto der Rechnungsposition buchen
+Chart of accounts: {0},Kontenrahmen: {0}
+Choose the company first.,Zuerst das Unternehmen wählen.
+Close,Schließen
+Create the account,Konto anlegen
+Open the account,Konto öffnen
+Account number,Kontonummer
+Account name,Kontobezeichnung
+For account,Für Konto
+"Create them with the number shown, then propose again. The number matters: the VAT return recognises a discount account by its number. Nothing is created without you.",Sie mit der angezeigten Nummer anlegen und dann erneut vorschlagen lassen. Die Nummer zählt: die Umsatzsteuer-Voranmeldung erkennt ein Skonto-Konto an seiner Nummer. Ohne Sie wird nichts angelegt.
+Discount account,Skonto-Konto
+Discount accounts,Skonto-Konten
+Discount accounts the chart lacks,"Skonto-Konten, die im Kontenplan fehlen"
+Early payment discount,Skonto
+Exists but is disabled,"Vorhanden, aber deaktiviert"
+"Fills the table from the company's chart of accounts (SKR03 or SKR04) with the usual discount account for each tax account. It shows the rows before adding them, never changes a row already there, and lists the discount accounts the chart lacks.","Füllt die Tabelle aus dem Kontenplan des Unternehmens (SKR03 oder SKR04) mit dem üblichen Skonto-Konto je Steuerkonto. Zeigt die Zeilen, bevor sie hinzugefügt werden, ändert keine vorhandene Zeile und listet die Skonto-Konten, die im Kontenplan fehlen."
+"For each side and each tax account of the invoices, the account the net part of the discount is booked on. Lines without tax are keyed by their income or expense account.","Je Seite und je Steuerkonto der Rechnungen das Konto, auf das der Nettoanteil des Skontos gebucht wird. Positionen ohne Steuer werden nach ihrem Erlös- oder Aufwandskonto zugeordnet."
+Granted to customers: the discount customers take when they pay a sales invoice early. Received from suppliers: the discount the company takes when it pays a purchase invoice early.,"Kunden gewährt: das Skonto, das Kunden bei früher Zahlung einer Ausgangsrechnung abziehen. Von Lieferanten erhalten: das Skonto, das das Unternehmen bei früher Zahlung einer Eingangsrechnung abzieht."
+"No row to add: the table already has a row for every account the proposal knows, or the discount accounts are missing.","Keine Zeile hinzuzufügen: die Tabelle hat schon eine Zeile für jedes Konto, das der Vorschlag kennt, oder die Skonto-Konten fehlen."
+Note,Anmerkung
+"Only for purchases whose tax the company owes as recipient (reverse charge): the net part of the discount goes back to the expense account of the invoice line, which must be one of the accounts for such services. Leave the discount account empty then.","Nur für Einkäufe, deren Steuer das Unternehmen als Leistungsempfänger schuldet (§ 13b UStG): der Nettoanteil des Skontos geht auf das Aufwandskonto der Rechnungsposition zurück, das eines der Konten für solche Leistungen sein muss. Das Skonto-Konto bleibt dann leer."
+Propose discount accounts,Skonto-Konten vorschlagen
+Rate of the tax account,Satz des Steuerkontos
+Reconciliation Discount Account,Skonto-Konto
+Side,Seite
+"Tax Account: invoices whose tax rows book on the tax account of this row. Account Without Tax: invoice lines that carry no tax, by their income or expense account.","Steuerkonto: Rechnungen, deren Steuerzeilen auf das Steuerkonto dieser Zeile buchen. Konto ohne Steuer: Rechnungspositionen ohne Steuer, nach ihrem Erlös- oder Aufwandskonto."
+Tax account,Steuerkonto
+Taxed on payments received (cash accounting),Ist-Versteuerung (Steuer nach vereinnahmten Entgelten)
+"The account the net part of the discount is booked on, such as discounts granted at 19 %. It needs its account number from the chart of accounts. The tax part is booked on the tax account of the invoice.","Das Konto, auf das der Nettoanteil des Skontos gebucht wird, etwa gewährte Skonti 19 %. Es braucht seine Kontonummer aus dem Kontenrahmen. Der Steueranteil wird auf das Steuerkonto der Rechnung gebucht."
+"The chart of accounts of this company is neither SKR03 nor SKR04, so there is nothing to propose. Fill in the table by hand.","Der Kontenplan dieses Unternehmens ist weder SKR03 noch SKR04, daher gibt es nichts vorzuschlagen. Die Tabelle von Hand ausfüllen."
+"The income account (granted) or expense account (received) of invoice lines that carry no tax, such as tax-free intra-community supplies.","Das Erlöskonto (gewährt) oder Aufwandskonto (erhalten) von Rechnungspositionen ohne Steuer, etwa steuerfreie innergemeinschaftliche Lieferungen."
+"The rate stored on the tax account, shown to check the row. Some tax accounts of the German charts carry none.","Der am Steuerkonto hinterlegte Satz, zur Kontrolle der Zeile. Manche Steuerkonten der deutschen Kontenpläne haben keinen."
+The rows are added. Check them and save the settings.,Die Zeilen sind hinzugefügt. Sie prüfen und die Einstellungen speichern.
+"The tax account the tax rows of the invoices book on, such as output tax 19 % for sales or input tax 19 % for purchases. For reverse charge and intra-community acquisitions, the tax the company owes as recipient: the row that deducts.","Das Steuerkonto, auf das die Steuerzeilen der Rechnungen buchen, etwa Umsatzsteuer 19 % im Verkauf oder Vorsteuer 19 % im Einkauf. Bei § 13b und innergemeinschaftlichem Erwerb die Steuer, die das Unternehmen als Leistungsempfänger schuldet: die abziehende Zeile."
+These rows would be added,Diese Zeilen würden hinzugefügt
+"Tick this when the company pays VAT on the payments it receives rather than on its invoices. The workbench then books no early payment discount, since the treatment of the discount under cash accounting is not settled; book it with a manual voucher.","Anhaken, wenn das Unternehmen die Umsatzsteuer nach vereinnahmten statt nach vereinbarten Entgelten zahlt. Der Bankabgleich bucht dann kein Skonto, weil die Behandlung des Skontos bei Ist-Versteuerung nicht geklärt ist; das Skonto mit einem manuellen Beleg buchen."
+"When a customer or the company pays an invoice early and deducts the discount of its payment terms, the workbench books the discount: the net part on the discount account of the tax rate, the tax on the tax account of the invoice. It needs one row per tax account the company's invoices use. Without a row for an invoice's tax account, the workbench offers no discount for that invoice and says why.","Zahlt ein Kunde oder das Unternehmen eine Rechnung früh und zieht das Skonto aus den Zahlungsbedingungen ab, bucht der Bankabgleich das Skonto: den Nettoanteil auf das Skonto-Konto des Steuersatzes, die Steuer auf das Steuerkonto der Rechnung. Dafür braucht er eine Zeile je Steuerkonto, das die Rechnungen des Unternehmens nutzen. Ohne Zeile für das Steuerkonto einer Rechnung bietet er für diese Rechnung kein Skonto an und sagt, warum."
+"Which account the net part of an early payment discount is booked on, for the tax account of an invoice or for its lines without tax.","Auf welches Konto der Nettoanteil eines Skontos gebucht wird, für das Steuerkonto einer Rechnung oder für ihre Positionen ohne Steuer."
+Tax Account,Steuerkonto
+Account Without Tax,Konto ohne Steuer
+Granted to customers,Kunden gewährt
+Received from suppliers,Von Lieferanten erhalten
+"(shown only, never a reason)","(nur angezeigt, nie ein Grund)"
+(when the voucher is cancelled),(wenn der Beleg storniert wird)
+A check failed; this voucher cannot be posted.,Eine Prüfung ist fehlgeschlagen; dieser Beleg kann nicht gebucht werden.
+Account,Konto
+Allocated,Zugewiesen
+Allocations,Zuweisungen
+Amount of the bank transaction,Betrag der Banktransaktion
+Another bank transaction of this account has the same transaction ID. Settle it before reconciling.,"Eine andere Banktransaktion dieses Kontos hat dieselbe Transaktions-ID. Vor dem Abgleich klären, ob es eine Dublette ist."
+At most {0} at once,Höchstens {0} auf einmal
+At most {0} bank transactions can be confirmed at once. Unmark some and try again.,Höchstens {0} Banktransaktionen lassen sich auf einmal bestätigen. Einige Markierungen entfernen und erneut versuchen.
+Back,Zurück
+Bank data,Bankdaten
+Bank transaction and candidates,Banktransaktion und Kandidaten
+Bank transactions ({0}),Banktransaktionen ({0})
+Building the preview…,Die Vorschau wird erstellt …
+Building the vouchers…,Die Belege werden erstellt …
+Bulk confirm,Sammelbestätigung
+Bulk confirm as,Sammelbestätigung als
+Cancel voucher,Beleg stornieren
+Cannot be posted this way ({0}),So nicht buchbar ({0})
+Checks,Prüfungen
+"Choose a candidate by its number; for invoices, choose or remove one",Kandidaten über seine Nummer wählen; bei Rechnungen eine hinzunehmen oder herausnehmen
+Choose the counter account to see the voucher.,"Das Gegenkonto wählen, um den Beleg zu sehen."
+Choose whether to cancel the voucher or only unlink it.,"Wählen, ob der Beleg storniert oder nur die Zuordnung gelöst wird."
+Confirm,Bestätigen
+Confirm the proposal of a rule,Vorschlag einer Regel bestätigen
+Confirm {0} bank transactions: {1},{0} Banktransaktionen bestätigen: {1}
+Counter account for the marked bank transactions,Gegenkonto für die markierten Banktransaktionen
+Credit,Haben
+Debit,Soll
+Debit and credit differ; this voucher cannot be posted.,Soll und Haben weichen ab; dieser Beleg kann nicht gebucht werden.
+Description,Beschreibung
+Each bank transaction is checked and posted on its own. Skipped ones stay open.,Jede Banktransaktion wird einzeln geprüft und gebucht. Übersprungene bleiben offen.
+Enter,Eingabe
+Give a reason.,Einen Grund angeben.
+IBAN,IBAN
+Invoice,Rechnung
+Less than the amount; the preview shows what stays with the party.,"Weniger als der Betrag; die Vorschau zeigt, was bei der Partei bleibt."
+Loading the bank transactions…,Die Banktransaktionen werden geladen …
+Loading the bank transaction…,Die Banktransaktion wird geladen …
+Loading the proposal…,Der Vorschlag wird geladen …
+Loading what can be undone…,"Es wird geladen, was rückgängig gemacht werden kann …"
+Mark for bulk confirm,Für die Sammelbestätigung markieren
+Mark the bank transaction for bulk confirm,Banktransaktion für die Sammelbestätigung markieren
+More than the amount; the preview shows what each invoice receives.,"Mehr als der Betrag; die Vorschau zeigt, was jede Rechnung erhält."
+Next bank transaction,Nächste Banktransaktion
+No candidate fits this bank transaction. Choose a kind of voucher below.,Kein Kandidat passt zu dieser Banktransaktion. Unten eine Belegart wählen.
+No voucher of this bank transaction is known here. Reload the row and try again.,Hier ist kein Beleg dieser Banktransaktion bekannt. Die Zeile neu laden und erneut versuchen.
+Not given,Nicht angegeben
+Nothing waiting: no bank transaction in this date range is waiting to be reconciled.,Nichts wartet: In diesem Zeitraum wartet keine Banktransaktion auf den Abgleich.
+Open legs,Offene Beine
+Open the bank transaction,Banktransaktion öffnen
+"Open the bank transaction, or post the preview when it is open","Banktransaktion öffnen oder, wenn sie offen ist, die Vorschau buchen"
+Open the draft,Entwurf öffnen
+Party suggested by ERPNext,Von ERPNext vorgeschlagene Partei
+Payment service,Zahlungsdienst
+Post and reconcile,Buchen und abgleichen
+Post {0} vouchers,{0} Belege buchen
+Posted last,Zuletzt gebucht
+Posted {0}.,{0} gebucht.
+Posting date,Buchungsdatum
+Posting…,Wird gebucht …
+Previous bank transaction,Vorige Banktransaktion
+Put on hold (with a note),Zurückstellen (mit Notiz)
+Put on hold.,Zurückgestellt.
+Rank {0},Rang {0}
+Reason,Grund
+Reconciled so far,Bisher abgeglichen
+Reference,Referenz
+Reject,Ablehnen
+Reject the proposal,Vorschlag ablehnen
+Reject the proposal of a rule (with a reason),Vorschlag einer Regel ablehnen (mit Grund)
+Reload the bank transaction,Banktransaktion neu laden
+Remainder,Rest
+Remark,Bemerkung
+Remark (optional),Bemerkung (optional)
+Reversal date,Datum der Stornobuchung
+Search,Suchen
+Show the next {0},Die nächsten {0} zeigen
+Show the vouchers,Belege zeigen
+Suggested,Vorgeschlagen
+Sum of the chosen invoices,Summe der gewählten Rechnungen
+Take up again,Wieder aufnehmen
+The bank transaction could not be loaded.,Die Banktransaktion ließ sich nicht laden.
+The bank transactions could not be loaded.,Die Banktransaktionen ließen sich nicht laden.
+The chosen invoices add up to the amount.,Die gewählten Rechnungen ergeben zusammen den Betrag.
+The draft {0} no longer exists. Reload the row.,Den Entwurf {0} gibt es nicht mehr. Die Zeile neu laden.
+The preview could not be built.,Die Vorschau ließ sich nicht erstellen.
+The proposal is rejected.,Der Vorschlag ist abgelehnt.
+The server did not finish the request. Reload the list to see what was posted.,"Der Server hat die Anfrage nicht abgeschlossen. Die Liste neu laden, um zu sehen, was gebucht wurde."
+The server did not finish the request. Reload the row and try again.,Der Server hat die Anfrage nicht abgeschlossen. Die Zeile neu laden und erneut versuchen.
+The vouchers could not be built. Close this and try again.,Die Belege ließen sich nicht erstellen. Dies schließen und erneut versuchen.
+This is a duplicate,Das ist eine Dublette
+This voucher cannot be undone here.,Dieser Beleg lässt sich hier nicht rückgängig machen.
+Total,Summe
+Transaction ID,Transaktions-ID
+Transaction type,Transaktionsart
+Try again,Erneut versuchen
+Unallocated,Nicht zugeordnet
+Undo,Rückgängig machen
+Undo (with a reason),Rückgängig machen (mit Grund)
+Undone. The bank transaction is open again.,Rückgängig gemacht. Die Banktransaktion ist wieder offen.
+Unlink only,Nur Zuordnung lösen
+Unmark all,Alle Markierungen entfernen
+Voucher,Beleg
+What can be undone could not be loaded. Reload the bank transaction.,"Was rückgängig gemacht werden kann, ließ sich nicht laden. Die Banktransaktion neu laden."
+Without a candidate,Ohne Kandidat
+Write a note for the others.,Eine Notiz für die anderen schreiben.
+posted as {0},gebucht als {0}
+{0} marked,{0} markiert
+{0} of {1},{0} von {1}
+{0} posted · {1} skipped,{0} gebucht · {1} übersprungen
+Put on hold…,Zurückstellen …
+Hold the bank transaction,Banktransaktion zurückstellen
+Vouchers,Belege
+created here,hier angelegt
+The proposal cannot be shown now. The bank transaction can still be posted by hand below.,Der Vorschlag lässt sich gerade nicht zeigen. Die Banktransaktion kann unten weiter von Hand gebucht werden.
+No proposal waits for this bank transaction any more. Reload the list.,Für diese Banktransaktion wartet kein Vorschlag mehr. Die Liste neu laden.
+Tax rate,Steuersatz
+Net,Netto
+Tax,Steuer
+until {0},bis {0}
+More than {limit} open invoices match an amount less an early payment discount; the reason is given only for the first {limit}. Narrow the date range.,Mehr als {limit} offene Rechnungen passen zu einem Betrag abzüglich Skonto; der Grund wird nur für die ersten {limit} angegeben. Den Zeitraum eingrenzen.
+Accounts of {0} that take entries; no bank or cash accounts.,Bebuchbare Konten von {0}; keine Bank- oder Kassenkonten.
+"Accounts of {0} that take entries; no tax, receivable, payable, bank, cash or stock accounts.","Bebuchbare Konten von {0}; keine Steuer-, Forderungs-, Verbindlichkeits-, Bank-, Kassen- oder Lagerkonten."
+"Asset or liability accounts of {0} that take entries, such as tax accounts; no bank, cash, receivable or payable accounts.","Bebuchbare Aktiv- oder Passivkonten von {0}, etwa Steuerkonten; keine Bank-, Kassen-, Forderungs- oder Verbindlichkeitskonten."
+Cancel as a duplicate,Als Dublette stornieren
+Cancel the bank transaction,Banktransaktion stornieren
+Confirming records the decision of the rule; nothing is posted.,Bestätigen hält die Entscheidung der Regel fest; gebucht wird nichts.
+Expense accounts of {0} that take entries.,Bebuchbare Aufwandskonten von {0}.
+"Income or expense accounts of {0} that take entries, matching the side.","Bebuchbare Ertrags- oder Aufwandskonten von {0}, passend zur Seite."
+"Income or expense accounts of {0} that take entries; no tax, bank, cash, receivable or payable accounts.","Bebuchbare Ertrags- oder Aufwandskonten von {0}; keine Steuer-, Bank-, Kassen-, Forderungs- oder Verbindlichkeitskonten."
+Mark bank transactions with their checkbox or the space bar to confirm several at once.,"Banktransaktionen mit ihrem Kästchen oder der Leertaste markieren, um mehrere auf einmal zu bestätigen."
+This bank transaction will be cancelled as a duplicate of another bank transaction of this account with the same transaction ID. A cancelled bank transaction cannot be restored on this page.,Diese Banktransaktion wird als Dublette einer anderen Banktransaktion dieses Kontos mit derselben Transaktions-ID storniert. Eine stornierte Banktransaktion lässt sich auf dieser Seite nicht wiederherstellen.
+This bank transaction will be cancelled as a duplicate of {0}. A cancelled bank transaction cannot be restored on this page.,Diese Banktransaktion wird als Dublette von {0} storniert. Eine stornierte Banktransaktion lässt sich auf dieser Seite nicht wiederherstellen.
+This is a duplicate…,Das ist eine Dublette …
+the company,das Unternehmen
+"The IBAN {iban} is recorded for several parties ({parties}), so it points to none of them.",Die IBAN {iban} ist bei mehreren Parteien hinterlegt ({parties}) und weist daher auf keine von ihnen.
+Give a reason why the bank transaction is a duplicate. It is kept as a comment on the cancelled bank transaction.,"Einen Grund angeben, warum die Banktransaktion eine Dublette ist. Er bleibt als Kommentar an der stornierten Banktransaktion."
+Bank transaction {0} will be cancelled as a duplicate of {1}. It disappears from every list and cannot be restored from the workbench; {1} stays.,Die Banktransaktion {0} wird als Dublette von {1} storniert. Sie verschwindet aus jeder Liste und lässt sich im Bankabgleich nicht wiederherstellen; {1} bleibt.
+"Bank transaction {0} will be marked as not a duplicate of {1}. Both stay, and neither is flagged again because of the other.","Die Banktransaktion {0} wird als keine Dublette von {1} markiert. Beide bleiben, und keine wird wegen der anderen erneut markiert."
+Amount,Betrag
+Amt.,Betr.
+Bank transaction,Banktransaktion
+Booking,Buchung
+Booking or document,Buchung oder Dokument
+"Choose a candidate to see its document here, beside the booking.","Einen Kandidaten wählen, um sein Dokument hier neben der Buchung zu sehen."
+Chosen invoices,Gewählte Rechnungen
+Date,Datum
+Days,Tage
+Days between the bank date and the date of the document,Tage zwischen Bankdatum und Datum des Dokuments
+Difference,Unterschied
+Document,Dokument
+Document {0},Dokument {0}
+Evidence,Hinweise
+Files of the document,Dateien des Dokuments
+Money in,Eingang
+Money out,Ausgang
+More ({0}),Weitere ({0})
+Next file of the document,Nächste Datei des Dokuments
+No document is attached to {0}.,An {0} hängt kein Dokument.
+No.,Nr.
+Open in a new tab,In neuem Tab öffnen
+Original,Original
+Party,Partei
+Print copy,Druckansicht
+"Print of the document, not the original","Druckansicht des Dokuments, nicht das Original"
+Reasons: {0},Gründe: {0}
+Show the document,Dokument zeigen
+"Show the document, or the booking again",Dokument zeigen oder wieder die Buchung
+This file cannot be shown here. Open it in a new tab.,Diese Datei lässt sich hier nicht zeigen. In neuem Tab öffnen.
+{0} KB,{0} KB
+{0} MB,{0} MB
+{0} bank transactions in this date range,{0} Banktransaktionen in diesem Zeitraum
+{0} d,{0} T
+{0}: no,{0}: nein
+Document and party,Dokument und Partei
+Term,Frist
+The invoice or reference number is in the bank text,Die Rechnungs- oder Referenznummer steht im Banktext
+The amount is exactly the open amount,Der Betrag ist genau der offene Betrag
+The IBAN is a bank account of the party,Die IBAN ist ein Bankkonto der Partei
+The bank date is within the payment terms or the transfer window,Das Bankdatum liegt im Zahlungsziel oder im Zeitfenster der Umbuchung
+What the marks mean,Was die Zeichen bedeuten
+Pale and without a tick: this evidence is missing.,Blass und ohne Haken: Dieser Hinweis fehlt.
+Counterparty: {0},Gegenseite: {0}
+Party: {0},Partei: {0}
+Name,Name
+The counterparty's name is the party's name,Der Name der Gegenseite ist der Name der Partei

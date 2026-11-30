@@ -1,17 +1,17 @@
-## Was ändert sich?
+## What changes?
 
-<!-- Ein Thema pro Pull Request. Was ändert sich für Betreiber, was intern? -->
+<!-- One topic per pull request. What changes for operators, what internally? -->
 
-## Quelle
+## Source
 
-<!-- Welche Stelle im Quelltext von Hibiscus Server oder ERPNext, welche Dokumentation belegt das Verhalten, auf das sich die Änderung verlässt? -->
+<!-- Which place in the source code of Hibiscus Server or ERPNext, which documentation shows the behaviour the change relies on? -->
 
-## Checkliste
+## Checklist
 
-- [ ] Tests zuerst: Jede Änderung hat einen Test, der ohne sie fehlschlägt. Kein Test wurde abgeschwächt.
-- [ ] Connector: `./gradlew check` in `connector/` läuft lokal durch: Tests, Format und 100 % Abdeckung von Zeilen und Zweigen.
-- [ ] App: `pytest --cov` läuft durch (100 % der Module ohne Frappe), bei Änderungen an Frappe-Teilen auch `bench --site <site> run-tests --app bankbote`.
-- [ ] `pre-commit run --all-files` läuft durch.
-- [ ] Die Dokumentation unter `docs/` und im README passt zum Code.
-- [ ] Keine echten IBANs, Namen, Verwendungszwecke, Zugangsdaten, Zertifikate oder Hostnamen in Code, Tests, Logs oder Screenshots.
-- [ ] Geldbeträge sind `BigDecimal`, nie `double`; nichts Geheimes und nichts Persönliches erreicht Log, Ausnahme, Health-Ausgabe oder eine Antwort der App.
+- [ ] Tests first: every change has a test that fails without it. No test was weakened.
+- [ ] Connector: `./gradlew check` in `connector/` passes locally: tests, format and 100% line and branch coverage.
+- [ ] App: `pytest --cov` passes (100% of the modules without Frappe); for changes to Frappe parts, `bench --site <site> run-tests --app bankbote` too.
+- [ ] `pre-commit run --all-files` passes.
+- [ ] The documentation under `docs/` and in the README matches the code.
+- [ ] No real IBANs, names, purpose texts, credentials, certificates or host names in code, tests, logs or screenshots.
+- [ ] Amounts of money are `BigDecimal`, never `double`; nothing secret and nothing personal reaches a log, an exception, the health output or a response of the app.

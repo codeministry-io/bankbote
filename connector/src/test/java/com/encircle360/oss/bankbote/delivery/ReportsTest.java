@@ -220,6 +220,27 @@ class ReportsTest {
     assertThat(new TargetReport("company-a", List.of(), null).statementMode()).isNull();
   }
 
+  @Test
+  void logsOnceWhatATargetDoesNotStoreOfTheStructuredBankDataAsInformation(CapturedOutput output) {
+    String note = "structured bank data is not stored there: it has no Bankbote app";
+    TargetReport noted = new TargetReport("company-b", List.of(OK), null, null, note);
+    RunReportLog.log(
+        new RunReport(
+            null,
+            null,
+            LocalDate.of(2026, 11, 13),
+            null,
+            List.of(new TargetReport("company-a", List.of(OK), null), noted),
+            List.of(),
+            List.of()));
+
+    assertThat(output.getAll())
+        .containsOnlyOnce("target company-b: " + note)
+        .doesNotContain("target company-a: ");
+    assertThat(noted.successful()).isTrue();
+    assertThat(new TargetReport("company-a", List.of(), null, "document").note()).isNull();
+  }
+
   private static final AccountReport BY_NUMBER =
       new AccountReport(
           "WALLET:AB…MN:EUR",

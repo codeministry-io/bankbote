@@ -11,7 +11,7 @@ from bankbote import __version__, hooks
 APP = Path(__file__).resolve().parents[1]
 ROOT = APP.parent
 GRADLE_BUILD = ROOT / "connector" / "build.gradle.kts"
-# docs/entwicklung.md, "Ein Release": X.Y.Z of the connector is X.Y.Z of the app, X.Y.Z-SNAPSHOT is X.Y.Z.dev0.
+# docs/development.md, "A release": X.Y.Z of the connector is X.Y.Z of the app, X.Y.Z-SNAPSHOT is X.Y.Z.dev0.
 RELEASE = re.compile(r"(\d+)\.(\d+)\.(\d+)")
 SNAPSHOT = re.compile(r"(\d+)\.(\d+)\.(\d+)-SNAPSHOT")
 
@@ -69,7 +69,9 @@ class PackageTest(TestCase):
 		self.assertEqual(hooks.app_publisher, "encircle360 GmbH")
 		self.assertEqual(hooks.app_license, "AGPL-3.0-or-later")
 		self.assertEqual(hooks.required_apps, ["frappe/erpnext"])
-		self.assertEqual((APP / "modules.txt").read_text(encoding="utf-8"), "Bankbote\n")
+		self.assertEqual(
+			(APP / "modules.txt").read_text(encoding="utf-8"), "Bankbote\nBankbote Reconciliation\n"
+		)
 
 	def test_hooks_install_the_role_and_the_connections_of_the_bank_account(self):
 		self.assertEqual(hooks.after_install, ["bankbote.install.after_install"])
@@ -79,7 +81,8 @@ class PackageTest(TestCase):
 		)
 
 	def test_the_app_changes_nothing_else_a_user_sees(self):
-		"""No custom fields, no property setters, no scripts on stock forms, no scheduler, no apps screen entry."""
+		"""No property setters, no scripts on stock forms, no scheduler, no apps screen entry; the custom fields of
+		structured bank data come from bankbote.install, not from fixtures."""
 		names = {name for name in vars(hooks) if not name.startswith("_")}
 		self.assertEqual(
 			sorted(

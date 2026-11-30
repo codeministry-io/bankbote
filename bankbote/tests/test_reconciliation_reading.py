@@ -1,0 +1,989 @@
+"""Reading the reconciliation in a site: the list with its groups, the detail with its candidates, the preview of
+every kind of voucher with its checks and refusals, and the transit account, for the person who reads, with
+their permissions and a bounded number of queries."""
+
+import json
+from unittest import mock
+
+import frappe
+from erpnext.accounts.doctype.payment_entry.payment_entry import get_payment_entry
+from frappe.desk.doctype.tag.tag import DocTags
+from frappe.desk.form import assign_to
+from frappe.tests import IntegrationTestCase
+
+from bankbote.reconciliation import api, reading, views
+from bankbote.tests import helpers
+from bankbote.tests import reconciliation_data as data
+from bankbote.tests import reconciliation_site as s
+from bankbote.tests.reconciliation_site import COMPANY
+
+ROWS = "/api/method/bankbote.reconciliation.api.rows"
+COUNTED = (
+	"Payment Entry",
+	"Journal Entry",
+	"GL Entry",
+	"Bank Transaction Payments",
+	"Payment Ledger Entry",
+	"ToDo",
+	"Comment",
+)
+
+
+def codes(items: list[dict]) -> list[str]:
+	return [item["code"] for item in items]
+
+
+def candidates(detail: dict) -> list[tuple[str, list[str]]]:
+	return [(item["name"], codes(item["reasons"])) for item in detail["candidates"]]
+
+
+class ReadingCase(IntegrationTestCase):
+	@classmethod
+	def setUpClass(cls):
+		super().setUpClass()
+		cls.site = s.make_site()
+
+	def setUp(self):
+		frappe.set_user("Administrator")
+		# Rows another test class committed would join the counts; every test starts without them.
+		frappe.db.delete("Bank Transaction", {"company": ["in", [COMPANY, helpers.SOUTH]]})
+
+	def tearDown(self):
+		frappe.set_user("Administrator")
+		frappe.db.rollback()
+		super().tearDown()
+
+	def as_user(self, user: str, method, *args, **kwargs):
+		frappe.set_user(user)
+		try:
+			return method(*args, **kwargs)
+		finally:
+			frappe.set_user("Administrator")
+
+	def rows(self, user: str = s.ACCOUNTANT, **kwargs) -> dict:
+		values = {"company": COMPANY, "from_date": str(s.day(40)), "to_date": str(s.day(0))} | kwargs
+		return self.as_user(user, api.rows, **values)
+
+	def detail(self, name: str, user: str = s.ACCOUNTANT) -> dict:
+		return self.as_user(user, api.row, name)
+
+	def preview(self, name: str, kind: str, choice: dict | None = None, user: str = s.ACCOUNTANT) -> dict:
+		return self.as_user(user, api.preview, name, kind, json.dumps(choice or {}))
+
+	def assign(self, row: str, doctype: str, voucher: str):
+		from erpnext.accounts.doctype.bank_reconciliation_tool.bank_reconciliation_tool import (
+			reconcile_vouchers,
+		)
+
+		reconcile_vouchers(row, json.dumps([{"payment_doctype": doctype, "payment_name": voucher}]))
+
+	def counts(self) -> dict:
+		return {doctype: frappe.db.count(doctype) for doctype in COUNTED}
+
+
+class ListTest(ReadingCase):
+	def test_the_groups_with_their_counts_and_the_rows_of_the_first_group_with_rows(self):
+		invoice = s.sales_invoice(1190.0)
+		found = s.bank_row(self.site.giro, 1190.0, description=f"Invoice {invoice}", days_ago=5)
+		nothing = s.bank_row(self.site.giro, -49.0, description="Example SaaS", days_ago=4)
+		partly = s.bank_row(self.site.giro, 300.0, description="Advance", days_ago=3)
+		self.assign(partly, "Payment Entry", s.payment(self.site, 100.0, reference_no="ADV"))
+		reserved = s.bank_row(self.site.giro, -20.0, description="Rent", days_ago=3)
+		s.journal(
+			self.site,
+			[(self.site.rent, 20, 0), (self.site.giro_ledger, 0, 20)],
+			cheque_no=reserved,
+			submit=False,
+		)
+		held = s.bank_row(self.site.giro, -30.0, description="Ask the boss", days_ago=2)
+		assign_to.add(
+			{
+				"assign_to": [s.ACCOUNTANT],
+				"doctype": "Bank Transaction",
+				"name": held,
+				"description": "<p>Ask</p>",
+			}
+		)
+		done = s.bank_row(self.site.giro, 50.0, description="Done", days_ago=2)
+		self.assign(done, "Payment Entry", s.payment(self.site, 50.0, reference_no="DONE"))
+
+		value = self.rows()
+		self.assertEqual(
+			[(group["code"], group["count"]) for group in value["groups"]],
+			[("candidate_found", 1), ("nothing_found", 1), ("partly", 1), ("reserved", 1), ("held", 1)],
+		)
+		self.assertEqual([row["name"] for row in value["rows"]], [found])
+		self.assertEqual(value["notes"], [])
+		self.assertEqual(tuple(value), views.KEYS["list"])
+		for group, name, state in (
+			("nothing_found", nothing, "open"),
+			("partly", partly, "partly"),
+			("reserved", reserved, "reserved"),
+			("held", held, "held"),
+		):
+			with self.subTest(group=group):
+				(row,) = self.rows(group=group)["rows"]
+				self.assertEqual((row["name"], row["state"]), (name, state))
+		(row,) = self.rows(group="held")["rows"]
+		self.assertEqual((row["held"], row["hold_note"]), (True, "Ask"))
+		(row,) = self.rows(group="reserved")["rows"]
+		self.assertTrue(row["reserved_by"].startswith("ACC-JV-"))
+		self.assertEqual(row["actions"], ["open_draft"])
+
+	def test_without_any_open_row_every_group_is_empty(self):
+		value = self.rows()
+		self.assertEqual([group["count"] for group in value["groups"]], [0, 0, 0, 0, 0])
+		self.assertEqual(value["rows"], [])
+
+	def test_a_provider_of_proposals_adds_its_group_and_its_rows(self):
+		proposed = s.bank_row(self.site.giro, -12.0, description="Proposed")
+		s.bank_row(self.site.giro, -13.0, description="Not proposed")
+		provider = reading.Proposals(True, lambda names: {name for name in names if name == proposed})
+		frappe.set_user(s.ACCOUNTANT)
+		value = reading.list_rows(
+			COMPANY, bank_account=None, from_date=s.day(40), to_date=s.day(0), proposals=provider
+		)
+		self.assertEqual(value["groups"][0], {"code": "proposal", "label": "Proposal of a rule", "count": 1})
+		self.assertEqual([(row["name"], row["state"]) for row in value["rows"]], [(proposed, "proposal")])
+
+	def test_a_page_holds_fifty_rows_in_the_order_of_date_and_name_and_start_moves_it(self):
+		names = [
+			s.bank_row(self.site.giro, -1.0 - index, description=f"Row {index}", days_ago=10)
+			for index in range(51)
+		]
+		first = self.rows(group="nothing_found")
+		self.assertEqual(first["groups"][1]["count"], 51)
+		self.assertEqual([row["name"] for row in first["rows"]], sorted(names)[:50])
+		self.assertEqual(
+			[row["name"] for row in self.rows(group="nothing_found", start=50)["rows"]], sorted(names)[50:]
+		)
+
+	def test_search_by_text_party_or_amount_with_a_bank_account_and_a_date_range(self):
+		giro = s.bank_row(
+			self.site.giro, -49.0, description="Example SaaS monthly", name="Example SaaS", days_ago=5
+		)
+		savings = s.bank_row(self.site.savings, -1234.5, description="Something", days_ago=5)
+		old = s.bank_row(self.site.giro, -49.0, description="Example SaaS monthly", days_ago=60)
+
+		def names(**kwargs):
+			return [row["name"] for row in self.rows(group="nothing_found", **kwargs)["rows"]]
+
+		self.assertEqual(names(search="saas"), [giro])
+		self.assertEqual(names(search="example saas"), [giro])
+		self.assertEqual(names(search="1234,50"), [savings])
+		self.assertEqual(names(search="1234.5"), [savings])
+		self.assertEqual(names(search="49"), [giro])
+		self.assertEqual(names(search="  "), sorted([giro, savings]))
+		self.assertEqual(names(bank_account=self.site.savings), [savings])
+		self.assertEqual(names(from_date=str(s.day(70)), to_date=str(s.day(50))), [old])
+
+	def test_too_many_rows_or_invoices_are_cut_off_with_a_note(self):
+		for index in range(3):
+			s.bank_row(self.site.giro, -1.0 - index, description=f"Row {index}")
+			s.sales_invoice(10.0 + index)
+		with mock.patch.object(reading, "MAX_ROWS", 2), mock.patch.object(reading, "MAX_INVOICES", 1):
+			value = self.rows(group="nothing_found")
+		self.assertEqual(codes(value["notes"]), ["too_many_rows", "too_many_invoices"])
+		self.assertEqual(value["notes"][0]["params"], {"total": "3", "limit": "2"})
+		self.assertEqual((len(value["rows"]), value["total"]), (2, 3))
+
+	def test_the_counts_and_the_total_cover_the_whole_range(self):
+		for index in range(7):
+			s.bank_row(self.site.giro, -1.0 - index, description=f"Row {index}", days_ago=index * 30)
+		value = self.rows(from_date=str(s.day(400)))
+		self.assertEqual((value["total"], value["groups"][1]["count"]), (7, 7))
+		self.assertEqual(value["notes"], [])
+
+	def test_a_list_costs_the_same_number_of_queries_for_few_and_for_many_rows(self):
+		def queries() -> int:
+			self.rows()
+			with mock.patch.object(frappe.db, "sql", wraps=frappe.db.sql) as sql:
+				self.rows()
+			return sql.call_count
+
+		for index in range(3):
+			s.bank_row(
+				self.site.giro,
+				-1.0 - index,
+				description=f"Row {index}",
+				iban=(data.SUPPLIER_IBAN, data.CUSTOMER_IBAN)[index % 2],
+				transaction_id=f"few-{index}",
+			)
+			s.sales_invoice(10.0 + index)
+		few = queries()
+		for index in range(30):
+			s.bank_row(
+				self.site.giro,
+				100.0 + index,
+				description=f"Many {index}",
+				iban=data.CUSTOMER_IBAN,
+				transaction_id=f"many-{index}",
+			)
+			s.sales_invoice(100.0 + index)
+		self.assertEqual(queries(), few)
+		self.assertLessEqual(few, 20)
+
+
+class StateTest(ReadingCase):
+	def test_rows_with_the_same_transaction_id_on_one_account_are_possible_duplicates(self):
+		first = s.bank_row(self.site.giro, 50.0, transaction_id="b1-r-0001", days_ago=5)
+		self.assign(first, "Payment Entry", s.payment(self.site, 50.0, reference_no="P"))
+		second = s.bank_row(self.site.giro, 50.0, transaction_id="b1-r-0001")
+		elsewhere = s.bank_row(self.site.savings, 50.0, transaction_id="b1-r-0001")
+		row = self.detail(second)["row"]
+		self.assertEqual((row["possible_duplicate"], row["actions"]), (True, ["settle_duplicate"]))
+		self.assertFalse(self.detail(elsewhere)["row"]["possible_duplicate"])
+		DocTags("Bank Transaction").add(second, reading.NOT_A_DUPLICATE)
+		self.assertFalse(self.detail(second)["row"]["possible_duplicate"])
+
+	def test_a_field_another_app_may_add_reserves_a_row_where_the_site_has_it(self):
+		name = s.bank_row(self.site.giro, -20.0)
+		found = reading.states(
+			COMPANY, [frappe._dict(name=name, reserved_voucher="ACC-JV-OTHER")], reading.NO_PROPOSALS
+		)
+		self.assertEqual(found.reserved, {name: ("", "ACC-JV-OTHER")})
+		self.assertEqual(
+			reading.states(COMPANY, [], reading.NO_PROPOSALS),
+			reading.States({}, {}, frozenset(), frozenset()),
+		)
+
+	def test_a_submitted_voucher_that_names_the_row_is_its_first_candidate(self):
+		name = s.bank_row(self.site.giro, 300.0, description="Payment", iban=data.CUSTOMER_IBAN)
+		voucher = s.payment(self.site, 300.0, reference_no=name)
+		self.assertEqual(
+			candidates(self.detail(name))[0],
+			(voucher, ["voucher_names_row", "amount_equals_document", "party_iban"]),
+		)
+
+
+class FactsTest(ReadingCase):
+	def test_an_empty_field_is_known_and_empty(self):
+		name = s.bank_row(self.site.giro, -7.5)
+		row = self.detail(name)["row"]
+		for key in ("description", "reference", "counterparty", "iban", "transaction_id"):
+			with self.subTest(key=key):
+				self.assertEqual(row[key], {"known": True, "value": ""})
+		self.assertTrue(all(item["value"]["known"] for item in row["fields"]))
+
+	def test_a_field_the_site_does_not_have_is_unknown(self):
+		name = s.bank_row(self.site.giro, -7.5, description="Fee", bankbote_end_to_end_id="E2E-1")
+		missing = {"transaction_type", "bankbote_end_to_end_id"}
+		meta = frappe.get_meta("Bank Transaction")
+
+		class Narrower:
+			def __getattr__(self, attribute):
+				return getattr(meta, attribute)
+
+			def has_field(self, fieldname):
+				return fieldname not in missing and meta.has_field(fieldname)
+
+		real = frappe.get_meta
+		with mock.patch.object(
+			reading.frappe,
+			"get_meta",
+			lambda doctype, *args, **kwargs: (
+				Narrower() if doctype == "Bank Transaction" else real(doctype, *args, **kwargs)
+			),
+		):
+			row = self.detail(name)["row"]
+		self.assertEqual(row["transaction_type"], {"known": False, "value": None})
+		fields = {item["fieldname"]: item["value"] for item in row["fields"]}
+		self.assertEqual(fields["bankbote_end_to_end_id"], {"known": False, "value": None})
+		self.assertEqual(row["description"], {"known": True, "value": "Fee"})
+
+
+class CandidatesTest(ReadingCase):
+	def test_open_invoices_by_number_amount_and_the_exact_iban_of_an_enabled_party(self):
+		invoice = s.sales_invoice(1190.0)
+		other = s.sales_invoice(595.0)
+		s.sales_invoice(-1190.0, return_against=invoice)
+		bill = s.purchase_invoice(952.0, bill_no="4711")
+		deposit = s.bank_row(
+			self.site.giro, 1190.0, description=f"RE {invoice} thank you", iban=data.CUSTOMER_IBAN
+		)
+		self.assertEqual(
+			candidates(self.detail(deposit)),
+			[
+				(
+					invoice,
+					[
+						"invoice_number_in_text",
+						"amount_equals_outstanding",
+						"party_iban",
+						"within_payment_terms",
+					],
+				),
+				(other, ["party_iban", "within_payment_terms"]),
+			],
+		)
+		withdrawal = s.bank_row(self.site.giro, -952.0, description="Bill 4711", iban=data.SUPPLIER_IBAN)
+		self.assertEqual(
+			candidates(self.detail(withdrawal)),
+			[
+				(
+					bill,
+					[
+						"invoice_number_in_text",
+						"amount_equals_outstanding",
+						"party_iban",
+						"within_payment_terms",
+					],
+				)
+			],
+		)
+		frappe.db.set_value("Supplier", s.SUPPLIER, "disabled", 1)
+		self.assertEqual(
+			candidates(self.detail(withdrawal)),
+			[(bill, ["invoice_number_in_text", "amount_equals_outstanding", "within_payment_terms"])],
+		)
+
+	def test_vouchers_on_the_ledger_account_of_the_row_by_reference_and_amount(self):
+		payment = s.payment(self.site, 300.0, reference_no="ABC-1")
+		s.payment(self.site, 300.0, reference_no="ABC-1", ledger=self.site.savings_ledger)
+		journal = s.journal(
+			self.site, [(self.site.giro_ledger, 0, 80), (self.site.rent, 80, 0)], cheque_no="RENT-11"
+		)
+		s.journal(
+			self.site, [(self.site.giro_ledger, 0, 80), (self.site.rent, 80, 0)], cheque_no="OLD", days_ago=90
+		)
+		deposit = s.bank_row(self.site.giro, 300.0, reference="ABC-1")
+		self.assertEqual(
+			candidates(self.detail(deposit)), [(payment, ["reference_matches", "amount_equals_document"])]
+		)
+		withdrawal = s.bank_row(self.site.giro, -80.0, reference="RENT-11")
+		self.assertEqual(
+			candidates(self.detail(withdrawal)), [(journal, ["reference_matches", "amount_equals_document"])]
+		)
+
+	def test_the_counter_leg_of_a_transfer_between_own_accounts(self):
+		out = s.bank_row(self.site.giro, -500.0, iban=data.SAVINGS_IBAN, days_ago=4)
+		into = s.bank_row(self.site.savings, 500.0, iban=data.GIRO_IBAN, days_ago=2)
+		self.assertEqual(
+			candidates(self.detail(out)),
+			[(into, ["own_account_iban", "amount_equals_document", "within_transfer_window"])],
+		)
+		self.assertEqual(candidates(self.detail(into))[0][0], out)
+
+	def test_the_ibans_of_the_payment_service_are_learnt_from_paired_rows(self):
+		field = "bankbote_paypal_bank_reference_id"
+		service = s.bank_row(
+			self.site.service, 100.0, transaction_type="T0300", days_ago=30, **{field: "1AB23456CD"}
+		)
+		paired = s.bank_row(
+			self.site.giro, -100.0, description="PP 1AB23456CD", iban=data.SERVICE_IBAN, days_ago=30
+		)
+		self.assertEqual(
+			candidates(self.detail(paired)),
+			[(service, ["service_reference_in_text", "amount_equals_document"])],
+		)
+		lonely = s.bank_row(self.site.giro, -60.0, description="PP 9ZZ", iban=data.SERVICE_IBAN)
+		detail = self.detail(lonely)
+		self.assertEqual(codes(detail["notes"]), ["counterpart_missing"])
+		self.assertEqual(detail["candidates"], [])
+
+
+class PermissionTest(ReadingCase):
+	def test_a_person_restricted_to_one_company_never_sees_the_rows_of_another(self):
+		south = s.bank_row(f"Giro Süd - {helpers.BANK}", 10.0, company=helpers.SOUTH, description="South")
+		here = s.bank_row(self.site.giro, -10.0, description="Here")
+		user = s.ACCOUNTANT_HERE_ONLY
+		values = {"from_date": str(s.day(40)), "to_date": str(s.day(0))}
+		self.assertEqual([row["name"] for row in self.rows(user, group="nothing_found")["rows"]], [here])
+		for method, args in (
+			(api.rows, {"company": helpers.SOUTH, **values}),
+			(api.transit, {"company": helpers.SOUTH}),
+			(api.row, {"bank_transaction": south}),
+			(api.preview, {"bank_transaction": south, "kind": "bank_fee", "choice": "{}"}),
+		):
+			with (
+				self.subTest(method=method.__name__),
+				self.assertRaises((frappe.PermissionError, frappe.DoesNotExistError)),
+			):
+				self.as_user(user, method, **args)
+		self.assertEqual(
+			[
+				row["name"]
+				for row in self.rows(s.ACCOUNTANT, company=helpers.SOUTH, group="candidate_found")["rows"]
+			]
+			+ [
+				row["name"]
+				for row in self.rows(s.ACCOUNTANT, company=helpers.SOUTH, group="nothing_found")["rows"]
+			],
+			[south],
+		)
+
+	def test_the_service_user_of_the_connector_is_refused_everywhere(self):
+		name = s.bank_row(self.site.giro, -10.0)
+		for method, args in (
+			(api.rows, {"company": COMPANY, "from_date": str(s.day(9)), "to_date": str(s.day(0))}),
+			(api.transit, {"company": COMPANY}),
+			(api.row, {"bank_transaction": name}),
+			(api.preview, {"bank_transaction": name, "kind": "bank_fee", "choice": "{}"}),
+		):
+			with self.subTest(method=method.__name__), self.assertRaises(frappe.PermissionError) as refused:
+				self.as_user(helpers.SERVICE, method, **args)
+			self.assertIn(api.NOT_A_WORKBENCH_USER, str(refused.exception))
+
+	def test_a_company_without_enabled_settings_is_not_read(self):
+		frappe.db.set_value("Reconciliation Settings", COMPANY, "enabled", 0)
+		with self.assertRaises(frappe.ValidationError) as refused:
+			self.rows()
+		self.assertIn(reading.NOT_SET_UP.format(COMPANY), str(refused.exception))
+
+	def test_a_row_that_does_not_exist_or_is_not_submitted(self):
+		with self.assertRaises(frappe.DoesNotExistError):
+			self.detail("ACC-BTN-0000-00000")
+		draft = frappe.get_doc(
+			{
+				"doctype": "Bank Transaction",
+				"date": s.day(1),
+				"bank_account": self.site.giro,
+				"company": COMPANY,
+				"deposit": 5,
+				"currency": "EUR",
+			}
+		).insert()
+		with self.assertRaises(frappe.ValidationError) as refused:
+			self.detail(draft.name)
+		self.assertIn(reading.NOT_SUBMITTED.format(draft.name), str(refused.exception))
+
+	def test_the_list_over_http_only_with_get_and_only_for_the_accounting(self):
+		path = f"{ROWS}?company={COMPANY}&from_date={s.day(9)}&to_date={s.day(0)}"
+		response = helpers.request("GET", path, helpers.api_token(s.ACCOUNTANT))
+		self.assertEqual(response.status, 200, response.text)
+		self.assertEqual(tuple(response.message), views.KEYS["list"])
+		self.assertEqual(helpers.request("POST", path, helpers.api_token(s.ACCOUNTANT)).status, 403)
+		self.assertEqual(helpers.request("GET", path, helpers.api_token(helpers.SERVICE)).status, 403)
+
+
+class PreviewTest(ReadingCase):
+	def assert_refused(self, value: dict, reason: str, message: str):
+		self.assertEqual((value["ok"], value["reason"]), (False, reason), value)
+		self.assertIn(message, value["message"])
+
+	def test_a_payment_of_two_invoices_with_credit_left_writes_nothing(self):
+		first = s.purchase_invoice(595.0, bill_no="4711")
+		second = s.purchase_invoice(357.0, bill_no="4712")
+		name = s.bank_row(self.site.giro, -1000.0, description="4711 4712", iban=data.SUPPLIER_IBAN)
+		before = self.counts()
+		modified = frappe.db.get_value("Bank Transaction", name, "modified")
+		choice = {
+			"invoices": [
+				{"doctype": "Purchase Invoice", "name": first},
+				{"doctype": "Purchase Invoice", "name": second},
+			]
+		}
+		value = self.preview(name, "pay_invoices", choice)
+		self.assertEqual(tuple(value), views.KEYS["preview"])
+		self.assertEqual(
+			(value["kind"], value["doctype"], value["posting_date"], value["reference_no"]),
+			("payment", "Payment Entry", str(s.day(3)), name),
+		)
+		self.assertEqual(
+			[(line["account"], line["debit"], line["credit"], line["party"]) for line in value["lines"]],
+			[
+				(self.site.payable, "1000.00", "0.00", s.SUPPLIER),
+				(self.site.giro_ledger, "0.00", "1000.00", ""),
+			],
+		)
+		self.assertEqual(
+			[(item["invoice"], item["allocated"]) for item in value["allocations"]],
+			[(first, "595.00"), (second, "357.00")],
+		)
+		self.assertEqual(value["unallocated"], "48.00")
+		self.assertEqual(
+			[check["sentence"]["code"] for check in value["checks"]],
+			["period_open", "row_free", "currency_matches"],
+		)
+		self.assertEqual(
+			value["preview_digest"], self.preview(name, "pay_invoices", choice)["preview_digest"]
+		)
+		reverse = {"invoices": list(reversed(choice["invoices"]))}
+		self.assertNotEqual(
+			value["preview_digest"], self.preview(name, "pay_invoices", reverse)["preview_digest"]
+		)
+		self.assertEqual(self.counts(), before)
+		self.assertEqual(frappe.db.get_value("Bank Transaction", name, "modified"), modified)
+
+	def test_a_bank_fee_a_transfer_leg_a_counter_account_and_an_assignment(self):
+		fee = s.bank_row(self.site.giro, -7.5, description="Fee")
+		value = self.preview(fee, "bank_fee")
+		self.assertEqual((value["kind"], value["doctype"]), ("bank_fee", "Journal Entry"))
+		self.assertEqual(
+			[(line["account"], line["debit"]) for line in value["lines"]],
+			[(self.site.fee, "7.50"), (self.site.giro_ledger, "0.00")],
+		)
+		value = self.preview(fee, "bank_entry", {"account": self.site.rent, "remark": "March"})
+		self.assertEqual(
+			(value["kind"], value["user_remark"], value["lines"][0]["account"]),
+			("counter_account", "March", self.site.rent),
+		)
+		out = s.bank_row(self.site.giro, -500.0, iban=data.SAVINGS_IBAN)
+		into = s.bank_row(self.site.savings, 500.0, iban=data.GIRO_IBAN)
+		value = self.preview(out, "transfer_leg", {"counter_row": into})
+		self.assertEqual(
+			[line["account"] for line in value["lines"]], [self.site.transit, self.site.giro_ledger]
+		)
+		self.assertEqual(codes(value["notes"]), ["counter_leg"])
+		payment = s.payment(self.site, 400.0, reference_no="ADV")
+		deposit = s.bank_row(self.site.giro, 300.0)
+		value = self.preview(deposit, "assign_voucher", {"doctype": "Payment Entry", "name": payment})
+		self.assertEqual((value["kind"], value["voucher_name"]), ("assign_voucher", payment))
+		self.assertEqual(
+			value["allocations"][0] | {},
+			{
+				"doctype": "Payment Entry",
+				"invoice": payment,
+				"outstanding": "400.00",
+				"allocated": "300.00",
+				"remainder": "100.00",
+			},
+		)
+		self.assertEqual([check["code"] for check in value["checks"]], ["row", "currency"])
+
+	def test_an_assignment_offers_only_what_is_still_unallocated_of_the_voucher(self):
+		payment = s.payment(self.site, 400.0, reference_no="ADV")
+		self.assign(s.bank_row(self.site.giro, 300.0, days_ago=4), "Payment Entry", payment)
+		deposit = s.bank_row(self.site.giro, 300.0)
+		value = self.preview(deposit, "assign_voucher", {"doctype": "Payment Entry", "name": payment})
+		self.assertEqual((value["allocations"][0]["outstanding"], value["unallocated"]), ("100.00", "200.00"))
+		self.assign(s.bank_row(self.site.giro, 100.0, days_ago=4), "Payment Entry", payment)
+		self.assert_refused(
+			self.preview(deposit, "assign_voucher", {"doctype": "Payment Entry", "name": payment}),
+			"voucher_used_up",
+			"fully reconciled with other bank transactions",
+		)
+
+	def test_choices_that_cannot_be_shown_are_refused_with_a_reason(self):
+		invoice = s.sales_invoice(100.0)
+		paid = s.sales_invoice(50.0)
+		deposit = s.bank_row(self.site.giro, 100.0)
+		withdrawal = s.bank_row(self.site.giro, -100.0)
+		other_party = frappe.get_doc(
+			{
+				"doctype": "Sales Invoice",
+				"company": COMPANY,
+				"customer": s.OTHER_CUSTOMER,
+				"currency": "EUR",
+				"posting_date": s.day(5),
+				"set_posting_time": 1,
+				"due_date": s.day(0),
+				"selling_price_list": "Bankbote Selling",
+				"items": [{"item_code": s.ITEM, "qty": 1, "rate": 10}],
+			}
+		).insert()
+		other_party.submit()
+		settled = get_payment_entry(
+			"Sales Invoice", paid, bank_account=self.site.giro_ledger, reference_date=s.day(6)
+		)
+		settled.update({"reference_no": "PAID", "posting_date": s.day(6)})
+		settled.insert()
+		settled.submit()
+		on_savings = s.payment(self.site, 100.0, ledger=self.site.savings_ledger)
+		outgoing = s.payment(self.site, 100.0, payment_type="Pay")
+		cases = (
+			(deposit, "sideways", {}, "unknown_kind", reading.UNKNOWN_KIND),
+			(deposit, "pay_invoices", {"invoices": "x"}, "invalid_choice", reading.INVALID_CHOICE),
+			(
+				deposit,
+				"pay_invoices",
+				{"invoices": [{"doctype": "Quotation", "name": "x"}]},
+				"invalid_choice",
+				reading.INVALID_CHOICE,
+			),
+			(deposit, "pay_invoices", {"invoices": []}, "no_invoice", "Select at least one invoice."),
+			(
+				deposit,
+				"pay_invoices",
+				{"invoices": [{"doctype": "Sales Invoice", "name": paid}]},
+				"invoice_not_open",
+				"is not an open invoice",
+			),
+			(
+				deposit,
+				"pay_invoices",
+				{
+					"invoices": [
+						{"doctype": "Sales Invoice", "name": invoice},
+						{"doctype": "Sales Invoice", "name": other_party.name},
+					]
+				},
+				"several_parties",
+				"belongs to another party",
+			),
+			(
+				withdrawal,
+				"pay_invoices",
+				{"invoices": [{"doctype": "Sales Invoice", "name": invoice}]},
+				"wrong_direction",
+				"does not fit the direction",
+			),
+			(
+				deposit,
+				"assign_voucher",
+				{"doctype": "Sales Invoice", "name": invoice},
+				"invalid_choice",
+				reading.INVALID_CHOICE,
+			),
+			(
+				deposit,
+				"assign_voucher",
+				{"doctype": "Payment Entry", "name": "ACC-PAY-0000-00000"},
+				"voucher_not_found",
+				"is not a submitted voucher",
+			),
+			(
+				deposit,
+				"assign_voucher",
+				{"doctype": "Payment Entry", "name": on_savings},
+				"voucher_not_on_account",
+				"does not book on the bank account",
+			),
+			(
+				deposit,
+				"assign_voucher",
+				{"doctype": "Payment Entry", "name": outgoing},
+				"voucher_wrong_direction",
+				"books in the other direction",
+			),
+			(withdrawal, "bank_entry", {}, "invalid_choice", reading.INVALID_CHOICE),
+			(
+				withdrawal,
+				"bank_entry",
+				{"account": "Nowhere - BBA"},
+				"account_not_found",
+				"is not an account of",
+			),
+			(
+				withdrawal,
+				"bank_entry",
+				{"account": f"Indirect Expenses - {s.ABBR}"},
+				"account_not_postable",
+				"group or disabled",
+			),
+			(
+				withdrawal,
+				"bank_entry",
+				{"account": self.site.tax},
+				"account_not_a_counter_account",
+				"books no tax",
+			),
+			(
+				withdrawal,
+				"bank_entry",
+				{"account": self.site.payable},
+				"account_not_a_counter_account",
+				"books no tax",
+			),
+			(
+				withdrawal,
+				"bank_entry",
+				{"account": self.site.savings_ledger},
+				"account_not_a_counter_account",
+				"books no tax",
+			),
+			(
+				withdrawal,
+				"bank_entry",
+				{"account": helpers.make_account(helpers.SOUTH, "Miete Süd", "Expense")},
+				"account_not_found",
+				"is not an account of",
+			),
+			(
+				withdrawal,
+				"transfer_leg",
+				{"counter_row": withdrawal},
+				"counter_row_not_found",
+				"is not a bank transaction of",
+			),
+			(
+				withdrawal,
+				"transfer_leg",
+				{"counter_row": "ACC-BTN-0000-00000"},
+				"counter_row_not_found",
+				"is not a bank transaction of",
+			),
+		)
+		for row, kind, choice, reason, message in cases:
+			with self.subTest(kind=kind, reason=reason, choice=choice):
+				self.assert_refused(self.preview(row, kind, choice), reason, message)
+		self.assert_refused(
+			self.as_user(s.ACCOUNTANT, api.preview, deposit, "bank_fee", "[1]"),
+			"invalid_choice",
+			reading.INVALID_CHOICE,
+		)
+
+	def test_a_voucher_already_assigned_to_the_row_and_a_row_already_reconciled(self):
+		payment = s.payment(self.site, 50.0, reference_no="P")
+		deposit = s.bank_row(self.site.giro, 100.0)
+		self.assign(deposit, "Payment Entry", payment)
+		self.assert_refused(
+			self.preview(deposit, "assign_voucher", {"doctype": "Payment Entry", "name": payment}),
+			"voucher_already_assigned",
+			"already assigned to this bank transaction",
+		)
+		self.assign(deposit, "Payment Entry", s.payment(self.site, 50.0, reference_no="Q"))
+		self.assert_refused(self.preview(deposit, "bank_fee"), "row_reconciled", "already fully reconciled")
+
+	def test_a_kind_without_its_account_in_the_settings(self):
+		frappe.db.set_value(
+			"Reconciliation Settings", COMPANY, {"fee_account": None, "transit_account": None}
+		)
+		withdrawal = s.bank_row(self.site.giro, -7.5)
+		self.assert_refused(self.preview(withdrawal, "bank_fee"), "no_fee_account", "No fee account")
+		self.assert_refused(
+			self.preview(withdrawal, "transfer_leg"), "no_transit_account", "No transit account"
+		)
+
+	def test_the_checks_of_the_row(self):
+		held = s.bank_row(self.site.giro, -7.5)
+		assign_to.add(
+			{"assign_to": [s.ACCOUNTANT], "doctype": "Bank Transaction", "name": held, "description": "Wait"}
+		)
+		reserved = s.bank_row(self.site.giro, -7.5)
+		draft = s.payment(self.site, 7.5, payment_type="Pay", reference_no=reserved, submit=False)
+		duplicate = s.bank_row(self.site.giro, -7.5, transaction_id="dup")
+		s.bank_row(self.site.giro, -7.5, transaction_id="dup")
+		for name, outcome in ((held, "row_held"), (reserved, "row_reserved"), (duplicate, "row_duplicate")):
+			with self.subTest(outcome=outcome):
+				check = self.preview(name, "bank_fee")["checks"][1]
+				self.assertEqual(
+					(check["code"], check["passed"], check["sentence"]["code"]), ("row", False, outcome)
+				)
+		self.assertEqual(
+			self.preview(reserved, "bank_fee")["checks"][1]["sentence"]["params"], {"voucher": draft}
+		)
+
+	def test_the_three_locks_of_a_period_and_the_roles_that_open_them(self):
+		name = s.bank_row(self.site.giro, -7.5, days_ago=10)
+
+		def period() -> dict:
+			return self.preview(name, "bank_fee")["checks"][0]
+
+		self.assertEqual((period()["passed"], period()["sentence"]["code"]), (True, "period_open"))
+		frappe.db.set_value("Company", COMPANY, "accounts_frozen_till_date", s.day(5))
+		self.assertEqual((period()["passed"], period()["sentence"]["code"]), (False, "accounts_frozen"))
+		frappe.db.set_value("Company", COMPANY, "role_allowed_for_frozen_entries", "Accounts User")
+		self.assertEqual(period()["sentence"]["code"], "period_open")
+		frappe.db.set_value("Company", COMPANY, "accounts_frozen_till_date", None)
+		closing = frappe.new_doc("Period Closing Voucher")
+		closing.update(
+			{
+				"company": COMPANY,
+				"period_start_date": s.day(400),
+				"period_end_date": s.day(8),
+				"transaction_date": s.day(8),
+				"docstatus": 1,
+			}
+		)
+		closing.db_insert()
+		self.assertEqual(period()["sentence"]["code"], "books_closed")
+		closing.db_set("period_end_date", s.day(20))
+		self.assertEqual(period()["sentence"]["code"], "period_open")
+		accounting = frappe.get_doc(
+			{
+				"doctype": "Accounting Period",
+				"period_name": "Bankbote closed",
+				"company": COMPANY,
+				"start_date": s.day(15),
+				"end_date": s.day(5),
+				"closed_documents": [{"document_type": "Journal Entry", "closed": 1}],
+			}
+		).insert()
+		self.assertEqual(period()["sentence"]["code"], "accounting_period_closed")
+		self.assertEqual(
+			self.preview(name, "bank_entry", {"account": self.site.rent})["checks"][0]["sentence"]["code"],
+			"accounting_period_closed",
+		)
+		accounting.db_set("exempted_role", "Accounts User")
+		self.assertEqual(period()["sentence"]["code"], "period_open")
+
+	def test_a_row_in_another_currency_than_the_company(self):
+		ledger = frappe.get_doc(
+			{
+				"doctype": "Account",
+				"company": COMPANY,
+				"account_name": "Giro USD",
+				"parent_account": f"Bank Accounts - {s.ABBR}",
+				"account_type": "Bank",
+				"root_type": "Asset",
+				"account_currency": "USD",
+			}
+		).insert()
+		account = frappe.get_doc(
+			{
+				"doctype": "Bank Account",
+				"account_name": "Abgleich USD",
+				"bank": helpers.BANK,
+				"is_company_account": 1,
+				"company": COMPANY,
+				"account": ledger.name,
+			}
+		).insert()
+		row = frappe.get_doc(
+			{
+				"doctype": "Bank Transaction",
+				"date": s.day(1),
+				"bank_account": account.name,
+				"company": COMPANY,
+				"withdrawal": 7.5,
+				"currency": "USD",
+			}
+		).insert()
+		row.submit()
+		frappe.db.set_value("Reconciliation Settings", COMPANY, "fee_account", self.site.fee)
+		check = self.preview(row.name, "bank_fee")["checks"][2]
+		self.assertEqual(
+			(check["passed"], check["sentence"]["params"]),
+			(False, {"currency": "USD", "company_currency": "EUR"}),
+		)
+
+
+class TransitTest(ReadingCase):
+	def test_the_balance_per_currency_and_the_legs_still_open(self):
+		self.assertEqual(
+			self.as_user(s.ACCOUNTANT, api.transit, COMPANY),
+			{"account": self.site.transit, "balances": [], "open_legs": [], "notes": []},
+		)
+		out = s.bank_row(self.site.giro, -500.0, days_ago=4)
+		into = s.bank_row(self.site.savings, 500.0, days_ago=2)
+		lonely = s.bank_row(self.site.giro, -70.0, days_ago=1)
+		s.journal(
+			self.site,
+			[(self.site.transit, 500, 0), (self.site.giro_ledger, 0, 500)],
+			cheque_no=out,
+			days_ago=4,
+		)
+		s.journal(
+			self.site,
+			[(self.site.savings_ledger, 500, 0), (self.site.transit, 0, 500)],
+			cheque_no=into,
+			days_ago=2,
+		)
+		leg = s.journal(
+			self.site,
+			[(self.site.transit, 70, 0), (self.site.giro_ledger, 0, 70)],
+			cheque_no=lonely,
+			days_ago=1,
+		)
+		value = self.as_user(s.ACCOUNTANT, api.transit, COMPANY)
+		self.assertEqual(tuple(value), views.KEYS["transit"])
+		self.assertEqual(value["balances"], [{"currency": "EUR", "balance": "70.00"}])
+		self.assertEqual(
+			value["open_legs"],
+			[
+				{
+					"voucher": leg,
+					"bank_transaction": lonely,
+					"bank_account": self.site.giro,
+					"date": str(s.day(1)),
+					"direction": "in",
+					"amount": "70.00",
+					"currency": "EUR",
+				}
+			],
+		)
+		with mock.patch.object(reading, "MAX_LEGS", 2):
+			self.assertEqual(
+				codes(self.as_user(s.ACCOUNTANT, api.transit, COMPANY)["notes"]), ["too_many_legs"]
+			)
+
+	def test_without_a_transit_account(self):
+		frappe.db.set_value("Reconciliation Settings", COMPANY, "transit_account", None)
+		value = self.as_user(s.ACCOUNTANT, api.transit, COMPANY)
+		self.assertEqual((value["account"], codes(value["notes"])), ("", ["no_transit_account"]))
+
+
+class WeakCandidatesInASiteTest(ReadingCase):
+	"""The shapes found with real data, on invented data: a card debit with many invoices of its party, an IBAN
+	recorded for two parties, a recurring bill."""
+
+	def test_a_debit_with_only_invoices_of_its_party_is_in_nothing_found_with_its_weak_candidates(self):
+		for amount in (12.0, 1200.0, 0.5):
+			s.purchase_invoice(amount, bill_no=f"C-{amount}")
+		name = s.bank_row(
+			self.site.giro, -49.99, description="CARD 4711 MARKETPLACE", iban=data.SUPPLIER_IBAN
+		)
+		detail = self.detail(name)
+		self.assertEqual((detail["shown_count"], detail["more_count"], detail["not_unique"]), (0, 3, False))
+		self.assertTrue(all(item["weak"] for item in detail["candidates"]))
+		(row,) = self.rows(group="nothing_found")["rows"]
+		self.assertEqual(row["name"], name)
+
+	def test_an_iban_of_two_parties_gives_a_note_and_no_candidate_by_party(self):
+		s.sales_invoice(77.0)
+		frappe.get_doc(
+			{
+				"doctype": "Bank Account",
+				"account_name": "Zweitkunde shared",
+				"bank": helpers.BANK,
+				"iban": data.CUSTOMER_IBAN,
+				"party_type": "Customer",
+				"party": s.OTHER_CUSTOMER,
+			}
+		).insert()
+		name = s.bank_row(self.site.giro, 12.0, description="Payment", iban=data.CUSTOMER_IBAN)
+		detail = self.detail(name)
+		self.assertEqual(detail["candidates"], [])
+		self.assertEqual(codes(detail["notes"]), ["iban_of_several_parties"])
+
+	def test_the_next_invoice_of_a_recurring_bill_is_no_candidate_for_last_years_row(self):
+		s.sales_invoice(119.0, days_ago=5)
+		name = s.bank_row(self.site.giro, 119.0, description="Monthly fee", days_ago=370)
+		self.assertEqual(self.detail(name)["candidates"], [])
+
+	def test_the_iban_is_shown_in_full_in_groups_of_four(self):
+		name = s.bank_row(
+			self.site.giro, -7.5, description=f"SEPA {data.CUSTOMER_IBAN} fee", iban=data.CUSTOMER_IBAN
+		)
+		row = self.detail(name)["row"]
+		self.assertEqual(row["description"]["value"], f"SEPA {data.CUSTOMER_IBAN} fee")
+		self.assertEqual(row["iban"]["value"], "DE60 1234 5678 0000 0000 03")
+
+	def test_an_original_amount_not_given_is_empty(self):
+		name = s.bank_row(self.site.giro, -7.5)
+		fields = {field["fieldname"]: field for field in self.detail(name)["row"]["fields"]}
+		self.assertEqual(fields["bankbote_original_amount"]["value"], {"known": True, "value": ""})
+		self.assertEqual(fields["bankbote_original_amount"]["kind"], "amount")
+
+
+class AttachmentsInASiteTest(ReadingCase):
+	def test_the_file_of_a_candidate_and_the_print_of_a_reconciled_voucher(self):
+		invoice = s.sales_invoice(1190.0)
+		frappe.get_doc(
+			{
+				"doctype": "File",
+				"file_name": "invoice-original.pdf",
+				"attached_to_doctype": "Sales Invoice",
+				"attached_to_name": invoice,
+				"is_private": 1,
+				"content": helpers.make_pdf(),
+			}
+		).insert(ignore_permissions=True)
+		name = s.bank_row(self.site.giro, 1190.0, description=f"RE {invoice}", iban=data.CUSTOMER_IBAN)
+		payment = s.payment(self.site, 100.0, reference_no="P")
+		self.assign(name, "Payment Entry", payment)
+		detail = self.detail(name)
+		(original,) = detail["candidates"][0]["attachments"]
+		self.assertEqual(
+			(original["file_name"], original["kind"], original["mime_type"]),
+			("invoice-original.pdf", "original", "application/pdf"),
+		)
+		self.assertTrue(original["url"].startswith("/private/files/"))
+		self.assertGreater(original["size"], 0)
+		(printed,) = detail["vouchers"][0]["attachments"]
+		self.assertEqual((printed["kind"], printed["file_name"]), ("print", f"{payment}.pdf"))
+
+	def test_the_files_of_every_candidate_cost_one_query(self):
+		def queries(name: str) -> int:
+			self.detail(name)
+			with mock.patch.object(frappe.db, "sql", wraps=frappe.db.sql) as sql:
+				self.detail(name)
+			return sql.call_count
+
+		one = s.bank_row(self.site.giro, 1190.0, description="Payment")
+		s.sales_invoice(1190.0)
+		few = queries(one)
+		for _ in range(5):
+			s.sales_invoice(1190.0)
+		self.assertEqual(queries(one), few)

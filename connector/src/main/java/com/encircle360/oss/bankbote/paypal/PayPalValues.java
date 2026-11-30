@@ -170,7 +170,8 @@ final class PayPalValues {
         text(info, "invoice_id"),
         text(info, "custom_field"),
         counterparty.isEmpty() ? text(payer, "account_id") : counterparty,
-        payerName(payer));
+        payerName(payer),
+        PayPalDetails.read(detail, info));
   }
 
   private static JsonNode info(JsonNode detail) {

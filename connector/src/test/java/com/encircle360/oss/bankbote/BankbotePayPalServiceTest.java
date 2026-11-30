@@ -78,12 +78,27 @@ class BankbotePayPalServiceTest {
           "6AB34567CD890123E",
           "7AB34567CD890123E",
           "8AB34567CD890123E",
+          "1HD34567CD890123E",
+          "2HD34567CD890123E",
+          "3HD34567CD890123E",
+          "4HD34567CD890123E",
+          "5HD34567CD890123E",
+          "33.33",
+          "44.44",
           "Erika",
           "Example-",
           "buyer-",
           "@example.com",
           "Example order",
           "Example note",
+          "Example mug",
+          "Examplestreet",
+          "Example City",
+          "Max Example",
+          "Otherstreet",
+          "BANKREFQ7Z",
+          "store-Q9",
+          "1DD34567CD890123E",
           "INV-",
           "custom-",
           "PAYER",
@@ -128,7 +143,20 @@ class BankbotePayPalServiceTest {
             .balance("EUR", "4242.42", "4242.42", "0.00")
             .balance("USD", "1717.17", "1717.17", "0.00")
             .balance("GBP", "5.00", "5.00", "0.00");
-    paypalA.transaction("1AB34567CD890123E", at(45), "119.00", "EUR").fee("-63.79");
+    paypalA
+        .transaction("1AB34567CD890123E", at(45), "119.00", "EUR")
+        .fee("-63.79")
+        .info("bank_reference_id", "BANKREFQ7Z")
+        .payer(
+            "address",
+            java.util.Map.of(
+                "line1", "Examplestreet 1", "city", "Example City", "country_code", "DE"))
+        .part(
+            "shipping_info",
+            java.util.Map.of(
+                "name", "Max Example", "address", java.util.Map.of("line1", "Otherstreet 2")))
+        .part("store_info", java.util.Map.of("store_id", "store-Q9"))
+        .items(List.of(java.util.Map.of("item_name", "Example mug", "item_quantity", "2")));
     paypalA.transaction("2AB34567CD890123E", at(2), "20.00", "USD").fee("-1.00");
     pendingRow = paypalA.transaction("3AB34567CD890123E", at(1), "30.00", "EUR").status("P");
     paypalA
@@ -315,22 +343,46 @@ class BankbotePayPalServiceTest {
     assertThat(gross.get("deposit").decimalValue()).isEqualByComparingTo("119.00");
     assertThat(gross.get("withdrawal").decimalValue()).isZero();
     assertThat(gross.get("currency").asString()).isEqualTo("EUR");
-    assertThat(gross.get("reference_number").asString()).isEqualTo("INV-1AB34567CD890123E");
+    assertThat(gross.get("reference_number").asString()).isEqualTo("1AB34567CD890123E");
     assertThat(gross.get("bank_party_name").asString())
         .isEqualTo("Erika Example-1AB34567CD890123E");
     assertThat(gross.get("bank_party_account_number").asString()).isEqualTo("PAYERD890123E");
     assertThat(gross.get("bank_party_iban").asString()).isEmpty();
     assertThat(gross.get("description").asString())
-        .startsWith("Example order 1AB34567CD890123E\n")
-        .endsWith("\nPayPal 1AB34567CD890123E");
+        .isEqualTo(
+            String.join(
+                "\n",
+                "Express Checkout payment",
+                "Example order 1AB34567CD890123E",
+                "Example note 1AB34567CD890123E",
+                "Item: 2 x Example mug",
+                "E-mail: buyer-1ab34567cd890123e@example.com",
+                "Invoice: INV-1AB34567CD890123E",
+                "Custom: custom-1AB34567CD890123E",
+                "Bank reference: BANKREFQ7Z",
+                "Address: Examplestreet 1, Example City, DE",
+                "Ship to: Max Example, Otherstreet 2",
+                "Store: store-Q9",
+                "PayPal reference TXN REF1AB34567CD890123E",
+                "PayPal 1AB34567CD890123E"));
     assertThat(gross.get("date").asString())
         .isEqualTo(LocalDate.ofInstant(Instant.parse(at(45)), BERLIN).toString());
     assertThat(fee.get("withdrawal").decimalValue()).isEqualByComparingTo("63.79");
     assertThat(fee.get("deposit").decimalValue()).isZero();
-    assertThat(fee.get("description").asString()).isEqualTo("PayPal fee 1AB34567CD890123E");
-    assertThat(fee.get("reference_number").asString()).isEqualTo("INV-1AB34567CD890123E");
+    assertThat(fee.get("description").asString())
+        .isEqualTo(
+            "Express Checkout payment\nPayPal reference TXN REF1AB34567CD890123E\n"
+                + "PayPal fee 1AB34567CD890123E");
+    assertThat(fee.get("reference_number").asString()).isEqualTo("1AB34567CD890123E");
     assertThat(fee.get("bank_party_name").asString()).isEmpty();
     assertThat(refund.get("withdrawal").decimalValue()).isEqualByComparingTo("50.00");
+    assertThat(refund.get("reference_number").asString()).isEqualTo("4AB34567CD890123E");
+    assertThat(refund.get("description").asString())
+        .startsWith("Payment refund\n")
+        .contains(
+            "\nPayPal reference TXN 1AB34567CD890123E: Express Checkout payment, Erika"
+                + " Example-1AB34567CD890123E\n")
+        .endsWith("\nPayPal 4AB34567CD890123E");
     assertThat(refundedFee.get("deposit").decimalValue()).isEqualByComparingTo("61.45");
     assertThat(usd.get("currency").asString()).isEqualTo("USD");
     assertThat(erpA.transactions())
@@ -420,5 +472,240 @@ class BankbotePayPalServiceTest {
             doc -> assertThat(doc.get("bank_account").asString()).isEqualTo("PayPal EUR - B"));
     assertNothingOfPayPal(output.getAll());
     assertThat(output.getAll()).doesNotContain("EF2GHJKLM3NPQ");
+  }
+
+  private static long tokenRequests(String clientId) {
+    return front.server().requests().stream()
+        .filter(request -> request.uri().getPath().equals("/v1/oauth2/token"))
+        .map(request -> request.header("Authorization").substring("Basic ".length()))
+        .map(encoded ->
+            new String(
+                java.util.Base64.getDecoder().decode(encoded),
+                java.nio.charset.StandardCharsets.UTF_8))
+        .filter(credentials -> credentials.startsWith(clientId + ":"))
+        .count();
+  }
+
+  @Test
+  @Order(7)
+  void aTokenWithoutTheSearchScopeIsNotKeptSoTheRetryAndTheNextRunAskPayPalAgain(
+      CapturedOutput output) throws Exception {
+    paypalB.accountId(M2);
+    assertThat(run().sourceError()).isNull();
+    long before = tokenRequests(CLIENT_A);
+    paypalA.scopes(FakePayPal.BALANCES_SCOPE).expireTokenOnce();
+
+    RunReport reading = run();
+    RunReport missing = run();
+    RunReport retried = awaitRun(Optional.of(missing));
+    long afterRetry = tokenRequests(CLIENT_A);
+    paypalA.scopes(FakePayPal.SEARCH_SCOPE, FakePayPal.BALANCES_SCOPE);
+    RunReport fixed = run();
+    RunReport next = run();
+
+    String lacks =
+        "the PayPal app of merchant AB…MN lacks the scope"
+            + " https://uri.paypal.com/services/reporting/search/read, which reading the"
+            + " transactions needs";
+    assertThat(reading.sourceError()).isNull();
+    assertThat(account(reading, "PAYPAL:AB…MN:EUR").error()).isEqualTo(lacks);
+    assertThat(account(reading, "PAYPAL:AB…MN:USD").error()).isEqualTo(lacks);
+    assertThat(missing.sources().get(1).error()).isEqualTo(lacks);
+    assertThat(retried.sources().get(1).error()).isEqualTo(lacks);
+    assertThat(account(missing, "PAYPAL:AB…MN:EUR").error())
+        .isEqualTo("the source paypal-AB…MN could not be read in this run");
+    assertThat(missing.sources().get(0).successful()).isTrue();
+    assertThat(missing.sources().get(2).successful()).isTrue();
+    assertThat(output.getAll()).contains("source paypal-AB…MN cannot be read: " + lacks);
+    assertThat(afterRetry - before).isEqualTo(3);
+    assertThat(fixed.sourceError()).isNull();
+    assertThat(next.sourceError()).isNull();
+    assertThat(tokenRequests(CLIENT_A) - before).isEqualTo(4);
+    assertNothingOfPayPal(output.getAll());
+    assertThat(output.getAll()).doesNotContain("A21AA");
+  }
+
+  @Test
+  @Order(8)
+  void anAppWhoseBalancesPayPalRefusesIsCheckedThroughTheSearchAndItsBalanceIsNotChecked(
+      CapturedOutput output) throws Exception {
+    int delivered = rows(erpB, "PayPal EUR - B").size();
+    paypalB.scopes(FakePayPal.SEARCH_SCOPE).expireTokenOnce();
+    paypalB.transaction("9AB34567CD890123E", at(1), "14.00", "EUR");
+    paypalB.transaction("9BB34567CD890123E", at(1), "15.00", "USD");
+
+    RunReport read = run();
+    HttpResponse<String> health = call("GET", "/actuator/health");
+    paypalB.accountNumbers("EF2GHJKLM3NPQ");
+    paypalB.transaction("9CB34567CD890123E", at(1), "16.00", "EUR");
+    RunReport wrong = run();
+    paypalB.accountNumbers();
+
+    String note =
+        "the balances are not checked: PayPal refuses the balances to the app (HTTP 403"
+            + " NOT_AUTHORIZED), so the account_number of the transaction search identifies the"
+            + " account";
+    assertThat(read.sourceError()).isNull();
+    assertThat(read.sources().get(2).notes())
+        .containsExactly(
+            note, "records in USD have no account in bankbote.accounts and are not delivered");
+    assertThat(account(read, "PAYPAL:CD…MN:EUR").delivered()).isEqualTo(1);
+    assertThat(account(read, "PAYPAL:CD…MN:EUR").details().balance().value())
+        .isEqualTo("not checked");
+    assertThat(health.body()).contains(note);
+    assertThat(account(wrong, "PAYPAL:CD…MN:EUR").error())
+        .isEqualTo(
+            "PayPal for merchant CD…MN answered the transaction search for another account than"
+                + " the configured merchant (account_number EF…PQ, 13 characters); the client id"
+                + " and secret belong to another PayPal account, or PayPal writes another number"
+                + " than the merchant id there");
+    assertThat(account(wrong, "PAYPAL:CD…MN:EUR").delivered()).isZero();
+    assertThat(rows(erpB, "PayPal EUR - B")).hasSize(delivered + 1);
+    for (String text : List.of(output.getAll(), health.body())) {
+      assertNothingOfPayPal(text);
+      assertThat(text)
+          .doesNotContain(
+              "9AB34567CD890123E", "9BB34567CD890123E", "9CB34567CD890123E", "EF2GHJKLM3NPQ");
+    }
+  }
+
+  @Test
+  @Order(9)
+  void balancesThatPayPalAnswersWithoutTheScopeAreReadWithTheNextToken(CapturedOutput output)
+      throws Exception {
+    paypalB.balancesWithoutScope().expireTokenOnce();
+    long balancesBefore = balanceRequests(paypalB);
+
+    RunReport remembered = run();
+    long afterRemembered = balanceRequests(paypalB);
+    RunReport read = run();
+    HttpResponse<String> health = call("GET", "/actuator/health");
+
+    assertThat(remembered.sources().get(2).notes()).isNotEmpty();
+    assertThat(afterRemembered).isEqualTo(balancesBefore);
+    assertThat(read.sourceError()).isNull();
+    assertThat(read.sources().get(2).notes()).isEmpty();
+    assertThat(read.sources().get(2).accounts()).isEqualTo(1);
+    assertThat(account(read, "PAYPAL:CD…MN:EUR").details().balance().value())
+        .isNotEqualTo("not checked");
+    assertThat(balanceRequests(paypalB)).isGreaterThan(afterRemembered);
+    assertNothingOfPayPal(output.getAll());
+    assertNothingOfPayPal(health.body());
+  }
+
+  @Test
+  @Order(10)
+  void aReleasedHoldBecomesNoRowAndAReleaseWithoutItsHoldFailsTheAccount(CapturedOutput output)
+      throws Exception {
+    int before = rows(erpA, "PayPal EUR - A").size();
+    Row hold = paypalA.hold("1HD34567CD890123E", at(2), "-33.33", "EUR");
+    paypalA.release("2HD34567CD890123E", at(1), hold);
+    paypalA.transaction("3HD34567CD890123E", at(1), "-33.33", "EUR").event("T0500");
+    Row orphan =
+        paypalA
+            .transaction("4HD34567CD890123E", at(1), "44.44", "EUR")
+            .event("T1105")
+            .info("paypal_reference_id", "5HD34567CD890123E");
+
+    RunReport withOrphan = run();
+    HttpResponse<String> health = call("GET", "/actuator/health");
+    paypalA.remove(orphan);
+    RunReport next = run();
+    RunReport again = run();
+
+    AccountReport eur = account(withOrphan, "PAYPAL:AB…MN:EUR");
+    assertThat(eur.delivered()).isEqualTo(1);
+    assertThat(eur.failed()).isEqualTo(1);
+    assertThat(eur.error()).isEqualTo("1 transaction(s) cannot be read at the source");
+    assertThat(eur.details().holds()).isEqualTo(1);
+    assertThat(eur.details().releases()).isEqualTo(1);
+    assertThat(eur.details().unresolvedReleases()).isEqualTo(1);
+    assertThat(eur.successful()).isFalse();
+    assertThat(rows(erpA, "PayPal EUR - A")).hasSize(before + 1);
+    assertThat(row(erpA, "PayPal EUR - A", "T0500").get("withdrawal").decimalValue())
+        .isEqualByComparingTo("33.33");
+    assertThat(rows(erpA, "PayPal EUR - A"))
+        .noneSatisfy(
+            doc -> assertThat(doc.get("transaction_type").asString()).isIn("T1501", "T1105"));
+    AccountReport fixed = account(next, "PAYPAL:AB…MN:EUR");
+    assertThat(fixed.delivered()).isZero();
+    assertThat(fixed.successful()).isTrue();
+    assertThat(fixed.details().unresolvedReleases()).isZero();
+    assertThat(account(again, "PAYPAL:AB…MN:EUR").delivered()).isZero();
+    assertThat(rows(erpA, "PayPal EUR - A")).hasSize(before + 1);
+    JsonNode reported =
+        JsonMapper.builder()
+            .build()
+            .readTree(health.body())
+            .at("/components/delivery/details/lastRun/targets/0/accounts/1");
+    assertThat(reported.at("/holds").asInt()).isEqualTo(1);
+    assertThat(reported.at("/releases").asInt()).isEqualTo(1);
+    assertThat(reported.at("/unresolvedReleases").asInt()).isEqualTo(1);
+    assertThat(output.getAll())
+        .contains("holds 1, releases 1, unresolved releases 1, outside window")
+        .contains(
+            "cannot be read: the record releases a hold that is neither in the reading nor in the"
+                + " 29 days before it");
+    assertNothingOfPayPal(output.getAll());
+    assertNothingOfPayPal(health.body());
+  }
+
+  private static long balanceRequests(FakePayPal paypal) {
+    return front.server().requests().stream()
+        .filter(request -> request.uri().getPath().equals("/v1/reporting/balances"))
+        .filter(request -> front.accountOf(request) == paypal)
+        .count();
+  }
+
+  /** The identifier of kind p from its canonical form, computed apart from the code. */
+  private static String identifier(String canonical) throws Exception {
+    byte[] hash =
+        java.security.MessageDigest.getInstance("SHA-256")
+            .digest(canonical.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+    return "b1-p-" + java.util.HexFormat.of().formatHex(hash).substring(0, 32) + "-1";
+  }
+
+  @Test
+  @Order(11)
+  void rowsThatAnEarlierVersionDeliveredWithShorterTextsAreRecognisedAndNeverChanged(
+      CapturedOutput output) throws Exception {
+    String day = LocalDate.ofInstant(Instant.parse(at(2)), java.time.ZoneOffset.UTC).toString();
+    String key = "b1|p|PAYPAL:" + M1 + ":EUR|" + day + "|";
+    erpA.existing(
+            identifier(key + "42|1DD34567CD890123E|m"),
+            "PayPal EUR - A",
+            1,
+            java.util.Map.of(
+                "description",
+                "Example order 1DD34567CD890123E\nINV-1DD34567CD890123E\nPayPal 1DD34567CD890123E",
+                "reference_number",
+                "INV-1DD34567CD890123E",
+                "transaction_type",
+                "T0006"))
+        .existing(
+            identifier(key + "-1.5|1DD34567CD890123E|f"),
+            "PayPal EUR - A",
+            1,
+            java.util.Map.of(
+                "description",
+                "PayPal fee 1DD34567CD890123E",
+                "reference_number",
+                "INV-1DD34567CD890123E",
+                "transaction_type",
+                "T0006-fee"));
+    List<JsonNode> before =
+        erpA.transactions().stream().map(doc -> (JsonNode) doc.deepCopy()).toList();
+    paypalA
+        .transaction("1DD34567CD890123E", at(2), "42.00", "EUR")
+        .fee("-1.50")
+        .info("bank_reference_id", "BANKREFQ7Z")
+        .items(List.of(java.util.Map.of("item_name", "Example mug")));
+
+    RunReport report = run();
+
+    assertThat(account(report, "PAYPAL:AB…MN:EUR").delivered()).isZero();
+    assertThat(account(report, "PAYPAL:AB…MN:EUR").failed()).isZero();
+    assertThat(erpA.transactions()).isEqualTo(before);
+    assertNothingOfPayPal(output.getAll());
   }
 }

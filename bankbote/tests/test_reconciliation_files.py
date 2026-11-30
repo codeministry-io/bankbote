@@ -1,0 +1,506 @@
+"""The module Bankbote Reconciliation as bench installs it, read from the files without a bench: the DocType
+Reconciliation Settings, the page Reconciliation Workbench and its bundle of Vue components. What the modules of
+the reconciliation may import is in test_reconciliation_boundary.py."""
+
+import json
+import re
+from pathlib import Path
+from unittest import TestCase
+
+APP = Path(__file__).resolve().parents[1]
+ROOT = APP.parent
+MODULE = APP / "bankbote_reconciliation"
+SETTINGS = MODULE / "doctype" / "reconciliation_settings"
+DISCOUNT_ACCOUNT = MODULE / "doctype" / "reconciliation_discount_account"
+PAGE = MODULE / "page" / "reconciliation_workbench"
+BUNDLE = APP / "public" / "js" / "reconciliation_workbench"
+
+FIELDS = {
+	"company": ("Link", "Company"),
+	"enabled": ("Check", None),
+	"transit_account": ("Link", "Account"),
+	"transfer_window_days": ("Int", None),
+	"fee_account": ("Link", "Account"),
+	"sales_invoice_pattern": ("Data", None),
+	"purchase_invoice_pattern": ("Data", None),
+	"propose_discount_accounts": ("Button", None),
+	"discount_accounts": ("Table", "Reconciliation Discount Account"),
+	"cash_accounting": ("Check", None),
+}
+DISCOUNT_FIELDS = {
+	"side": ("Select", "Granted to customers\nReceived from suppliers"),
+	"match_by": ("Select", "Tax Account\nAccount Without Tax"),
+	"tax_account": ("Link", "Account"),
+	"rate": ("Percent", None),
+	"item_account": ("Link", "Account"),
+	"use_item_account": ("Check", None),
+	"discount_account": ("Link", "Account"),
+	"note": ("Data", None),
+}
+RIGHTS = (
+	"read",
+	"write",
+	"create",
+	"delete",
+	"submit",
+	"cancel",
+	"amend",
+	"report",
+	"export",
+	"import",
+	"share",
+	"print",
+	"email",
+)
+PERMISSIONS = {
+	"Accounts Manager": {"read", "write", "create", "delete", "report", "export", "share", "print", "email"},
+	"Accounts User": {"read"},
+}
+PAGE_ROLES = {"Accounts User", "Accounts Manager"}
+PANES = ("RowList.vue", "RowDetail.vue", "VoucherPreview.vue")
+# Frappe's global shortcuts (frappe/public/js/frappe/ui/keyboard.js, v16.61.0), which the page leaves free.
+DESK_SHORTCUTS = {"ctrl+s", "ctrl+k", "ctrl+g", "shift+/", "shift+t", "shift+ctrl+r"}
+# The keys of the page as docs/reconciliation.md lists them.
+PAGE_KEYS = {
+	"down",
+	"j",
+	"up",
+	"k",
+	"right",
+	"enter",
+	*"123456789",
+	"space",
+	"a",
+	"x",
+	"g",
+	"t",
+	"c",
+	"d",
+	"z",
+	"u",
+	"/",
+	"escape",
+	"v",
+	"f",
+}
+
+
+def read_json(path: Path) -> dict:
+	return json.loads(path.read_text(encoding="utf-8"))
+
+
+class ModuleTest(TestCase):
+	def test_the_app_names_both_modules(self):
+		self.assertEqual(
+			(APP / "modules.txt").read_text(encoding="utf-8"), "Bankbote\nBankbote Reconciliation\n"
+		)
+
+	def test_the_module_holds_only_its_doctype_and_its_page(self):
+		self.assertEqual(
+			sorted(path.name for path in MODULE.iterdir() if path.name != "__pycache__"),
+			["__init__.py", "doctype", "page"],
+		)
+		self.assertEqual(
+			sorted(
+				path.name
+				for path in (MODULE / "doctype").iterdir()
+				if path.is_dir() and path.name != "__pycache__"
+			),
+			["reconciliation_discount_account", "reconciliation_settings"],
+		)
+		self.assertEqual(
+			sorted(
+				path.name
+				for path in (MODULE / "page").iterdir()
+				if path.is_dir() and path.name != "__pycache__"
+			),
+			["reconciliation_workbench"],
+		)
+
+
+class SettingsDefinitionTest(TestCase):
+	def setUp(self):
+		self.definition = read_json(SETTINGS / "reconciliation_settings.json")
+		self.fields = {field["fieldname"]: field for field in self.definition["fields"]}
+		self.data = {name: field for name, field in self.fields.items() if name in FIELDS}
+
+	def test_is_one_document_per_company_named_by_it_with_its_changes_tracked(self):
+		self.assertEqual(
+			{
+				key: self.definition.get(key, 0)
+				for key in ("name", "module", "is_submittable", "istable", "issingle", "track_changes")
+			},
+			{
+				"name": "Reconciliation Settings",
+				"module": "Bankbote Reconciliation",
+				"is_submittable": 0,
+				"istable": 0,
+				"issingle": 0,
+				"track_changes": 1,
+			},
+		)
+		self.assertEqual(
+			(self.definition["autoname"], self.definition["naming_rule"]), ("field:company", "By fieldname")
+		)
+		company = self.fields["company"]
+		self.assertEqual(
+			(company.get("reqd"), company.get("unique"), company.get("set_only_once")), (1, 1, 1)
+		)
+		self.assertEqual(
+			self.definition["field_order"], [field["fieldname"] for field in self.definition["fields"]]
+		)
+
+	def test_has_the_fields_of_the_design_and_only_layout_besides(self):
+		self.assertEqual(
+			{name: (field["fieldtype"], field.get("options")) for name, field in self.data.items()}, FIELDS
+		)
+		layout = {"Section Break", "Column Break"}
+		self.assertEqual(
+			sorted(set(self.fields) - set(FIELDS)),
+			sorted(name for name, field in self.fields.items() if field["fieldtype"] in layout),
+		)
+
+	def test_the_window_starts_at_five_days_and_new_settings_are_enabled(self):
+		self.assertEqual(self.fields["transfer_window_days"].get("default"), "5")
+		self.assertEqual(self.fields["enabled"].get("default"), "1")
+		self.assertEqual(
+			sorted(name for name, field in self.data.items() if field.get("reqd")),
+			["company", "transfer_window_days"],
+		)
+
+	def test_every_field_says_in_plain_words_what_it_is_for(self):
+		for name, field in self.data.items():
+			with self.subTest(field=name):
+				self.assertTrue(field.get("label"))
+				self.assertGreater(len(field.get("description") or ""), 30)
+
+	def test_the_patterns_sit_in_a_collapsed_advanced_section_with_an_example(self):
+		order = [field["fieldname"] for field in self.definition["fields"]]
+		sections = [name for name in order if self.fields[name]["fieldtype"] == "Section Break"]
+		last = self.fields[sections[-1]]
+		self.assertTrue(last["label"].startswith("Advanced"))
+		self.assertEqual(last.get("collapsible"), 1)
+		self.assertEqual(
+			[name for name in order[order.index(sections[-1]) + 1 :] if name in FIELDS],
+			["sales_invoice_pattern", "purchase_invoice_pattern"],
+		)
+		for name in ("sales_invoice_pattern", "purchase_invoice_pattern"):
+			with self.subTest(field=name):
+				self.assertIn("Example", self.fields[name]["description"])
+				self.assertIn("empty", self.fields[name]["description"])
+		self.assertIn("own number", last["description"])
+
+	def test_grants_full_rights_to_the_accounts_manager_and_reading_to_the_accounts_user(self):
+		granted = {
+			permission["role"]: {right for right in RIGHTS if permission.get(right)}
+			for permission in self.definition["permissions"]
+		}
+		self.assertEqual(granted, PERMISSIONS)
+		self.assertEqual(len(self.definition["permissions"]), len(PERMISSIONS))
+		self.assertEqual(
+			{permission.get("permlevel", 0) for permission in self.definition["permissions"]}, {0}
+		)
+
+	def test_the_form_offers_only_accounts_that_the_settings_accept(self):
+		script = (SETTINGS / "reconciliation_settings.js").read_text(encoding="utf-8")
+		compact = re.sub(r"\s+", "", script)
+		self.assertIn('set_query("transit_account"', compact)
+		self.assertIn('set_query("fee_account"', compact)
+		self.assertIn('account_type:["notin",["Bank","Cash"]]', compact)
+		self.assertIn('root_type:"Expense"', compact)
+		# Two account fields of the settings and three of the table of discount accounts.
+		self.assertEqual(compact.count("company:frm.doc.company"), 5)
+		self.assertEqual(compact.count("is_group:0"), 5)
+		self.assertEqual(compact.count("disabled:0"), 5)
+
+	def test_the_controller_checks_every_rule_on_the_server(self):
+		source = (SETTINGS / "reconciliation_settings.py").read_text(encoding="utf-8")
+		for rule in (
+			"settings.check_transit_account",
+			"settings.check_fee_account",
+			"settings.transfer_window_days",
+			"settings.invoice_pattern",
+		):
+			with self.subTest(rule=rule):
+				self.assertIn(rule, source)
+
+
+class DiscountAccountDefinitionTest(TestCase):
+	def setUp(self):
+		self.definition = read_json(DISCOUNT_ACCOUNT / "reconciliation_discount_account.json")
+		self.fields = {field["fieldname"]: field for field in self.definition["fields"]}
+		self.data = {name: field for name, field in self.fields.items() if name in DISCOUNT_FIELDS}
+
+	def test_is_a_child_table_of_the_module_with_an_editable_grid(self):
+		self.assertEqual(
+			{key: self.definition.get(key, 0) for key in ("name", "module", "istable", "editable_grid")},
+			{
+				"name": "Reconciliation Discount Account",
+				"module": "Bankbote Reconciliation",
+				"istable": 1,
+				"editable_grid": 1,
+			},
+		)
+		self.assertEqual(self.definition["permissions"], [])
+		self.assertEqual(
+			self.definition["field_order"], [field["fieldname"] for field in self.definition["fields"]]
+		)
+
+	def test_has_the_fields_of_the_treatment_and_only_layout_besides(self):
+		self.assertEqual(
+			{name: (field["fieldtype"], field.get("options")) for name, field in self.data.items()},
+			DISCOUNT_FIELDS,
+		)
+		self.assertEqual(
+			sorted(set(self.fields) - set(DISCOUNT_FIELDS)),
+			sorted(name for name, field in self.fields.items() if field["fieldtype"] == "Column Break"),
+		)
+
+	def test_every_field_says_in_plain_words_what_it_is_for(self):
+		for name, field in self.data.items():
+			with self.subTest(field=name):
+				self.assertTrue(field.get("label"))
+				self.assertGreater(len(field.get("description") or ""), 30)
+
+	def test_shows_only_the_fields_a_row_uses_and_requires_them(self):
+		tax = "eval:doc.match_by=='Tax Account'"
+		without = "eval:doc.match_by=='Account Without Tax'"
+		self.assertEqual(
+			{
+				name: (field.get("depends_on"), field.get("mandatory_depends_on"), field.get("reqd", 0))
+				for name, field in self.data.items()
+			},
+			{
+				"side": (None, None, 1),
+				"match_by": (None, None, 1),
+				"tax_account": (tax, tax, 0),
+				"rate": (tax, None, 0),
+				"item_account": (without, without, 0),
+				"use_item_account": (
+					"eval:doc.side=='Received from suppliers' && doc.match_by=='Tax Account'",
+					None,
+					0,
+				),
+				"discount_account": ("eval:!doc.use_item_account", "eval:!doc.use_item_account", 0),
+				"note": (None, None, 0),
+			},
+		)
+		self.assertEqual(
+			(self.fields["rate"].get("read_only"), self.fields["rate"].get("fetch_from")),
+			(1, "tax_account.tax_rate"),
+		)
+
+	def test_the_grid_shows_side_key_and_discount_account(self):
+		shown = [name for name, field in self.fields.items() if field.get("in_list_view")]
+		self.assertEqual(shown, ["side", "match_by", "tax_account", "item_account", "discount_account"])
+		self.assertLessEqual(sum(self.fields[name].get("columns", 0) for name in shown), 10)
+
+	def test_the_side_values_are_those_of_the_reconciliation(self):
+		from bankbote.reconciliation import facts
+
+		self.assertEqual(self.fields["side"]["options"].split("\n"), [facts.GRANTED, facts.RECEIVED])
+		self.assertEqual(
+			self.fields["match_by"]["options"].split("\n"),
+			[facts.BY_TAX_ACCOUNT, facts.BY_ACCOUNT_WITHOUT_TAX],
+		)
+
+
+class DiscountSectionTest(TestCase):
+	def setUp(self):
+		self.definition = read_json(SETTINGS / "reconciliation_settings.json")
+		self.order = self.definition["field_order"]
+		self.script = re.sub(
+			r"\s+", "", (SETTINGS / "reconciliation_settings.js").read_text(encoding="utf-8")
+		)
+		self.source = (SETTINGS / "reconciliation_settings.py").read_text(encoding="utf-8")
+
+	def test_the_section_holds_the_button_the_table_and_cash_accounting_before_the_advanced_one(self):
+		start = self.order.index("section_discount")
+		self.assertEqual(
+			self.order[start : start + 5],
+			[
+				"section_discount",
+				"propose_discount_accounts",
+				"discount_accounts",
+				"cash_accounting",
+				"section_advanced",
+			],
+		)
+
+	def test_the_account_fields_of_the_table_offer_only_what_the_rules_accept(self):
+		for field in ("tax_account", "item_account", "discount_account"):
+			with self.subTest(field=field):
+				self.assertIn(f'set_query("{field}","discount_accounts"', self.script)
+		self.assertIn('root_type:["in",["Asset","Liability"]]', self.script)
+		self.assertIn('account_type:["notin",["Bank","Cash","Receivable","Payable"]]', self.script)
+		self.assertIn('constRECEIVED="Receivedfromsuppliers";', self.script)
+		self.assertIn('root_type:row.side===RECEIVED?"Expense":"Income"', self.script)
+		self.assertIn('root_type:["in",["Income","Expense"]]', self.script)
+		self.assertIn('account_type:["notin",["Tax","Bank","Cash","Receivable","Payable"]]', self.script)
+		self.assertEqual(self.script.count("company:frm.doc.company"), 5)
+
+	def test_the_button_and_the_account_filters_speak_the_language_of_the_person(self):
+		"""The desk puts the untranslated label of a button into its title and lists filters with their values."""
+		script = (SETTINGS / "reconciliation_settings.js").read_text(encoding="utf-8")
+		self.assertRegex(script, r'attr\("title", __\("Propose discount accounts"\)\)')
+		self.assertRegex(script, r'attr\("aria-label", __\("Propose discount accounts"\)\)')
+		self.assertGreaterEqual(script.count("filter_description"), 5)
+
+	def test_the_button_asks_the_server_and_creates_no_account_itself(self):
+		self.assertIn("propose_discount_accounts(frm)", self.script)
+		self.assertIn(
+			"bankbote.bankbote_reconciliation.doctype.reconciliation_settings.reconciliation_settings"
+			".propose_discount_accounts",
+			self.script,
+		)
+		self.assertIn('frappe.new_doc("Account"', self.script)
+		self.assertNotIn("frappe.db.insert", self.script)
+		self.assertNotIn("frappe.client.insert", self.script)
+
+	def test_the_controller_checks_the_rows_warns_and_proposes_through_the_pure_rules(self):
+		for rule in ("settings.discount_accounts", "settings.discount_warnings", "settings.propose"):
+			with self.subTest(rule=rule):
+				self.assertIn(rule, self.source)
+		self.assertIn('@frappe.whitelist(methods=["POST"])', self.source)
+
+
+class PageDefinitionTest(TestCase):
+	def setUp(self):
+		self.definition = read_json(PAGE / "reconciliation_workbench.json")
+
+	def test_is_a_standard_page_of_the_module_for_the_accounting(self):
+		self.assertEqual(
+			{key: self.definition[key] for key in ("name", "page_name", "title", "module", "standard")},
+			{
+				"name": "reconciliation-workbench",
+				"page_name": "reconciliation-workbench",
+				"title": "Reconciliation Workbench",
+				"module": "Bankbote Reconciliation",
+				"standard": "Yes",
+			},
+		)
+		self.assertEqual({row["role"] for row in self.definition["roles"]}, PAGE_ROLES)
+
+	def test_the_page_loads_the_bundle_of_the_app(self):
+		script = (PAGE / "reconciliation_workbench.js").read_text(encoding="utf-8")
+		self.assertIn('frappe.pages["reconciliation-workbench"]', script)
+		self.assertIn('frappe.require("reconciliation_workbench.bundle.js")', script)
+
+
+class BundleTest(TestCase):
+	def sources(self) -> dict[str, str]:
+		return {
+			path.relative_to(BUNDLE).as_posix(): path.read_text(encoding="utf-8")
+			for path in sorted(BUNDLE.rglob("*"))
+			if path.suffix in {".js", ".vue"}
+		}
+
+	def test_the_bundle_is_built_by_frappe_from_the_public_folder(self):
+		self.assertTrue((BUNDLE / "reconciliation_workbench.bundle.js").is_file())
+		self.assertIn(
+			'from "./Workbench.vue"',
+			(BUNDLE / "reconciliation_workbench.bundle.js").read_text(encoding="utf-8"),
+		)
+
+	def test_list_detail_and_preview_are_components_of_their_own_fed_by_one_store(self):
+		sources = self.sources()
+		for pane in PANES:
+			with self.subTest(pane=pane):
+				source = sources[f"components/{pane}"]
+				self.assertRegex(source, r'import \{ useStore \} from "\.\./store(\.js)?";')
+		self.assertEqual(
+			sorted(name for name, source in sources.items() if "reactive(" in source and "export" in source),
+			["store.js"],
+		)
+
+	def test_imports_only_vue_and_its_own_files(self):
+		"""Frappe brings Vue and builds .vue files; the app adds no package of its own."""
+		for name, source in self.sources().items():
+			with self.subTest(file=name):
+				imported = set(re.findall(r'^\s*import\s[^"]*"([^"]+)";', source, re.MULTILINE))
+				self.assertEqual(sorted(i for i in imported if i != "vue" and not i.startswith(".")), [])
+		self.assertFalse((ROOT / "package.json").exists())
+		self.assertFalse((APP / "package.json").exists())
+
+	def test_the_panes_stack_below_1280_pixels(self):
+		self.assertIn("@media (min-width: 1280px)", self.sources()["Workbench.vue"])
+
+	def keys(self) -> set[str]:
+		source = self.sources()["keyboard.js"]
+		return {
+			key
+			for keys in re.findall(r"shortcuts: \[([^\]]*)\]", source)
+			for key in re.findall(r'"([^"]+)"', keys)
+		}
+
+	def test_the_page_binds_the_keys_of_the_documentation_as_page_shortcuts(self):
+		self.assertEqual(self.keys(), PAGE_KEYS)
+		self.assertIn("frappe.ui.keys.add_shortcut", self.sources()["keyboard.js"])
+
+	def test_the_keys_of_the_page_leave_the_shortcuts_of_the_desk_free(self):
+		self.assertEqual(sorted(self.keys() & DESK_SHORTCUTS), [])
+		self.assertEqual(sorted(key for key in self.keys() if "+" in key), [])
+
+	def test_the_list_no_longer_says_that_it_lists_nothing_yet(self):
+		for name, source in self.sources().items():
+			with self.subTest(file=name):
+				self.assertNotIn("does not list bank transactions", source)
+
+	def test_every_accessible_name_title_and_placeholder_is_translated(self):
+		"""A name a screen reader or a tooltip reads is translated like every visible text."""
+		for name, source in self.sources().items():
+			for attribute, value in re.findall(r'\s(:?(?:aria-label|title|placeholder))="([^"]*)"', source):
+				with self.subTest(file=name, attribute=attribute, value=value):
+					self.assertTrue(attribute.startswith(":"), "a fixed text cannot be translated")
+					self.assertRegex(value, r"__\(|\.label\b")
+
+	def test_every_link_of_the_page_describes_its_filters_in_a_translated_sentence(self):
+		"""Without its own description, the desk lists a link's filters with their English values."""
+		for name, source in self.sources().items():
+			if re.search(r"""options: ["']Account["']""", source):
+				with self.subTest(file=name):
+					self.assertIn("filter_description: __(", source)
+
+	def test_a_click_on_a_button_of_the_page_gives_the_keys_back_to_the_list_or_the_row(self):
+		"""Enter and Space then act on the page's state, not on the button clicked last."""
+		workbench = self.sources()["Workbench.vue"]
+		self.assertRegex(workbench, r'<div class="bankbote-workbench"[^>]*@click="return_focus"')
+		self.assertIn("focus_pane", self.sources()["store.js"])
+
+	def test_the_filters_are_remembered_in_the_browser_and_the_page_works_without(self):
+		store = self.sources()["store.js"]
+		self.assertIn("localStorage", store)
+		for use in re.findall(r"localStorage\.\w+\(", store):
+			with self.subTest(use=use):
+				self.assertRegex(store, r"try \{\s*(return )?(JSON\.parse\()?window\.localStorage\.")
+
+	def test_the_bar_of_bulk_confirm_keeps_its_place_when_rows_are_marked(self):
+		workbench = self.sources()["Workbench.vue"]
+		self.assertNotRegex(workbench, r'<div\s+v-if="store\.marked\.length"\s+class="bankbote-bulkbar"')
+		self.assertIn("min-height", re.search(r"\.bankbote-bulkbar \{[^}]*\}", workbench)[0])
+
+	def test_the_dropdown_of_a_link_overlays_the_scrolling_panes(self):
+		self.assertIn("awesomplete-open", self.sources()["components/DeskControl.vue"])
+		self.assertIn("position", self.sources()["components/DeskControl.vue"])
+
+	def test_settling_a_duplicate_asks_first_with_a_reason(self):
+		store = self.sources()["store.js"]
+		self.assertRegex(store, r'settle_duplicate", \{[^}]*reason')
+		self.assertIn('"duplicate"', self.sources()["components/RowActions.vue"])
+
+	def test_the_document_shows_beside_the_booking_in_the_page_itself(self):
+		"""A PDF in the browser's own viewer in a frame of the same site, an image as an image, loaded only when
+		shown; no dialog, so the list and the candidates stay usable."""
+		view = self.sources()["components/DocumentView.vue"]
+		self.assertRegex(view, r"<iframe[^>]*loading=\"lazy\"")
+		self.assertIn("<img", view)
+		self.assertNotIn("frappe.ui.Dialog", view)
+		self.assertIn("DocumentView", self.sources()["Workbench.vue"])
+
+	def test_the_page_masks_no_iban(self):
+		for name, source in self.sources().items():
+			with self.subTest(file=name):
+				self.assertNotRegex(source, r"mask|slice\(-4\)")
+
+	def test_an_amount_of_the_bank_data_is_formatted_as_an_amount(self):
+		self.assertIn('field.kind === "amount"', self.sources()["components/RowFacts.vue"])

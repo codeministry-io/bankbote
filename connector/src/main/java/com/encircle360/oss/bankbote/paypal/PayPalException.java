@@ -13,20 +13,22 @@ public class PayPalException extends Exception {
     UNAVAILABLE,
     /** PayPal refuses the client id and secret, or a token it has just issued. */
     AUTHENTICATION,
-    /** The token lacks a scope the request needs: the app is missing a feature. */
+    /** The token lacks the scope of the transaction search: the app is missing the feature. */
     MISSING_SCOPE,
-    /** PayPal answers HTTP 403: the app or the account may not read this. */
+    /** PayPal answers HTTP 403 {@code NOT_AUTHORIZED}: the app or the account may not read this. */
     NOT_AUTHORIZED,
     /** PayPal limits the rate longer than the caller lets Bankbote wait. */
     RATE_LIMITED,
     /** PayPal finds too many transactions even in the shortest range Bankbote asks for. */
     RESULT_TOO_LARGE,
-    /** PayPal refuses the request with another HTTP 4xx. */
+    /** PayPal refuses the request with another HTTP 4xx, a 403 under another name included. */
     REFUSED,
     /** PayPal answers with something Bankbote cannot read safely. */
     INVALID_ANSWER,
-    /** The balances belong to another account than the configured merchant. */
-    WRONG_ACCOUNT
+    /** The balances or the transaction search belong to another account than the merchant. */
+    WRONG_ACCOUNT,
+    /** Without the balances, the transaction search names no account to check. */
+    UNVERIFIED_ACCOUNT
   }
 
   private final Kind kind;
