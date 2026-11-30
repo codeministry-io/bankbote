@@ -1,8 +1,28 @@
 <template>
-	<section class="bankbote-pane bankbote-document" :aria-label="__('Document')">
+	<section class="bankbote-pane bankbote-document" :class="{ large }" :aria-label="__('Document')">
 		<div class="bankbote-document-head">
 			<h4>{{ __("Document") }}</h4>
 			<span v-if="owner" class="bankbote-muted">{{ __(owner.doctype) }} {{ owner.name }}</span>
+			<span class="bankbote-document-keys">
+				<template v-if="!large">
+					<button type="button" class="btn btn-default btn-xs" :disabled="!files.length" @click="store.toggle_document_focus()">
+						<kbd class="bankbote-key">v</kbd> {{ __("Large") }}
+					</button>
+				</template>
+				<template v-else>
+					<button type="button" class="btn btn-default btn-xs" @click="store.zoom_document(-25)">
+						<kbd class="bankbote-key">−</kbd> {{ __("Smaller") }}
+					</button>
+					<span class="bankbote-muted">{{ store.document_zoom }} %</span>
+					<button type="button" class="btn btn-default btn-xs" @click="store.zoom_document(25)">
+						<kbd class="bankbote-key">+</kbd> {{ __("Larger") }}
+					</button>
+					<button type="button" class="btn btn-default btn-xs" @click="store.toggle_document_focus()">
+						<kbd class="bankbote-key">Esc</kbd> {{ __("Back") }}
+					</button>
+				</template>
+				<span v-if="files.length > 1" class="bankbote-muted"><kbd class="bankbote-key">f</kbd> {{ __("Next file") }}</span>
+			</span>
 		</div>
 
 		<p v-if="!owner" class="bankbote-empty">
@@ -24,10 +44,12 @@
 				>
 					{{ label(attachment) }}
 				</button>
-				<kbd class="bankbote-key">f</kbd>
 			</div>
 			<p class="bankbote-file-line">
-				<span v-if="current.kind === 'print'" class="bankbote-chip warning">
+				<span v-if="current.kind === 'print' && owner.doctype === 'Sales Invoice'" class="bankbote-chip">
+					{{ __("Print of the sales invoice") }}
+				</span>
+				<span v-else-if="current.kind === 'print'" class="bankbote-chip warning">
 					{{ __("Print of the document, not the original") }}
 				</span>
 				<span v-else class="bankbote-chip">{{ __("Original") }}</span>
@@ -35,6 +57,7 @@
 					{{ __("No original is attached to this purchase invoice.") }}
 				</span>
 				<span class="bankbote-muted">{{ current.file_name }}</span>
+				<span v-if="!names_document(current)" class="bankbote-muted">{{ __("for {0}", [owner.name]) }}</span>
 				<span class="bankbote-muted">{{ size_text(current) }}</span>
 				<a :href="current.url" target="_blank" rel="noopener">{{ __("Open in a new tab") }}</a>
 			</p>
@@ -48,26 +71,29 @@
 					<dd :class="{ unknown: !is_known(field.value) }">{{ field_text(field, current) }}</dd>
 				</template>
 			</dl>
-			<!-- The browser's own viewer; a new address replaces the frame, which stops loading the old one. -->
-			<iframe
-				v-if="is_pdf(current)"
-				:key="current.url"
-				class="bankbote-viewer"
-				:src="current.url"
-				loading="lazy"
-				:title="__('Document {0}', [current.file_name])"
-			></iframe>
-			<img
-				v-else-if="is_image(current)"
-				:key="current.url"
-				class="bankbote-image"
-				:src="current.url"
-				loading="lazy"
-				:alt="__('Document {0}', [current.file_name])"
-			/>
-			<p v-else class="bankbote-empty">
-				{{ __("This file cannot be shown here. Open it in a new tab.") }}
-			</p>
+			<div class="bankbote-viewer-box">
+				<!-- The browser's own viewer; a new address replaces the frame, which stops loading the old one. -->
+				<iframe
+					v-if="is_pdf(current)"
+					:key="current.url"
+					class="bankbote-viewer"
+					:src="viewer_url(current)"
+					loading="lazy"
+					:title="__('Document {0}', [current.file_name])"
+				></iframe>
+				<img
+					v-else-if="is_image(current)"
+					:key="current.url"
+					class="bankbote-image"
+					:style="large ? { width: `${store.document_zoom}%` } : null"
+					:src="current.url"
+					loading="lazy"
+					:alt="__('Document {0}', [current.file_name])"
+				/>
+				<p v-else class="bankbote-empty">
+					{{ __("This file cannot be shown here. Open it in a new tab.") }}
+				</p>
+			</div>
 		</template>
 	</section>
 </template>
@@ -83,6 +109,23 @@ const owner = computed(() => store.document_owner);
 const files = computed(() => store.documents);
 const current_index = computed(() => Math.min(store.document_index, files.value.length - 1));
 const current = computed(() => files.value[current_index.value]);
+
+const props = defineProps({ large: { type: Boolean, default: false } });
+
+// Chrome's viewer reads toolbar, navpanes and view, Firefox's reads zoom; each ignores what it does not know.
+// Fitted to the width the first page's number, date and amount are as large as the pane allows.
+const FIT_WIDTH = "toolbar=0&navpanes=0&view=FitH&zoom=page-width";
+
+function viewer_url(attachment) {
+	if (!props.large || store.document_zoom === 100) return `${attachment.url}#${FIT_WIDTH}`;
+	return `${attachment.url}#toolbar=0&navpanes=0&zoom=${store.document_zoom}`;
+}
+
+// A file whose name does not carry the document's number gets the number beside it.
+function names_document(attachment) {
+	const plain = (text) => String(text || "").toLowerCase().replace(/[^a-z0-9]/g, "");
+	return plain(attachment.file_name).includes(plain(owner.value.name));
+}
 
 function is_pdf(attachment) {
 	return attachment.mime_type === "application/pdf" || attachment.kind === "print";
@@ -156,6 +199,22 @@ function size_text(attachment) {
 	background: var(--subtle-fg);
 }
 
+.bankbote-document-keys {
+	display: flex;
+	flex-wrap: wrap;
+	gap: var(--margin-xs);
+	align-items: center;
+	margin-left: auto;
+}
+
+.bankbote-document.large {
+	height: 100%;
+}
+
+.bankbote-document.large .bankbote-image {
+	max-width: none;
+}
+
 .bankbote-file-line {
 	display: flex;
 	flex-wrap: wrap;
@@ -165,9 +224,20 @@ function size_text(attachment) {
 	font-size: var(--text-sm);
 }
 
-.bankbote-viewer {
+.bankbote-file-line .bankbote-chip {
+	white-space: normal;
+}
+
+.bankbote-viewer-box {
 	flex: 1 1 auto;
+	min-height: 0;
+	overflow: auto;
+}
+
+.bankbote-viewer {
+	display: block;
 	width: 100%;
+	height: 100%;
 	min-height: 32rem;
 	border: 1px solid var(--border-color);
 	border-radius: var(--border-radius-sm);
@@ -175,6 +245,8 @@ function size_text(attachment) {
 }
 
 .bankbote-image {
+	display: block;
+	width: 100%;
 	max-width: 100%;
 	border: 1px solid var(--border-color);
 	border-radius: var(--border-radius-sm);

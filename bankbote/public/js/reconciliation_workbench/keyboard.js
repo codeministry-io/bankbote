@@ -29,7 +29,8 @@ function keys() {
 		{ shortcuts: ["d"], typed: ["d"], description: __("Open as draft"), run: (page) => page.kind("draft") },
 		{ shortcuts: ["z"], typed: ["z"], description: __("Put on hold (with a note)"), run: (page) => page.action("hold") },
 		{ shortcuts: ["u"], typed: ["u"], description: __("Undo (with a reason)"), run: (page) => page.action("undo") },
-		{ shortcuts: ["v"], typed: ["v"], description: __("Show the document, or the booking again"), run: (page) => page.document() },
+		{ shortcuts: ["v"], typed: ["v"], description: __("Show the document large beside the facts of the row, or return"), run: (page) => page.document() },
+		{ shortcuts: ["i"], typed: ["i"], description: __("Show or hide the checks of a proposal"), run: (page) => page.checks() },
 		{ shortcuts: ["f"], typed: ["f"], description: __("Next file of the document"), run: (page) => page.next_file() },
 		{ shortcuts: ["/"], typed: ["/"], description: __("Search"), run: (page) => page.search() },
 		{ shortcuts: ["escape"], typed: ["Escape"], description: __("Back"), run: (page) => page.back() },
@@ -74,7 +75,11 @@ export function bind_keys(page, actions) {
 		if (!visible() || dialog_open() || is_input(event.target)) return;
 		if (event.ctrlKey || event.metaKey || event.altKey) return;
 		const name = frappe.ui.keys.get_key(event);
-		if (event.key === "/" && name !== "/") {
+		// In the large document, + and - zoom, whatever key the keyboard types them with.
+		if (actions.zooming() && (event.key === "+" || event.key === "-")) {
+			event.preventDefault();
+			actions.zoom(event.key === "+" ? 25 : -25);
+		} else if (event.key === "/" && name !== "/") {
 			event.preventDefault();
 			actions.search();
 		} else if (event.key === "?" && name !== "shift+/") {

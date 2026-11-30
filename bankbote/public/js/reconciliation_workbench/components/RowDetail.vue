@@ -256,7 +256,7 @@ const FILE_ICON = frappe.utils.icon("file", "sm");
 
 function show_document(candidate) {
 	store.point_at(candidate);
-	store.show_document = true;
+	store.document_focus = true;
 }
 const sum_state = computed(() => {
 	const order = compare_amounts(chosen_sum.value, store.detail.row.unallocated);
