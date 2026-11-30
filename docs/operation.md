@@ -190,7 +190,7 @@ Hibiscus can fetch the electronic statements (PDF) of an account and stores them
 
 ### Structured bank data
 
-With the Bankbote app in the site, each new bank transaction additionally carries end-to-end reference, mandate reference, creditor id, business transaction code, transaction code addition and Purpose Code from the Hibiscus Server, and the bank reference and the associated record from PayPal, in fields of their own in the collapsed section "Structured Bank Data" (German UI: "Strukturierte Bankdaten") ([App](app.md#structured-bank-data), sources in [Architecture](architecture.md#structured-bank-data)). The role needs no further permission for this.
+With the Bankbote app in the site, each new bank transaction additionally carries end-to-end reference, mandate reference, creditor id, business transaction code, transaction code addition and Purpose Code from the Hibiscus Server, and the T-code, the bank reference and the associated record from PayPal, in fields of their own in the collapsed section "Structured Bank Data" (German UI: "Strukturierte Bankdaten") ([App](app.md#structured-bank-data), sources in [Architecture](architecture.md#structured-bank-data)). The role needs no further permission for this.
 
 **A target without the app** gets its transactions as before, with all fields of ERPNext and without the structured bank data; the end-to-end reference is in `reference_number` there as always. This is not an error. Bankbote asks for the app once per target and run, before it creates the first new transaction, and sends the fields only if the app names them; otherwise ERPNext would pass over them without an error. The log then has, once per run, a line like
 

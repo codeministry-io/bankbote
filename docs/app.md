@@ -61,7 +61,7 @@ On Bank Transaction, the app creates its own collapsed section "Structured Bank 
 | `bankbote_end_to_end_id` | Data (140) | End-to-End Reference | the payer's SEPA end-to-end reference |
 | `bankbote_mandate_reference` | Data (140) | Mandate Reference | the mandate reference of a SEPA direct debit |
 | `bankbote_creditor_id` | Data (140) | Creditor Identifier | the creditor identifier of a SEPA direct debit |
-| `bankbote_transaction_code` | Data (140) | Business Transaction Code | the bank's three-digit business transaction code (GVC) |
+| `bankbote_transaction_code` | Data (140) | Business Transaction Code | the bank's three-digit business transaction code (GVC), or PayPal's event code (T-code) of the record, such as `T0006` |
 | `bankbote_transaction_code_addition` | Data (140) | Transaction Code Addition | what the bank adds to the business transaction code |
 | `bankbote_purpose_code` | Data (140) | Purpose Code | the ISO 20022 purpose code of the payment |
 | `bankbote_paypal_bank_reference_id` | Data (140) | PayPal Bank Reference | PayPal's `bank_reference_id` of a deposit to or withdrawal from the PayPal balance, the value that also appears in the text of the matching row on the bank account |

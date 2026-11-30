@@ -53,7 +53,7 @@ The mandate reference of a SEPA direct debit.,Die Mandatsreferenz einer SEPA-Las
 Creditor Identifier,Gläubiger-ID
 The creditor identifier of a SEPA direct debit.,Die Gläubiger-Identifikationsnummer einer SEPA-Lastschrift.
 Business Transaction Code,Geschäftsvorfallcode
-The three-digit business transaction code of the bank (GVC).,Der dreistellige Geschäftsvorfallcode der Bank (GVC).
+"The three-digit business transaction code of the bank (GVC), or the event code (T-code) of a PayPal record.","Der dreistellige Geschäftsvorfallcode der Bank (GVC) oder der Ereigniscode (T-Code) eines PayPal-Umsatzes."
 Transaction Code Addition,Textschlüsselergänzung
 What the bank adds to the business transaction code (Textschlüsselergänzung).,Was die Bank zum Geschäftsvorfallcode ergänzt (Textschlüsselergänzung).
 Purpose Code,Purpose Code

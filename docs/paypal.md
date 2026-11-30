@@ -57,12 +57,15 @@ Every record with status `S` or `V` that is not the release of a hold (see [Hold
 
 As for every source, Bankbote shortens Data fields to 140 characters and `transaction_type` to its 50; the identifier depends on no shortened field. ERPNext's own field `included_fee` stays unused.
 
-**With the Bankbote app** in the site, two fields of the [structured bank data](app.md#structured-bank-data) are added; without the app they are missing, see [Operation](operation.md#structured-bank-data):
+**With the Bankbote app** in the site, three fields of the [structured bank data](app.md#structured-bank-data) are added; without the app they are missing, see [Operation](operation.md#structured-bank-data):
 
 | App field | Gross row | Fee row |
 |---|---|---|
+| `bankbote_transaction_code` | the T-code, as in `transaction_type`, for example `T0006` | empty |
 | `bankbote_paypal_bank_reference_id` | `bank_reference_id` (line 1697), cleaned as in the description: the value the bank gives a deposit to or a withdrawal from the PayPal balance, which also appears in this form in the text of the matching row at the bank account | empty |
 | `bankbote_paypal_reference_id` | `paypal_reference_id` (lines 1565–1571), cleaned, only with `paypal_reference_id_type` `TXN` (lines 1572–1599) and only when it is not the record's own `transaction_id`: the id of the record the row refers to | the same |
+
+**The T-code as transaction code:** a bank names the kind of a transaction with its business transaction code in `bankbote_transaction_code`; for a PayPal row, the T-code stands there, so that a rule that looks at the kind of a row reads one field for banks and PayPal. A T-code has a letter and four digits (`^[a-zA-Z0-9]*$`, up to 5 characters, lines 1600–1608), a business transaction code three digits, so the two cannot be mistaken for each other. `transaction_type` keeps the T-code, and `T0006-fee` on the fee row, as before. The fee row leaves the field empty: it is not the event that the T-code names, and a rule that books payments of a T-code would otherwise book the fee as one; the fee row is recognised by `-fee` in `transaction_type`. Rows that are already in ERPNext do not get the field, see [Operation](operation.md#structured-bank-data).
 
 The description lines `Bank reference: …` and `PayPal reference …` stay as they are. A reference of type `ODR`, `SUB` or `PAP` is not a transaction and does not fill the field. PayPal's specification does not say that `bank_reference_id` appears in the text of the row at the bank account ("The bank provides this value for an ACH transaction."); this is not checked against a real account, see below.
 
