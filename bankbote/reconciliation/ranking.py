@@ -362,17 +362,65 @@ def rank(candidates: Iterable[Candidate]) -> tuple[Ranked, ...]:
 	)
 
 
+class InvoiceIndex:
+	"""The open invoices of a request, looked up by what can make one a candidate: its number by the number's first
+	token, its outstanding amount, its party, or an early payment discount it may allow. A list ranks each row
+	against the few invoices the index gives instead of all of them; the result is the same."""
+
+	def __init__(self, invoices: Iterable[OpenInvoice], settings: Settings):
+		self.invoices = tuple(invoices)
+		self.numbers: dict[str, list[tuple[tuple[str, ...], int]]] = {}
+		self.amounts: dict[Decimal, list[int]] = {}
+		self.parties: dict[tuple[str, str], list[int]] = {}
+		self.discounted: list[int] = []
+		for position, invoice in enumerate(self.invoices):
+			number = invoice_number(invoice, settings)
+			wanted = tokens(number) if number is not None else ()
+			if wanted:
+				self.numbers.setdefault(wanted[0], []).append((wanted, position))
+			self.amounts.setdefault(invoice.outstanding, []).append(position)
+			self.parties.setdefault((invoice.party_type, invoice.party), []).append(position)
+			if invoice.details is not None:
+				self.discounted.append(position)
+
+	def pool(self, row: BankRow, accounts: Sequence[PartyBankAccount]) -> list[OpenInvoice]:
+		"""The invoices that can be a candidate of the row, in their order."""
+		found = set(self.amounts.get(row.unallocated, ())) | set(self.discounted)
+		for text in row.texts:
+			split = tokens(text)
+			for start, token in enumerate(split):
+				for wanted, position in self.numbers.get(token, ()):
+					if split[start : start + len(wanted)] == wanted:
+						found.add(position)
+		for account in accounts:
+			found |= set(self.parties.get((account.party_type, account.party), ()))
+		return [self.invoices[position] for position in sorted(found)]
+
+
 def candidates(
 	row: BankRow,
 	*,
-	invoices: Iterable[OpenInvoice],
+	invoices: Iterable[OpenInvoice] | InvoiceIndex,
 	vouchers: Iterable[PostedVoucher],
 	parties: Iterable[PartyBankAccount],
 	settings: Settings,
 	others: Iterable[Candidate] = (),
+	strong_only: bool = False,
 ) -> tuple[Ranked, ...]:
-	"""All candidates of a row ranked together: invoices, vouchers and the transfer candidates of transfers.py."""
+	"""All candidates of a row ranked together: invoices, vouchers and the transfer candidates of transfers.py.
+	``invoices`` may be an InvoiceIndex of them; with ``strong_only`` only the strong candidates come back, and
+	the index is not asked for the invoices only the party's IBAN would bring."""
 	parties = tuple(parties)
+	if isinstance(invoices, InvoiceIndex):
+		invoices = invoices.pool(row, () if strong_only else parties_of_iban(row, parties))
+	if strong_only:
+		return tuple(
+			item
+			for item in candidates(
+				row, invoices=invoices, vouchers=vouchers, parties=parties, settings=settings, others=others
+			)
+			if not item.weak
+		)
 	return rank(
 		(
 			*invoice_candidates(row, invoices, parties, settings),

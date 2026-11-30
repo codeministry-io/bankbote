@@ -184,7 +184,15 @@ class ListTest(ReadingCase):
 		with mock.patch.object(reading, "MAX_ROWS", 2), mock.patch.object(reading, "MAX_INVOICES", 1):
 			value = self.rows(group="nothing_found")
 		self.assertEqual(codes(value["notes"]), ["too_many_rows", "too_many_invoices"])
-		self.assertEqual(len(value["rows"]), 2)
+		self.assertEqual(value["notes"][0]["params"], {"total": "3", "limit": "2"})
+		self.assertEqual((len(value["rows"]), value["total"]), (2, 3))
+
+	def test_the_counts_and_the_total_cover_the_whole_range(self):
+		for index in range(7):
+			s.bank_row(self.site.giro, -1.0 - index, description=f"Row {index}", days_ago=index * 30)
+		value = self.rows(from_date=str(s.day(400)))
+		self.assertEqual((value["total"], value["groups"][1]["count"]), (7, 7))
+		self.assertEqual(value["notes"], [])
 
 	def test_a_list_costs_the_same_number_of_queries_for_few_and_for_many_rows(self):
 		def queries() -> int:
@@ -937,3 +945,45 @@ class WeakCandidatesInASiteTest(ReadingCase):
 		fields = {field["fieldname"]: field for field in self.detail(name)["row"]["fields"]}
 		self.assertEqual(fields["bankbote_original_amount"]["value"], {"known": True, "value": ""})
 		self.assertEqual(fields["bankbote_original_amount"]["kind"], "amount")
+
+
+class AttachmentsInASiteTest(ReadingCase):
+	def test_the_file_of_a_candidate_and_the_print_of_a_reconciled_voucher(self):
+		invoice = s.sales_invoice(1190.0)
+		frappe.get_doc(
+			{
+				"doctype": "File",
+				"file_name": "invoice-original.pdf",
+				"attached_to_doctype": "Sales Invoice",
+				"attached_to_name": invoice,
+				"is_private": 1,
+				"content": helpers.make_pdf(),
+			}
+		).insert(ignore_permissions=True)
+		name = s.bank_row(self.site.giro, 1190.0, description=f"RE {invoice}", iban=data.CUSTOMER_IBAN)
+		payment = s.payment(self.site, 100.0, reference_no="P")
+		self.assign(name, "Payment Entry", payment)
+		detail = self.detail(name)
+		(original,) = detail["candidates"][0]["attachments"]
+		self.assertEqual(
+			(original["file_name"], original["kind"], original["mime_type"]),
+			("invoice-original.pdf", "original", "application/pdf"),
+		)
+		self.assertTrue(original["url"].startswith("/private/files/"))
+		self.assertGreater(original["size"], 0)
+		(printed,) = detail["vouchers"][0]["attachments"]
+		self.assertEqual((printed["kind"], printed["file_name"]), ("print", f"{payment}.pdf"))
+
+	def test_the_files_of_every_candidate_cost_one_query(self):
+		def queries(name: str) -> int:
+			self.detail(name)
+			with mock.patch.object(frappe.db, "sql", wraps=frappe.db.sql) as sql:
+				self.detail(name)
+			return sql.call_count
+
+		one = s.bank_row(self.site.giro, 1190.0, description="Payment")
+		s.sales_invoice(1190.0)
+		few = queries(one)
+		for _ in range(5):
+			s.sales_invoice(1190.0)
+		self.assertEqual(queries(one), few)

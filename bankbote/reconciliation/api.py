@@ -172,7 +172,13 @@ def release(bank_transaction: str) -> dict:
 
 
 @frappe.whitelist(methods=["POST"])
-def settle_duplicate(bank_transaction: str, decision: str) -> dict:
-	"""Settle a possible duplicate: "is_duplicate" or "not_a_duplicate"."""
+def settle_duplicate(bank_transaction: str, decision: str, reason: str | None = None) -> dict:
+	"""Settle a possible duplicate: "is_duplicate", with a reason, or "not_a_duplicate"."""
 	values = _row(bank_transaction, "write")
-	return posting.settle_duplicate(values.name, decision, proposals())
+	return posting.settle_duplicate(values.name, decision, proposals(), reason)
+
+
+@frappe.whitelist(methods=["GET"])
+def duplicate_options(bank_transaction: str) -> dict:
+	"""What settling a possible duplicate will do, in words, before the page asks the person."""
+	return posting.duplicate_options(_row(bank_transaction, "read"))

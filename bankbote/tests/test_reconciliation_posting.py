@@ -466,7 +466,10 @@ class ManyTest(PostingCase):
 			self.as_user(s.ACCOUNTANT, api.post_many, json.dumps([{}] * 101)), "too_many", "At most 100"
 		)
 		self.assert_refused(self.as_user(s.ACCOUNTANT, api.post_many, json.dumps({"a": 1})), "invalid_choice")
-		self.assertEqual(self.as_user(s.ACCOUNTANT, api.post_many, []), {"ok": True, "results": []})
+		self.assertEqual(
+			self.as_user(s.ACCOUNTANT, api.post_many, []),
+			{"ok": True, "results": [], "transit_changed": False},
+		)
 
 
 class UndoTest(PostingCase):
@@ -574,7 +577,10 @@ class VouchersOfTheRowTest(PostingCase):
 		self.assign(name, "Payment Entry", payment)
 		voucher = self.assert_posted(self.post(name, "bank_entry", {"account": self.site.rent}))["name"]
 		self.assertEqual(
-			self.detail(name)["vouchers"],
+			[
+				{key: item[key] for key in ("doctype", "name", "amount", "created_here")}
+				for item in self.detail(name)["vouchers"]
+			],
 			[
 				{"doctype": "Payment Entry", "name": payment, "amount": "100.00", "created_here": False},
 				{"doctype": "Journal Entry", "name": voucher, "amount": "200.00", "created_here": True},
@@ -689,9 +695,19 @@ class DraftHoldDuplicateTest(PostingCase):
 		first = s.bank_row(self.site.giro, -7.5, transaction_id="dup-2")
 		second = s.bank_row(self.site.giro, -7.5, transaction_id="dup-2")
 		with self.assertRaises(frappe.PermissionError):
-			self.as_user(s.ACCOUNTANT, api.settle_duplicate, second, "is_duplicate")
-		answer = self.as_user(helpers.MANAGER, api.settle_duplicate, second, "is_duplicate")
+			self.as_user(s.ACCOUNTANT, api.settle_duplicate, second, "is_duplicate", "Delivered twice")
+		self.assert_refused(
+			self.as_user(helpers.MANAGER, api.settle_duplicate, second, "is_duplicate", "  "),
+			"reason_missing",
+		)
+		answer = self.as_user(
+			helpers.MANAGER, api.settle_duplicate, second, "is_duplicate", "Delivered twice"
+		)
 		self.assertEqual(answer, {"ok": True, "row": None})
+		self.assertIn(
+			"Delivered twice",
+			frappe.db.get_value("Comment", {"reference_name": second, "comment_type": "Comment"}, "content"),
+		)
 		self.assertEqual(
 			frappe.db.get_value("Bank Transaction", second, ["docstatus", "status"]), (2, "Cancelled")
 		)
@@ -706,5 +722,62 @@ class DraftHoldDuplicateTest(PostingCase):
 		s.bank_row(self.site.giro, -7.5, transaction_id="dup-3")
 		self.assign(first, "Payment Entry", s.payment(self.site, 7.5, payment_type="Pay"))
 		self.assert_refused(
-			self.as_user(helpers.MANAGER, api.settle_duplicate, first, "is_duplicate"), "duplicate_reconciled"
+			self.as_user(helpers.MANAGER, api.settle_duplicate, first, "is_duplicate", "Twice"),
+			"duplicate_reconciled",
 		)
+
+
+class DuplicateOptionsTest(PostingCase):
+	def test_the_page_can_say_what_settling_will_do_before_it_does(self):
+		first = s.bank_row(self.site.giro, -7.5, transaction_id="dup-9")
+		second = s.bank_row(self.site.giro, -7.5, transaction_id="dup-9")
+		options = self.as_user(s.ACCOUNTANT, api.duplicate_options, second)
+		self.assertEqual((options["ok"], options["twins"], options["reason_required"]), (True, [first], True))
+		self.assertIn(second, options["is_duplicate"])
+		self.assertIn("cannot be restored", options["is_duplicate"])
+		self.assertIn(first, options["is_duplicate"])
+		self.assertIn(first, options["not_a_duplicate"])
+		alone = s.bank_row(self.site.giro, -7.5, transaction_id="dup-10")
+		self.assert_refused(
+			self.as_user(s.ACCOUNTANT, api.duplicate_options, alone), "not_a_possible_duplicate"
+		)
+
+
+class AfterAWriteTest(PostingCase):
+	def test_a_reconciled_row_is_in_no_group_and_the_transit_flag_says_whether_to_reload_the_header(self):
+		fee = s.bank_row(self.site.giro, -7.5)
+		answer = self.post(fee, "bank_fee")
+		self.assertEqual((answer["row"]["group"], answer["transit_changed"]), (None, False))
+		self.assertNotIn(
+			fee,
+			[
+				row["name"]
+				for group in ("candidate_found", "nothing_found")
+				for row in self.rows(group=group)["rows"]
+			],
+		)
+		out = s.bank_row(self.site.giro, -500.0)
+		answer = self.post(out, "transfer_leg")
+		self.assertTrue(answer["transit_changed"])
+		voucher = answer["voucher"]["name"]
+		undone = self.as_user(s.ACCOUNTANT, api.undo, out, "Journal Entry", voucher, "cancel", "Wrong")
+		self.assertEqual((undone["transit_changed"], undone["row"]["group"]), (True, "nothing_found"))
+		other = s.bank_row(self.site.giro, -7.5)
+		voucher = self.post(other, "bank_fee")["voucher"]["name"]
+		undone = self.as_user(s.ACCOUNTANT, api.undo, other, "Journal Entry", voucher, "cancel", "Wrong")
+		self.assertFalse(undone["transit_changed"])
+		rows = [s.bank_row(self.site.giro, -500.0), s.bank_row(self.site.giro, -2.0)]
+		items = []
+		for name, kind in zip(rows, ("transfer_leg", "bank_fee"), strict=True):
+			preview, version = self.shown(name, kind)
+			items.append(
+				{
+					"bank_transaction": name,
+					"kind": kind,
+					"choice": {},
+					"preview_digest": preview["preview_digest"],
+					"row_version": version,
+				}
+			)
+		self.assertTrue(self.as_user(s.ACCOUNTANT, api.post_many, json.dumps(items))["transit_changed"])
+		self.assertFalse(self.as_user(s.ACCOUNTANT, api.post_many, json.dumps([]))["transit_changed"])

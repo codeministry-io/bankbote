@@ -46,6 +46,7 @@ class KeysTest(TestCase):
 				"balance",
 				"leg",
 				"voucher",
+				"attachment",
 				"discount",
 				"discount_part",
 			},
@@ -157,7 +158,7 @@ class GroupsTest(TestCase):
 		self.assertEqual(value["notes"], [])
 
 	def test_the_list_with_a_note(self):
-		value = views.list_view([], [], [views.note("too_many_rows", limit="500")])
+		value = views.list_view([], [], [views.note("too_many_rows", total="612", limit="500")])
 		keys_of("list", value, self)
 		self.assertEqual(
 			value["notes"],
@@ -165,7 +166,7 @@ class GroupsTest(TestCase):
 				{
 					"code": "too_many_rows",
 					"template": views.TEMPLATES["too_many_rows"],
-					"params": {"limit": "500"},
+					"params": {"total": "612", "limit": "500"},
 				}
 			],
 		)
@@ -431,7 +432,10 @@ class RowVersionTest(TestCase):
 		keys_of("detail", value, self)
 		json.dumps(value)
 		self.assertEqual(
-			value["vouchers"],
+			[
+				{key: item[key] for key in ("doctype", "name", "amount", "created_here")}
+				for item in value["vouchers"]
+			],
 			[
 				{
 					"doctype": "Payment Entry",
@@ -1080,3 +1084,118 @@ class CandidateSplitTest(TestCase):
 	def test_strong_candidates(self):
 		self.assertTrue(views.has_strong(self.ranked(1, 5)))
 		self.assertFalse(views.has_strong(self.ranked(0, 5)))
+
+
+class GroupOfTheDetailTest(TestCase):
+	def detail(self, row, ranked=()):
+		return views.detail_view(
+			row,
+			account=data.GIRO,
+			ranked=ranked,
+			notes=(),
+			settings=SETTINGS,
+			proposal=False,
+			duplicate=False,
+		)
+
+	def test_the_detail_names_the_group_the_list_has_the_row_in(self):
+		strong = ranking.candidates(
+			data.row(), invoices=[data.sales_invoice()], vouchers=[], parties=data.PARTIES, settings=SETTINGS
+		)
+		self.assertEqual(self.detail(data.row(), strong)["group"], "candidate_found")
+		self.assertEqual(self.detail(data.row())["group"], "nothing_found")
+		self.assertEqual(self.detail(data.row(hold_note="x"))["group"], "held")
+		self.assertIsNone(self.detail(data.row(unallocated=0))["group"])
+
+
+class ListTotalTest(TestCase):
+	def test_the_list_says_how_many_rows_the_range_has(self):
+		value = views.list_view(views.groups([], with_proposals=False), [], total=7)
+		keys_of("list", value, self)
+		self.assertEqual(value["total"], 7)
+		self.assertEqual(views.list_view([], [])["total"], 0)
+
+
+class AttachmentsTest(TestCase):
+	"""The files of a candidate or a reconciled voucher the page shows next to the row: the newest first, at most
+	five; without one, the document's own print, flagged as a print and not the original."""
+
+	FILE = ("a1b2c3", "RE-2027-0003.pdf", "/private/files/RE-2027-0003.pdf", 48213)
+
+	def test_the_files_of_a_document(self):
+		files = [self.FILE, ("d4e5f6", "scan.JPG", "/files/scan.JPG", None)]
+		self.assertEqual(
+			views.attachments("Sales Invoice", "RE-2027-0003", files),
+			[
+				{
+					"name": "a1b2c3",
+					"file_name": "RE-2027-0003.pdf",
+					"url": "/private/files/RE-2027-0003.pdf",
+					"mime_type": "application/pdf",
+					"size": 48213,
+					"kind": "original",
+				},
+				{
+					"name": "d4e5f6",
+					"file_name": "scan.JPG",
+					"url": "/files/scan.JPG",
+					"mime_type": "image/jpeg",
+					"size": None,
+					"kind": "original",
+				},
+			],
+		)
+		self.assertEqual(tuple(views.attachments("Sales Invoice", "x", files)[0]), views.KEYS["attachment"])
+
+	def test_at_most_five(self):
+		files = [(f"f{n}", f"{n}.bin", f"/files/{n}.bin", 1) for n in range(7)]
+		found = views.attachments("Journal Entry", "ACC-JV-1", files)
+		self.assertEqual([item["name"] for item in found], ["f0", "f1", "f2", "f3", "f4"])
+		self.assertEqual(found[0]["mime_type"], "application/octet-stream")
+
+	def test_without_a_file_the_print_of_the_document(self):
+		self.assertEqual(
+			views.attachments("Purchase Invoice", "ACC-PINV-2027/1", []),
+			[
+				{
+					"name": "",
+					"file_name": "ACC-PINV-2027/1.pdf",
+					"url": "/api/method/frappe.utils.print_format.download_pdf?doctype=Purchase%20Invoice&name=ACC-PINV-2027%2F1",
+					"mime_type": "application/pdf",
+					"size": None,
+					"kind": "print",
+				}
+			],
+		)
+
+	def test_a_bank_transaction_has_none_here(self):
+		self.assertEqual(views.attachments("Bank Transaction", "ACC-BTN-1", [self.FILE]), [])
+
+	def test_the_candidates_and_vouchers_of_a_detail_carry_them(self):
+		ranked = ranking.candidates(
+			data.row(), invoices=[data.sales_invoice()], vouchers=[], parties=data.PARTIES, settings=SETTINGS
+		)
+		files = {("Sales Invoice", "RE-2027-0003"): [self.FILE]}
+		value = views.detail_view(
+			data.row(unallocated=100.0),
+			account=data.GIRO,
+			ranked=ranked,
+			notes=(),
+			settings=SETTINGS,
+			proposal=False,
+			duplicate=False,
+			vouchers=[("Payment Entry", "ACC-PAY-1", 1090.0, False)],
+			files=files,
+		)
+		self.assertEqual(value["candidates"][0]["attachments"][0]["name"], "a1b2c3")
+		self.assertEqual(value["vouchers"][0]["attachments"][0]["kind"], "print")
+		without = views.detail_view(
+			data.row(),
+			account=data.GIRO,
+			ranked=ranked,
+			notes=(),
+			settings=SETTINGS,
+			proposal=False,
+			duplicate=False,
+		)
+		self.assertEqual(without["candidates"][0]["attachments"][0]["kind"], "print")

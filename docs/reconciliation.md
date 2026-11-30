@@ -294,7 +294,7 @@ A company is read only when its settings are enabled; otherwise the methods refu
 
 | Fact | From the site |
 |---|---|
-| bank rows | submitted Bank Transactions of the company with an unallocated amount above 0, between the dates widened by the transfer window (so the counter leg of every listed row is there), at most 500 (note `too_many_rows`) |
+| bank rows | submitted Bank Transactions of the company with an unallocated amount above 0, between the dates widened by the transfer window (so the counter leg of every listed row is there), at most 5,000; beyond that the note `too_many_rows` says how many rows the range has (a count query) and that the list counts and shows the first 5,000 by bank date |
 | known and unknown | a field the site does not have, such as a field of the structured bank data on a site without it, is unknown ("Not known"); a field the site has without a value is known and empty |
 | own bank accounts | Bank Accounts of the company marked as company account, disabled ones included; an account whose Bank Account No begins with `PAYPAL:` is the balance at a payment service |
 | parties | Bank Accounts of enabled customers and suppliers whose IBAN is exactly a counterparty IBAN of the rows; one that names a company counts only for that company |
@@ -310,11 +310,11 @@ A company is read only when its settings are enabled; otherwise the methods refu
 
 ### `GET /api/method/bankbote.reconciliation.api.rows`
 
-Parameters: `company`, `from_date`, `to_date` (bank dates), optional `bank_account`, `search`, `group`, `start`. Returns the list view model (`groups`, `rows`, `notes`): every group with its count, and 50 rows of `group` from `start`, by default of the first group that has rows, ordered by bank date and name. `search` matches a row whose amount equals it exactly (a comma counts as decimal point) or whose description, reference, counterparty, party or name contains it, ignoring case. The counts follow the filters.
+Parameters: `company`, `from_date`, `to_date` (bank dates), optional `bank_account`, `search`, `group`, `start`. Returns the list view model (`groups`, `rows`, `notes`, `total`): every group with its count, the number of open rows of the range (`total`, of the bank account when one is chosen), and 50 rows of `group` from `start`, by default of the first group that has rows, ordered by bank date and then by name, oldest first; `start` pages through all of them. The counts cover every open row of the range: every row is ranked, through an index of the open invoices by number, amount, party and discount, so that a row is compared only with the invoices that can be its candidates, and for the group only the strong candidates are looked for. A reconciled row is never in the list. `search` matches a row whose amount equals it exactly (a comma counts as decimal point) or whose description, reference, counterparty, party or name contains it, ignoring case. The counts follow the filters.
 
 ### `GET /api/method/bankbote.reconciliation.api.row`
 
-Parameter: `bank_transaction`. Returns the detail view model with the ranked candidates and their reasons, the kinds of voucher without a candidate, the notes, the vouchers already reconciled with it (`vouchers`, each with `created_here`) and `row_version`.
+Parameter: `bank_transaction`. Returns the detail view model with the ranked candidates and their reasons, the kinds of voucher without a candidate, the notes, the vouchers already reconciled with it (`vouchers`, each with `created_here`), the group of the list the row is in now (`group`, `null` once it is reconciled, so the page drops it from the list), and `row_version`. Each candidate that is an invoice, Payment Entry or Journal Entry, and each reconciled voucher the person may read, carries its `attachments`: the files attached to it, newest first, at most five, each with file name, URL as Frappe serves it, mime type, size and the kind `original`; a document without a file gets its standard print as PDF through Frappe's `download_pdf`, of the kind `print`, which is not the original. Frappe serves a private file only to a person who may read the document. The files of all documents of a detail cost one query.
 
 ### `GET /api/method/bankbote.reconciliation.api.preview`
 
@@ -351,14 +351,14 @@ Each method costs a fixed number of database queries, whatever the number of row
 
 | Method | Queries |
 |---|---|
-| `rows` | 17 (one fewer per party type no row's IBAN belongs to; one more with a payment service account); with discount accounts in the settings, up to two more for the discount terms (one per kind of open invoice), and up to five more per kind of invoice with an invoice whose amount less its discount a row pays |
-| `row` | 19, plus one for each voucher already reconciled with the row; the same additions for discounts as `rows` |
+| `rows` | 17, one more (a count) when the range has more than 5,000 open rows (one fewer per party type no row's IBAN belongs to; one more with a payment service account); with discount accounts in the settings, up to two more for the discount terms (one per kind of open invoice), and up to five more per kind of invoice with an invoice whose amount less its discount a row pays |
+| `row` | 19 to 20, one of them for the attachments of every document, plus two for each voucher already reconciled with the row; the same additions for discounts as `rows` |
 | `preview` | 12 to 13; for `pay_invoices`, one more per kind of invoice chosen, and five more per kind with a chosen invoice with a discount term |
 | `transit` | 5 |
 
 The table of discount accounts costs one query in every method (the settings are read with it). The details of any number of invoices cost the same five queries per kind of invoice (`test_reconciliation_discount_site.py` checks that the list costs the same for 2 and for 12 rows paying an invoice less its discount).
 
-The candidates are compared in memory: every open row against every open invoice of its direction. With the limits of 500 rows and 2,000 invoices that is at most a million comparisons of a few tokens; a company with that many open items narrows the date range or sets invoice patterns.
+The candidates are compared in memory, each row only with the invoices the index gives it. On a test site with 1,500 open rows and 1,500 open invoices, the list took about 0.15 s for two months (226 rows) and 0.36 s for 400 days (1,500 rows), and a detail about 0.05 s; before the index, the same list for 400 days took about 4.2 s.
 
 ## Rule proposals
 
@@ -476,6 +476,8 @@ Steps 4 to 6 run in a savepoint: a refusal or an error rolls back the voucher an
 
 **Periods:** the posting date is always the bank date. A date in a frozen or closed period is refused with the reason, by the same three locks ERPNext applies: the company's freezing date, the last Period Closing Voucher and a closed Accounting Period ([assumptions](app.md#what-the-reconciliation-workbench-assumes-about-erpnext)).
 
+Every answer of `post`, `post_many` and `undo` carries `transit_changed`: true when a voucher posted or cancelled has a line on the transit account, so the page fetches `transit` again for its header.
+
 `post_many(items)` takes at most 100 items of the same shape as `post` and answers `{"ok": true, "results": [{bank_transaction, ok, voucher | reason + message}, …]}`; each item is checked and posted on its own, in its own savepoint, and an item the person may not post is `not_permitted`.
 
 | `reason` of a write | When |
@@ -505,7 +507,8 @@ Steps 4 to 6 run in a savepoint: a refusal or an error rolls back the voucher an
 
 - `draft(bank_transaction, kind, choice)` → `{"ok": true, "doctype", "name"}`: the voucher of the kind as a draft, with the row as its reference, the bank date and the remark; the page opens it in the full form. The draft **reserves** the row until it is submitted (then it is the first candidate, "names this bank transaction") or deleted. `bank_entry` with an empty choice drafts a Bank Entry with only the line on the bank's ledger account over the unallocated amount, for the person to complete; ERPNext checks the balance of a Journal Entry only on submit. A draft is made also in a closed period, because the person can change the date in the form; a held, reserved or duplicate row is refused. `assign_voucher` cannot be drafted.
 - `hold(bank_transaction, note)` assigns the row to the person with Frappe's own assignment (a ToDo) with the note; `release(bank_transaction)` closes every open assignment on it. No field of the app.
-- `settle_duplicate(bank_transaction, decision)`: `is_duplicate` cancels the row, which ERPNext offers for a Bank Transaction and which takes it out of every list, with a comment that names its twins; it needs the right to cancel bank transactions (Accounts Manager; Accounts User has none) and a row without any voucher. The answer is `{"ok": true, "row": null}`, because a cancelled row has no detail. `not_a_duplicate` tags the row `Not a duplicate`, Frappe's own mark that anyone sees in the desk and can remove to flag the row again, with a comment that names the twins; a tagged row no longer counts as a duplicate of anything.
+- `GET duplicate_options(bank_transaction)` → `{"ok": true, "twins", "reason_required": true, "is_duplicate", "not_a_duplicate"}`: the other rows with its transaction id and, in the person's language, what each decision will do, for the page to ask before it settles ("Bank transaction … will be cancelled as a duplicate of … It disappears from every list and cannot be restored from the workbench; … stays.").
+- `settle_duplicate(bank_transaction, decision, reason)`: `is_duplicate` needs a reason (`reason_missing` otherwise), which the comment on the cancelled row keeps; it cancels the row, which ERPNext offers for a Bank Transaction and which takes it out of every list, with a comment that names its twins; it needs the right to cancel bank transactions (Accounts Manager; Accounts User has none) and a row without any voucher. The answer is `{"ok": true, "row": null}`, because a cancelled row has no detail. `not_a_duplicate` tags the row `Not a duplicate`, Frappe's own mark that anyone sees in the desk and can remove to flag the row again, with a comment that names the twins; a tagged row no longer counts as a duplicate of anything.
 
 ## How it is built
 
