@@ -223,6 +223,17 @@ ROWS = (
 		counterparty_iban=data.OTHER_IBAN,
 		transaction_id="b1-r-0016",
 	),
+	data.row(
+		name="ACC-BTN-2027-00017",
+		date=date(2027, 1, 27),
+		deposit=0.0,
+		withdrawal=50.0,
+		unallocated=50.0,
+		description="Refund",
+		counterparty_name="Example Customer",
+		counterparty_iban=data.CUSTOMER_IBAN,
+		transaction_id="b1-r-0017",
+	),
 )
 PROPOSALS = frozenset({"ACC-BTN-2027-00011"})
 ROW_VERSION = "2027-01-31 10:00:00.000000"
@@ -292,7 +303,12 @@ def _ranked(row):
 		names=NAMES,
 	)
 	several = NAMES.note(row)
-	return ranked, (*found.notes, *((several,) if several else ()))
+	notes = (*found.notes, *((several,) if several else ()))
+	if not ranked:
+		# What was looked for and not found, as the server says it for a row without a candidate.
+		index = ranking.InvoiceIndex(INVOICES + NAME_INVOICES, SETTINGS)
+		notes = (*notes, *ranking.explain(row, index, data.PARTIES, NAMES))
+	return ranked, notes
 
 
 def _discounted() -> dict:
@@ -311,12 +327,6 @@ def samples() -> dict:
 		ranked, notes = _ranked(row)
 		proposal = row.name in PROPOSALS
 		duplicate = row.name in duplicates
-		state = views.row_state(row, proposal=proposal)
-		code = views.row_group(state, has_candidates=bool(ranked))
-		codes.append(code)
-		rows.setdefault(code, []).append(
-			views.row_view(row, account=_account(row), proposal=proposal, duplicate=duplicate)
-		)
 		details[row.name] = views.detail_view(
 			row,
 			account=_account(row),
@@ -329,6 +339,18 @@ def samples() -> dict:
 			vouchers=VOUCHERS.get(row.name, ()),
 			files=FILES,
 			documents=DOCUMENTS,
+		)
+		# The group as the server reads it from the detail, so list, row and detail agree.
+		code = details[row.name]["group"]
+		codes.append(code)
+		rows.setdefault(code, []).append(
+			views.row_view(
+				row,
+				account=_account(row),
+				proposal=proposal,
+				duplicate=duplicate,
+				has_candidates=code == views.CANDIDATE_FOUND,
+			)
 		)
 	supplier_row = ROWS[1]
 	passed = [
@@ -366,7 +388,7 @@ def samples() -> dict:
 				f"pay:{row.name}": views.shown(
 					views.payment_preview(row, allocation.allocate(row, [invoice]), data.GIRO), passed
 				)
-				for row, invoice in zip(ROWS[-4:], (*NAME_INVOICES, NAME_INVOICES[0]), strict=True)
+				for row, invoice in zip(ROWS[-5:-1], (*NAME_INVOICES, NAME_INVOICES[0]), strict=True)
 			},
 			"bank_fee": views.shown(
 				views.bank_entry_preview(

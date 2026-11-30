@@ -31,8 +31,8 @@
 					<dd>{{ candidate.name }}</dd>
 					<dt>{{ __("Party") }}</dt>
 					<dd>{{ candidate.party_name || candidate.party }}</dd>
-					<dt>{{ __("Date") }}</dt>
-					<dd>{{ date_text(candidate.date) }}</dd>
+					<dt>{{ __("Dates") }}</dt>
+					<dd>{{ candidate_dates(candidate) }}</dd>
 					<dt>{{ __("Amount") }}</dt>
 					<dd class="bankbote-amount">{{ money(candidate.amount, row.currency) }}</dd>
 				</dl>
@@ -45,7 +45,7 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from "vue";
 import { useStore } from "../store.js";
-import { date_text, fact_text, money, signed_money } from "../format.js";
+import { candidate_dates, date_text, fact_text, money, signed_money } from "../format.js";
 import DocumentView from "./DocumentView.vue";
 
 const store = useStore();

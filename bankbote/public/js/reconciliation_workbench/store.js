@@ -345,16 +345,18 @@ const store = reactive({
 
 	// keep: the row to select again; with force also when it is no longer in this group, such as a row taken up
 	// again. fallback: the row to select when keep is gone, such as the next row after a stale one.
-	async load_rows({ start = 0, append = false, keep = null, force = false, fallback = null } = {}) {
+	async load_rows({ start = 0, append = false, keep = null, force = false, fallback = null, pin = true } = {}) {
 		this.list_state = "loading";
-		const args = { ...this.filters(), group: this.group, start };
+		const args = { ...this.filters(), group: this.group, start, selected: this.selected };
+		const before = this.rows.map((row) => row.name).indexOf(this.selected);
 		try {
 			const list = await read("rows", args);
 			if (append && this.list) {
-				this.list = { groups: list.groups, rows: [...this.list.rows, ...list.rows] };
+				this.list = { ...list, rows: [...this.list.rows, ...list.rows] };
 			} else {
 				this.list = list;
 				this.start = start;
+				if (pin) this.pin_selected(list.selected, before);
 			}
 			if (append) this.start = start;
 			const first = this.first_group_with_rows();
@@ -390,10 +392,19 @@ const store = reactive({
 		this.clear_detail();
 	},
 
-	// A row that is no longer in the group on screen, such as one reconciled meanwhile, leaves the list.
-	drop_if_moved(name, group) {
-		if (!this.list || group === undefined || group === this.group) return;
-		this.list.rows = this.list.rows.filter((row) => row.name !== name);
+	// The open row stays where it was in the list while the person works on it, also when it now belongs to
+	// another group, which it shows; when the server says it is no open row of the filters any more, the page
+	// forgets it.
+	pin_selected(selected, before) {
+		if (!this.selected) return;
+		if (selected === null) {
+			if (!this.requested) this.selected = null;
+			return;
+		}
+		if (!selected || this.list.rows.some((row) => row.name === selected.name)) return;
+		const rows = this.list.rows.slice();
+		rows.splice(Math.max(0, Math.min(before, rows.length)), 0, selected);
+		this.list.rows = rows;
 	},
 
 	point_at(candidate) {
@@ -441,7 +452,8 @@ const store = reactive({
 		if (code === this.group) return;
 		this.group = code;
 		this.marked = [];
-		this.load_rows({ start: 0 });
+		// Opening another group leaves the row: it is not kept in a group it does not belong to.
+		this.load_rows({ start: 0, pin: false });
 	},
 
 	load_more() {
@@ -479,7 +491,6 @@ const store = reactive({
 			if (this.selected !== name) return;
 			this.detail = detail;
 			this.detail_state = "ready";
-			this.drop_if_moved(name, detail.group);
 			if (detail.row.state === "proposal" && this.provider.available) this.load_proposal(name);
 			this.preview_suggestion();
 		} catch (error) {
@@ -530,7 +541,7 @@ const store = reactive({
 			if (!first) return false;
 			if (first !== this.group || !this.rows.length) {
 				this.group = first;
-				this.load_rows({ start: 0 });
+				this.load_rows({ start: 0, pin: false });
 				return true;
 			}
 			if (!this.rows.some((row) => row.name === this.selected)) this.open(this.rows[0].name);

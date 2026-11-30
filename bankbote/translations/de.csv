@@ -554,3 +554,11 @@ for {0},zu {0}
 "{0} checks passed, {1} against","{0} Prüfungen bestanden, {1} dagegen"
 "{0} checks passed, {1} against, {2} not evaluated","{0} Prüfungen bestanden, {1} dagegen, {2} nicht bewertet"
 "{0} checks passed, {1} not evaluated","{0} Prüfungen bestanden, {1} nicht bewertet"
+Dated after the payment,Nach der Zahlung datiert
+Dates,Daten
+Now in: {0},Jetzt in: {0}
+Opening item,Eröffnungsposten
+Proposal waiting,Vorschlag wartet
+due {0},fällig {0}
+invoice of {0},Rechnung vom {0}
+posted {0},gebucht {0}
