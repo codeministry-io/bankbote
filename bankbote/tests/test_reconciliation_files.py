@@ -28,7 +28,7 @@ FIELDS = {
 	"cash_accounting": ("Check", None),
 }
 DISCOUNT_FIELDS = {
-	"side": ("Select", "Granted\nReceived"),
+	"side": ("Select", "Granted to customers\nReceived from suppliers"),
 	"match_by": ("Select", "Tax Account\nAccount Without Tax"),
 	"tax_account": ("Link", "Account"),
 	"rate": ("Percent", None),
@@ -251,7 +251,11 @@ class DiscountAccountDefinitionTest(TestCase):
 				"tax_account": (tax, tax, 0),
 				"rate": (tax, None, 0),
 				"item_account": (without, without, 0),
-				"use_item_account": ("eval:doc.side=='Received' && doc.match_by=='Tax Account'", None, 0),
+				"use_item_account": (
+					"eval:doc.side=='Received from suppliers' && doc.match_by=='Tax Account'",
+					None,
+					0,
+				),
 				"discount_account": ("eval:!doc.use_item_account", "eval:!doc.use_item_account", 0),
 				"note": (None, None, 0),
 			},
@@ -304,7 +308,8 @@ class DiscountSectionTest(TestCase):
 				self.assertIn(f'set_query("{field}","discount_accounts"', self.script)
 		self.assertIn('root_type:["in",["Asset","Liability"]]', self.script)
 		self.assertIn('account_type:["notin",["Bank","Cash","Receivable","Payable"]]', self.script)
-		self.assertIn('root_type:row.side==="Received"?"Expense":"Income"', self.script)
+		self.assertIn('constRECEIVED="Receivedfromsuppliers";', self.script)
+		self.assertIn('root_type:row.side===RECEIVED?"Expense":"Income"', self.script)
 		self.assertIn('root_type:["in",["Income","Expense"]]', self.script)
 		self.assertIn('account_type:["notin",["Tax","Bank","Cash","Receivable","Payable"]]', self.script)
 		self.assertEqual(self.script.count("company:frm.doc.company"), 5)

@@ -188,7 +188,7 @@ class ReconciliationDiscountAccountsTest(IntegrationTestCase):
 
 	def granted(self, **values) -> dict:
 		return {
-			"side": "Granted",
+			"side": "Granted to customers",
 			"match_by": "Tax Account",
 			"tax_account": self.accounts.output_19,
 			"discount_account": self.accounts.granted_19,
@@ -208,7 +208,7 @@ class ReconciliationDiscountAccountsTest(IntegrationTestCase):
 				item_account=self.accounts.supply,
 			),
 			{
-				"side": "Received",
+				"side": "Received from suppliers",
 				"match_by": "Tax Account",
 				"tax_account": self.accounts.reverse_charge,
 				"discount_account": self.accounts.granted_19,
@@ -222,9 +222,9 @@ class ReconciliationDiscountAccountsTest(IntegrationTestCase):
 				for row in doc.discount_accounts
 			],
 			[
-				("Granted", self.accounts.output_19, None, self.accounts.granted_19, 0),
-				("Granted", None, self.accounts.supply, self.accounts.granted_19, 0),
-				("Received", self.accounts.reverse_charge, None, None, 1),
+				("Granted to customers", self.accounts.output_19, None, self.accounts.granted_19, 0),
+				("Granted to customers", None, self.accounts.supply, self.accounts.granted_19, 0),
+				("Received from suppliers", self.accounts.reverse_charge, None, None, 1),
 			],
 		)
 		self.assertEqual(doc.cash_accounting, 1)
@@ -275,14 +275,14 @@ class ReconciliationDiscountAccountsTest(IntegrationTestCase):
 		)
 
 	def test_propose_fills_from_the_numbers_and_lists_what_is_missing(self):
-		existing = frappe.as_json([["Received", self.accounts.reverse_charge]])
+		existing = frappe.as_json([["Received from suppliers", self.accounts.reverse_charge]])
 		answer = frappe.call(PROPOSE, company=NORTH, existing=existing)
 		self.assertEqual(answer["chart"], "SKR03")
 		self.assertEqual(
 			answer["rows"],
 			[
 				{
-					"side": "Granted",
+					"side": "Granted to customers",
 					"match_by": "Tax Account",
 					"tax_account": self.accounts.output_19,
 					"item_account": "",
