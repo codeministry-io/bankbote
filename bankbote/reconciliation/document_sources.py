@@ -74,8 +74,8 @@ def _cache() -> dict:
 class Budget:
 	"""What one detail may still read: documents whose files and providers are looked at, and files."""
 
-	documents: int = MAX_DOCUMENTS
-	files: int = MAX_FILES
+	documents: int = dataclasses.field(default_factory=lambda: MAX_DOCUMENTS)
+	files: int = dataclasses.field(default_factory=lambda: MAX_FILES)
 
 
 # ---------------------------------------------------------------------------------------------------------------
