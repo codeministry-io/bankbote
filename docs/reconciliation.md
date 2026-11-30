@@ -245,12 +245,9 @@ In each, the party's account is credited (received) or debited (paid) with the f
 
 ### What ERPNext shows afterwards
 
-When the Payment Entry is submitted, ERPNext works out for the payment schedule of the invoice how much of it was discount. It counts as discount only deduction lines on the company's Default Payment Discount Account, its round-off account and the tax accounts of the invoice (`payment_entry.py:1107-1108`). The net part on a discount account per rate is not counted. So, in example 1:
+The invoice is paid: its outstanding amount is 0 and its status *Paid*, the General Ledger and the tax are as in the examples. The **payment schedule** of the invoice is not touched: ERPNext updates a term only for a reference of the Payment Entry that names it (`payment_entry.py:936-937`), and the references of the workbench name no payment term, for any payment. So the term keeps its *Outstanding* and shows no *Paid Amount* and no *Discounted Amount*; a report that reads the payment schedule, such as Accounts Receivable based on payment terms, shows the term as open although the invoice is paid.
 
-- the **payment schedule** of the invoice shows a *Discounted Amount* of 3.80 instead of 23.80, and a *Paid Amount* of 1,186.20 instead of 1,166.20;
-- the report **Accounts Receivable** (or Payable) shows the same split between paid and discounted.
-
-The outstanding amount (0), the general ledger and the tax are right; only this split is off. When the discount account of the most common rate is also the company's Default Payment Discount Account, the invoices of that rate show the split correctly.
+Naming the term would not help: ERPNext would then count as discount only deduction lines on the company's Default Payment Discount Account, its round-off account and the tax accounts of the invoice (`payment_entry.py:1107-1108`), so the net part on the discount account of a rate would count as paid (example 1: *Discounted Amount* 3.80 instead of 23.80, *Paid Amount* 1,186.20 instead of 1,166.20). There is no way to make the schedule right without changing ERPNext or writing its fields directly, so the workbench leaves it, as the test in a site shows.
 
 ## Permissions
 
