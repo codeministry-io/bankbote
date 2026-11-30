@@ -294,7 +294,7 @@ class PostedTest(TestCase):
 				first["unit_price"],
 				first["line_net"],
 			),
-			("1", "Consulting", "10.0", "Hour", "100.00", "1000.00"),
+			("1", "Consulting", "10", "Hour", "100.00", "1000.00"),
 		)
 		self.assertEqual((second["item"], second["unit_price"], second["quantity"]), ("BOOK", "0.125", "1"))
 		self.assertEqual(
