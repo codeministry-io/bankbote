@@ -38,7 +38,7 @@ from bankbote.reconciliation.facts import (
 	has_value,
 	is_known,
 )
-from bankbote.reconciliation.ranking import Ranked, Reason
+from bankbote.reconciliation.ranking import KINDS_OF_INVOICE, Ranked, Reason
 from bankbote.reconciliation.transfers import Leg
 
 OPEN = "open"
@@ -113,6 +113,7 @@ TOO_MANY_INVOICES = "too_many_invoices"
 TOO_MANY_DISCOUNTS = "too_many_discounts"
 TOO_MANY_VOUCHERS = "too_many_vouchers"
 TOO_MANY_LEGS = "too_many_legs"
+PROPOSALS_INCOMPLETE = "proposals_incomplete"
 
 # The checks of a preview and the outcomes of each; the first outcome of a check is the one that lets it pass.
 PERIOD = "period"
@@ -162,6 +163,10 @@ TEMPLATES = {
 		"There are more than {limit} uncleared payments and journal entries around this date, so some may be "
 		"missing among the candidates. Reconcile the older ones first."
 	),
+	PROPOSALS_INCOMPLETE: (
+		"The app that provides rule proposals could not answer for {count} bank transactions; they are shown "
+		"without a proposal."
+	),
 	TOO_MANY_LEGS: "Only the latest {limit} entries on the transit account are checked for open legs.",
 	PERIOD_OPEN: "The bank date {date} is in an open period.",
 	ACCOUNTS_FROZEN: (
@@ -203,6 +208,8 @@ TEXTS = tuple(
 			POSSIBLE_DUPLICATE,
 			OUTSTANDING_AMOUNT,
 			*TEMPLATES.values(),
+			# The values of the parameter kind of the notes of ranking.explain, which the page translates too.
+			*KINDS_OF_INVOICE.values(),
 		)
 	)
 )
@@ -277,14 +284,20 @@ class RowView:
 	payment_service: bool
 	service_fee: bool
 	actions: list[str]
+	group: str | None
+	has_proposal: bool
 
 
 @dataclass(frozen=True)
 class ListView:
+	"""``selected`` is the row view of the row the person has open, wherever it is, or None; a plain object so
+	that a page that does not show it yet keeps its contract."""
+
 	groups: list[GroupView]
 	rows: list[RowView]
 	notes: list[SentenceView]
 	total: int
+	selected: dict | None
 
 
 @dataclass(frozen=True)
@@ -295,6 +308,10 @@ class CandidateView:
 	doctype: str
 	name: str
 	date: str
+	posting_date: str
+	invoice_date: str
+	due_date: str
+	opening: bool
 	amount: str
 	party_type: str
 	party: str
@@ -609,7 +626,14 @@ def _fields(row: BankRow) -> list[FieldView]:
 	return found
 
 
-def _row(row: BankRow, account: OwnBankAccount | None, *, proposal: bool, duplicate: bool) -> RowView:
+def _row(
+	row: BankRow,
+	account: OwnBankAccount | None,
+	*,
+	proposal: bool,
+	duplicate: bool,
+	has_candidates: bool = False,
+) -> RowView:
 	state = row_state(row, proposal=proposal)
 	iban = row.counterparty_iban
 	if has_value(iban):
@@ -644,18 +668,36 @@ def _row(row: BankRow, account: OwnBankAccount | None, *, proposal: bool, duplic
 		payment_service=account is not None and account.is_payment_service,
 		service_fee=is_service_fee(row, account),
 		actions=actions(state, duplicate=duplicate),
+		group=row_group(state, has_candidates=has_candidates),
+		has_proposal=proposal,
 	)
 
 
-def row_view(row: BankRow, *, account: OwnBankAccount | None, proposal: bool, duplicate: bool) -> dict:
+def row_view(
+	row: BankRow,
+	*,
+	account: OwnBankAccount | None,
+	proposal: bool,
+	duplicate: bool,
+	has_candidates: bool = False,
+) -> dict:
 	"""A row as the list and the detail show it. ``suggested_party`` is the party ERPNext's own matching set; it is
-	shown, never a reason."""
-	return _plain(_row(row, account, proposal=proposal, duplicate=duplicate))
+	shown, never a reason. ``group`` is the group of the list the row is in (by its state and whether it has a
+	strong candidate), ``has_proposal`` whether the provider has an open proposal for it, also when it is held or
+	reserved and so in another group."""
+	return _plain(_row(row, account, proposal=proposal, duplicate=duplicate, has_candidates=has_candidates))
 
 
-def list_view(groups: list[dict], rows: list[dict], notes: Sequence[dict] = (), total: int = 0) -> dict:
-	"""``total`` is the number of open rows in the chosen range, also beyond what the list counted."""
-	return {"groups": groups, "rows": rows, "notes": list(notes), "total": total}
+def list_view(
+	groups: list[dict],
+	rows: list[dict],
+	notes: Sequence[dict] = (),
+	total: int = 0,
+	selected: dict | None = None,
+) -> dict:
+	"""``total`` is the number of open rows that pass the filters, search included, also beyond what the list
+	counted; ``selected`` the row view of the open row the person has selected, or None."""
+	return {"groups": groups, "rows": rows, "notes": list(notes), "total": total, "selected": selected}
 
 
 # The documents whose files the page shows, and how many of the files of one.
@@ -801,6 +843,10 @@ def _candidate(item: Ranked, files: Mapping | None = None, documents: Mapping | 
 		doctype=candidate.doctype,
 		name=candidate.name,
 		date=candidate.date.isoformat(),
+		posting_date=candidate.date.isoformat(),
+		invoice_date=candidate.invoice_date.isoformat() if candidate.invoice_date else "",
+		due_date=candidate.due_date.isoformat() if candidate.due_date else "",
+		opening=candidate.opening,
 		amount=money.text(candidate.amount),
 		party_type=candidate.party_type,
 		party=candidate.party,
@@ -879,8 +925,9 @@ def detail_view(
 	``vouchers`` are (doctype, name, allocated amount, created here) of the vouchers reconciled with the row;
 	``files`` the files of the documents by (doctype, name), newest first; ``documents`` the fields read of those
 	without a file, for the facts of their print."""
-	view = _row(row, account, proposal=proposal, duplicate=duplicate)
 	strong = [item for item in ranked if not item.weak]
+	view = _row(row, account, proposal=proposal, duplicate=duplicate, has_candidates=bool(strong))
+	ranked = [*strong, *(item for item in ranked if item.weak)]
 	shown = min(len(strong), SHOWN_CANDIDATES)
 	return _plain(
 		DetailView(
@@ -907,7 +954,7 @@ def detail_view(
 				for doctype, name, amount, created_here in vouchers
 			],
 			row_version=row_version,
-			group=row_group(view.state, has_candidates=bool(strong)),
+			group=view.group,
 		)
 	)
 

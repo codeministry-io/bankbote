@@ -1082,3 +1082,49 @@ class NamesInASiteTest(ReadingCase):
 		self.assertEqual((first["name"], first["unique"]), (invoice, True))
 		(row,) = self.rows(group="candidate_found")["rows"]
 		self.assertEqual(row["name"], name)
+
+
+class WalkThroughTest(ReadingCase):
+	def test_the_total_follows_the_search(self):
+		for n in range(4):
+			s.bank_row(self.site.giro, -10.0 - n, description=f"Rent {n}")
+		s.bank_row(self.site.giro, -99.0, description="Insurance")
+		value = self.rows(search="insurance")
+		self.assertEqual((value["total"], sum(group["count"] for group in value["groups"])), (1, 1))
+		self.assertEqual(self.rows()["total"], 5)
+
+	def test_the_selected_row_comes_with_the_list_wherever_it_is(self):
+		held = s.bank_row(self.site.giro, -10.0, description="Wait")
+		assign_to.add(
+			{"assign_to": [s.ACCOUNTANT], "doctype": "Bank Transaction", "name": held, "description": "x"}
+		)
+		s.bank_row(self.site.giro, -11.0, description="Other")
+		value = self.rows(group="nothing_found", selected=held)
+		self.assertEqual((value["selected"]["name"], value["selected"]["group"]), (held, "held"))
+		self.assertNotIn(held, [row["name"] for row in value["rows"]])
+		self.assertIsNone(self.rows(selected="ACC-BTN-0000-00000")["selected"])
+		self.assertIsNone(self.rows(selected=held, search="Other")["selected"])
+		done = s.bank_row(self.site.giro, 50.0)
+		self.assign(done, "Payment Entry", s.payment(self.site, 50.0, reference_no="P"))
+		self.assertIsNone(self.rows(selected=done)["selected"])
+
+	def test_a_candidate_labels_its_dates_and_an_opening_item(self):
+		bill = s.purchase_invoice(595.0, bill_no="4711", bill_date=s.day(400), days_ago=20)
+		# Marked as ERPNext's opening tool marks one; posting an opening item here would need opening accounts.
+		frappe.db.set_value("Purchase Invoice", bill, "is_opening", "Yes")
+		name = s.bank_row(self.site.giro, -595.0, description="4711", iban=data.SUPPLIER_IBAN)
+		(candidate,) = [item for item in self.detail(name)["candidates"] if item["name"] == bill]
+		self.assertEqual(
+			(candidate["posting_date"], candidate["invoice_date"], candidate["opening"]),
+			(str(s.day(20)), str(s.day(400)), True),
+		)
+
+	def test_nothing_found_says_what_was_looked_for(self):
+		s.sales_invoice(77.0)
+		name = s.bank_row(self.site.giro, 12.0, description="Payment", iban=data.CUSTOMER_IBAN)
+		detail = self.detail(name)
+		self.assertIn("no_open_item_of_this_amount", codes(detail["notes"]))
+		unknown = s.bank_row(
+			self.site.giro, 12.0, description="Payment", iban=data.OTHER_IBAN, name="Nobody Known"
+		)
+		self.assertIn("no_party", codes(self.detail(unknown)["notes"]))
