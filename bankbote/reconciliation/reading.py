@@ -10,7 +10,7 @@ row twice. Each list or detail costs a fixed number of queries, whatever the num
 each query bounded and say so in a note when they cut something off."""
 
 import html
-from collections.abc import Callable, Collection, Iterable, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import date, timedelta
 from decimal import Decimal
@@ -1191,6 +1191,7 @@ def detail_of(values: dict, proposals: Proposals = NO_PROPOSALS) -> dict:
 		for doctype, name, _amount, _here in vouchers
 		if frappe.has_permission(doctype, "read", doc=name)
 	]
+	found_files = files(documents)
 	detail = views.detail_view(
 		row,
 		account=site.account(row.bank_account),
@@ -1201,7 +1202,8 @@ def detail_of(values: dict, proposals: Proposals = NO_PROPOSALS) -> dict:
 		duplicate=row.name in found.duplicates,
 		row_version=str(values.modified),
 		vouchers=vouchers,
-		files=files(documents),
+		files=found_files,
+		documents=printed_documents(documents, found_files),
 	)
 	return detail | {"notes": [*site.notes, *detail["notes"]]}
 
@@ -1232,6 +1234,41 @@ def files(
 			found.setdefault(key, []).append(
 				(file.name, file.file_name or file.name, file.file_url or "", file.file_size or None)
 			)
+	return found
+
+
+# The field of each document that holds the currency of the amounts among its facts; a Journal Entry books in the
+# currency of its company.
+FACT_CURRENCY = {
+	views.SALES_INVOICE: "currency",
+	views.PURCHASE_INVOICE: "currency",
+	views.PAYMENT_ENTRY: "paid_from_account_currency",
+	views.JOURNAL_ENTRY: "company",
+}
+
+
+def printed_documents(
+	documents: Sequence[tuple[str, str]],
+	found_files: Mapping[tuple[str, str], Sequence],
+) -> dict[tuple[str, str], dict]:
+	"""The fields of the documents the page shows as a print, those without a file, for the facts above the print:
+	one query per kind of document. The documents are the ones ``files`` was given."""
+	wanted: dict[str, set[str]] = {}
+	for doctype, name in documents:
+		if doctype in views.DOCUMENTS and (doctype, name) not in found_files:
+			wanted.setdefault(doctype, set()).add(name)
+	found = {}
+	for doctype, names in wanted.items():
+		fieldnames = [fieldname for fieldname, _label, _kind in views.DOCUMENT_FACTS[doctype]]
+		for values in frappe.get_all(
+			doctype,
+			filters={"name": ["in", sorted(names)]},
+			fields=["name", FACT_CURRENCY[doctype], *fieldnames],
+		):
+			currency = values.pop(FACT_CURRENCY[doctype])
+			if doctype == views.JOURNAL_ENTRY:
+				currency = frappe.get_cached_value("Company", currency, "default_currency")
+			found[(doctype, values.pop("name"))] = {**values, "currency": currency or ""}
 	return found
 
 

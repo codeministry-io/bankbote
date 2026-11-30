@@ -38,6 +38,16 @@
 				<span class="bankbote-muted">{{ size_text(current) }}</span>
 				<a :href="current.url" target="_blank" rel="noopener">{{ __("Open in a new tab") }}</a>
 			</p>
+			<dl
+				v-if="facts_of(current).length"
+				class="bankbote-fact-list bankbote-print-facts"
+				:aria-label="__('Facts of the document')"
+			>
+				<template v-for="field in facts_of(current)" :key="field.fieldname">
+					<dt>{{ __(field.label) }}</dt>
+					<dd :class="{ unknown: !is_known(field.value) }">{{ field_text(field, current) }}</dd>
+				</template>
+			</dl>
 			<!-- The browser's own viewer; a new address replaces the frame, which stops loading the old one. -->
 			<iframe
 				v-if="is_pdf(current)"
@@ -65,6 +75,7 @@
 <script setup>
 import { computed } from "vue";
 import { useStore } from "../store.js";
+import { date_text, fact_text, is_known, money } from "../format.js";
 
 const store = useStore();
 
@@ -83,6 +94,18 @@ function is_image(attachment) {
 
 function label(attachment) {
 	return attachment.kind === "print" ? __("Print copy") : attachment.file_name;
+}
+
+// A print shows what the original would: the facts of its document, which the generic print partly leaves out.
+function facts_of(attachment) {
+	return attachment.kind === "print" ? attachment.facts || [] : [];
+}
+
+function field_text(field, attachment) {
+	if (!is_known(field.value)) return fact_text(field.value);
+	if (field.kind === "amount") return money(field.value.value, attachment.currency);
+	if (field.kind === "date") return date_text(field.value.value);
+	return field.value.value;
 }
 
 function size_text(attachment) {
@@ -123,6 +146,14 @@ function size_text(attachment) {
 	flex-wrap: wrap;
 	gap: var(--margin-xs);
 	align-items: center;
+}
+
+.bankbote-print-facts {
+	margin: 0;
+	padding: var(--padding-sm);
+	border: 1px solid var(--border-color);
+	border-radius: var(--border-radius-sm);
+	background: var(--subtle-fg);
 }
 
 .bankbote-file-line {

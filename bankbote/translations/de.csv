@@ -477,6 +477,15 @@ More ({0}),Weitere ({0})
 Next file of the document,Nächste Datei des Dokuments
 No document is attached to {0}.,An {0} hängt kein Dokument.
 No original is attached to this purchase invoice.,An dieser Eingangsrechnung hängt kein Original.
+Customer,Kunde
+Invoice date,Rechnungsdatum
+Due date,Fälligkeit
+Customer's purchase order,Bestellung des Kunden
+Gross amount,Bruttobetrag
+Supplier,Lieferant
+Supplier invoice number,Rechnungsnummer des Lieferanten
+Reference date,Referenzdatum
+Facts of the document,Angaben zum Dokument
 No.,Nr.
 Open in a new tab,In neuem Tab öffnen
 Original,Original
