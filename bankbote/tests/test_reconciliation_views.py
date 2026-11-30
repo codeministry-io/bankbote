@@ -46,6 +46,7 @@ class KeysTest(TestCase):
 				"balance",
 				"leg",
 				"voucher",
+				"attachment",
 				"discount",
 				"discount_part",
 			},
@@ -431,7 +432,10 @@ class RowVersionTest(TestCase):
 		keys_of("detail", value, self)
 		json.dumps(value)
 		self.assertEqual(
-			value["vouchers"],
+			[
+				{key: item[key] for key in ("doctype", "name", "amount", "created_here")}
+				for item in value["vouchers"]
+			],
 			[
 				{
 					"doctype": "Payment Entry",
@@ -1110,3 +1114,88 @@ class ListTotalTest(TestCase):
 		keys_of("list", value, self)
 		self.assertEqual(value["total"], 7)
 		self.assertEqual(views.list_view([], [])["total"], 0)
+
+
+class AttachmentsTest(TestCase):
+	"""The files of a candidate or a reconciled voucher the page shows next to the row: the newest first, at most
+	five; without one, the document's own print, flagged as a print and not the original."""
+
+	FILE = ("a1b2c3", "RE-2027-0003.pdf", "/private/files/RE-2027-0003.pdf", 48213)
+
+	def test_the_files_of_a_document(self):
+		files = [self.FILE, ("d4e5f6", "scan.JPG", "/files/scan.JPG", None)]
+		self.assertEqual(
+			views.attachments("Sales Invoice", "RE-2027-0003", files),
+			[
+				{
+					"name": "a1b2c3",
+					"file_name": "RE-2027-0003.pdf",
+					"url": "/private/files/RE-2027-0003.pdf",
+					"mime_type": "application/pdf",
+					"size": 48213,
+					"kind": "original",
+				},
+				{
+					"name": "d4e5f6",
+					"file_name": "scan.JPG",
+					"url": "/files/scan.JPG",
+					"mime_type": "image/jpeg",
+					"size": None,
+					"kind": "original",
+				},
+			],
+		)
+		self.assertEqual(tuple(views.attachments("Sales Invoice", "x", files)[0]), views.KEYS["attachment"])
+
+	def test_at_most_five(self):
+		files = [(f"f{n}", f"{n}.bin", f"/files/{n}.bin", 1) for n in range(7)]
+		found = views.attachments("Journal Entry", "ACC-JV-1", files)
+		self.assertEqual([item["name"] for item in found], ["f0", "f1", "f2", "f3", "f4"])
+		self.assertEqual(found[0]["mime_type"], "application/octet-stream")
+
+	def test_without_a_file_the_print_of_the_document(self):
+		self.assertEqual(
+			views.attachments("Purchase Invoice", "ACC-PINV-2027/1", []),
+			[
+				{
+					"name": "",
+					"file_name": "ACC-PINV-2027/1.pdf",
+					"url": "/api/method/frappe.utils.print_format.download_pdf?doctype=Purchase%20Invoice&name=ACC-PINV-2027%2F1",
+					"mime_type": "application/pdf",
+					"size": None,
+					"kind": "print",
+				}
+			],
+		)
+
+	def test_a_bank_transaction_has_none_here(self):
+		self.assertEqual(views.attachments("Bank Transaction", "ACC-BTN-1", [self.FILE]), [])
+
+	def test_the_candidates_and_vouchers_of_a_detail_carry_them(self):
+		ranked = ranking.candidates(
+			data.row(), invoices=[data.sales_invoice()], vouchers=[], parties=data.PARTIES, settings=SETTINGS
+		)
+		files = {("Sales Invoice", "RE-2027-0003"): [self.FILE]}
+		value = views.detail_view(
+			data.row(unallocated=100.0),
+			account=data.GIRO,
+			ranked=ranked,
+			notes=(),
+			settings=SETTINGS,
+			proposal=False,
+			duplicate=False,
+			vouchers=[("Payment Entry", "ACC-PAY-1", 1090.0, False)],
+			files=files,
+		)
+		self.assertEqual(value["candidates"][0]["attachments"][0]["name"], "a1b2c3")
+		self.assertEqual(value["vouchers"][0]["attachments"][0]["kind"], "print")
+		without = views.detail_view(
+			data.row(),
+			account=data.GIRO,
+			ranked=ranked,
+			notes=(),
+			settings=SETTINGS,
+			proposal=False,
+			duplicate=False,
+		)
+		self.assertEqual(without["candidates"][0]["attachments"][0]["kind"], "print")

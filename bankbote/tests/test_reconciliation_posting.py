@@ -577,7 +577,10 @@ class VouchersOfTheRowTest(PostingCase):
 		self.assign(name, "Payment Entry", payment)
 		voucher = self.assert_posted(self.post(name, "bank_entry", {"account": self.site.rent}))["name"]
 		self.assertEqual(
-			self.detail(name)["vouchers"],
+			[
+				{key: item[key] for key in ("doctype", "name", "amount", "created_here")}
+				for item in self.detail(name)["vouchers"]
+			],
 			[
 				{"doctype": "Payment Entry", "name": payment, "amount": "100.00", "created_here": False},
 				{"doctype": "Journal Entry", "name": voucher, "amount": "200.00", "created_here": True},
