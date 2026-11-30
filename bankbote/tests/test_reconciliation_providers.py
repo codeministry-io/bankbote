@@ -449,6 +449,17 @@ class RecordManualTest(ProviderTestCase):
 		self.assertEqual((bookings(), notes()), (0, 0))
 		self.assertNoMessages()
 
+	def test_an_undo_of_a_voucher_no_booking_by_hand_recorded_is_nothing_to_tell(self):
+		fake.UNDOING.raises = {
+			"record_undo": fake.Refused(
+				providers.NOTHING_RECORDED_BY_HAND, "No decision records the voucher."
+			)
+		}
+		with self.hook(fake.UNDOING_ENTRY):
+			self.assertIsNone(providers.after_undo(ROW, RESULT, REASON))
+		self.assertEqual(fake.UNDOING.calls[-1], ("record_undo", ROW, RESULT, REASON))
+		self.assertNoMessages()
+
 	def test_an_undo_record_without_its_shape_rolls_the_undo_back(self):
 		fake.UNDOING.answers = {"record_undo": {"ok": True}}
 		with self.hook(fake.UNDOING_ENTRY), self.assertRaises(providers.NotRecorded) as raised:

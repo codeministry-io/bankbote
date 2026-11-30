@@ -5,7 +5,7 @@ import frappe
 from frappe import _
 from frappe.utils import getdate
 
-from bankbote.reconciliation import header, posting, reading
+from bankbote.reconciliation import header, posting, providers, reading
 
 SETTINGS = "Reconciliation Settings"
 # The roles the page is open to. The role Bankbote of the connector holds rights on Bank Transaction too, so the
@@ -65,8 +65,9 @@ def context() -> dict:
 
 
 def proposals() -> reading.Proposals:
-	"""The provider of rule proposals the reading asks; none until one is installed."""
-	return reading.NO_PROPOSALS
+	"""The provider of rule proposals as the reading takes it, looked up once per request: reading.NO_PROPOSALS
+	when no usable provider is installed."""
+	return providers.proposal_lookup()
 
 
 @frappe.whitelist(methods=["GET"])
@@ -146,7 +147,7 @@ def undo_options(bank_transaction: str, voucher_doctype: str, voucher_name: str)
 def undo(bank_transaction: str, voucher_doctype: str, voucher_name: str, mode: str, reason: str) -> dict:
 	"""Cancel a voucher or unlink it from the row, with the reason as a comment on the voucher."""
 	values = _row(bank_transaction, "write")
-	return posting.undo(values.name, voucher_doctype, voucher_name, mode, reason)
+	return posting.undo(values.name, voucher_doctype, voucher_name, mode, reason, proposals())
 
 
 @frappe.whitelist(methods=["POST"])
@@ -160,18 +161,18 @@ def draft(bank_transaction: str, kind: str, choice: str | dict | None = None) ->
 def hold(bank_transaction: str, note: str) -> dict:
 	"""Put the row on hold with a note."""
 	values = _row(bank_transaction, "write")
-	return posting.hold(values.name, note)
+	return posting.hold(values.name, note, proposals())
 
 
 @frappe.whitelist(methods=["POST"])
 def release(bank_transaction: str) -> dict:
 	"""Take the row off hold."""
 	values = _row(bank_transaction, "write")
-	return posting.release(values.name)
+	return posting.release(values.name, proposals())
 
 
 @frappe.whitelist(methods=["POST"])
 def settle_duplicate(bank_transaction: str, decision: str) -> dict:
 	"""Settle a possible duplicate: "is_duplicate" or "not_a_duplicate"."""
 	values = _row(bank_transaction, "write")
-	return posting.settle_duplicate(values.name, decision)
+	return posting.settle_duplicate(values.name, decision, proposals())
