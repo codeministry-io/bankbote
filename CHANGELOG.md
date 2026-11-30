@@ -8,6 +8,10 @@ All notable changes to Bankbote are documented in this file. The format follows 
 
 - **PayPal: line 1 of a row says whether money came in or went out.** PayPal uses most T-codes for both directions; a positive `T0500` "General PayPal debit card transaction" is money coming back to the card, not a purchase. The gross row's first line now carries the direction of the amount PayPal reports after the verbatim name of the event, `(credit, money in)` or `(debit, money out)`, and nothing for an amount of 0 or a code without a name. It does not claim a refund or any other reason. The fee row, the transaction code, the reference and the identifier stay as they are; rows already delivered keep their first line. See [PayPal](docs/paypal.md#money-in-or-out-under-one-code).
 
+### Fixed
+
+- **Reconciliation Workbench: the print of a purchase invoice without a file no longer depends on the site's default print format.** When nothing is attached, the document pane shows a Purchase Invoice, Payment Entry or Journal Entry in Frappe's generic format `Standard`, without letterhead, as an internal view of the voucher. Before, it used the default print format of the DocType; a site whose default for Purchase Invoice was a format for sending, such as one for self-billing invoices that refuses every other purchase invoice, showed only that refusal. A Sales Invoice still prints in the site's default format, as the customer received it. For a purchase invoice the pane now says that no original is attached. Above every print, the pane now lists the key facts of the document, among them the supplier's invoice number, the invoice date and the posting date of a purchase invoice, which the generic print leaves out. See [Reconciliation Workbench](docs/reconciliation.md).
+
 ## [0.8.1] - 2026-11-30
 
 ### Added

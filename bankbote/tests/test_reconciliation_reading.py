@@ -3,6 +3,7 @@ every kind of voucher with its checks and refusals, and the transit account, for
 their permissions and a bounded number of queries."""
 
 import json
+import urllib.parse
 from unittest import mock
 
 import frappe
@@ -973,6 +974,78 @@ class AttachmentsInASiteTest(ReadingCase):
 		self.assertGreater(original["size"], 0)
 		(printed,) = detail["vouchers"][0]["attachments"]
 		self.assertEqual((printed["kind"], printed["file_name"]), ("print", f"{payment}.pdf"))
+		query = urllib.parse.parse_qs(urllib.parse.urlsplit(printed["url"]).query)
+		self.assertEqual((query["format"], query["no_letterhead"]), (["Standard"], ["1"]))
+		facts = {fact["fieldname"]: fact["value"]["value"] for fact in printed["facts"]}
+		self.assertEqual(facts["reference_no"], "P")
+		self.assertEqual(facts["paid_amount"], "100.00")
+		self.assertEqual(original["facts"], [])
+
+	def test_the_print_of_a_purchase_invoice_names_the_supplier_s_number_and_dates(self):
+		invoice = s.purchase_invoice(238.0, bill_no="LF-2027-0815", bill_date=s.day(25))
+		documents = reading.printed_documents([("Purchase Invoice", invoice)], {})
+		(printed,) = views.attachments(
+			"Purchase Invoice", invoice, [], documents[("Purchase Invoice", invoice)]
+		)
+		facts = {fact["fieldname"]: fact["value"]["value"] for fact in printed["facts"]}
+		self.assertEqual(facts["supplier_name"], s.SUPPLIER)
+		self.assertEqual(facts["bill_no"], "LF-2027-0815")
+		self.assertEqual(facts["bill_date"], str(s.day(25)))
+		self.assertEqual(facts["posting_date"], str(s.day(20)))
+		self.assertEqual(facts["grand_total"], "238.00")
+		self.assertEqual(printed["currency"], s.CURRENCY)
+
+	def test_a_document_with_a_file_or_of_another_type_is_not_read(self):
+		invoice = s.sales_invoice(119.0)
+		self.assertEqual(
+			reading.printed_documents(
+				[("Sales Invoice", invoice), ("Bank Transaction", "x")],
+				{("Sales Invoice", invoice): [("f", "a.pdf", "/files/a.pdf", 1)]},
+			),
+			{},
+		)
+
+	def test_the_print_of_a_purchase_invoice_ignores_the_default_print_format(self):
+		"""A site may make a format for sending the default of Purchase Invoice, one that refuses an ordinary
+		purchase invoice; the workbench's print shows the invoice in Frappe's generic format all the same."""
+		invoice = s.purchase_invoice(238.0)
+		sending = frappe.get_doc(
+			{
+				"doctype": "Print Format",
+				"name": "Bankbote Test Sending Format",
+				"doc_type": "Purchase Invoice",
+				"standard": "No",
+				"custom_format": 1,
+				"print_format_type": "Jinja",
+				"html": "<p>ONLY FOR SENDING</p>",
+			}
+		).insert(ignore_permissions=True)
+		frappe.make_property_setter(
+			{
+				"doctype": "Purchase Invoice",
+				"doctype_or_field": "DocType",
+				"property": "default_print_format",
+				"value": sending.name,
+				"property_type": "Data",
+			}
+		)
+		self.addCleanup(frappe.clear_cache, doctype="Purchase Invoice")
+		self.assertIn("ONLY FOR SENDING", frappe.get_print("Purchase Invoice", invoice))
+
+		(printed,) = views.attachments("Purchase Invoice", invoice, [])
+		query = {
+			key: value
+			for key, (value,) in urllib.parse.parse_qs(urllib.parse.urlsplit(printed["url"]).query).items()
+		}
+		html = frappe.get_print(
+			query["doctype"],
+			query["name"],
+			print_format=query["format"],
+			no_letterhead=query["no_letterhead"],
+		)
+		self.assertNotIn("ONLY FOR SENDING", html)
+		self.assertIn(invoice, html)
+		self.assertIn(s.SUPPLIER, html)
 
 	def test_the_files_of_every_candidate_cost_one_query(self):
 		def queries(name: str) -> int:
