@@ -36,9 +36,9 @@
 		<div class="bankbote-status" aria-live="polite">
 			<div v-if="store.transit" class="bankbote-transit">
 				<span class="bankbote-label">{{ __("Transit account") }}</span>
-				<span v-if="!store.transit.balances.length">{{ money("0.00", "") }}</span>
+				<span v-if="!store.transit.balances.length" class="bankbote-amount">{{ money("0.00", "") }}</span>
 				<span v-for="balance in store.transit.balances" :key="balance.currency" class="bankbote-amount">
-					{{ money(balance.amount, balance.currency) }}
+					{{ money(balance.balance, balance.currency) }}
 				</span>
 				<span class="bankbote-label">{{ __("Open legs") }}</span>
 				<span class="bankbote-amount">{{ store.transit.open_legs.length }}</span>
@@ -51,7 +51,7 @@
 <script setup>
 import { computed, ref } from "vue";
 import { useStore } from "../store.js";
-import { money } from "../format.js";
+import { money, sentence_text } from "../format.js";
 import DeskControl from "./DeskControl.vue";
 
 const store = useStore();
@@ -68,8 +68,12 @@ const account_options = computed(() => [
 	})),
 ]);
 
-// What the server reports about the page itself: the state of the provider of rule proposals.
-const notices = computed(() => (store.provider.message ? [store.provider.message] : []));
+// What the server reports about the page itself: the state of the provider of rule proposals and the notes of
+// the transit account, such as a missing transit account in the settings.
+const notices = computed(() => [
+	...(store.provider.message ? [store.provider.message] : []),
+	...(store.transit ? store.transit.notes.map((sentence) => sentence_text(sentence)) : []),
+]);
 
 defineExpose({ focus_search: () => search.value?.focus() });
 </script>

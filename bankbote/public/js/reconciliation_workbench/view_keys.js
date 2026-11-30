@@ -5,7 +5,7 @@
 
 // The view models of bankbote/reconciliation/views.py, by the name views.KEYS gives them.
 export const VIEW_KEYS = {
-	list: ["groups", "rows"],
+	list: ["groups", "rows", "notes"],
 	group: ["code", "label", "count"],
 	row: [
 		"name",
@@ -52,6 +52,7 @@ export const VIEW_KEYS = {
 	detail: ["row", "candidates", "not_unique", "kinds", "notes", "vouchers", "row_version"],
 	preview: [
 		"doctype",
+		"voucher_name",
 		"posting_date",
 		"reference_no",
 		"remark",
@@ -64,14 +65,15 @@ export const VIEW_KEYS = {
 		"allocations",
 		"unallocated",
 		"notes",
+		"user_remark",
 		"checks",
 		"preview_digest",
 	],
 	line: ["account", "debit", "credit", "party"],
 	allocation: ["invoice", "outstanding", "allocated", "remainder"],
 	check: ["passed", "sentence"],
-	transit: ["balances", "open_legs"],
-	balance: ["currency", "amount"],
+	transit: ["balances", "open_legs", "notes"],
+	balance: ["currency", "balance"],
 };
 
 // The answers of the methods of bankbote.reconciliation.api that are no view model (docs/reconciliation.md).

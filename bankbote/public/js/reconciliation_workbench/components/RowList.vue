@@ -6,6 +6,9 @@
 		</div>
 		<p v-else-if="!store.list" class="bankbote-empty">{{ __("Loading the bank transactions…") }}</p>
 		<template v-else>
+			<p v-for="sentence in store.list.notes" :key="sentence.code" class="bankbote-notice" role="note">
+				{{ sentence_text(sentence) }}
+			</p>
 			<p v-if="!waiting" class="bankbote-empty">
 				{{ __("Nothing waiting: no bank transaction in this date range is waiting to be reconciled.") }}
 			</p>
@@ -66,7 +69,7 @@
 <script setup>
 import { computed, ref, watch, nextTick } from "vue";
 import { useStore } from "../store.js";
-import { date_text, fact_text, is_known, shortened, signed_money } from "../format.js";
+import { date_text, fact_text, is_known, sentence_text, shortened, signed_money } from "../format.js";
 
 const store = useStore();
 const collapsed = ref(false);

@@ -29,7 +29,7 @@
 		</p>
 		<template v-else>
 			<p class="bankbote-voucher-head">
-				<strong>{{ __(preview.doctype) }}</strong>
+				<strong>{{ __(preview.doctype) }} {{ preview.voucher_name }}</strong>
 				<span>{{ __("Posting date") }} {{ date_text(preview.posting_date) }}</span>
 				<span v-if="preview.party">{{ __(preview.party_type) }} {{ preview.party }}</span>
 			</p>
@@ -103,7 +103,10 @@
 				<dt>{{ __("Reference") }}</dt>
 				<dd>{{ preview.reference_no }}</dd>
 				<dt>{{ __("Remark") }}</dt>
-				<dd>{{ sentence_text(preview.remark) }}</dd>
+				<dd>
+					{{ sentence_text(preview.remark) }}
+					<template v-if="preview.user_remark">· {{ preview.user_remark }}</template>
+				</dd>
 			</dl>
 
 			<div class="bankbote-post">

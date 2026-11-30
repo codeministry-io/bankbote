@@ -125,6 +125,7 @@
 import { computed, nextTick, ref, watch } from "vue";
 import { useStore } from "../store.js";
 import { KIND_KEYS } from "../keyboard.js";
+import { COUNTER_ACCOUNT_EXCLUDED } from "../store.js";
 import { add_amounts, compare_amounts, date_text, money, sentence_text } from "../format.js";
 import DeskControl from "./DeskControl.vue";
 import ProposalView from "./ProposalView.vue";
@@ -167,9 +168,17 @@ const sum_text = computed(
 		})[sum_state.value]
 );
 
-// The counter account must be an account of the row's company that takes entries.
+// Only accounts the server takes as a counter account: of the company, taking entries, and no tax, party,
+// bank, cash or stock account. The server checks the chosen account again.
 function account_query() {
-	return { filters: { company: store.company, is_group: 0, disabled: 0 } };
+	return {
+		filters: {
+			company: store.company,
+			is_group: 0,
+			disabled: 0,
+			account_type: ["not in", COUNTER_ACCOUNT_EXCLUDED],
+		},
+	};
 }
 
 function choose(kind) {

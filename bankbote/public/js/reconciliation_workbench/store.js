@@ -4,6 +4,8 @@ const API = "bankbote.reconciliation.api.";
 const PROVIDER = "bankbote.reconciliation.provider_api.";
 export const PAGE_SIZE = 50;
 export const BULK_LIMIT = 100;
+// The account types the server refuses for a booking on a counter account (docs/reconciliation.md).
+export const COUNTER_ACCOUNT_EXCLUDED = ["Tax", "Receivable", "Payable", "Bank", "Cash", "Stock"];
 
 // The kind of voucher the server previews for each kind of candidate.
 const CANDIDATE_KINDS = {
