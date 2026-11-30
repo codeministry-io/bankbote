@@ -10,7 +10,7 @@ plugins {
 }
 
 group = "com.encircle360.oss"
-version = "0.7.2-SNAPSHOT"
+version = "0.8.0"
 
 java {
     toolchain {
