@@ -6,6 +6,7 @@ import json
 from unittest import mock
 
 import frappe
+from frappe.desk.form import assign_to
 
 from bankbote.reconciliation import api, providers
 from bankbote.tests import reconciliation_data as data
@@ -50,6 +51,41 @@ class ProposalsTest(WiringCase):
 			self.assertEqual([(row["name"], row["state"]) for row in value["rows"]], [(proposed, "proposal")])
 			self.assertEqual(self.detail(proposed)["row"]["state"], "proposal")
 		self.assertEqual(len(self.recorded("proposals")), 2)
+
+
+class ProposalOfOneRowFailsTest(WiringCase):
+	"""The provider fails for one row: the list and the detail still agree about every other row, and the list says
+	that it could not ask about all of them."""
+
+	def test_one_row_the_provider_cannot_answer_for_does_not_take_the_others_proposals_away(self):
+		names = [s.bank_row(self.site.giro, -10.0 - n, description=f"Rent {n}") for n in range(5)]
+		fake.UNDOING.with_proposal = set(names[:3])
+		broken = names[0]
+		real = fake.UNDOING.proposals
+
+		def proposals(bank_transactions):
+			if broken in bank_transactions:
+				raise RuntimeError("the provider failed for one decision")
+			return real(bank_transactions)
+
+		with self.provider(), mock.patch.object(fake.UNDOING, "proposals", proposals):
+			value = self.rows()
+			self.assertEqual(value["groups"][0]["count"], 2)
+			self.assertIn("proposals_incomplete", [note["code"] for note in value["notes"]])
+			for name in names[1:3]:
+				self.assertEqual(self.detail(name)["row"]["state"], "proposal")
+			listed = {row["name"]: row["state"] for row in value["rows"]}
+			self.assertEqual(set(listed), set(names[1:3]))
+
+	def test_a_held_row_with_a_proposal_is_held_and_says_a_proposal_waits(self):
+		name = s.bank_row(self.site.giro, -10.0, description="Rent")
+		assign_to.add(
+			{"assign_to": [s.ACCOUNTANT], "doctype": "Bank Transaction", "name": name, "description": "Wait"}
+		)
+		fake.UNDOING.with_proposal = {name}
+		with self.provider():
+			(row,) = self.rows(group="held")["rows"]
+		self.assertEqual((row["state"], row["group"], row["has_proposal"]), ("held", "held", True))
 
 
 class RecordManualTest(WiringCase):

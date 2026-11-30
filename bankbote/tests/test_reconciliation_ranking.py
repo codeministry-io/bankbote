@@ -422,7 +422,7 @@ class ClosenessTest(TestCase):
 		ranked = self.ranked(row, invoices)
 		self.assertEqual([item.candidate.name for item in ranked], ["SEP", "AUG", "JAN", "OCT"])
 		self.assertEqual([item.candidate.closeness for item in ranked], [7, 61, 269, 2])
-		self.assertEqual({item.rank for item in ranked}, {1})
+		self.assertEqual([item.rank for item in ranked], [1, 1, 1, 2])
 
 	def test_a_row_between_posting_date_and_due_date_is_as_close_as_can_be(self):
 		row = data.row(date=date(2027, 10, 1), unallocated=999.0, description="Payment")
@@ -721,3 +721,146 @@ class NameReasonTest(TestCase):
 			strong_only=True,
 		)
 		self.assertEqual(strong, ())
+
+
+class DatedAfterThePaymentTest(TestCase):
+	"""An invoice dated after the bank date did not exist when the money moved: its due date is no evidence, its
+	sentence says so, and it ranks below every candidate that existed at the payment."""
+
+	def test_no_term_for_an_invoice_written_after_the_payment(self):
+		row = data.row(description="RE-2027-0003")
+		later = data.sales_invoice(
+			posting_date=row.date + timedelta(days=20), due_date=row.date + timedelta(days=50)
+		)
+		(item,) = ranking.candidates(
+			row, invoices=[later], vouchers=[], parties=data.PARTIES, settings=Settings()
+		)
+		self.assertNotIn("within_payment_terms", codes(item.candidate))
+		self.assertIn("dated_after_payment", codes(item.candidate))
+
+	def test_the_invoice_date_of_a_purchase_counts(self):
+		row = data.row(
+			deposit=0, withdrawal=595.0, unallocated=595.0, description="4711", counterparty_iban=UNKNOWN
+		)
+		booked_later = data.purchase_invoice(
+			posting_date=row.date + timedelta(days=5), invoice_date=row.date - timedelta(days=3)
+		)
+		(item,) = ranking.candidates(
+			row, invoices=[booked_later], vouchers=[], parties=(), settings=Settings()
+		)
+		self.assertIn("within_payment_terms", codes(item.candidate))
+		self.assertNotIn("dated_after_payment", codes(item.candidate))
+
+	def test_it_ranks_below_the_invoices_that_existed(self):
+		row = data.row(description="RE-2027-0003 RE-2027-0001", unallocated=999.0)
+		later = data.sales_invoice(posting_date=row.date + timedelta(days=3))
+		earlier = data.sales_invoice(
+			name="RE-2027-0001", posting_date=row.date - timedelta(days=40), due_date=None
+		)
+		ranked = ranking.candidates(
+			row, invoices=[later, earlier], vouchers=[], parties=data.PARTIES, settings=Settings()
+		)
+		self.assertEqual([item.candidate.name for item in ranked], ["RE-2027-0001", "RE-2027-0003"])
+		self.assertEqual([item.rank for item in ranked], [1, 2])
+
+
+class DatesOfACandidateTest(TestCase):
+	def test_the_invoice_date_the_due_date_and_whether_it_is_an_opening_item(self):
+		row = data.row(deposit=0, withdrawal=595.0, unallocated=595.0, description="4711")
+		invoice = data.purchase_invoice(invoice_date=date(2026, 11, 3), opening=True)
+		(item,) = ranking.candidates(row, invoices=[invoice], vouchers=[], parties=(), settings=Settings())
+		candidate = item.candidate
+		self.assertEqual(
+			(candidate.date, candidate.invoice_date, candidate.due_date, candidate.opening),
+			(date(2027, 1, 5), date(2026, 11, 3), date(2027, 1, 19), True),
+		)
+
+
+class NothingFoundTest(TestCase):
+	"""What was looked for and not found, for a row without a strong candidate: the most specific first."""
+
+	def explain(self, row, invoices, parties=data.PARTIES, names=None):
+		return [
+			(note.code, dict(note.params))
+			for note in ranking.explain(row, ranking.InvoiceIndex(invoices, Settings()), parties, names)
+		]
+
+	def test_no_party_by_iban_or_by_name(self):
+		row = data.row(counterparty_iban=data.OTHER_IBAN, counterparty_name="Somebody Else")
+		self.assertEqual(
+			self.explain(row, [data.sales_invoice(outstanding=5.0)], names=names(CUSTOMER)),
+			[("no_party", {"iban": "DE76 1234 5678 0000 0000 06", "name": "Somebody Else"})],
+		)
+
+	def test_the_party_has_no_open_invoice(self):
+		self.assertEqual(
+			self.explain(data.row(), []),
+			[("party_without_open_items", {"party": "Example Customer (10001)", "kind": "sales invoice"})],
+		)
+
+	def test_the_party_has_only_invoices_of_the_other_direction(self):
+		invoice = data.purchase_invoice(party="10001", party_type="Customer", party_name="Example Customer")
+		self.assertEqual(
+			self.explain(data.row(), [invoice]),
+			[("party_only_other_direction", {"party": "Example Customer (10001)", "kind": "sales invoice"})],
+		)
+
+	def test_open_items_of_the_party_but_none_with_this_amount_with_the_nearest(self):
+		invoices = [
+			data.sales_invoice(name=f"RE-{n}", outstanding=amount)
+			for n, amount in enumerate((10.0, 1180.0, 1300.0, 5000.0))
+		]
+		self.assertEqual(
+			self.explain(data.row(), invoices),
+			[
+				(
+					"no_open_item_of_this_amount",
+					{
+						"party": "Example Customer (10001)",
+						"count": "4",
+						"amount": "1190.00",
+						"nearest": "1180.00, 1300.00, 10.00",
+					},
+				)
+			],
+		)
+
+	def test_the_amount_matches_invoices_of_other_parties_only(self):
+		invoices = [
+			data.sales_invoice(outstanding=5.0),
+			data.sales_invoice(name="RE-9", party="10009", party_name="Other Party"),
+		]
+		notes = self.explain(data.row(), invoices)
+		self.assertEqual(
+			notes[1], ("amount_of_other_parties", {"amount": "1190.00", "invoices": "RE-9 (Other Party)"})
+		)
+		self.assertEqual(len(notes), 2)
+
+	def test_invoices_of_the_party_left_out_because_they_are_dated_after_the_window(self):
+		row = data.row()
+		late = data.sales_invoice(posting_date=row.date + timedelta(days=60))
+		self.assertEqual(
+			self.explain(row, [late])[-1],
+			(
+				"invoices_dated_after_window",
+				{"party": "Example Customer (10001)", "invoices": "RE-2027-0003", "days": "31"},
+			),
+		)
+
+	def test_the_name_finds_the_party_when_the_iban_does_not(self):
+		row = data.row(counterparty_iban=UNKNOWN, counterparty_name="Example Customer")
+		self.assertEqual(
+			[code for code, _ in self.explain(row, [], parties=(), names=names(CUSTOMER))],
+			["party_without_open_items"],
+		)
+
+	def test_at_most_three_notes(self):
+		invoices = [
+			data.sales_invoice(outstanding=5.0),
+			data.sales_invoice(name="RE-9", party="10009", party_name="Other Party"),
+		]
+		invoices.append(data.sales_invoice(name="RE-10", posting_date=date(2027, 6, 1)))
+		self.assertLessEqual(len(self.explain(data.row(), invoices)), 3)
+
+	def test_nothing_to_say_about_the_party_when_an_invoice_has_the_amount(self):
+		self.assertEqual(self.explain(data.row(), [data.sales_invoice()]), [])

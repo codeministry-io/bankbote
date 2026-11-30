@@ -1219,3 +1219,70 @@ class NameWordsViewTest(TestCase):
 		)
 		self.assertEqual(value["candidates"][0]["name_words"], ["CUSTOMER", "EXAMPLE"])
 		self.assertIn("name_words", views.KEYS["candidate"])
+
+
+class WalkThroughViewTest(TestCase):
+	def test_a_candidate_labels_its_dates(self):
+		row = data.row(deposit=0, withdrawal=595.0, unallocated=595.0, description="4711")
+		invoice = data.purchase_invoice(invoice_date=date(2026, 11, 3), opening=True)
+		ranked = ranking.candidates(row, invoices=[invoice], vouchers=[], parties=(), settings=SETTINGS)
+		(candidate,) = views.detail_view(
+			row,
+			account=data.GIRO,
+			ranked=ranked,
+			notes=(),
+			settings=SETTINGS,
+			proposal=False,
+			duplicate=False,
+		)["candidates"]
+		self.assertEqual(
+			{key: candidate[key] for key in ("date", "posting_date", "invoice_date", "due_date", "opening")},
+			{
+				"date": "2027-01-05",
+				"posting_date": "2027-01-05",
+				"invoice_date": "2026-11-03",
+				"due_date": "2027-01-19",
+				"opening": True,
+			},
+		)
+
+	def test_strong_candidates_come_before_weak_ones_in_the_list(self):
+		row = data.row(description="RE-2027-0009")
+		later = data.sales_invoice(
+			name="RE-2027-0009", outstanding=5.0, posting_date=row.date + timedelta(days=3)
+		)
+		weak = data.sales_invoice(outstanding=7.0)
+		ranked = ranking.candidates(
+			row, invoices=[later, weak], vouchers=[], parties=data.PARTIES, settings=SETTINGS
+		)
+		value = views.detail_view(
+			row,
+			account=data.GIRO,
+			ranked=ranked,
+			notes=(),
+			settings=SETTINGS,
+			proposal=False,
+			duplicate=False,
+		)
+		self.assertEqual([item["name"] for item in value["candidates"]], ["RE-2027-0009", "RE-2027-0003"])
+		self.assertEqual(value["shown_count"], 1)
+
+	def test_a_row_says_its_group_and_whether_a_proposal_waits(self):
+		value = views.row_view(
+			data.row(hold_note="x"), account=data.GIRO, proposal=True, duplicate=False, has_candidates=False
+		)
+		self.assertEqual((value["state"], value["group"], value["has_proposal"]), ("held", "held", True))
+		value = views.row_view(
+			data.row(), account=data.GIRO, proposal=False, duplicate=False, has_candidates=True
+		)
+		self.assertEqual((value["group"], value["has_proposal"]), ("candidate_found", False))
+		self.assertIsNone(
+			views.row_view(data.row(unallocated=0), account=data.GIRO, proposal=False, duplicate=False)[
+				"group"
+			]
+		)
+
+	def test_the_list_carries_the_selected_row(self):
+		row = views.row_view(data.row(), account=data.GIRO, proposal=False, duplicate=False)
+		self.assertEqual(views.list_view([], [], selected=row)["selected"], row)
+		self.assertIsNone(views.list_view([], [])["selected"])
