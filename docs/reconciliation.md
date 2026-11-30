@@ -243,7 +243,7 @@ Each starts with `check_access` (read to look; write to confirm and reject). The
 | `…provider_api.reject(decision, reason)` | POST | write | the answer of `reject` above |
 | `…provider_api.rule_draft(decision)` | POST | read | the answer of `rule_draft` above; it changes no bank transaction, and the provider decides who may write rules |
 
-For the list and the detail, the server's reading uses `providers.proposal_lookup(bank_transactions)`: `{"available", "interface", "message", "proposals": {<name>: <proposal>}}` with only the rows that have an open proposal. When a call fails or is refused, `available` is false, `proposals` is empty and `message` is the notice, so that every row is reconciled by hand in this request.
+For the list, the detail and the preview, the reading of the site takes the provider as `providers.proposal_lookup()`, a `reading.Proposals`: `reading.NO_PROPOSALS` without a provider the workbench uses (no group "Proposal of a rule"), otherwise available with a look-up that gives the names of the rows with an open proposal, asked in calls of at most 200 names. When a call fails or is refused, the look-up gives no row, so every row is reconciled by hand in this request; the page learns why from `provider_api.proposals`, which then answers `provider_failed` with the notice.
 
 ## How it is built
 
