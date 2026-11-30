@@ -6,7 +6,7 @@ Bankbote delivers bank transactions from a [Hibiscus Server](https://github.com/
 
 The name is German: "Bank" means bank, and "Bote" means messenger.
 
-As a second source, Bankbote can read **PayPal business accounts** through PayPal's Reporting API and deliver each currency of an account to a bank account without an IBAN in the company's ERPNext, with one row per payment and one per fee, see [PayPal](docs/paypal.md). **The PayPal source has never run against a real PayPal account.**
+As a second source, Bankbote can read **PayPal business accounts** through PayPal's Reporting API and deliver each currency of an account to a bank account without an IBAN in the company's ERPNext, with one row per payment and one per fee, see [PayPal](docs/paypal.md). **The PayPal source has run against one real business account so far, with a test installation of ERPNext as its target.**
 
 > **Status: in development, not yet ready for production.** Bankbote is tested against fake servers, against a running Hibiscus Server with accounts and transactions that the test writes into its database itself, and against a running ERPNext 16 with invented companies, including the whole chain. **Bankbote has never run against a real bank and a production ERPNext.** What depends on that is listed under [What is tested and what is not](#what-is-tested-and-what-is-not). Please do not run it with real accounts yet, except to try it out with a copy of ERPNext.
 
@@ -172,7 +172,7 @@ Against a **running ERPNext 16.61** with MariaDB and Redis in containers, with t
 - the whole chain: running Hibiscus Server with fixtures → Bankbote → running ERPNext;
 - PayPal through the fake server into bank accounts without an IBAN, found through `bank_account_no`, with ledger accounts in EUR and USD: gross and fee rows with sign, date, reference, type and counterparty, submitted; a hold and its release become no row, the card payment after it becomes one; ERPNext rejects a row into a ledger account of another currency, and Bankbote counts it as failed; a second run delivers nothing.
 
-Against **PayPal** only with the fake server `FakePayPal`, which follows PayPal's documentation; what PayPal really delivers is unchecked, see [PayPal](docs/paypal.md#not-checked-against-a-real-paypal-account).
+Against **PayPal** in the CI only with the fake server `FakePayPal`, which follows PayPal's documentation. Outside the CI, Bankbote has read one real business account and delivered it into a test installation of ERPNext; what that showed is under [Observed in a real account](docs/paypal.md#observed-in-a-real-account), what is still unchecked under [Not checked against a real PayPal account](docs/paypal.md#not-checked-against-a-real-paypal-account).
 
 **Not tested**, because it is only possible with real systems:
 
@@ -180,12 +180,12 @@ Against **PayPal** only with the fake server `FakePayPal`, which follows PayPal'
 - the notification `notify.url` after a real synchronisation;
 - an ERPNext with real data, custom permissions, User Permissions on companies, further apps or a reverse proxy in front of it; ERPNext versions other than 16.61;
 - statements that a Hibiscus Server really fetches from a bank, and mounting their folder as a `subPath` in a real cluster;
-- a real PayPal account, the sandbox included: status changes, refunds, holds, fees and the balance check with real data; the automatic matching of the counterparty in ERPNext through the PayPal id. A read-only look at a real business account showed that PayPal gives the balances even to a token without their scope, and that `account_id` of the balances and `account_number` of the transaction search were the merchant id there, see [PayPal](docs/paypal.md#observed-in-a-real-account).
+- PayPal beyond that one real business account, and the sandbox: status changes, refunds and fees with real data, which that account did not show; the automatic matching of the counterparty in ERPNext through the PayPal id. A read-only look at a real business account showed that PayPal gives the balances even to a token without their scope, and that `account_id` of the balances and `account_number` of the transaction search were the merchant id there, see [PayPal](docs/paypal.md#observed-in-a-real-account).
 
 ## Known limitations
 
 - **Two kinds of sources.** Hibiscus Server for bank accounts and PayPal business accounts, each on its own: if one fails, the accounts of the other still go through, and an account offered by two sources goes to neither, see [Architecture](docs/architecture.md#sources).
-- **PayPal unchecked.** The PayPal source has never run against a real account. It reads the window of `lookback-days` days; PayPal shows transactions up to three hours later and at most three years back, and PayPal does not publish rate limits. A transaction that stays pending longer than the window is no longer delivered. Details: [PayPal](docs/paypal.md#limits-and-errors-of-the-source).
+- **PayPal little checked.** The PayPal source has run against one real account so far. It reads the window of `lookback-days` days; PayPal shows transactions up to three hours later and at most three years back, and PayPal does not publish rate limits. A transaction that stays pending longer than the window is no longer delivered. Details: [PayPal](docs/paypal.md#limits-and-errors-of-the-source).
 - **Account ids up to 9999 and periods up to 9996 days.** The paths of the JSON beans allow no more: they take at most 9999 days, and Bankbote asks for three days more than the window.
 - **One instance per Hibiscus Server.** Two Bankbote instances on the same Hibiscus Server and the same targets could overtake each other and create duplicates; the lock against simultaneous runs applies per process.
 - **The `transaction_id` follows from the transaction.** It survives a rebuilt database of the Hibiscus Server, a newly fetched account and a change of source with the same data from the bank. It does not survive the bank starting or stopping to provide its transaction id, or sending different texts for transactions without an id: then the window of one run is delivered a second time. If a bank changes a booked transaction afterwards, it arrives as a new one. 0.2.0 does not recognise identifiers from 0.1.x, see [Updates](docs/operation.md#from-01x-to-020). Details: [Architecture](docs/architecture.md#the-identifier-transaction_id).

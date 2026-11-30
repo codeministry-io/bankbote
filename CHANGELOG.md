@@ -15,6 +15,7 @@ All notable changes to Bankbote are documented in this file. The format follows 
   - `docs/sicherheit.md` → `docs/security.md`
 
   `docs/app.md`, `docs/hibiscus.md` and `docs/paypal.md` keep their names. The issue templates are now `bug-report.yml` and `feature-request.yml`. The start failure of the connector points to `docs/configuration.md`, the disclaimer link of the "About Bankbote" block to `#disclaimer` in the README, and the release notes to `docs/without-containers.md`.
+- **The documentation no longer says that the PayPal source has never run against a real account.** It has run against one real business account, into a test installation of ERPNext; README, [PayPal](docs/paypal.md#observed-in-a-real-account), [Operation](docs/operation.md) and [Configuration](docs/configuration.md) say what that showed and what is still unchecked. [Operation](docs/operation.md) also names PayPal among the outbound connections of the container.
 
 ## [0.7.1] - 2026-11-29
 
