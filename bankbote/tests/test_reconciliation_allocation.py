@@ -142,3 +142,43 @@ class AdjustmentTest(TestCase):
 		self.assertEqual(
 			(share.allocated, share.settled, share.remainder), (Decimal(100), Decimal(100), Decimal(495))
 		)
+
+
+DISCOUNT = (Adjustment(code="example", amount=11.9, account="Example - EX"),)
+
+
+class AllocateWithAdjustmentsTest(TestCase):
+	def test_an_invoice_with_adjustments_receives_its_outstanding_amount_less_them(self):
+		result = allocation.allocate(
+			withdrawal(940.1), [first(), second()], {("Purchase Invoice", "ACC-PINV-2027-00011"): DISCOUNT}
+		)
+		self.assertEqual(
+			[(share.allocated, share.settled, share.remainder, share.adjustments) for share in result.shares],
+			[(Decimal("583.1"), Decimal(595), 0, DISCOUNT), (Decimal(357), Decimal(357), 0, ())],
+		)
+		self.assertEqual((result.allocated, result.unallocated), (Decimal("940.1"), 0))
+
+	def test_without_adjustments_nothing_changes(self):
+		self.assertEqual(
+			allocation.allocate(withdrawal(952.0), [first(), second()], {}),
+			allocation.allocate(withdrawal(952.0), [first(), second()]),
+		)
+
+	def test_adjustments_go_only_with_the_invoice_paid_in_full(self):
+		with self.assertRaises(ValueError):
+			allocation.allocate(
+				withdrawal(500.0), [first()], {("Purchase Invoice", "ACC-PINV-2027-00011"): DISCOUNT}
+			)
+
+	def test_adjustments_leave_part_of_the_invoice_to_be_paid(self):
+		whole = (Adjustment(code="example", amount=595, account="Example - EX"),)
+		with self.assertRaises(ValueError):
+			allocation.allocate(
+				withdrawal(1.0), [first()], {("Purchase Invoice", "ACC-PINV-2027-00011"): whole}
+			)
+
+	def test_adjustments_are_for_the_selected_invoices(self):
+		with self.assertRaises(ValueError):
+			allocation.allocate(
+				withdrawal(583.1), [first()], {("Purchase Invoice", "ACC-PINV-2027-00012"): DISCOUNT}
+			)

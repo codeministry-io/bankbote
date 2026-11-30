@@ -1,4 +1,9 @@
 // The account fields offer only what the server accepts (bankbote/reconciliation/settings.py).
+const PROPOSE =
+	"bankbote.bankbote_reconciliation.doctype.reconciliation_settings.reconciliation_settings.propose_discount_accounts";
+const TAX_ACCOUNT = "Tax Account";
+const RECEIVED = "Received from suppliers";
+
 frappe.ui.form.on("Reconciliation Settings", {
 	setup(frm) {
 		frm.set_query("transit_account", () => ({
@@ -17,11 +22,206 @@ frappe.ui.form.on("Reconciliation Settings", {
 				root_type: "Expense",
 			},
 		}));
+		frm.set_query("tax_account", "discount_accounts", () => ({
+			filters: {
+				company: frm.doc.company,
+				is_group: 0,
+				disabled: 0,
+				root_type: ["in", ["Asset", "Liability"]],
+				account_type: ["not in", ["Bank", "Cash", "Receivable", "Payable"]],
+			},
+		}));
+		frm.set_query("item_account", "discount_accounts", (doc, cdt, cdn) => {
+			const row = locals[cdt][cdn];
+			return {
+				filters: {
+					company: frm.doc.company,
+					is_group: 0,
+					disabled: 0,
+					root_type: row.side === RECEIVED ? "Expense" : "Income",
+				},
+			};
+		});
+		frm.set_query("discount_account", "discount_accounts", () => ({
+			filters: {
+				company: frm.doc.company,
+				is_group: 0,
+				disabled: 0,
+				root_type: ["in", ["Income", "Expense"]],
+				account_type: ["not in", ["Tax", "Bank", "Cash", "Receivable", "Payable"]],
+			},
+		}));
 	},
 
 	company(frm) {
 		// An account of the company chosen before no longer fits.
 		frm.set_value("transit_account", null);
 		frm.set_value("fee_account", null);
+		frm.clear_table("discount_accounts");
+		frm.refresh_field("discount_accounts");
+	},
+
+	propose_discount_accounts(frm) {
+		propose_discount_accounts(frm);
 	},
 });
+
+frappe.ui.form.on("Reconciliation Discount Account", {
+	side(frm, cdt, cdn) {
+		const row = locals[cdt][cdn];
+		frappe.model.set_value(cdt, cdn, "item_account", null);
+		if (row.side !== RECEIVED) {
+			frappe.model.set_value(cdt, cdn, "use_item_account", 0);
+		}
+	},
+
+	match_by(frm, cdt, cdn) {
+		const row = locals[cdt][cdn];
+		if (row.match_by === TAX_ACCOUNT) {
+			frappe.model.set_value(cdt, cdn, "item_account", null);
+		} else {
+			frappe.model.set_value(cdt, cdn, "tax_account", null);
+			frappe.model.set_value(cdt, cdn, "use_item_account", 0);
+		}
+	},
+
+	use_item_account(frm, cdt, cdn) {
+		if (locals[cdt][cdn].use_item_account) {
+			frappe.model.set_value(cdt, cdn, "discount_account", null);
+		}
+	},
+});
+
+function propose_discount_accounts(frm) {
+	const company = frm.doc.company;
+	if (!company) {
+		frappe.msgprint(__("Choose the company first."));
+		return;
+	}
+	const existing = (frm.doc.discount_accounts || []).map((row) => [
+		row.side,
+		row.match_by === TAX_ACCOUNT ? row.tax_account : row.item_account,
+	]);
+	frappe.call({
+		method: PROPOSE,
+		args: { company, existing: JSON.stringify(existing) },
+		freeze: true,
+		callback: (r) => show_proposal(frm, company, r.message),
+	});
+}
+
+function show_proposal(frm, company, proposal) {
+	const dialog = new frappe.ui.Dialog({
+		title: __("Propose discount accounts"),
+		size: "extra-large",
+		fields: [{ fieldtype: "HTML", fieldname: "proposal" }],
+		primary_action_label: proposal.rows.length
+			? __("Add {0} rows", [proposal.rows.length])
+			: __("Close"),
+		primary_action() {
+			for (const row of proposal.rows) {
+				frm.add_child("discount_accounts", { ...row, use_item_account: row.use_item_account ? 1 : 0 });
+			}
+			frm.refresh_field("discount_accounts");
+			if (proposal.rows.length) {
+				frm.dirty();
+				frappe.show_alert({
+					message: __("The rows are added. Check them and save the settings."),
+					indicator: "green",
+				});
+			}
+			dialog.hide();
+		},
+	});
+	dialog.fields_dict.proposal.$wrapper.html(proposal_html(proposal));
+	dialog.$wrapper.on("click", "[data-create-account]", (event) => {
+		const missing = proposal.missing[Number(event.currentTarget.dataset.createAccount)];
+		dialog.hide();
+		frappe.new_doc("Account", {
+			company,
+			account_number: missing.number,
+			account_name: missing.name,
+			parent_account: missing.parent || undefined,
+		});
+	});
+	dialog.$wrapper.on("click", "[data-open-account]", (event) => {
+		const missing = proposal.missing[Number(event.currentTarget.dataset.openAccount)];
+		dialog.hide();
+		frappe.set_route("Form", "Account", missing.disabled);
+	});
+	dialog.show();
+}
+
+function proposal_html(proposal) {
+	const esc = frappe.utils.escape_html;
+	if (!proposal.chart) {
+		return `<p>${esc(
+			__(
+				"The chart of accounts of this company is neither SKR03 nor SKR04, so there is nothing to propose. Fill in the table by hand."
+			)
+		)}</p>`;
+	}
+	const parts = [`<p class="text-muted">${esc(__("Chart of accounts: {0}", [proposal.chart]))}</p>`];
+	if (proposal.rows.length) {
+		parts.push(`<h5>${esc(__("These rows would be added"))}</h5>`);
+		parts.push(
+			table(
+				[__("Side"), __("Applies to"), __("For account"), __("Discount account")],
+				proposal.rows.map((row) => [
+					esc(__(row.side)),
+					esc(__(row.match_by)),
+					esc(row.tax_account || row.item_account),
+					esc(row.use_item_account ? __("Account of the invoice line") : row.discount_account),
+				])
+			)
+		);
+	} else {
+		parts.push(
+			`<p>${esc(
+				__(
+					"No row to add: the table already has a row for every account the proposal knows, or the discount accounts are missing."
+				)
+			)}</p>`
+		);
+	}
+	if (proposal.missing.length) {
+		parts.push(`<h5>${esc(__("Discount accounts the chart lacks"))}</h5>`);
+		parts.push(
+			`<p>${esc(
+				__(
+					"Create them with the number shown, then propose again. The number matters: the VAT return recognises a discount account by its number. Nothing is created without you."
+				)
+			)}</p>`
+		);
+		parts.push(
+			table(
+				[__("Account number"), __("Account name"), __("Belongs in"), __("For account"), ""],
+				proposal.missing.map((missing, index) => [
+					esc(missing.number),
+					esc(missing.name),
+					esc(missing.parent || group_hint(missing.side)),
+					`${esc(__(missing.side))}: ${esc(missing.key)}`,
+					missing.disabled
+						? `<span class="text-muted">${esc(__("Exists but is disabled"))}</span>
+							<button class="btn btn-xs btn-default" data-open-account="${index}">${esc(__("Open the account"))}</button>`
+						: `<button class="btn btn-xs btn-default" data-create-account="${index}">${esc(__("Create the account"))}</button>`,
+				])
+			)
+		);
+	}
+	return parts.join("");
+}
+
+function group_hint(side) {
+	return side === RECEIVED
+		? __("A group of the purchase costs; choose it in the form")
+		: __("A group of the revenue reductions; choose it in the form");
+}
+
+function table(headings, rows) {
+	const head = headings.map((heading) => `<th>${frappe.utils.escape_html(heading)}</th>`).join("");
+	const body = rows
+		.map((cells) => `<tr>${cells.map((cell) => `<td>${cell}</td>`).join("")}</tr>`)
+		.join("");
+	return `<table class="table table-bordered table-sm"><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table>`;
+}

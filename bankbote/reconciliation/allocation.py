@@ -5,10 +5,11 @@ order; what is left stays with the party as unallocated credit, and an invoice t
 outstanding amount keeps the rest open. A selection the amount cannot serve is refused rather than silently
 shortened.
 
-A Share holds what settles an invoice besides the payment in ``adjustments``, for a later deduction such as an
-early payment discount; the allocation itself adds none."""
+A Share holds what settles an invoice besides the payment in ``adjustments``, such as an early payment discount
+(discount.py). The caller passes them per invoice; an invoice with adjustments receives its outstanding amount less
+them, and only in full: adjustments never go with a partial payment."""
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from decimal import Decimal
 
@@ -148,16 +149,29 @@ def _check(row: BankRow, invoices: Sequence[OpenInvoice]) -> None:
 			raise Refused(SEVERAL_PARTY_ACCOUNTS, invoice=invoice.name)
 
 
-def allocate(row: BankRow, invoices: Sequence[OpenInvoice]) -> Allocation:
+def allocate(
+	row: BankRow,
+	invoices: Sequence[OpenInvoice],
+	adjustments: Mapping[tuple[str, str], Sequence[Adjustment]] | None = None,
+) -> Allocation:
 	"""The unallocated amount of the row, given to the invoices in their order, each at most its outstanding
-	amount."""
+	amount less its adjustments, keyed by (doctype, name)."""
 	_check(row, invoices)
+	adjustments = adjustments or {}
+	if set(adjustments) - {(invoice.doctype, invoice.name) for invoice in invoices}:
+		raise ValueError("adjustments are for the selected invoices")
 	left = row.unallocated
 	shares = []
 	for invoice in invoices:
 		if left <= 0:
 			raise Refused(AMOUNT_USED_UP, invoice=invoice.name)
-		allocated = min(left, invoice.outstanding)
-		shares.append(Share(invoice=invoice, allocated=allocated))
+		own = tuple(adjustments.get((invoice.doctype, invoice.name), ()))
+		due = invoice.outstanding - money.total(adjustment.amount for adjustment in own)
+		if due <= 0:
+			raise ValueError("adjustments leave part of an invoice to be paid")
+		allocated = min(left, due)
+		if own and allocated < due:
+			raise ValueError("an invoice with adjustments is paid in full")
+		shares.append(Share(invoice=invoice, allocated=allocated, adjustments=own))
 		left -= allocated
 	return Allocation(amount=row.unallocated, shares=tuple(shares))

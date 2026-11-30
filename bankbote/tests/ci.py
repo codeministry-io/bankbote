@@ -44,6 +44,7 @@ def write_rights(path: str):
 WORKBENCH_MODULE = "Bankbote Reconciliation"
 WORKBENCH_PAGE = "reconciliation-workbench"
 WORKBENCH_SETTINGS = "Reconciliation Settings"
+WORKBENCH_DISCOUNT_ACCOUNT = "Reconciliation Discount Account"
 WORKBENCH_BUNDLE = "reconciliation_workbench.bundle.js"
 
 
@@ -58,6 +59,9 @@ def check_the_workbench():
 
 	assert frappe.db.get_value("DocType", WORKBENCH_SETTINGS, "module") == WORKBENCH_MODULE
 	assert frappe.db.table_exists(WORKBENCH_SETTINGS)
+	child = frappe.db.get_value("DocType", WORKBENCH_DISCOUNT_ACCOUNT, ["module", "istable"], as_dict=True)
+	assert (child.module, child.istable) == (WORKBENCH_MODULE, 1), child
+	assert frappe.db.table_exists(WORKBENCH_DISCOUNT_ACCOUNT)
 	rights = {
 		row.role: {flag for flag in ("read", "write", "create", "delete") if row.get(flag)}
 		for row in frappe.get_all("DocPerm", filters={"parent": WORKBENCH_SETTINGS}, fields=["*"])
@@ -91,6 +95,8 @@ def check_the_site_without_the_app():
 	assert not frappe.db.exists("Page", WORKBENCH_PAGE)
 	assert not frappe.db.exists("DocType", WORKBENCH_SETTINGS)
 	assert not frappe.db.table_exists(WORKBENCH_SETTINGS)
+	assert not frappe.db.exists("DocType", WORKBENCH_DISCOUNT_ACCOUNT)
+	assert not frappe.db.table_exists(WORKBENCH_DISCOUNT_ACCOUNT)
 
 	# The custom fields of structured bank data are gone from Bank Transaction; their columns stay, as Frappe keeps
 	# the column of every custom field it deletes, so a Bank Transaction keeps what was delivered into them.

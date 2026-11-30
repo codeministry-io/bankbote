@@ -16,6 +16,10 @@
   "fee_account",
   "section_transfers",
   "transfer_window_days",
+  "section_discount",
+  "propose_discount_accounts",
+  "discount_accounts",
+  "cash_accounting",
   "section_advanced",
   "sales_invoice_pattern",
   "column_break_patterns",
@@ -83,6 +87,31 @@
    "description": "How many days apart the two sides of a transfer between the company's own accounts may be booked by the banks and still be shown as a pair. A whole number from 1 to 31."
   },
   {
+   "fieldname": "section_discount",
+   "fieldtype": "Section Break",
+   "label": "Early payment discount",
+   "description": "When a customer or the company pays an invoice early and deducts the discount of its payment terms, the workbench books the discount: the net part on the discount account of the tax rate, the tax on the tax account of the invoice. It needs one row per tax account the company's invoices use. Without a row for an invoice's tax account, the workbench offers no discount for that invoice and says why."
+  },
+  {
+   "fieldname": "propose_discount_accounts",
+   "fieldtype": "Button",
+   "label": "Propose discount accounts",
+   "description": "Fills the table from the company's chart of accounts (SKR03 or SKR04) with the usual discount account for each tax account. It shows the rows before adding them, never changes a row already there, and lists the discount accounts the chart lacks."
+  },
+  {
+   "fieldname": "discount_accounts",
+   "fieldtype": "Table",
+   "options": "Reconciliation Discount Account",
+   "label": "Discount accounts",
+   "description": "For each side and each tax account of the invoices, the account the net part of the discount is booked on. Lines without tax are keyed by their income or expense account."
+  },
+  {
+   "fieldname": "cash_accounting",
+   "fieldtype": "Check",
+   "label": "Taxed on payments received (cash accounting)",
+   "description": "Tick this when the company pays VAT on the payments it receives rather than on its invoices. The workbench then books no early payment discount, since the treatment of the discount under cash accounting is not settled; book it with a manual voucher."
+  },
+  {
    "fieldname": "section_advanced",
    "fieldtype": "Section Break",
    "label": "Advanced: invoice numbers",
@@ -108,7 +137,7 @@
  ],
  "index_web_pages_for_search": 0,
  "links": [],
- "modified": "2026-11-30 18:00:00.000000",
+ "modified": "2026-11-30 20:00:00.000000",
  "modified_by": "Administrator",
  "module": "Bankbote Reconciliation",
  "name": "Reconciliation Settings",

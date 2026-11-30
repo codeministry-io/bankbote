@@ -160,3 +160,142 @@ class ReconciliationSettingsPermissionTest(IntegrationTestCase):
 
 	def test_the_service_user_does_not_see_them(self):
 		self.assertFalse(self.allowed(helpers.SERVICE, "read"))
+
+
+PROPOSE = (
+	"bankbote.bankbote_reconciliation.doctype.reconciliation_settings.reconciliation_settings"
+	".propose_discount_accounts"
+)
+
+
+class ReconciliationDiscountAccountsTest(IntegrationTestCase):
+	@classmethod
+	def setUpClass(cls):
+		super().setUpClass()
+		cls.accounts = helpers.make_discount_accounts()
+		helpers.make_user(helpers.READER, ["Accounts User"])
+
+	def tearDown(self):
+		frappe.set_user("Administrator")
+		frappe.db.rollback()
+		super().tearDown()
+
+	def new(self, *rows: dict, **values):
+		frappe.db.delete(DOCTYPE, {"company": NORTH})
+		return frappe.get_doc(
+			{"doctype": DOCTYPE, "company": NORTH, "discount_accounts": list(rows), **values}
+		)
+
+	def granted(self, **values) -> dict:
+		return {
+			"side": "Granted to customers",
+			"match_by": "Tax Account",
+			"tax_account": self.accounts.output_19,
+			"discount_account": self.accounts.granted_19,
+		} | values
+
+	def assert_refused(self, doc, message: str, *arguments: str):
+		with self.assertRaises(frappe.ValidationError) as refused:
+			doc.insert()
+		self.assertIn(message.format(*arguments), str(refused.exception))
+
+	def test_rows_for_a_tax_account_an_account_without_tax_and_the_line_of_a_reverse_charge_purchase(self):
+		doc = self.new(
+			self.granted(item_account=self.accounts.supply),
+			self.granted(
+				match_by="Account Without Tax",
+				tax_account=self.accounts.output_19,
+				item_account=self.accounts.supply,
+			),
+			{
+				"side": "Received from suppliers",
+				"match_by": "Tax Account",
+				"tax_account": self.accounts.reverse_charge,
+				"discount_account": self.accounts.granted_19,
+				"use_item_account": 1,
+			},
+			cash_accounting=1,
+		).insert()
+		self.assertEqual(
+			[
+				(row.side, row.tax_account, row.item_account, row.discount_account, row.use_item_account)
+				for row in doc.discount_accounts
+			],
+			[
+				("Granted to customers", self.accounts.output_19, None, self.accounts.granted_19, 0),
+				("Granted to customers", None, self.accounts.supply, self.accounts.granted_19, 0),
+				("Received from suppliers", self.accounts.reverse_charge, None, None, 1),
+			],
+		)
+		self.assertEqual(doc.cash_accounting, 1)
+
+	def test_the_rules_of_the_table_with_their_messages(self):
+		cases = (
+			(
+				(self.granted(), self.granted()),
+				settings.DISCOUNT_ROW_TWICE,
+				("1", "2", self.accounts.output_19),
+			),
+			(
+				(self.granted(discount_account=self.accounts.without_number),),
+				settings.DISCOUNT_ACCOUNT_WITHOUT_NUMBER,
+				(self.accounts.without_number,),
+			),
+			(
+				(self.granted(discount_account=self.accounts.granted_19_south),),
+				settings.ACCOUNT_OF_ANOTHER_COMPANY,
+				(self.accounts.granted_19_south, NORTH),
+			),
+			(
+				(self.granted(tax_account=self.accounts.supply),),
+				settings.NOT_A_TAX_ACCOUNT,
+				(self.accounts.supply,),
+			),
+			(
+				(self.granted(discount_account=self.accounts.output_19),),
+				settings.NOT_A_DISCOUNT_ACCOUNT,
+				(self.accounts.output_19,),
+			),
+			(
+				(self.granted(use_item_account=1),),
+				settings.LINE_ACCOUNT_ONLY_RECEIVED,
+				("1",),
+			),
+		)
+		for rows, message, arguments in cases:
+			with self.subTest(message=message):
+				self.assert_refused(self.new(*rows), message, *arguments)
+
+	def test_a_discount_account_without_a_single_rate_is_saved_with_a_warning(self):
+		frappe.clear_messages()
+		self.new(self.granted(discount_account=self.accounts.without_rate)).insert()
+		self.assertIn(
+			settings.DISCOUNT_ACCOUNT_WITHOUT_RATE.format(self.accounts.without_rate, "8730"),
+			str(frappe.local.message_log),
+		)
+
+	def test_propose_fills_from_the_numbers_and_lists_what_is_missing(self):
+		existing = frappe.as_json([["Received from suppliers", self.accounts.reverse_charge]])
+		answer = frappe.call(PROPOSE, company=NORTH, existing=existing)
+		self.assertEqual(answer["chart"], "SKR03")
+		self.assertEqual(
+			answer["rows"],
+			[
+				{
+					"side": "Granted to customers",
+					"match_by": "Tax Account",
+					"tax_account": self.accounts.output_19,
+					"item_account": "",
+					"discount_account": self.accounts.granted_19,
+					"use_item_account": False,
+				}
+			],
+		)
+		self.assertEqual(
+			[(item["number"], item["key"]) for item in answer["missing"]], [("8743", self.accounts.supply)]
+		)
+
+	def test_only_who_may_change_the_settings_may_ask_for_a_proposal(self):
+		frappe.set_user(helpers.READER)
+		with self.assertRaises(frappe.PermissionError):
+			frappe.call(PROPOSE, company=NORTH, existing="[]")

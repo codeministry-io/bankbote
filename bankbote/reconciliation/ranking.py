@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
 
-from bankbote.reconciliation import money
+from bankbote.reconciliation import discount, money
 from bankbote.reconciliation.facts import (
 	SALES_INVOICE,
 	BankRow,
@@ -32,6 +32,7 @@ SERVICE_REFERENCE_IN_TEXT = "service_reference_in_text"
 OWN_ACCOUNT_IBAN = "own_account_iban"
 AMOUNT_EQUALS_OUTSTANDING = "amount_equals_outstanding"
 AMOUNT_EQUALS_DOCUMENT = "amount_equals_document"
+AMOUNT_EQUALS_DISCOUNTED = "amount_equals_discounted"
 PARTY_IBAN = "party_iban"
 WITHIN_PAYMENT_TERMS = "within_payment_terms"
 WITHIN_TRANSFER_WINDOW = "within_transfer_window"
@@ -46,6 +47,7 @@ TEMPLATES = {
 	OWN_ACCOUNT_IBAN: "The counterparty IBAN {iban} is the own bank account {bank_account}.",
 	AMOUNT_EQUALS_OUTSTANDING: "The amount equals the outstanding amount of {amount}.",
 	AMOUNT_EQUALS_DOCUMENT: "The amount equals the amount of {document}.",
+	AMOUNT_EQUALS_DISCOUNTED: "The amount equals the outstanding amount less the early payment discount until {date}.",
 	PARTY_IBAN: "The IBAN is a bank account of {party}.",
 	WITHIN_PAYMENT_TERMS: "The bank date is on or before the due date {due_date}.",
 	WITHIN_TRANSFER_WINDOW: "The two dates are {days} days apart, within the window of {window} days.",
@@ -54,7 +56,8 @@ TEMPLATES = {
 TEXTS = tuple(TEMPLATES.values())
 
 # The tier of each reason of a candidate, in the order of the ranking: (1) a voucher names the row, (2) a number
-# or reference in the text, or the own account by its IBAN, (3) the exact amount, (4) the IBAN of the party, (5)
+# or reference in the text, or the own account by its IBAN, (3) the exact amount, also less an early payment
+# discount the invoice allows on the bank date, (4) the IBAN of the party, (5)
 # the date. A reason of tier 5 only supports: alone, it does not make a candidate.
 TIERS = {
 	VOUCHER_NAMES_ROW: 1,
@@ -64,6 +67,7 @@ TIERS = {
 	OWN_ACCOUNT_IBAN: 2,
 	AMOUNT_EQUALS_OUTSTANDING: 3,
 	AMOUNT_EQUALS_DOCUMENT: 3,
+	AMOUNT_EQUALS_DISCOUNTED: 3,
 	PARTY_IBAN: 4,
 	WITHIN_PAYMENT_TERMS: 5,
 	WITHIN_TRANSFER_WINDOW: 5,
@@ -200,6 +204,9 @@ def invoice_candidates(
 			reasons.append(reason(INVOICE_NUMBER_IN_TEXT, number=number))
 		if invoice.outstanding == row.unallocated:
 			reasons.append(reason(AMOUNT_EQUALS_OUTSTANDING, amount=money.text(invoice.outstanding)))
+		offer = discount.offer(invoice, row.date, settings)
+		if isinstance(offer, discount.Offer) and invoice.outstanding - offer.amount == row.unallocated:
+			reasons.append(reason(AMOUNT_EQUALS_DISCOUNTED, date=offer.until.isoformat()))
 		reasons += _party_reasons(invoice.party_type, invoice.party, accounts)
 		if invoice.due_date is not None and row.date <= invoice.due_date:
 			reasons.append(reason(WITHIN_PAYMENT_TERMS, due_date=invoice.due_date.isoformat()))

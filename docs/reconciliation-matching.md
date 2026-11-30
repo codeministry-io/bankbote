@@ -9,6 +9,7 @@ The reconciliation workbench of the app shows, for each open bank transaction of
 | `ranking.py` | tokens, invoice numbers, reasons, candidates of invoices and vouchers, the ranking |
 | `transfers.py` | the counter leg of a transfer between own accounts, the pair of a payment service |
 | `allocation.py` | one payment to one or several invoices of one party |
+| `discount.py` | the early payment discount of a payment: offer or refusal per invoice, the split into net part and tax, the deduction lines ([Early payment discount](reconciliation.md#early-payment-discount)) |
 | `views.py` | the view models: groups, row, candidates, kinds of voucher, detail, preview |
 
 Reading from the site and posting are not part of these modules. A module with Frappe fills the inputs and passes the view models to the page; the page renders them and decides nothing.
@@ -20,11 +21,16 @@ Every input is a frozen dataclass. A fact the site does not have, because the fi
 | Input | Fields |
 |---|---|
 | `BankRow` | `name`, `bank_account`, `date`, `deposit`, `withdrawal`, `unallocated` (ERPNext's unallocated amount), `currency`; known or unknown: `description`, `reference_number`, `counterparty_name`, `counterparty_iban`, `transaction_id`, `transaction_type`, `party_type`, `party` (the party ERPNext's own matching set); `fields` (the structured bank data of the app the site has, by field name; a field the site does not have is unknown); `reserved_by` (a draft voucher with the row as its reference, or `""`); `reserved_doctype` (its DocType, `""` when not known); `hold_note` (the note of an open assignment, `None` when the row is not on hold) |
-| `OpenInvoice` | `doctype` (Sales Invoice or Purchase Invoice), `name`, `party_type`, `party`, `party_name`, `party_account`, `posting_date`, `due_date` (or `None`), `currency`, `outstanding`, `bill_no` (the supplier's number of a Purchase Invoice) |
+| `OpenInvoice` | `doctype` (Sales Invoice or Purchase Invoice), `name`, `party_type`, `party`, `party_name`, `party_account`, `posting_date`, `due_date` (or `None`), `currency`, `outstanding`, `bill_no` (the supplier's number of a Purchase Invoice), `details` (what an early payment discount needs, `None` when not read: then no discount is offered) |
+| `InvoiceDetails` | `grand_total`, `company_currency`, `terms` (the payment schedule), `taxes` (the tax rows), `items` (the lines), `credited` (credit notes against the invoice), `rounding_adjustment`, `cash_discount` (a discount on the whole invoice marked as cash or non-trade discount), `withholding_tax`, `cost_center` |
+| `PaymentTerm` | `outstanding`, `discount_type` (`Percentage` or `Amount`), `discount`, `discount_date`, `discounted_amount` |
+| `InvoiceTax` | `account`, `rate`, `deduct` (`add_deduct_tax` "Deduct" of a Purchase Invoice), `charge_type`, `category` ("Total" for a Sales Invoice) |
+| `InvoiceItem` | `account` (income or expense account), `account_number`, `net` (`base_net_amount`, after a discount on the whole invoice), `taxes`: per tax row its position in `taxes`, the `rate` and the `amount` on this line, from the invoice's item-wise tax details |
 | `PostedVoucher` | `doctype` (Payment Entry or Journal Entry), `name`, `posting_date`, `direction` of its line on the bank's ledger account, `amount`, `currency`, `reference_no` (`cheque_no` of a Journal Entry), `party_type`, `party`, `party_name` |
 | `OwnBankAccount` | `name`, `gl_account`, `iban`, `account_number`; an account whose Bank Account No begins with `PAYPAL:` is the balance at a payment service |
 | `PartyBankAccount` | `party_type`, `party`, `party_name`, `iban` of a bank account of an enabled customer or supplier |
-| `Settings` | `transfer_window_days` (5), `transit_account`, `fee_account`, `sales_invoice_pattern`, `purchase_invoice_pattern`, `payment_service_ibans` |
+| `Settings` | `transfer_window_days` (5), `transit_account`, `fee_account`, `sales_invoice_pattern`, `purchase_invoice_pattern`, `payment_service_ibans`, `discount_accounts` (rows of `DiscountAccount`), `cash_accounting` |
+| `DiscountAccount` | `side` (`Granted to customers` or `Received from suppliers`), `tax_account` or `item_account` (the key), `discount_account`, or instead `use_item_account` (only received, keyed by a tax account); one row per side and key |
 
 A bank row is either a deposit (direction `in`) or a withdrawal (direction `out`). Its amount is the deposit or the withdrawal; its allocated amount is the amount minus the unallocated amount.
 
@@ -65,6 +71,7 @@ A reason is a stable code, an English sentence template with named placeholders 
 | `own_account_iban` | 2 | `The counterparty IBAN {iban} is the own bank account {bank_account}.` | a counter leg; the IBAN is masked |
 | `amount_equals_outstanding` | 3 | `The amount equals the outstanding amount of {amount}.` | the row's unallocated amount equals the invoice's outstanding amount |
 | `amount_equals_document` | 3 | `The amount equals the amount of {document}.` | the row's unallocated amount equals the voucher's amount; for a counter leg or a service pair, the two rows' amounts are equal |
+| `amount_equals_discounted` | 3 | `The amount equals the outstanding amount less the early payment discount until {date}.` | the invoice allows an early payment discount on the bank date (`discount.offer`) and the row's unallocated amount equals its outstanding amount less that discount; `{date}` is the last day of the discount |
 | `party_iban` | 4 | `The IBAN is a bank account of {party}.` | the party of the invoice or voucher has a bank account with the row's counterparty IBAN; `{party}` is `name (id)` |
 | `within_payment_terms` | 5 | `The bank date is on or before the due date {due_date}.` | the bank date is on or before the invoice's due date |
 | `within_transfer_window` | 5 | `The two dates are {days} days apart, within the window of {window} days.` | a counter leg |
@@ -110,7 +117,9 @@ The person selects one or several invoices of one party and their order. `alloca
 | `several_party_accounts` | `Invoice {invoice} is booked on another party account; pay it separately.` |
 | `amount_used_up` | `The amount is used up before invoice {invoice}; deselect it.` |
 
-Each share of an invoice can carry adjustments besides the payment (code, amount, account), which settle part of the outstanding amount without being paid; they are the place for an early payment discount. The allocation adds none today.
+Each share of an invoice can carry adjustments besides the payment (code, amount, account), which settle part of the outstanding amount without being paid. `allocate` takes them per invoice, keyed by doctype and name; an invoice with adjustments receives its outstanding amount less them, and only in full: adjustments never go with a partial payment, and adjustments that leave nothing to pay are refused.
+
+**Early payment discount.** `discount.settle(row, invoices, settings)` allocates the payment like `allocate` and, when the row's unallocated amount is exactly the outstanding amounts less the discounts the invoices allow on the bank date, gives each invoice with a discount its adjustments: `early_payment_discount` on the account of the net part and `early_payment_discount_tax` on each tax account, the latter negative for a row that deducts; they add up to the discount of the invoice. It returns the allocation, the discounts with their parts per group, and the refusals of the invoices that stay partly open. `discount.deduction_lines(allocation, direction=, cost_center=)` adds the adjustments of all invoices per account into the deduction lines of the Payment Entry (account, signed amount, cost centre, the invoices for the description `Early payment discount on {invoices}`). The rules, the refusals with their codes and the worked examples are in [Early payment discount](reconciliation.md#early-payment-discount).
 
 ## The legs on the transit account
 
@@ -214,7 +223,8 @@ Every view model is a dict that `json.dumps` accepts. Dates are ISO texts (`"202
 | `total_debit`, `total_credit`, `balanced` | sums of the lines and whether they are equal |
 | `allocations` | list of allocation, in the order chosen |
 | `unallocated` | what stays with the party as credit |
-| `notes` | list of sentence: `unallocated_credit` (`{amount} stays with {party} as unallocated credit.`), `invoice_stays_open` (`{amount} of invoice {invoice} stays outstanding.`), or, when neither applies, `selection_equals_amount` (`The selected invoices add up to the amount.`); for a transfer leg whose other leg is named, `counter_leg`; for an assignment, `voucher_stays_open` and `row_stays_open` |
+| `discounts` | list of discount, one per invoice settled with an early payment discount; empty without |
+| `notes` | list of sentence: `unallocated_credit` (`{amount} stays with {party} as unallocated credit.`), `invoice_stays_open` (`{amount} of invoice {invoice} stays outstanding.`), or, when neither applies, `discount_settles` (`The amount settles the selected invoices with the early payment discount.`) with discounts and `selection_equals_amount` (`The selected invoices add up to the amount.`) without; then the refusals of the invoices that stay partly open (codes and templates of `discount.TEMPLATES`); then, with discounts, `discount_tax_month` (`The tax on the early payment discount is corrected in {month} (§ 17 (1) sentence 8 UStG).`, `{month}` as `01/2027`); for a transfer leg whose other leg is named, `counter_leg`; for an assignment, `voucher_stays_open` and `row_stays_open` |
 | `user_remark` | what the person adds to the remark of a booking on a counter account, `""` otherwise |
 | `checks` | list of check, empty until the reading adds them |
 | `preview_digest` | SHA-256 (hex) of the preview without `checks` and `preview_digest`, `""` until the reading adds it; the same voucher gives the same digest |
@@ -270,4 +280,8 @@ Every view model is a dict that `json.dumps` accepts. Dates are ISO texts (`"202
 
 `views.shown(preview, checks)` adds the checks and the digest; `views.digest` computes the digest, `views.failed` returns the checks that did not pass. `views.duplicate_names` finds possible duplicates from (name, bank account, transaction id) as a query returns them.
 
-A payment received debits the bank's ledger account and credits the party's account; a payment made debits the party's account and credits the bank. A bank entry books the unallocated amount between the bank's ledger account and the counter account: the fee account for a bank fee, the transit account for a transfer leg, the account the person chooses for a counter account.
+**discount**: `invoice`, `amount` (the discount of the invoice), `until` (its last day), `parts` (list of discount_part, by rate, the higher first).
+
+**discount_part**: `account` (of the net part: the discount account, or the account of the invoice line), `tax_accounts` (the tax accounts corrected, two for a reverse charge or an acquisition), `rate`, `amount` (the part of the discount), `net`, `tax` (on each of the tax accounts).
+
+A payment received debits the bank's ledger account and credits the party's account; a payment made debits the party's account and credits the bank. With an early payment discount, the party's line carries what the invoices are settled by (the payment plus the discounts) and the deduction lines book the discounts, debit for a payment received and credit for a payment made, except a tax row that deducts, which goes the other way. A bank entry books the unallocated amount between the bank's ledger account and the counter account: the fee account for a bank fee, the transit account for a transfer leg, the account the person chooses for a counter account.

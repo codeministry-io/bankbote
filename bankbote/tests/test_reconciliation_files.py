@@ -11,6 +11,7 @@ APP = Path(__file__).resolve().parents[1]
 ROOT = APP.parent
 MODULE = APP / "bankbote_reconciliation"
 SETTINGS = MODULE / "doctype" / "reconciliation_settings"
+DISCOUNT_ACCOUNT = MODULE / "doctype" / "reconciliation_discount_account"
 PAGE = MODULE / "page" / "reconciliation_workbench"
 BUNDLE = APP / "public" / "js" / "reconciliation_workbench"
 
@@ -22,6 +23,19 @@ FIELDS = {
 	"fee_account": ("Link", "Account"),
 	"sales_invoice_pattern": ("Data", None),
 	"purchase_invoice_pattern": ("Data", None),
+	"propose_discount_accounts": ("Button", None),
+	"discount_accounts": ("Table", "Reconciliation Discount Account"),
+	"cash_accounting": ("Check", None),
+}
+DISCOUNT_FIELDS = {
+	"side": ("Select", "Granted to customers\nReceived from suppliers"),
+	"match_by": ("Select", "Tax Account\nAccount Without Tax"),
+	"tax_account": ("Link", "Account"),
+	"rate": ("Percent", None),
+	"item_account": ("Link", "Account"),
+	"use_item_account": ("Check", None),
+	"discount_account": ("Link", "Account"),
+	"note": ("Data", None),
 }
 RIGHTS = (
 	"read",
@@ -67,7 +81,7 @@ class ModuleTest(TestCase):
 				for path in (MODULE / "doctype").iterdir()
 				if path.is_dir() and path.name != "__pycache__"
 			),
-			["reconciliation_settings"],
+			["reconciliation_discount_account", "reconciliation_settings"],
 		)
 		self.assertEqual(
 			sorted(
@@ -169,9 +183,10 @@ class SettingsDefinitionTest(TestCase):
 		self.assertIn('set_query("fee_account"', compact)
 		self.assertIn('account_type:["notin",["Bank","Cash"]]', compact)
 		self.assertIn('root_type:"Expense"', compact)
-		self.assertEqual(compact.count("company:frm.doc.company"), 2)
-		self.assertEqual(compact.count("is_group:0"), 2)
-		self.assertEqual(compact.count("disabled:0"), 2)
+		# Two account fields of the settings and three of the table of discount accounts.
+		self.assertEqual(compact.count("company:frm.doc.company"), 5)
+		self.assertEqual(compact.count("is_group:0"), 5)
+		self.assertEqual(compact.count("disabled:0"), 5)
 
 	def test_the_controller_checks_every_rule_on_the_server(self):
 		source = (SETTINGS / "reconciliation_settings.py").read_text(encoding="utf-8")
@@ -183,6 +198,138 @@ class SettingsDefinitionTest(TestCase):
 		):
 			with self.subTest(rule=rule):
 				self.assertIn(rule, source)
+
+
+class DiscountAccountDefinitionTest(TestCase):
+	def setUp(self):
+		self.definition = read_json(DISCOUNT_ACCOUNT / "reconciliation_discount_account.json")
+		self.fields = {field["fieldname"]: field for field in self.definition["fields"]}
+		self.data = {name: field for name, field in self.fields.items() if name in DISCOUNT_FIELDS}
+
+	def test_is_a_child_table_of_the_module_with_an_editable_grid(self):
+		self.assertEqual(
+			{key: self.definition.get(key, 0) for key in ("name", "module", "istable", "editable_grid")},
+			{
+				"name": "Reconciliation Discount Account",
+				"module": "Bankbote Reconciliation",
+				"istable": 1,
+				"editable_grid": 1,
+			},
+		)
+		self.assertEqual(self.definition["permissions"], [])
+		self.assertEqual(
+			self.definition["field_order"], [field["fieldname"] for field in self.definition["fields"]]
+		)
+
+	def test_has_the_fields_of_the_treatment_and_only_layout_besides(self):
+		self.assertEqual(
+			{name: (field["fieldtype"], field.get("options")) for name, field in self.data.items()},
+			DISCOUNT_FIELDS,
+		)
+		self.assertEqual(
+			sorted(set(self.fields) - set(DISCOUNT_FIELDS)),
+			sorted(name for name, field in self.fields.items() if field["fieldtype"] == "Column Break"),
+		)
+
+	def test_every_field_says_in_plain_words_what_it_is_for(self):
+		for name, field in self.data.items():
+			with self.subTest(field=name):
+				self.assertTrue(field.get("label"))
+				self.assertGreater(len(field.get("description") or ""), 30)
+
+	def test_shows_only_the_fields_a_row_uses_and_requires_them(self):
+		tax = "eval:doc.match_by=='Tax Account'"
+		without = "eval:doc.match_by=='Account Without Tax'"
+		self.assertEqual(
+			{
+				name: (field.get("depends_on"), field.get("mandatory_depends_on"), field.get("reqd", 0))
+				for name, field in self.data.items()
+			},
+			{
+				"side": (None, None, 1),
+				"match_by": (None, None, 1),
+				"tax_account": (tax, tax, 0),
+				"rate": (tax, None, 0),
+				"item_account": (without, without, 0),
+				"use_item_account": (
+					"eval:doc.side=='Received from suppliers' && doc.match_by=='Tax Account'",
+					None,
+					0,
+				),
+				"discount_account": ("eval:!doc.use_item_account", "eval:!doc.use_item_account", 0),
+				"note": (None, None, 0),
+			},
+		)
+		self.assertEqual(
+			(self.fields["rate"].get("read_only"), self.fields["rate"].get("fetch_from")),
+			(1, "tax_account.tax_rate"),
+		)
+
+	def test_the_grid_shows_side_key_and_discount_account(self):
+		shown = [name for name, field in self.fields.items() if field.get("in_list_view")]
+		self.assertEqual(shown, ["side", "match_by", "tax_account", "item_account", "discount_account"])
+		self.assertLessEqual(sum(self.fields[name].get("columns", 0) for name in shown), 10)
+
+	def test_the_side_values_are_those_of_the_reconciliation(self):
+		from bankbote.reconciliation import facts
+
+		self.assertEqual(self.fields["side"]["options"].split("\n"), [facts.GRANTED, facts.RECEIVED])
+		self.assertEqual(
+			self.fields["match_by"]["options"].split("\n"),
+			[facts.BY_TAX_ACCOUNT, facts.BY_ACCOUNT_WITHOUT_TAX],
+		)
+
+
+class DiscountSectionTest(TestCase):
+	def setUp(self):
+		self.definition = read_json(SETTINGS / "reconciliation_settings.json")
+		self.order = self.definition["field_order"]
+		self.script = re.sub(
+			r"\s+", "", (SETTINGS / "reconciliation_settings.js").read_text(encoding="utf-8")
+		)
+		self.source = (SETTINGS / "reconciliation_settings.py").read_text(encoding="utf-8")
+
+	def test_the_section_holds_the_button_the_table_and_cash_accounting_before_the_advanced_one(self):
+		start = self.order.index("section_discount")
+		self.assertEqual(
+			self.order[start : start + 5],
+			[
+				"section_discount",
+				"propose_discount_accounts",
+				"discount_accounts",
+				"cash_accounting",
+				"section_advanced",
+			],
+		)
+
+	def test_the_account_fields_of_the_table_offer_only_what_the_rules_accept(self):
+		for field in ("tax_account", "item_account", "discount_account"):
+			with self.subTest(field=field):
+				self.assertIn(f'set_query("{field}","discount_accounts"', self.script)
+		self.assertIn('root_type:["in",["Asset","Liability"]]', self.script)
+		self.assertIn('account_type:["notin",["Bank","Cash","Receivable","Payable"]]', self.script)
+		self.assertIn('constRECEIVED="Receivedfromsuppliers";', self.script)
+		self.assertIn('root_type:row.side===RECEIVED?"Expense":"Income"', self.script)
+		self.assertIn('root_type:["in",["Income","Expense"]]', self.script)
+		self.assertIn('account_type:["notin",["Tax","Bank","Cash","Receivable","Payable"]]', self.script)
+		self.assertEqual(self.script.count("company:frm.doc.company"), 5)
+
+	def test_the_button_asks_the_server_and_creates_no_account_itself(self):
+		self.assertIn("propose_discount_accounts(frm)", self.script)
+		self.assertIn(
+			"bankbote.bankbote_reconciliation.doctype.reconciliation_settings.reconciliation_settings"
+			".propose_discount_accounts",
+			self.script,
+		)
+		self.assertIn('frappe.new_doc("Account"', self.script)
+		self.assertNotIn("frappe.db.insert", self.script)
+		self.assertNotIn("frappe.client.insert", self.script)
+
+	def test_the_controller_checks_the_rows_warns_and_proposes_through_the_pure_rules(self):
+		for rule in ("settings.discount_accounts", "settings.discount_warnings", "settings.propose"):
+			with self.subTest(rule=rule):
+				self.assertIn(rule, self.source)
+		self.assertIn('@frappe.whitelist(methods=["POST"])', self.source)
 
 
 class PageDefinitionTest(TestCase):
