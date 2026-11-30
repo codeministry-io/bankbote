@@ -44,10 +44,11 @@ def candidate(rank: int, doctype: str, name: str) -> dict:
 
 SHOWN = {
 	"candidates": [candidate(1, "Sales Invoice", "SINV-1"), candidate(2, "Sales Invoice", "SINV-2")],
-	"chosen": {"doctype": "Sales Invoice", "name": "SINV-2"},
+	"chosen": [{"doctype": "Sales Invoice", "name": "SINV-2"}],
 	"preview_digest": DIGEST,
 }
 RESULT = {"doctype": "Payment Entry", "name": "PE-1"}
+REASON = "The payment belongs to another invoice."
 
 
 def notes() -> int:
@@ -109,7 +110,7 @@ class WithoutAProviderTest(ProviderTestCase):
 	def test_a_booking_by_hand_records_nothing_and_goes_on(self):
 		with self.hook():
 			self.assertIsNone(providers.after_post(ROW, RESULT, SHOWN))
-			self.assertIsNone(providers.after_undo(ROW, RESULT))
+			self.assertIsNone(providers.after_undo(ROW, RESULT, REASON))
 
 	def test_over_http(self):
 		token = helpers.api_token(helpers.READER)
@@ -357,6 +358,15 @@ class RecordManualTest(ProviderTestCase):
 			},
 		)
 
+	def test_several_invoices_paid_are_recorded_as_the_list_of_their_indexes(self):
+		paid = {
+			**SHOWN,
+			"chosen": [{"doctype": "Sales Invoice", "name": name} for name in ("SINV-2", "SINV-1")],
+		}
+		with self.hook(fake.ENTRY):
+			providers.after_post(ROW, RESULT, paid)
+		self.assertEqual(fake.PROVIDER.calls[-1][3]["chosen"], [0, 1])
+
 	def test_what_the_provider_records_stands_or_falls_with_the_booking(self):
 		fake.PROVIDER.writes = True
 		with self.hook(fake.ENTRY):
@@ -407,17 +417,41 @@ class RecordManualTest(ProviderTestCase):
 				self.assertEqual(str(raised.exception), _(contract.NOT_RECORDED_UNKNOWN))
 				self.assertNoMessages()
 
-	def test_an_undo_is_recorded_only_by_a_provider_that_has_the_method(self):
+	def test_an_undo_is_recorded_with_the_reason_only_by_a_provider_that_has_the_method(self):
 		with self.hook(fake.ENTRY):
-			self.assertIsNone(providers.after_undo(ROW, RESULT))
+			self.assertIsNone(providers.after_undo(ROW, RESULT, REASON))
+		self.assertNotIn("record_undo", [call[0] for call in fake.PROVIDER.calls])
 		with self.hook(fake.UNDOING_ENTRY):
-			self.assertEqual(providers.after_undo(ROW, RESULT), {"ok": True})
-		self.assertEqual(fake.UNDOING.calls[-1], ("record_undo", ROW, RESULT))
+			self.assertEqual(providers.after_undo(ROW, RESULT, REASON), {"ok": True, "decision": "DEC-0003"})
+		self.assertEqual(fake.UNDOING.calls[-1], ("record_undo", ROW, RESULT, REASON))
 
-	def test_a_failing_undo_record_rolls_the_undo_back(self):
+	def test_the_functions_the_provider_names_are_preferred_over_its_methods(self):
+		fake.UNDOING.functions = ["proposals", "confirm", "reject", "record_manual", "rule_draft"]
+		with self.hook(fake.UNDOING_ENTRY):
+			self.assertIsNone(providers.after_undo(ROW, RESULT, REASON))
+		self.assertNotIn("record_undo", [call[0] for call in fake.UNDOING.calls])
+		fake.PROVIDER.functions = ["record_undo"]
+		with self.hook(fake.ENTRY), self.assertRaises(providers.NotRecorded) as raised:
+			providers.after_undo(ROW, RESULT, REASON)
+		self.assertEqual(str(raised.exception), _(contract.NOT_RECORDED_UNKNOWN))
+
+	def test_a_refused_undo_record_rolls_the_undo_back(self):
+		fake.UNDOING.writes = True
 		fake.UNDOING.raises = {"record_undo": fake.Refused("row_not_writable", "You may not change the row.")}
-		with self.hook(fake.UNDOING_ENTRY), self.assertRaises(providers.NotRecorded) as raised:
-			providers.after_undo(ROW, RESULT)
+		with self.hook(fake.UNDOING_ENTRY):
+			frappe.db.savepoint("test_undo")
+			book()
+			with self.assertRaises(providers.NotRecorded) as raised:
+				providers.after_undo(ROW, RESULT, REASON)
+			frappe.db.rollback(save_point="test_undo")
 		self.assertEqual(
 			str(raised.exception), _(contract.NOT_RECORDED).format("You may not change the row.")
 		)
+		self.assertEqual((bookings(), notes()), (0, 0))
+		self.assertNoMessages()
+
+	def test_an_undo_record_without_its_shape_rolls_the_undo_back(self):
+		fake.UNDOING.answers = {"record_undo": {"ok": True}}
+		with self.hook(fake.UNDOING_ENTRY), self.assertRaises(providers.NotRecorded) as raised:
+			providers.after_undo(ROW, RESULT, REASON)
+		self.assertEqual(str(raised.exception), _(contract.NOT_RECORDED_UNKNOWN))

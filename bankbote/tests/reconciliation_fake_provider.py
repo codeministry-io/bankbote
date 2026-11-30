@@ -58,6 +58,7 @@ class FakeProvider:
 		self.raises: dict[str, Exception] = {}
 		self.calls: list[tuple] = []
 		self.writes = False
+		self.functions: list[str] | None = None
 
 	def _answer(self, method: str, default: object) -> object:
 		if method in self.raises:
@@ -74,9 +75,10 @@ class FakeProvider:
 
 	def describe(self) -> dict:
 		self.calls.append(("describe",))
-		return self._answer(
-			"describe", {"app": "fake_rules", "version": "0.0.0", "interface": self.interface}
-		)
+		description = {"app": "fake_rules", "version": "0.0.0", "interface": self.interface}
+		if self.functions is not None:
+			description["functions"] = self.functions
+		return self._answer("describe", description)
 
 	def proposals(self, bank_transactions):
 		self.calls.append(("proposals", list(bank_transactions)))
@@ -110,10 +112,10 @@ class FakeProvider:
 
 
 class UndoingProvider(FakeProvider):
-	"""A provider that also has record_undo, a method interface 1 does not name yet."""
+	"""A provider that also has record_undo, which a provider may offer next to the six methods of interface 1."""
 
-	def record_undo(self, bank_transaction, result):
-		self.calls.append(("record_undo", bank_transaction, result))
+	def record_undo(self, bank_transaction, result, reason):
+		self.calls.append(("record_undo", bank_transaction, result, reason))
 		self._write("record_undo")
 		return self._answer("record_undo", {"ok": True, "decision": "DEC-0003"})
 

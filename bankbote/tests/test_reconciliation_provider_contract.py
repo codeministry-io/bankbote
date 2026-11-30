@@ -99,6 +99,37 @@ class ProviderChoiceTest(TestCase):
 			contract.described({"app": "example_rules", "version": "0.3.1", "interface": 1}), Status(True, 1)
 		)
 
+	def test_the_functions_a_provider_names_are_kept_and_other_additive_keys_ignored(self):
+		self.assertEqual(
+			contract.described(
+				{
+					"app": "example_rules",
+					"interface": 1,
+					"functions": ["proposals", "record_undo"],
+					"later": 1,
+				}
+			),
+			Status(True, 1, functions=frozenset({"proposals", "record_undo"})),
+		)
+
+	def test_functions_without_their_shape_are_ignored(self):
+		for functions in ("record_undo", ["record_undo", 1], None):
+			with self.subTest(functions=functions):
+				self.assertEqual(
+					contract.described({"app": "example_rules", "interface": 1, "functions": functions}),
+					Status(True, 1),
+				)
+
+	def test_a_function_is_offered_as_the_provider_names_it_or_else_as_the_object_has_it(self):
+		named = Status(True, 1, functions=frozenset({"record_undo"}))
+		self.assertTrue(contract.offers(named, "record_undo", has_method=False))
+		self.assertFalse(
+			contract.offers(Status(True, 1, functions=frozenset()), "record_undo", has_method=True)
+		)
+		self.assertTrue(contract.offers(Status(True, 1), "record_undo", has_method=True))
+		self.assertFalse(contract.offers(Status(True, 1), "record_undo", has_method=False))
+		self.assertFalse(contract.offers(Status(False), "record_undo", has_method=True))
+
 	def test_an_older_or_newer_provider_leaves_manual_operation_with_the_notice_of_both_interfaces(self):
 		for interface in (0, 2):
 			with self.subTest(interface=interface):
@@ -246,7 +277,7 @@ class ProposalsAnswerTest(TestCase):
 
 
 class OtherAnswersTest(TestCase):
-	def test_the_answers_of_confirm_reject_rule_draft_and_record_manual(self):
+	def test_the_answers_of_confirm_reject_rule_draft_record_manual_and_record_undo(self):
 		answers = {
 			"confirm": {
 				"ok": True,
@@ -256,6 +287,7 @@ class OtherAnswersTest(TestCase):
 			"reject": {"ok": True, "decision": "DEC-1"},
 			"rule_draft": {"ok": True, "rule": "bank.example-1", "notes": ["The IBAN is no condition."]},
 			"record_manual": {"ok": True, "decision": "DEC-2", "created": False},
+			"record_undo": {"ok": True, "decision": "DEC-3"},
 		}
 		for method, answer in answers.items():
 			with self.subTest(method=method):
@@ -273,15 +305,19 @@ class OtherAnswersTest(TestCase):
 			("rule_draft", {"ok": True, "rule": "bank.example-1", "notes": "none"}),
 			("record_manual", {"ok": True, "decision": "DEC-2", "created": 1}),
 			("record_manual", {"ok": True, "decision": "DEC-2"}),
+			("record_undo", {"ok": True}),
+			("record_undo", {"ok": True, "decision": ""}),
 		)
 		for method, answer in cases:
 			with self.subTest(method=method, answer=answer):
 				self.assertIsNone(contract.fit(method, answer))
 
-	def test_record_manual_never_answers_with_a_refusal(self):
-		self.assertIsNone(
-			contract.fit("record_manual", {"ok": False, "reason": "row_not_found", "message": "Not found."})
-		)
+	def test_record_manual_and_record_undo_never_answer_with_a_refusal(self):
+		for method in ("record_manual", "record_undo"):
+			with self.subTest(method=method):
+				self.assertIsNone(
+					contract.fit(method, {"ok": False, "reason": "row_not_found", "message": "Not found."})
+				)
 
 	def test_a_refusal_of_the_workbench_itself(self):
 		self.assertEqual(
@@ -290,23 +326,24 @@ class OtherAnswersTest(TestCase):
 		)
 
 
-class ChosenReferenceTest(TestCase):
-	def test_the_voucher_assigned_or_the_first_invoice_paid(self):
+class ChosenReferencesTest(TestCase):
+	def test_the_voucher_assigned_or_every_invoice_paid(self):
 		self.assertEqual(
-			contract.chosen_reference("assign_voucher", {"doctype": "Payment Entry", "name": "PE-1"}),
-			{"doctype": "Payment Entry", "name": "PE-1"},
+			contract.chosen_references("assign_voucher", {"doctype": "Payment Entry", "name": "PE-1"}),
+			[{"doctype": "Payment Entry", "name": "PE-1"}],
 		)
 		self.assertEqual(
-			contract.chosen_reference(
+			contract.chosen_references(
 				"pay_invoices",
 				{
 					"invoices": [
+						{"doctype": "Sales Invoice", "name": "SINV-3"},
 						{"doctype": "Sales Invoice", "name": "SINV-2"},
 						{"doctype": "Sales Invoice", "name": "SINV-3"},
 					]
 				},
 			),
-			{"doctype": "Sales Invoice", "name": "SINV-2"},
+			[{"doctype": "Sales Invoice", "name": "SINV-3"}, {"doctype": "Sales Invoice", "name": "SINV-2"}],
 		)
 
 	def test_no_candidate_for_a_posting_to_an_account_or_a_choice_without_its_shape(self):
@@ -323,7 +360,16 @@ class ChosenReferenceTest(TestCase):
 		)
 		for kind, choice in cases:
 			with self.subTest(kind=kind, choice=choice):
-				self.assertIsNone(contract.chosen_reference(kind, choice))
+				self.assertEqual(contract.chosen_references(kind, choice), [])
+
+	def test_an_invoice_without_its_shape_is_left_out(self):
+		self.assertEqual(
+			contract.chosen_references(
+				"pay_invoices",
+				{"invoices": [{"doctype": "Sales Invoice"}, {"doctype": "Sales Invoice", "name": "SINV-2"}]},
+			),
+			[{"doctype": "Sales Invoice", "name": "SINV-2"}],
+		)
 
 
 class ShownTest(TestCase):
@@ -334,7 +380,7 @@ class ShownTest(TestCase):
 			candidate(2, kind="transfer_leg", doctype="", name="", reasons=[]),
 		]
 		self.assertEqual(
-			contract.shown(candidates, {"doctype": "Payment Entry", "name": "PE-1"}, f" {DIGEST} ", german),
+			contract.shown(candidates, [{"doctype": "Payment Entry", "name": "PE-1"}], f" {DIGEST} ", german),
 			{
 				"candidates": [
 					{
@@ -357,9 +403,30 @@ class ShownTest(TestCase):
 		)
 
 	def test_no_chosen_candidate_for_a_posting_to_an_account_or_one_not_among_them(self):
-		for chosen in (None, {"doctype": "Sales Invoice", "name": "SINV-9"}):
+		for chosen in (None, [], [{"doctype": "Sales Invoice", "name": "SINV-9"}]):
 			with self.subTest(chosen=chosen):
 				self.assertIsNone(contract.shown([candidate()], chosen, DIGEST, german)["chosen"])
+
+	def test_a_single_reference_is_taken_as_a_list_of_one(self):
+		self.assertEqual(
+			contract.shown([candidate()], {"doctype": "Sales Invoice", "name": "SINV-1"}, DIGEST, german)[
+				"chosen"
+			],
+			0,
+		)
+
+	def test_several_chosen_candidates_are_their_indexes_in_the_order_of_the_page(self):
+		candidates = [candidate(number + 1, name=f"SINV-{number}") for number in range(4)]
+		chosen = [
+			{"doctype": "Sales Invoice", "name": "SINV-3"},
+			{"doctype": "Sales Invoice", "name": "SINV-1"},
+		]
+		self.assertEqual(contract.shown(candidates, chosen, DIGEST, german)["chosen"], [1, 3])
+		missing = [
+			{"doctype": "Sales Invoice", "name": "SINV-1"},
+			{"doctype": "Sales Invoice", "name": "SINV-9"},
+		]
+		self.assertEqual(contract.shown(candidates, missing, DIGEST, german)["chosen"], 1)
 
 	def test_no_candidates(self):
 		self.assertEqual(
@@ -369,15 +436,32 @@ class ShownTest(TestCase):
 
 	def test_at_most_50_candidates_keeping_the_chosen_one_at_the_last_place(self):
 		candidates = [candidate(number + 1, name=f"SINV-{number}") for number in range(60)]
-		first = contract.shown(candidates, {"doctype": "Sales Invoice", "name": "SINV-3"}, DIGEST, german)
+		first = contract.shown(candidates, [{"doctype": "Sales Invoice", "name": "SINV-3"}], DIGEST, german)
 		self.assertEqual(len(first["candidates"]), 50)
 		self.assertEqual(first["chosen"], 3)
 		self.assertEqual(first["candidates"][-1]["reference"]["name"], "SINV-49")
-		late = contract.shown(candidates, {"doctype": "Sales Invoice", "name": "SINV-57"}, DIGEST, german)
+		late = contract.shown(candidates, [{"doctype": "Sales Invoice", "name": "SINV-57"}], DIGEST, german)
 		self.assertEqual(len(late["candidates"]), 50)
 		self.assertEqual(late["chosen"], 49)
 		self.assertEqual(late["candidates"][48]["reference"]["name"], "SINV-48")
 		self.assertEqual(late["candidates"][49]["reference"]["name"], "SINV-57")
+
+	def test_several_chosen_candidates_further_down_keep_their_places_in_the_order_of_the_page(self):
+		candidates = [candidate(number + 1, name=f"SINV-{number}") for number in range(60)]
+		chosen = [{"doctype": "Sales Invoice", "name": name} for name in ("SINV-58", "SINV-2", "SINV-55")]
+		shown = contract.shown(candidates, chosen, DIGEST, german)
+		names = [item["reference"]["name"] for item in shown["candidates"]]
+		self.assertEqual(len(names), 50)
+		self.assertEqual(names[-2:], ["SINV-55", "SINV-58"])
+		self.assertEqual(names[47], "SINV-47")
+		self.assertEqual(shown["chosen"], [2, 48, 49])
+
+	def test_more_than_50_chosen_candidates_keep_the_first_50(self):
+		candidates = [candidate(number + 1, name=f"SINV-{number}") for number in range(60)]
+		chosen = [{"doctype": "Sales Invoice", "name": f"SINV-{number}"} for number in range(60)]
+		shown = contract.shown(candidates, chosen, DIGEST, german)
+		self.assertEqual(shown["chosen"], list(range(50)))
+		self.assertEqual(shown["candidates"][-1]["reference"]["name"], "SINV-49")
 
 	def test_at_most_20_reasons_each_at_most_500_characters_and_none_empty(self):
 		reason = {"code": "x", "template": "{text}", "params": {"text": "x" * 600}}
