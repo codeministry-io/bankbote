@@ -55,6 +55,10 @@
 									{{ mark.label }}
 								</span>
 								<span class="bankbote-legend-line">
+									<span class="bankbote-evidence on weaker">~ {{ legend[4].short }}</span>
+									{{ __("A tilde and a dashed border: weaker evidence, such as a name that matches but for an initial.") }}
+								</span>
+								<span class="bankbote-legend-line">
 									<span class="bankbote-evidence">{{ legend[0].short }}</span>
 									{{ __("Pale and without a tick: this evidence is missing.") }}
 								</span>
@@ -99,9 +103,9 @@
 										v-for="mark in marks(candidate)"
 										:key="mark.code"
 										class="bankbote-evidence"
-										:class="{ on: mark.on }"
+										:class="{ on: mark.on, weaker: mark.weaker }"
 										:aria-label="mark.on ? mark.label : __('{0}: no', [mark.label])"
-									><span v-if="mark.on" aria-hidden="true">✓</span>{{ mark.short }}</span>
+									><span v-if="mark.on" aria-hidden="true">{{ mark.weaker ? "~" : "✓" }}</span>{{ mark.short }}</span>
 								</span>
 								<span>{{ __(candidate.doctype) }}</span>
 								<span class="bankbote-date">{{ date_text(candidate.date) }}</span>
@@ -497,6 +501,13 @@ defineExpose({ focus_account: () => account_control.value?.focus() });
 	color: var(--alert-text-success);
 	opacity: 1;
 	font-weight: var(--weight-bold);
+}
+
+/* Weaker evidence keeps the colour of a lit mark but loses its weight and solid border, as weak candidates do. */
+.bankbote-evidence.on.weaker {
+	border-style: dashed;
+	opacity: 0.72;
+	font-weight: var(--weight-regular);
 }
 
 .bankbote-candidate-legend {

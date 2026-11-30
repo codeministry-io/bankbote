@@ -13,7 +13,7 @@ const MARKS = [
 		code: "amount",
 		short: () => __("Amt."),
 		label: () => __("The amount is exactly the open amount"),
-		reasons: ["amount_equals_outstanding", "amount_equals_document"],
+		reasons: ["amount_equals_outstanding", "amount_equals_document", "amount_equals_discounted"],
 	},
 	{
 		code: "iban",
@@ -30,15 +30,14 @@ const MARKS = [
 	{
 		code: "name",
 		short: () => __("Name"),
-		label: () => __("The counterparty's name is the party's name"),
-		// The server's reason codes for a matching name, and the parameter that names the matched words, are
-		// entered here once the server has them.
-		reasons: [],
-		words: [],
+		label: () => __("The words of the counterparty's name are those of the party's name"),
+		reasons: ["name_matches", "party_name_in_counterparty", "counterparty_name_in_party", "name_with_initial"],
+		// Evidence the server ranks lower: the mark lights, but weaker.
+		weaker: ["name_with_initial"],
 	},
 ];
 
-// The four marks with their meaning, for the legend.
+// The marks with their meaning, for the legend.
 export function evidence_legend() {
 	return MARKS.map((mark) => ({ code: mark.code, short: mark.short(), label: mark.label() }));
 }
@@ -50,6 +49,9 @@ export function evidence_marks(reasons) {
 		short: mark.short(),
 		label: mark.label(),
 		on: mark.reasons.some((code) => codes.has(code)),
+		// Lit only by reasons the server ranks lower, such as a name that matches but for an initial.
+		weaker: (mark.weaker || []).some((code) => codes.has(code)) &&
+			!mark.reasons.some((code) => codes.has(code) && !(mark.weaker || []).includes(code)),
 	}));
 }
 
@@ -62,20 +64,6 @@ export function found_texts(reasons) {
 		}
 	}
 	return texts;
-}
-
-// The words of the counterparty's name a candidate was found by, to mark them on the row.
-export function found_name_words(reasons) {
-	const mark = MARKS.find((mark) => mark.code === "name");
-	const words = [];
-	for (const sentence of reasons) {
-		if (!mark.reasons.includes(sentence.code)) continue;
-		for (const key of mark.words) {
-			const value = sentence.params && sentence.params[key];
-			if (value) words.push(...String(value).split(/[\s,]+/).filter(Boolean));
-		}
-	}
-	return words;
 }
 
 export function names_iban(reasons) {
