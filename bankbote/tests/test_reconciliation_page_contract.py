@@ -112,6 +112,12 @@ class DeclarationTest(TestCase):
 				self.assertIn(name, views.KEYS)
 				self.assertEqual(sorted(set(keys) - set(views.KEYS[name])), [])
 
+	def test_the_page_reads_every_key_of_a_view_model_that_holds_another_view_model(self):
+		"""Nested content the server adds, such as the discounts of a preview, is not left out unseen."""
+		for name, keys in declared("VIEW_KEYS").items():
+			with self.subTest(view=name):
+				self.assertEqual(sorted(set(views.NESTED.get(name, {})) - set(keys)), [])
+
 	def test_a_value_has_one_name_in_one_map(self):
 		names = [*declared("VIEW_KEYS"), *declared("RESULT_KEYS"), *declared("PROVIDER_KEYS")]
 		self.assertEqual(len(names), len(set(names)))
