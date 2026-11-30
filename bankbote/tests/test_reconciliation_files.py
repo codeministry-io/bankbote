@@ -58,6 +58,29 @@ PERMISSIONS = {
 }
 PAGE_ROLES = {"Accounts User", "Accounts Manager"}
 PANES = ("RowList.vue", "RowDetail.vue", "VoucherPreview.vue")
+# Frappe's global shortcuts (frappe/public/js/frappe/ui/keyboard.js, v16.61.0), which the page leaves free.
+DESK_SHORTCUTS = {"ctrl+s", "ctrl+k", "ctrl+g", "shift+/", "shift+t", "shift+ctrl+r"}
+# The keys of the page as docs/reconciliation.md lists them.
+PAGE_KEYS = {
+	"down",
+	"j",
+	"up",
+	"k",
+	"right",
+	"enter",
+	*"123456789",
+	"space",
+	"a",
+	"x",
+	"g",
+	"t",
+	"c",
+	"d",
+	"z",
+	"u",
+	"/",
+	"escape",
+}
 
 
 def read_json(path: Path) -> dict:
@@ -392,3 +415,24 @@ class BundleTest(TestCase):
 
 	def test_the_panes_stack_below_1280_pixels(self):
 		self.assertIn("@media (min-width: 1280px)", self.sources()["Workbench.vue"])
+
+	def keys(self) -> set[str]:
+		source = self.sources()["keyboard.js"]
+		return {
+			key
+			for keys in re.findall(r"shortcuts: \[([^\]]*)\]", source)
+			for key in re.findall(r'"([^"]+)"', keys)
+		}
+
+	def test_the_page_binds_the_keys_of_the_documentation_as_page_shortcuts(self):
+		self.assertEqual(self.keys(), PAGE_KEYS)
+		self.assertIn("frappe.ui.keys.add_shortcut", self.sources()["keyboard.js"])
+
+	def test_the_keys_of_the_page_leave_the_shortcuts_of_the_desk_free(self):
+		self.assertEqual(sorted(self.keys() & DESK_SHORTCUTS), [])
+		self.assertEqual(sorted(key for key in self.keys() if "+" in key), [])
+
+	def test_the_list_no_longer_says_that_it_lists_nothing_yet(self):
+		for name, source in self.sources().items():
+			with self.subTest(file=name):
+				self.assertNotIn("does not list bank transactions", source)
