@@ -116,6 +116,7 @@ The tests with Frappe create invented companies, bank accounts and users and com
 | `test_reconciliation_settings_rules.py`, `test_reconciliation_header.py` | the rules of the Reconciliation Settings and the header of the workbench without a bench (`bankbote/reconciliation/settings.py`, `header.py`, covered to 100%) |
 | `test_reconciliation_files.py` | module, DocType, page and Vue bundle of the workbench from their files, and that the transport imports nothing of it |
 | `test_reconciliation_settings.py`, `test_reconciliation_api.py` | the settings in a site with their rules and permissions; `context` and `check_access` over HTTP and directly |
+| `test_reconciliation_reading.py` | what the workbench reads in a site ([Reconciliation Workbench](reconciliation.md#what-the-workbench-reads)): list, detail, preview, transit, permissions and the number of queries, on a company with a full chart of accounts that `tests/reconciliation_site.py` makes |
 
 Before the installation, the job `frappe` in `app.yml` creates the role `Bankbote` by hand, as the connector's instructions used to require, installs the app, runs `bench migrate` twice and then compares the permissions on Bank Transaction and Bank Account (`bankbote/tests/ci.py`), builds the assets of the app with `bench build --app bankbote` and checks the page, the DocType and the bundle of the workbench, runs the tests with coverage, removes the app and checks the site without it.
 
