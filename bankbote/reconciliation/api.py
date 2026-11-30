@@ -3,8 +3,9 @@ service user of the connector, and each one starts with check_access."""
 
 import frappe
 from frappe import _
+from frappe.utils import getdate
 
-from bankbote.reconciliation import header
+from bankbote.reconciliation import header, reading
 
 SETTINGS = "Reconciliation Settings"
 # The roles the page is open to. The role Bankbote of the connector holds rights on Bank Transaction too, so the
@@ -61,3 +62,60 @@ def context() -> dict:
 		bank_accounts,
 		can_set_up=bool(frappe.has_permission(SETTINGS, "create")),
 	)
+
+
+def proposals() -> reading.Proposals:
+	"""The provider of rule proposals the reading asks; none until one is installed."""
+	return reading.NO_PROPOSALS
+
+
+@frappe.whitelist(methods=["GET"])
+def rows(
+	company: str,
+	from_date: str,
+	to_date: str,
+	bank_account: str | None = None,
+	search: str | None = None,
+	group: str | None = None,
+	start: int = 0,
+) -> dict:
+	"""The groups with their counts and one page of 50 rows of a group (docs/reconciliation.md)."""
+	check_access("read", company)
+	return reading.list_rows(
+		company,
+		bank_account=bank_account or None,
+		from_date=getdate(from_date),
+		to_date=getdate(to_date),
+		search=search,
+		group=group or None,
+		start=int(start or 0),
+		proposals=proposals(),
+	)
+
+
+def _row(bank_transaction: str, right: str) -> dict:
+	"""The values of a row after the checks: the role first, then the row as the person may read it, then its
+	company."""
+	check_access(right)
+	values = reading.find_row(bank_transaction)
+	check_access(right, values.company)
+	return values
+
+
+@frappe.whitelist(methods=["GET"])
+def row(bank_transaction: str) -> dict:
+	"""One row with its candidates, the kinds of voucher without a candidate, its notes and row_version."""
+	return reading.detail_of(_row(bank_transaction, "read"), proposals())
+
+
+@frappe.whitelist(methods=["GET"])
+def preview(bank_transaction: str, kind: str, choice: str | dict | None = None) -> dict:
+	"""The voucher the workbench would post, with its checks and preview_digest; writes nothing."""
+	return reading.preview(_row(bank_transaction, "read"), kind, choice, proposals())
+
+
+@frappe.whitelist(methods=["GET"])
+def transit(company: str) -> dict:
+	"""The balance of the transit account per currency and its open legs."""
+	check_access("read", company)
+	return reading.transit(company)
