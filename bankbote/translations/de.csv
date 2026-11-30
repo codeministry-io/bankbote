@@ -154,8 +154,6 @@ Date range,Zeitraum
 First bank date,Erstes Bankdatum
 Last bank date,Letztes Bankdatum
 "Search text, party or amount","Text, Gegenseite oder Betrag suchen"
-This version of Bankbote does not list bank transactions here yet.,Diese Version von Bankbote listet hier noch keine Banktransaktionen.
-No bank transaction in this date range is waiting to be reconciled.,In diesem Zeitraum wartet keine Banktransaktion auf den Abgleich.
 Candidates,Kandidaten
 Choose a bank transaction in the list to see its candidates and the reasons for each.,"Eine Banktransaktion in der Liste wählen, um ihre Kandidaten mit den Gründen für jeden zu sehen."
 Preview,Vorschau
@@ -317,3 +315,125 @@ Tax Account,Steuerkonto
 Account Without Tax,Konto ohne Steuer
 Granted to customers,Kunden gewährt
 Received from suppliers,Von Lieferanten erhalten
+"(shown only, never a reason)","(nur angezeigt, nie ein Grund)"
+(when the voucher is cancelled),(wenn der Beleg storniert wird)
+A check failed; this voucher cannot be posted.,Eine Prüfung ist fehlgeschlagen; dieser Beleg kann nicht gebucht werden.
+Account,Konto
+Allocated,Zugewiesen
+Allocations,Zuweisungen
+Amount of the bank transaction,Betrag der Banktransaktion
+Another bank transaction of this account has the same transaction ID. Settle it before reconciling.,"Eine andere Banktransaktion dieses Kontos hat dieselbe Transaktions-ID. Vor dem Abgleich klären, ob es eine Dublette ist."
+At most {0} at once,Höchstens {0} auf einmal
+At most {0} bank transactions can be confirmed at once. Unmark some and try again.,Höchstens {0} Banktransaktionen lassen sich auf einmal bestätigen. Einige Markierungen entfernen und erneut versuchen.
+Back,Zurück
+Bank data,Bankdaten
+Bank transaction and candidates,Banktransaktion und Kandidaten
+Bank transactions ({0}),Banktransaktionen ({0})
+Building the preview…,Die Vorschau wird erstellt …
+Building the vouchers…,Die Belege werden erstellt …
+Bulk confirm,Sammelbestätigung
+Bulk confirm as,Sammelbestätigung als
+Cancel voucher,Beleg stornieren
+Cannot be posted this way ({0}),So nicht buchbar ({0})
+Checks,Prüfungen
+"Choose a candidate by its number; for invoices, choose or remove one",Kandidaten über seine Nummer wählen; bei Rechnungen eine hinzunehmen oder herausnehmen
+Choose the counter account to see the voucher.,"Das Gegenkonto wählen, um den Beleg zu sehen."
+Choose whether to cancel the voucher or only unlink it.,"Wählen, ob der Beleg storniert oder nur die Zuordnung gelöst wird."
+Confirm,Bestätigen
+Confirm the proposal of a rule,Vorschlag einer Regel bestätigen
+Confirm {0} bank transactions: {1},{0} Banktransaktionen bestätigen: {1}
+Counter account for the marked bank transactions,Gegenkonto für die markierten Banktransaktionen
+Credit,Haben
+Debit,Soll
+Debit and credit differ; this voucher cannot be posted.,Soll und Haben weichen ab; dieser Beleg kann nicht gebucht werden.
+Description,Beschreibung
+Each bank transaction is checked and posted on its own. Skipped ones stay open.,Jede Banktransaktion wird einzeln geprüft und gebucht. Übersprungene bleiben offen.
+Enter,Eingabe
+Give a reason.,Einen Grund angeben.
+IBAN,IBAN
+Invoice,Rechnung
+Less than the amount; the preview shows what stays with the party.,"Weniger als der Betrag; die Vorschau zeigt, was bei der Partei bleibt."
+Loading the bank transactions…,Die Banktransaktionen werden geladen …
+Loading the bank transaction…,Die Banktransaktion wird geladen …
+Loading the proposal…,Der Vorschlag wird geladen …
+Loading what can be undone…,"Es wird geladen, was rückgängig gemacht werden kann …"
+Mark for bulk confirm,Für die Sammelbestätigung markieren
+Mark the bank transaction for bulk confirm,Banktransaktion für die Sammelbestätigung markieren
+More than the amount; the preview shows what each invoice receives.,"Mehr als der Betrag; die Vorschau zeigt, was jede Rechnung erhält."
+Next bank transaction,Nächste Banktransaktion
+No candidate fits this bank transaction. Choose a kind of voucher below.,Kein Kandidat passt zu dieser Banktransaktion. Unten eine Belegart wählen.
+No voucher of this bank transaction is known here. Reload the row and try again.,Hier ist kein Beleg dieser Banktransaktion bekannt. Die Zeile neu laden und erneut versuchen.
+Not given,Nicht angegeben
+Nothing waiting: no bank transaction in this date range is waiting to be reconciled.,Nichts wartet: In diesem Zeitraum wartet keine Banktransaktion auf den Abgleich.
+Open legs,Offene Beine
+Open the bank transaction,Banktransaktion öffnen
+"Open the bank transaction, or post the preview when it is open","Banktransaktion öffnen oder, wenn sie offen ist, die Vorschau buchen"
+Open the draft,Entwurf öffnen
+Party suggested by ERPNext,Von ERPNext vorgeschlagene Partei
+Payment service,Zahlungsdienst
+Post and reconcile,Buchen und abgleichen
+Post {0} vouchers,{0} Belege buchen
+Posted last,Zuletzt gebucht
+Posted {0}.,{0} gebucht.
+Posting date,Buchungsdatum
+Posting…,Wird gebucht …
+Previous bank transaction,Vorige Banktransaktion
+Put on hold (with a note),Zurückstellen (mit Notiz)
+Put on hold.,Zurückgestellt.
+Rank {0},Rang {0}
+Reason,Grund
+Reconciled so far,Bisher abgeglichen
+Reference,Referenz
+Reject,Ablehnen
+Reject the proposal,Vorschlag ablehnen
+Reject the proposal of a rule (with a reason),Vorschlag einer Regel ablehnen (mit Grund)
+Reload the bank transaction,Banktransaktion neu laden
+Remainder,Rest
+Remark,Bemerkung
+Remark (optional),Bemerkung (optional)
+Reversal date,Datum der Stornobuchung
+Search,Suchen
+Show the next {0},Die nächsten {0} zeigen
+Show the vouchers,Belege zeigen
+Suggested,Vorgeschlagen
+Sum of the chosen invoices,Summe der gewählten Rechnungen
+Take up again,Wieder aufnehmen
+The bank transaction could not be loaded.,Die Banktransaktion ließ sich nicht laden.
+The bank transactions could not be loaded.,Die Banktransaktionen ließen sich nicht laden.
+The chosen invoices add up to the amount.,Die gewählten Rechnungen ergeben zusammen den Betrag.
+The draft {0} no longer exists. Reload the row.,Den Entwurf {0} gibt es nicht mehr. Die Zeile neu laden.
+The preview could not be built.,Die Vorschau ließ sich nicht erstellen.
+The proposal is rejected.,Der Vorschlag ist abgelehnt.
+The server did not finish the request. Reload the list to see what was posted.,"Der Server hat die Anfrage nicht abgeschlossen. Die Liste neu laden, um zu sehen, was gebucht wurde."
+The server did not finish the request. Reload the row and try again.,Der Server hat die Anfrage nicht abgeschlossen. Die Zeile neu laden und erneut versuchen.
+The vouchers could not be built. Close this and try again.,Die Belege ließen sich nicht erstellen. Dies schließen und erneut versuchen.
+This is a duplicate,Das ist eine Dublette
+This voucher cannot be undone here.,Dieser Beleg lässt sich hier nicht rückgängig machen.
+Total,Summe
+Transaction ID,Transaktions-ID
+Transaction type,Transaktionsart
+Try again,Erneut versuchen
+Unallocated,Nicht zugeordnet
+Undo,Rückgängig machen
+Undo (with a reason),Rückgängig machen (mit Grund)
+Undone. The bank transaction is open again.,Rückgängig gemacht. Die Banktransaktion ist wieder offen.
+Unlink only,Nur Zuordnung lösen
+Unmark all,Alle Markierungen entfernen
+Voucher,Beleg
+What can be undone could not be loaded. Reload the bank transaction.,"Was rückgängig gemacht werden kann, ließ sich nicht laden. Die Banktransaktion neu laden."
+Without a candidate,Ohne Kandidat
+Write a note for the others.,Eine Notiz für die anderen schreiben.
+posted as {0},gebucht als {0}
+{0} marked,{0} markiert
+{0} of {1},{0} von {1}
+{0} posted · {1} skipped,{0} gebucht · {1} übersprungen
+Put on hold…,Zurückstellen …
+Hold the bank transaction,Banktransaktion zurückstellen
+Vouchers,Belege
+created here,hier angelegt
+The proposal cannot be shown now. The bank transaction can still be posted by hand below.,Der Vorschlag lässt sich gerade nicht zeigen. Die Banktransaktion kann unten weiter von Hand gebucht werden.
+No proposal waits for this bank transaction any more. Reload the list.,Für diese Banktransaktion wartet kein Vorschlag mehr. Die Liste neu laden.
+Tax rate,Steuersatz
+Net,Netto
+Tax,Steuer
+until {0},bis {0}

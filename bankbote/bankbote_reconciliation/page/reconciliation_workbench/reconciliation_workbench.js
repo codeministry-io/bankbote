@@ -12,3 +12,7 @@ frappe.pages["reconciliation-workbench"].on_page_load = function (wrapper) {
 		});
 	});
 };
+
+frappe.pages["reconciliation-workbench"].on_page_show = function (wrapper) {
+	wrapper.workbench?.show();
+};

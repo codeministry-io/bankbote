@@ -1,0 +1,92 @@
+// How the page shows what the server sends: translated sentences, facts, amounts and dates in the person's
+// locale. Nothing here decides anything; the running sum of chosen invoices is for the eye only, and the
+// preview from the server is what gets posted.
+
+const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
+const AMOUNT = /^-?\d+\.\d+$/;
+
+// A sentence of the server is an English template with named placeholders; the desk translates the template
+// (each has a German row in translations/de.csv) and the page fills in the values afterwards, dates and
+// amounts in the person's format.
+export function sentence_text(sentence, currency = "") {
+	if (!sentence) return "";
+	const params = sentence.params || {};
+	return __(sentence.template).replace(/\{(\w+)\}/g, (placeholder, name) => {
+		if (!(name in params)) return placeholder;
+		const value = String(params[name]);
+		if (ISO_DATE.test(value)) return date_text(value);
+		if (name === "amount" && AMOUNT.test(value)) return money(value, currency);
+		return value;
+	});
+}
+
+// A fact the site does not have reads "Not known"; a fact it has without a value reads "Not given".
+export function fact_text(fact) {
+	if (!fact || !fact.known) return __("Not known");
+	return fact.value === "" ? __("Not given") : fact.value;
+}
+
+export function is_known(fact) {
+	return Boolean(fact && fact.known && fact.value !== "");
+}
+
+function places(text) {
+	const point = String(text).indexOf(".");
+	return point === -1 ? 0 : String(text).length - point - 1;
+}
+
+// Amounts arrive as exact decimal texts; they become numbers only to be formatted, with every decimal place
+// they have, in the currency of the row.
+export function money(text, currency) {
+	if (text === null || text === undefined || text === "") return "";
+	const decimals = places(text) > 2 ? places(text) : undefined;
+	return format_currency(Number(text), currency, decimals);
+}
+
+export function percent(text) {
+	return `${format_number(Number(text), null, places(text))} %`;
+}
+
+export function signed_money(text, currency, direction) {
+	const sign = direction === "out" ? "−" : "+";
+	return `${sign} ${money(text, currency)}`;
+}
+
+export function date_text(iso) {
+	return iso ? frappe.datetime.str_to_user(iso) : "";
+}
+
+export function is_zero(text) {
+	return /^-?0*(\.0*)?$/.test(String(text));
+}
+
+// Frappe builds for es2017, which has BigInt but no literals of it.
+const ZERO = BigInt(0);
+
+function scaled(text, scale) {
+	const [whole, fraction = ""] = String(text).replace("-", "").split(".");
+	const value = BigInt(whole + fraction.padEnd(scale, "0"));
+	return String(text).startsWith("-") ? -value : value;
+}
+
+// The exact sum of decimal texts, as a decimal text: for the running sum of chosen invoices, which is shown
+// beside the amount of the row while the server's preview is on its way.
+export function add_amounts(texts) {
+	const scale = Math.max(2, ...texts.map(places));
+	const total = texts.reduce((sum, text) => sum + scaled(text, scale), ZERO);
+	const negative = total < ZERO;
+	const digits = (negative ? -total : total).toString().padStart(scale + 1, "0");
+	const text = `${digits.slice(0, -scale)}.${digits.slice(-scale)}`;
+	return negative ? `-${text}` : text;
+}
+
+export function compare_amounts(left, right) {
+	const scale = Math.max(2, places(left), places(right));
+	const difference = scaled(left, scale) - scaled(right, scale);
+	return difference === ZERO ? 0 : difference > ZERO ? 1 : -1;
+}
+
+export function shortened(text, length = 60) {
+	if (!text || text.length <= length) return text || "";
+	return `${text.slice(0, length - 1).trimEnd()}…`;
+}

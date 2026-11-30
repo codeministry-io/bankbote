@@ -114,7 +114,8 @@ The tests with Frappe create invented companies, bank accounts and users and com
 | `test_role.py` | permissions of the role, standard permissions of the other roles, role created by hand, second migrate |
 | `test_desk.py` | workspace, sidebar, ERPNext dock, block, the page of the workbench and connections on the bank account in a site |
 | `test_reconciliation_settings_rules.py`, `test_reconciliation_header.py` | the rules of the Reconciliation Settings and the header of the workbench without a bench (`bankbote/reconciliation/settings.py`, `header.py`, covered to 100%) |
-| `test_reconciliation_files.py` | module, DocType, page and Vue bundle of the workbench from their files, and that the transport imports nothing of it |
+| `test_reconciliation_files.py` | module, DocType, page and Vue bundle of the workbench from their files, the keys of the page, and that the transport imports nothing of it |
+| `test_reconciliation_page_contract.py` | every key the page reads from a view model against `views.KEYS` and `view_keys.js`, and the server methods it calls; `workbench_samples.py` writes sample view models for looking at the page |
 | `test_reconciliation_settings.py`, `test_reconciliation_api.py` | the settings in a site with their rules and permissions; `context` and `check_access` over HTTP and directly |
 | `test_reconciliation_reading.py` | what the workbench reads in a site ([Reconciliation Workbench](reconciliation.md#what-the-workbench-reads)): list, detail, preview, transit, permissions and the number of queries, on a company with a full chart of accounts that `tests/reconciliation_site.py` makes |
 | `test_reconciliation_provider_contract.py` | without a bench: which provider of rule proposals the workbench uses, every shape of interface 1 and what a person was shown (`provider_contract.py`, covered to 100%) |
