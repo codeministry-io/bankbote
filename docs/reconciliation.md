@@ -22,7 +22,7 @@ The header offers:
 | Field | What it holds |
 |---|---|
 | Company | the companies whose [settings](#settings) are enabled and that the person may use under their User Permissions on Company; the person's default company is selected when it is among them |
-| Bank Account | "All bank accounts" or one company bank account of that company that is not disabled, with its name and the IBAN masked to the first four and the last four characters, such as `DE33…0101` |
+| Bank Account | "All bank accounts" or one company bank account of that company that is not disabled, with its name and the IBAN in full in groups of four, such as `DE33 1234 5678 0000 0001 01` |
 | Date range | the first and the last bank date; at the start, the first day of the last month to today |
 | Search | text, party or amount |
 
@@ -47,7 +47,7 @@ The header holds the company, the bank account ("All bank accounts" or one), the
 
 The symbols: ● proposal, ◐ partly reconciled, ✎ reserved, ⏸ on hold, ⚠ possible duplicate.
 
-**The middle** shows the whole transaction: bank date, amount, counterparty, state, description, reference, IBAN (masked), bank account, for a partly reconciled row what is reconciled and what is open, the party ERPNext's own matching suggested (shown, never a reason), the note of a row on hold, the draft that reserves it, the vouchers already reconciled with it (amount, and whether the workbench created them), and under "Bank data" the transaction ID, the transaction type and every field of the structured bank data. A fact the site does not have reads "Not known", a fact the site has without a value "Not given". Below come the notes of the server, such as a missing counterpart of a transfer, the actions the row allows, the proposal of a rule, and the candidates with their rank and their reasons as sentences; "Not unique" marks candidates that share their rank. Invoices of one party can be chosen together; the page shows the sum of the chosen invoices beside the amount, and the preview shows what each invoice receives and what is left. Below the candidates are the kinds of voucher that need no candidate: Bank fee, Transfer leg, Counter account (with a field for an account of the company and an optional remark) and Open as draft; a kind that the settings do not allow says why.
+**The middle** shows the whole transaction: bank date, amount, counterparty, state, description, reference, IBAN (in full, in groups of four), bank account, for a partly reconciled row what is reconciled and what is open, the party ERPNext's own matching suggested (shown, never a reason), the note of a row on hold, the draft that reserves it, the vouchers already reconciled with it (amount, and whether the workbench created them), and under "Bank data" the transaction ID, the transaction type and every field of the structured bank data. A fact the site does not have reads "Not known", a fact the site has without a value "Not given". Below come the notes of the server, such as a missing counterpart of a transfer, the actions the row allows, the proposal of a rule, and the candidates with their rank and their reasons as sentences; "Not unique" marks candidates that share their rank. Invoices of one party can be chosen together; the page shows the sum of the chosen invoices beside the amount, and the preview shows what each invoice receives and what is left. Below the candidates are the kinds of voucher that need no candidate: Bank fee, Transfer leg, Counter account (with a field for an account of the company and an optional remark) and Open as draft; a kind that the settings do not allow says why.
 
 **The preview** on the right shows the voucher the server would post: its type, posting date (always the bank date) and party, the lines with debit and credit and their totals, the allocations to invoices with what remains of each, what stays unallocated, for a payment with an early payment discount a block of its own per invoice with the discount, the date it runs until and its deduction lines (discount account with the tax accounts corrected, tax rate, net and tax), the notes, the checks, the reference and the remark. **Post and reconcile** posts exactly this preview: the server builds it again and posts only when it is the same and the row has not changed since it was loaded. After posting, the list moves to the next row, and the bar "Posted last" above the preview offers to undo the voucher. A refusal of the server stays in the preview pane with its message and "Reload the bank transaction", which loads the list again and selects the row when it is still open, otherwise the row after it.
 
@@ -271,7 +271,7 @@ The header of the page. No parameters.
       {
         "name": "Bankbote Nord GmbH",
         "bank_accounts": [
-          {"name": "Giro Nord - Bankbote Testbank", "label": "Giro Nord", "iban": "DE33…0101"}
+          {"name": "Giro Nord - Bankbote Testbank", "label": "Giro Nord", "iban": "DE33 1234 5678 0000 0001 01"}
         ]
       }
     ],
@@ -280,7 +280,7 @@ The header of the page. No parameters.
 }
 ```
 
-`companies` is sorted by name, `bank_accounts` by label; `iban` is `null` for an account without one. `can_set_up` is true when the person may create settings. A full IBAN never leaves the server. A person without a role of the page gets 403 with the message that says which roles it is open to.
+`companies` is sorted by name, `bank_accounts` by label; `iban` is `null` for an account without one. `can_set_up` is true when the person may create settings. A person without a role of the page gets 403 with the message that says which roles it is open to.
 
 ## What the workbench reads
 
@@ -516,7 +516,7 @@ Steps 4 to 6 run in a savepoint: a refusal or an error rolls back the voucher an
 | Child DocType Reconciliation Discount Account | `bankbote/bankbote_reconciliation/doctype/reconciliation_discount_account/`: the rows of the discount accounts |
 | Page `reconciliation-workbench` | `bankbote/bankbote_reconciliation/page/reconciliation_workbench/`; it loads the bundle with `frappe.require` |
 | Rule proposals | `provider_contract.py` without a Frappe import (which provider, the shapes of interface 1, `shown`), `providers.py` (the hook, the calls, `after_post`, `proposal_lookup`) and `provider_api.py` (the methods of the page), see [Rule proposals](#rule-proposals) |
-| Logic | the Python package `bankbote/reconciliation/`: `settings.py` (the rules, the discount accounts and their proposal), `discount.py` (the early payment discount) and `header.py` (the header, with the masking of `facts.py`) and the matching modules without a Frappe import and covered to 100% by the tests without a bench; `reading.py` reads the site, `posting.py` books; `api.py` with `check_access` and the methods of the page |
+| Logic | the Python package `bankbote/reconciliation/`: `settings.py` (the rules, the discount accounts and their proposal), `discount.py` (the early payment discount) and `header.py` (the header, with the IBAN grouping of `facts.py`) and the matching modules without a Frappe import and covered to 100% by the tests without a bench; `reading.py` reads the site, `posting.py` books; `api.py` with `check_access` and the methods of the page |
 | Vue components | `bankbote/public/js/reconciliation_workbench/`: `reconciliation_workbench.bundle.js` mounts `Workbench.vue`; the header, the list (`RowList.vue`), the detail (`RowDetail.vue` with `RowFacts.vue`, `RowActions.vue` and `ProposalView.vue`) and the preview (`VoucherPreview.vue` with `ActionForm.vue`) are components of their own that read one store (`store.js`), which alone calls the server. `DeskControl.vue` puts the desk's own controls into a component, `keyboard.js` binds the keys as page shortcuts of the desk, `bulk.js` holds bulk confirm, `format.js` the formatting of sentences, amounts and dates, and `view_keys.js` every key the page reads from what the server sends |
 
 The components are Vue 3 single-file components that Frappe's own build compiles into an app bundle, as it does for its form and workflow builders: `bench build --app bankbote` writes `sites/assets/bankbote/dist/js/reconciliation_workbench.bundle.<hash>.js` with the styles of the components in front. Vue comes with Frappe; the app has no `package.json` and adds no dependency. After updating the app, `bench build --app bankbote` (which `bench update` runs) brings the new bundle; `bench migrate` alone does not.
@@ -537,7 +537,7 @@ The module adds no field to an ERPNext document, no hook on ERPNext documents, n
 | One settings per company, named by it; the company cannot change; changes tracked | `test_reconciliation_settings.py` |
 | Fields, descriptions, collapsed section, permissions, filters of the account fields | `test_reconciliation_files.py` without a bench |
 | Accounts Manager, Accounts User, User Permission on Company, service user | `test_reconciliation_settings.py`, `test_reconciliation_api.py` over HTTP, `test_role.py` |
-| Header: companies, bank accounts, masked IBAN, disabled settings and bank accounts | `test_reconciliation_header.py` without a bench; `test_reconciliation_api.py` in a site |
+| Header: companies, bank accounts, IBAN in groups of four, disabled settings and bank accounts | `test_reconciliation_header.py` without a bench; `test_reconciliation_api.py` in a site |
 | Page and DocType installed with their roles; the bundle builds; removal | the job `frappe` in `.github/workflows/app.yml` (`ci.py`, `check_the_workbench`), `test_desk.py` |
 | Sidebar, workspace, German texts of the form, the messages and the components | `test_menu.py`, `test_translations.py` |
 | List with groups, counts, paging, search, provider of proposals, notes; reserved, held, partly reconciled and duplicate rows; known and unknown facts; candidates of every kind; IBANs of the payment service learnt from pairs; every kind of preview, its refusals and checks, the three period locks; a preview writes nothing; transit balance and open legs; a person restricted to one company; the service user; queries per list | `test_reconciliation_reading.py` in a site, with a company with a full chart of accounts (`tests/reconciliation_site.py`) |

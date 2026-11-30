@@ -70,7 +70,7 @@ A reason is a stable code, an English sentence template with named placeholders 
 | `invoice_number_in_text` | 2 | `Invoice number {number} is in the description or reference.` | the invoice's number is found in a text of the row |
 | `reference_matches` | 2 | `The reference {reference} is the reference of {voucher}.` | the row's reference, without surrounding spaces, equals the voucher's reference number |
 | `service_reference_in_text` | 2 | `The bank reference {reference} of {service_transaction} is in the description of {bank_transaction}.` | the pair of a payment service |
-| `own_account_iban` | 2 | `The counterparty IBAN {iban} is the own bank account {bank_account}.` | a counter leg; the IBAN is masked |
+| `own_account_iban` | 2 | `The counterparty IBAN {iban} is the own bank account {bank_account}.` | a counter leg; the IBAN in full, in groups of four |
 | `amount_equals_outstanding` | 3 | `The amount equals the outstanding amount of {amount}.` | the row's unallocated amount equals the invoice's outstanding amount |
 | `amount_equals_document` | 3 | `The amount equals the amount of {document}.` | the row's unallocated amount equals the voucher's amount; for a counter leg or a service pair, the two rows' amounts are equal |
 | `amount_equals_discounted` | 3 | `The amount equals the outstanding amount less the early payment discount until {date}.` | the invoice allows an early payment discount on the bank date (`discount.offer`) and the row's unallocated amount equals its outstanding amount less that discount; `{date}` is the last day of the discount |
@@ -95,7 +95,7 @@ The ranking is fixed and lexicographic. For each candidate, the tiers 1 to 5 are
 4. the IBAN of the party;
 5. the date within the payment terms or the transfer window.
 
-Candidates with the same tiers come in the order of their date (the posting date of the invoice or voucher, the bank date of a row), oldest first, then by document type and name; this order only makes the list stable. They share their **rank**, and each is **not unique**. Ranks are numbered 1, 2, 3 without gaps. The page says "Not unique" when the first rank is shared. The same input always gives the same candidates in the same order.
+Candidates with the same tiers come in the order of how likely they are, without a score: an invoice dated after the bank date last; then by **closeness** in days to the bank date, for an invoice 0 when the bank date lies between its posting date and its due date and otherwise the days to the nearer of the two (a payment falls between invoice and due date, an early one near the invoice, a late one past the due date; either date alone predicts worse), for a voucher or another bank row the days between its date and the bank date; then by the difference between its amount and the row's unallocated amount; then by document type and name. They share their **rank**, and each is **not unique**. Ranks are numbered 1, 2, 3 without gaps. The page says "Not unique" when the first rank is shared, and shows `closeness` with each candidate, so two candidates of the same evidence that lie far apart in time are not shown as equal. The same input always gives the same candidates in the same order.
 
 Example: a deposit of 1,190.00 with `RE-2027-0003` in the text, from the IBAN of customer 10001, on 14 January:
 
@@ -183,8 +183,8 @@ Every view model is a dict that `json.dumps` accepts. Dates are ISO texts (`"202
 | `direction` | `in` or `out` |
 | `amount`, `unallocated`, `allocated` | amounts, without sign |
 | `counterparty` | fact: the counterparty's name |
-| `iban` | fact: the counterparty IBAN, masked to its first and last four characters (`DE60…0003`); a value of eight characters or fewer is masked completely (`…`) |
-| `description`, `reference` | facts; every IBAN in them is masked as the IBAN fact is (`facts.mask_ibans_in`: a run that begins like an IBAN, written compact or in groups of four, whose check digits are right) |
+| `iban` | fact: the counterparty IBAN in full, in upper case and in groups of four characters (`DE60 1234 5678 0000 0000 03`, `facts.group_iban`), as a person reads and checks it |
+| `description`, `reference` | facts, as the bank gave them |
 | `transaction_id`, `transaction_type` | facts |
 | `suggested_party_type`, `suggested_party` | facts: the party ERPNext's own matching set; shown, never a reason |
 | `fields` | list of field |
@@ -210,6 +210,7 @@ Every view model is a dict that `json.dumps` accepts. Dates are ISO texts (`"202
 | `party_type`, `party`, `party_name` | `""` where there is none |
 | `reasons` | list of sentence, in the order of their tiers |
 | `weak` | `true` when the candidate is weak (only the party's IBAN and a date) |
+| `closeness` | days between the bank date and the document, as described under [Ranking](#ranking); 0 is as close as can be; a hint for the person, no reason and no score |
 
 **kind**: `code`, `label`, `available` (boolean), `suggested` (boolean), `reason` (sentence why it is not available, or `null`).
 
