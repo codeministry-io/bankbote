@@ -117,7 +117,11 @@ def propose_discount_accounts(company: str, existing: str = "[]") -> dict:
 	]
 	chart = frappe.db.get_value("Company", company, "chart_of_accounts") or ""
 	proposal = settings.propose(chart, accounts, pairs)
-	return dataclasses.asdict(proposal)
+	return {
+		"chart": proposal.chart,
+		"rows": [dataclasses.asdict(row) for row in proposal.rows],
+		"missing": [dataclasses.asdict(item) for item in proposal.missing],
+	}
 
 
 def _whole_number(value: object) -> object:
