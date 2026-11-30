@@ -494,6 +494,8 @@ def _invoice(doctype: str, values: dict) -> OpenInvoice:
 		currency=values.party_account_currency or "",
 		outstanding=values.outstanding_amount,
 		bill_no=(values[bill_no] or "") if bill_no else UNKNOWN,
+		invoice_date=getdate(values.bill_date) if values.get("bill_date") else None,
+		opening=values.get("is_opening") == "Yes",
 	)
 
 
@@ -523,7 +525,8 @@ def invoices(
 			"due_date",
 			"party_account_currency",
 			"outstanding_amount",
-			*([bill_no] if bill_no else []),
+			*([bill_no, "bill_date"] if bill_no else []),
+			"is_opening",
 		],
 		order_by="posting_date asc, name asc",
 		limit_page_length=MAX_INVOICES + 1,
@@ -1009,6 +1012,7 @@ class States:
 	held: dict[str, str]
 	duplicates: frozenset[str]
 	proposals: frozenset[str]
+	unasked: int = 0
 
 
 def states(company: str, rows: Sequence[dict], proposals: Proposals) -> States:
@@ -1058,12 +1062,25 @@ def states(company: str, rows: Sequence[dict], proposals: Proposals) -> States:
 			for other in others
 			if not settled_as_not_a_duplicate(other)
 		)
+	asked = proposals.lookup(names) if proposals.available and names else frozenset()
 	return States(
 		reserved=reserved,
 		held=held,
 		duplicates=duplicates,
-		proposals=frozenset(proposals.lookup(names)) if proposals.available and names else frozenset(),
+		proposals=frozenset(asked),
+		unasked=getattr(asked, "unasked", 0),
 	)
+
+
+class Proposed(frozenset):
+	"""The rows with an open proposal, and how many rows the provider could not answer for (``unasked``)."""
+
+	unasked = 0
+
+	def __new__(cls, names=(), unasked: int = 0):
+		found = super().__new__(cls, names)
+		found.unasked = unasked
+		return found
 
 
 def settled_as_not_a_duplicate(values: dict) -> bool:
@@ -1121,20 +1138,18 @@ def list_rows(
 	group: str | None = None,
 	start: int = 0,
 	proposals: Proposals = NO_PROPOSALS,
+	selected: str | None = None,
 ) -> dict:
 	"""The list view: every group with its count and one page of the rows of ``group``, by default of the first
-	group that has rows."""
+	group that has rows; total, counts and rows follow the same filters, the search included. ``selected`` names
+	the row the person has open: the answer carries its row view with its current group, or None when it is no
+	open row of the filters any more."""
 	site = read_site(company, from_date, to_date)
-	in_range = [
-		row
-		for row in site.rows
-		if from_date <= row.date <= to_date and (not bank_account or row.bank_account == bank_account)
-	]
-	total = len(in_range)
 	notes = list(site.notes)
+	searching = bool(search and search.strip())
 	if site.capped:
-		total = _count_open(company, bank_account, from_date, to_date)
-		notes.insert(0, views.note(views.TOO_MANY_ROWS, total=str(total), limit=str(MAX_ROWS)))
+		count = _count_open(company, bank_account, from_date, to_date)
+		notes.insert(0, views.note(views.TOO_MANY_ROWS, total=str(count), limit=str(MAX_ROWS)))
 	shown = [
 		row
 		for row in site.rows
@@ -1142,30 +1157,36 @@ def list_rows(
 		and (not bank_account or row.bank_account == bank_account)
 		and (not search or not search.strip() or _matches(row, search.strip()))
 	]
+	total = count if site.capped and not searching else len(shown)
 	found = states(company, [site.raw[row.name] for row in shown], proposals)
+	if found.unasked:
+		notes.append(views.note(views.PROPOSALS_INCOMPLETE, count=str(found.unasked)))
 	placed = []
+	strong = {}
+	chosen = None
 	for row in shown:
 		row = with_state(row, found)
 		state = views.row_state(row, proposal=row.name in found.proposals)
-		has_candidates = state == views.OPEN and views.has_strong(_assess(row, site, strong_only=True)[0])
-		placed.append((row, views.row_group(state, has_candidates=has_candidates)))
+		strong[row.name] = views.has_strong(_assess(row, site, strong_only=True)[0])
+		placed.append((row, views.row_group(state, has_candidates=state == views.OPEN and strong[row.name])))
+		if row.name == selected:
+			chosen = row
 	counts = views.groups((code for _row, code in placed), with_proposals=proposals.available)
 	if group is None:
 		group = next((item["code"] for item in counts if item["count"]), None)
 	page = [row for row, code in placed if code == group][max(start, 0) : max(start, 0) + PAGE_SIZE]
+
+	def view(row: BankRow) -> dict:
+		return views.row_view(
+			row,
+			account=site.account(row.bank_account),
+			proposal=row.name in found.proposals,
+			duplicate=row.name in found.duplicates,
+			has_candidates=strong[row.name],
+		)
+
 	return views.list_view(
-		counts,
-		[
-			views.row_view(
-				row,
-				account=site.account(row.bank_account),
-				proposal=row.name in found.proposals,
-				duplicate=row.name in found.duplicates,
-			)
-			for row in page
-		],
-		notes,
-		total,
+		counts, [view(row) for row in page], notes, total, view(chosen) if chosen is not None else None
 	)
 
 
@@ -1181,6 +1202,8 @@ def detail_of(values: dict, proposals: Proposals = NO_PROPOSALS) -> dict:
 	found = states(values.company, [values], proposals)
 	row = with_state(row, found)
 	ranked, notes = _assess(row, site)
+	if not views.has_strong(ranked) and not notes and row.unallocated > 0:
+		notes = ranking.explain(row, site.index(), site.parties, site.names)
 	vouchers = reconciled(row.name)
 	documents = [
 		(item.candidate.doctype, item.candidate.name)

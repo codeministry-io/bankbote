@@ -520,3 +520,4 @@ Open invoices of other parties are of {amount}: {invoices}.,Offene Rechnungen an
 Invoices of {party} dated more than {days} days after the bank date are not offered: {invoices}.,"Rechnungen von {party}, die mehr als {days} Tage nach dem Bankdatum datiert sind, werden nicht angeboten: {invoices}."
 sales invoice,Ausgangsrechnung
 purchase invoice,Eingangsrechnung
+The app that provides rule proposals could not answer for {count} bank transactions; they are shown without a proposal.,Die App für Regelvorschläge konnte für {count} Banktransaktionen nicht antworten; sie stehen ohne Vorschlag da.

@@ -120,15 +120,39 @@ def _call(
 
 
 def _proposals(found: Found, names: Sequence[str]) -> dict:
+	"""The answer of `proposals` for the rows, in calls of at most 200 names. A call that fails is asked again in
+	halves, so that a row the provider fails for costs only itself: its name goes to ``unasked``. A refusal is
+	passed on; when no row could be asked at all, the call failed."""
 	rows: dict = {}
+	unasked: list[str] = []
 	for chunk in contract.chunks(names):
 		answer = _call(found, "proposals", chunk, asked=chunk)
 		if answer is None:
-			return _failed()
-		if not answer["ok"]:
+			rows.update(_halves(found, chunk, unasked))
+		elif not answer["ok"]:
 			return answer
-		rows.update(answer["rows"])
-	return {"ok": True, "rows": rows}
+		else:
+			rows.update(answer["rows"])
+	if unasked and len(unasked) == len(names):
+		return _failed()
+	return {"ok": True, "rows": rows, "unasked": unasked}
+
+
+def _halves(found: Found, names: Sequence[str], unasked: list[str]) -> dict:
+	if len(names) == 1:
+		unasked.append(names[0])
+		return {}
+	rows: dict = {}
+	middle = len(names) // 2
+	for half in (names[:middle], names[middle:]):
+		answer = _call(found, "proposals", half, asked=half)
+		if answer is None:
+			rows.update(_halves(found, half, unasked))
+		elif not answer["ok"]:
+			unasked.extend(half)
+		else:
+			rows.update(answer["rows"])
+	return rows
 
 
 def proposals(names: Sequence[str]) -> dict:
@@ -137,7 +161,9 @@ def proposals(names: Sequence[str]) -> dict:
 	found = find()
 	if not found.status.available:
 		return _unavailable(found)
-	return _proposals(found, names)
+	answer = _proposals(found, names)
+	answer.pop("unasked", None)
+	return answer
 
 
 def proposal_lookup() -> reading.Proposals:
@@ -156,8 +182,11 @@ def proposal_lookup() -> reading.Proposals:
 			raise ValueError("bank_transactions is not a list of names")
 		answer = _proposals(found, names)
 		if not answer["ok"]:
-			return frozenset()
-		return frozenset(name for name, proposal in answer["rows"].items() if proposal is not None)
+			return reading.Proposed(unasked=len(names))
+		return reading.Proposed(
+			(name for name, proposal in answer["rows"].items() if proposal is not None),
+			unasked=len(answer["unasked"]),
+		)
 
 	return reading.Proposals(True, lookup)
 

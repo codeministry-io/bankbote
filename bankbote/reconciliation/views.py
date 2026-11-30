@@ -113,6 +113,7 @@ TOO_MANY_INVOICES = "too_many_invoices"
 TOO_MANY_DISCOUNTS = "too_many_discounts"
 TOO_MANY_VOUCHERS = "too_many_vouchers"
 TOO_MANY_LEGS = "too_many_legs"
+PROPOSALS_INCOMPLETE = "proposals_incomplete"
 
 # The checks of a preview and the outcomes of each; the first outcome of a check is the one that lets it pass.
 PERIOD = "period"
@@ -161,6 +162,10 @@ TEMPLATES = {
 	TOO_MANY_VOUCHERS: (
 		"There are more than {limit} uncleared payments and journal entries around this date, so some may be "
 		"missing among the candidates. Reconcile the older ones first."
+	),
+	PROPOSALS_INCOMPLETE: (
+		"The app that provides rule proposals could not answer for {count} bank transactions; they are shown "
+		"without a proposal."
 	),
 	TOO_MANY_LEGS: "Only the latest {limit} entries on the transit account are checked for open legs.",
 	PERIOD_OPEN: "The bank date {date} is in an open period.",
