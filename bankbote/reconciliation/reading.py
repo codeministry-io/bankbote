@@ -64,6 +64,8 @@ SERVICE_DAYS = 400
 MAX_SERVICE_ROWS = 2000
 MAX_LEGS = 500
 MAX_PARTY_ACCOUNTS = 5000
+# The files read for the attachments of one detail, at most.
+MAX_FILES = 1000
 # At most this many invoices have their details read for the reason of an early payment discount in one request.
 MAX_DISCOUNT_DETAILS = 100
 # A field another app may add to Bank Transaction to reserve a row for a voucher; read only where it exists.
@@ -1144,6 +1146,16 @@ def detail_of(values: dict, proposals: Proposals = NO_PROPOSALS) -> dict:
 	found = states(values.company, [values], proposals)
 	row = with_state(row, found)
 	ranked, notes = _assess(row, site)
+	vouchers = reconciled(row.name)
+	documents = [
+		(item.candidate.doctype, item.candidate.name)
+		for item in ranked[: views.SHOWN_CANDIDATES + views.MORE_CANDIDATES]
+	]
+	documents += [
+		(doctype, name)
+		for doctype, name, _amount, _here in vouchers
+		if frappe.has_permission(doctype, "read", doc=name)
+	]
 	detail = views.detail_view(
 		row,
 		account=site.account(row.bank_account),
@@ -1153,9 +1165,39 @@ def detail_of(values: dict, proposals: Proposals = NO_PROPOSALS) -> dict:
 		proposal=row.name in found.proposals,
 		duplicate=row.name in found.duplicates,
 		row_version=str(values.modified),
-		vouchers=reconciled(row.name),
+		vouchers=vouchers,
+		files=files(documents),
 	)
 	return detail | {"notes": [*site.notes, *detail["notes"]]}
+
+
+def files(
+	documents: Sequence[tuple[str, str]],
+) -> dict[tuple[str, str], list[tuple[str, str, str, int | None]]]:
+	"""The files attached to the documents, newest first: one query for all of them. The documents are the
+	candidates the person was given through their permissions and the reconciled vouchers the person may read;
+	Frappe serves a private file only to a person who may read the document it is attached to."""
+	wanted = {key for key in documents if key[0] in views.DOCUMENTS}
+	found: dict[tuple[str, str], list[tuple[str, str, str, int | None]]] = {}
+	if not wanted:
+		return found
+	for file in frappe.get_all(
+		"File",
+		filters={
+			"attached_to_doctype": ["in", sorted({doctype for doctype, _name in wanted})],
+			"attached_to_name": ["in", sorted({name for _doctype, name in wanted})],
+			"is_folder": 0,
+		},
+		fields=["name", "file_name", "file_url", "file_size", "attached_to_doctype", "attached_to_name"],
+		order_by="creation desc",
+		limit_page_length=MAX_FILES,
+	):
+		key = (file.attached_to_doctype, file.attached_to_name)
+		if key in wanted:
+			found.setdefault(key, []).append(
+				(file.name, file.file_name or file.name, file.file_url or "", file.file_size or None)
+			)
+	return found
 
 
 def reconciled(name: str) -> list[tuple[str, str, object, bool]]:

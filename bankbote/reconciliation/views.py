@@ -9,9 +9,11 @@ amounts plain decimal texts (money.text); a fact the site does not have is {"kno
 import dataclasses
 import hashlib
 import json
+import mimetypes
 import string
 import types
 import typing
+import urllib.parse
 from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
@@ -25,6 +27,8 @@ from bankbote.reconciliation.facts import (
 	JOURNAL_ENTRY,
 	OUT,
 	PAYMENT_ENTRY,
+	PURCHASE_INVOICE,
+	SALES_INVOICE,
 	BankRow,
 	Known,
 	OwnBankAccount,
@@ -298,6 +302,7 @@ class CandidateView:
 	reasons: list[SentenceView]
 	weak: bool
 	closeness: int
+	attachments: list[dict]
 
 
 @dataclass(frozen=True)
@@ -310,13 +315,30 @@ class KindView:
 
 
 @dataclass(frozen=True)
+class AttachmentView:
+	"""A file of a document the page shows next to the row: ``kind`` "original" for a file attached to the
+	document, "print" for its standard print as PDF, offered when it has none; ``size`` in bytes, None for a
+	print."""
+
+	name: str
+	file_name: str
+	url: str
+	mime_type: str
+	size: int | None
+	kind: str
+
+
+@dataclass(frozen=True)
 class VoucherView:
-	"""A voucher reconciled with the row: what it gives the row, and whether the workbench created it."""
+	"""A voucher reconciled with the row: what it gives the row, and whether the workbench created it.
+	``attachments`` are attachment view models, plain dicts so that a page that does not show them yet keeps
+	working."""
 
 	doctype: str
 	name: str
 	amount: str
 	created_here: bool
+	attachments: list[dict]
 
 
 @dataclass(frozen=True)
@@ -450,6 +472,7 @@ MODELS = {
 	"voucher": VoucherView,
 	"discount": DiscountView,
 	"discount_part": DiscountPartView,
+	"attachment": AttachmentView,
 }
 # The keys of each view model, in order: the contract between this module and the page.
 KEYS = {name: tuple(field.name for field in dataclasses.fields(model)) for name, model in MODELS.items()}
@@ -631,7 +654,41 @@ def list_view(groups: list[dict], rows: list[dict], notes: Sequence[dict] = (), 
 	return {"groups": groups, "rows": rows, "notes": list(notes), "total": total}
 
 
-def _candidate(item: Ranked) -> CandidateView:
+# The documents whose files the page shows, and how many of the files of one.
+DOCUMENTS = frozenset({SALES_INVOICE, PURCHASE_INVOICE, PAYMENT_ENTRY, JOURNAL_ENTRY})
+MAX_ATTACHMENTS = 5
+PRINT_URL = "/api/method/frappe.utils.print_format.download_pdf"
+
+
+def attachments(doctype: str, name: str, files: Sequence[tuple[str, str, str, int | None]]) -> list[dict]:
+	"""The attachments of a document from its files (name, file name, URL, size), newest first as given, at most
+	MAX_ATTACHMENTS; without a file, the document's standard print as PDF through Frappe's download, which is not
+	the original. None for a document of another type."""
+	if doctype not in DOCUMENTS:
+		return []
+	if not files:
+		query = urllib.parse.urlencode({"doctype": doctype, "name": name}, quote_via=urllib.parse.quote)
+		return [
+			_plain(
+				AttachmentView("", f"{name}.pdf", f"{PRINT_URL}?{query}", "application/pdf", None, "print")
+			)
+		]
+	return [
+		_plain(
+			AttachmentView(
+				file,
+				file_name,
+				url,
+				mimetypes.guess_type(file_name.lower())[0] or "application/octet-stream",
+				size,
+				"original",
+			)
+		)
+		for file, file_name, url, size in files[:MAX_ATTACHMENTS]
+	]
+
+
+def _candidate(item: Ranked, files: Mapping | None = None) -> CandidateView:
 	candidate = item.candidate
 	return CandidateView(
 		rank=item.rank,
@@ -647,6 +704,9 @@ def _candidate(item: Ranked) -> CandidateView:
 		reasons=[_reason(reason) for reason in candidate.reasons],
 		weak=item.weak,
 		closeness=candidate.closeness,
+		attachments=attachments(
+			candidate.doctype, candidate.name, (files or {}).get((candidate.doctype, candidate.name), [])
+		),
 	)
 
 
@@ -703,24 +763,32 @@ def detail_view(
 	duplicate: bool,
 	row_version: str = "",
 	vouchers: Iterable[tuple[str, str, object, bool]] = (),
+	files: Mapping[tuple[str, str], Sequence[tuple[str, str, str, int | None]]] | None = None,
 ) -> dict:
 	"""A row with its ranked candidates, the kinds of voucher that need no candidate, and its notes.
 	``row_version`` is the version of the row it was built from, which a posting must present again;
-	``vouchers`` are (doctype, name, allocated amount, created here) of the vouchers reconciled with the row."""
+	``vouchers`` are (doctype, name, allocated amount, created here) of the vouchers reconciled with the row;
+	``files`` the files of the documents by (doctype, name), newest first."""
 	view = _row(row, account, proposal=proposal, duplicate=duplicate)
 	strong = [item for item in ranked if not item.weak]
 	shown = min(len(strong), SHOWN_CANDIDATES)
 	return _plain(
 		DetailView(
 			row=view,
-			candidates=[_candidate(item) for item in ranked[: shown + MORE_CANDIDATES]],
+			candidates=[_candidate(item, files) for item in ranked[: shown + MORE_CANDIDATES]],
 			shown_count=shown,
 			more_count=len(ranked) - shown,
 			not_unique=bool(strong) and not strong[0].unique,
 			kinds=_kinds(row, account, settings, view.actions),
 			notes=[_reason(item) for item in notes],
 			vouchers=[
-				VoucherView(doctype, name, money.text(amount), created_here)
+				VoucherView(
+					doctype,
+					name,
+					money.text(amount),
+					created_here,
+					attachments(doctype, name, (files or {}).get((doctype, name), [])),
+				)
 				for doctype, name, amount, created_here in vouchers
 			],
 			row_version=row_version,
