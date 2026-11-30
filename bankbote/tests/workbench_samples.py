@@ -10,9 +10,10 @@ import sys
 from datetime import date
 from decimal import Decimal
 
-from bankbote.reconciliation import allocation, ranking, transfers, views
+from bankbote.reconciliation import allocation, discount, ranking, transfers, views
 from bankbote.reconciliation.facts import Settings
 from bankbote.reconciliation.transfers import Leg
+from bankbote.tests import discount_data
 from bankbote.tests import reconciliation_data as data
 
 SETTINGS = Settings(
@@ -175,6 +176,15 @@ def _ranked(row):
 	return ranked, found.notes
 
 
+def _discounted() -> dict:
+	"""A payment of an invoice less its early payment discount, with the deduction lines."""
+	row = discount_data.deposit(1166.20)
+	settlement = discount.settle(row, [discount_data.sale_19()], discount_data.SKR03)
+	return views.payment_preview(
+		row, settlement.allocation, data.GIRO, discounts=settlement.discounts, refusals=settlement.refusals
+	)
+
+
 def samples() -> dict:
 	duplicates = views.possible_duplicates(ROWS)
 	rows, details, codes = {}, {}, []
@@ -224,6 +234,7 @@ def samples() -> dict:
 			"pay_invoice_with_credit": views.shown(
 				views.payment_preview(ROWS[0], allocation.allocate(ROWS[0], INVOICES[1:2]), data.GIRO), passed
 			),
+			"pay_invoice_with_discount": views.shown(_discounted(), passed),
 			"bank_fee": views.shown(
 				views.bank_entry_preview(
 					ROWS[-2], data.GIRO, kind="bank_fee", counter_account=SETTINGS.fee_account

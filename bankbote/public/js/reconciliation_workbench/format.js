@@ -43,6 +43,10 @@ export function money(text, currency) {
 	return format_currency(Number(text), currency, decimals);
 }
 
+export function percent(text) {
+	return `${format_number(Number(text), null, places(text))} %`;
+}
+
 export function signed_money(text, currency, direction) {
 	const sign = direction === "out" ? "−" : "+";
 	return `${sign} ${money(text, currency)}`;

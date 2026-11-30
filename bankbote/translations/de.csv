@@ -433,3 +433,7 @@ Vouchers,Belege
 created here,hier angelegt
 The proposal cannot be shown now. The bank transaction can still be posted by hand below.,Der Vorschlag lässt sich gerade nicht zeigen. Die Banktransaktion kann unten weiter von Hand gebucht werden.
 No proposal waits for this bank transaction any more. Reload the list.,Für diese Banktransaktion wartet kein Vorschlag mehr. Die Liste neu laden.
+Tax rate,Steuersatz
+Net,Netto
+Tax,Steuer
+until {0},bis {0}

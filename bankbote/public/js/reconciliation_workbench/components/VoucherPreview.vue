@@ -87,6 +87,46 @@
 				</p>
 			</template>
 
+			<section v-if="preview.discounts.length" class="bankbote-discounts" :aria-label="__('Early payment discount')">
+				<h5 class="bankbote-heading">{{ __("Early payment discount") }}</h5>
+				<div v-for="discount in preview.discounts" :key="discount.invoice" class="bankbote-discount">
+					<p class="bankbote-line">
+						<strong>{{ discount.invoice }}</strong>
+						{{ money(discount.amount, currency) }}
+						<span class="bankbote-muted">{{ __("until {0}", [date_text(discount.until)]) }}</span>
+					</p>
+					<table class="bankbote-table">
+						<thead>
+							<tr>
+								<th>{{ __("Discount account") }}</th>
+								<th class="number">{{ __("Tax rate") }}</th>
+								<th class="number">{{ __("Net") }}</th>
+								<th class="number">{{ __("Tax") }}</th>
+							</tr>
+						</thead>
+						<tbody>
+							<tr v-for="discount_part in discount.parts" :key="discount_part.account + discount_part.rate">
+								<td>
+									{{ discount_part.account }}
+									<div v-for="tax_account in discount_part.tax_accounts" :key="tax_account" class="bankbote-muted">
+										{{ tax_account }}
+									</div>
+								</td>
+								<td class="number">{{ percent(discount_part.rate) }}</td>
+								<td class="number">{{ money(discount_part.net, currency) }}</td>
+								<td class="number">{{ money(discount_part.tax, currency) }}</td>
+							</tr>
+						</tbody>
+						<tfoot v-if="discount.parts.length > 1">
+							<tr>
+								<th colspan="3">{{ __("Total") }}</th>
+								<th class="number">{{ money(discount.amount, currency) }}</th>
+							</tr>
+						</tfoot>
+					</table>
+				</div>
+			</section>
+
 			<ul v-if="preview.notes.length" class="bankbote-sentences">
 				<li v-for="sentence in preview.notes" :key="sentence.code + sentence_text(sentence)">{{ sentence_text(sentence, currency) }}</li>
 			</ul>
@@ -127,7 +167,7 @@
 <script setup>
 import { computed } from "vue";
 import { useStore } from "../store.js";
-import { date_text, is_zero, money, sentence_text } from "../format.js";
+import { date_text, is_zero, money, percent, sentence_text } from "../format.js";
 import ActionForm from "./ActionForm.vue";
 
 const store = useStore();
@@ -219,6 +259,18 @@ function retry() {
 	text-align: right;
 	white-space: nowrap;
 	font-variant-numeric: tabular-nums;
+}
+
+.bankbote-discounts {
+	margin: var(--margin-sm) 0;
+	padding: var(--padding-xs) var(--padding-sm);
+	border-left: 3px solid var(--border-color);
+	background: var(--subtle-accent);
+	border-radius: var(--border-radius-sm);
+}
+
+.bankbote-discounts .bankbote-heading {
+	margin-top: 0;
 }
 
 .bankbote-line {
