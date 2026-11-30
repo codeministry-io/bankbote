@@ -8,9 +8,14 @@ bank reference appears as whole tokens in the text of the bank row."""
 
 from collections.abc import Iterable
 from dataclasses import dataclass
+from datetime import date
+from decimal import Decimal
+from itertools import combinations
 
+from bankbote.reconciliation import money
 from bankbote.reconciliation.facts import (
 	BANK_TRANSACTION,
+	DIRECTIONS,
 	BankRow,
 	OwnBankAccount,
 	Settings,
@@ -30,6 +35,7 @@ from bankbote.reconciliation.ranking import (
 	Reason,
 	contains,
 	reason,
+	tokens,
 )
 
 # The structured bank data field that holds the bank's reference of a transfer to or from the service balance.
@@ -163,3 +169,85 @@ def _from_service(row: BankRow, accounts: dict[str, OwnBankAccount], others: lis
 		and contains(other.texts, reference)
 	)
 	return Findings(pairs, () if pairs else (reason(COUNTERPART_MISSING),))
+
+
+def service_ibans(accounts: Iterable[OwnBankAccount], rows: Iterable[BankRow]) -> frozenset[str]:
+	"""The IBANs a payment service uses on the bank statement, learnt from the data: the counterparty IBANs of
+	bank rows that are paired with a service row by its bank reference. Nothing is configured."""
+	by_name = {account.name: account for account in accounts}
+	rows = [row for row in rows if row.bank_account in by_name]
+	references: dict[str, list[tuple[tuple[str, ...], BankRow]]] = {}
+	for row in rows:
+		reference = _service_reference(row) if by_name[row.bank_account].is_payment_service else None
+		wanted = tokens(reference) if reference else ()
+		if wanted:
+			references.setdefault(wanted[0], []).append((wanted, row))
+	found = set()
+	for row in rows:
+		if by_name[row.bank_account].is_payment_service or not has_value(row.counterparty_iban):
+			continue
+		if any(service.direction != row.direction for service in _services_in_text(row, references)):
+			found.add(normalise_iban(row.counterparty_iban))
+	return frozenset(found)
+
+
+def _services_in_text(
+	row: BankRow, references: dict[str, list[tuple[tuple[str, ...], BankRow]]]
+) -> Iterable[BankRow]:
+	"""The service rows whose bank reference is in a text of the row, looked up by the first token of each
+	reference, so that every text is split once."""
+	for text in row.texts:
+		found = tokens(text)
+		for start, token in enumerate(found):
+			for wanted, service in references.get(token, ()):
+				if found[start : start + len(wanted)] == wanted:
+					yield service
+
+
+@dataclass(frozen=True)
+class Leg:
+	"""A line on the transit account: ``direction`` is "in" for a debit (money on its way from a bank account)
+	and "out" for a credit; ``bank_transaction`` is the row the voucher names, "" when it names none, and
+	``bank_account`` that row's bank account."""
+
+	voucher: str
+	bank_transaction: str
+	bank_account: str
+	date: date
+	direction: str
+	amount: Decimal
+	currency: str
+
+	def __post_init__(self):
+		if self.direction not in DIRECTIONS:
+			raise ValueError("the direction of a leg is in or out")
+		object.__setattr__(self, "amount", money.to_decimal(self.amount))
+
+
+def _closes(first: Leg, second: Leg, window: int) -> bool:
+	return (
+		first.direction != second.direction
+		and first.amount == second.amount
+		and first.currency == second.currency
+		and not (first.bank_account and first.bank_account == second.bank_account)
+		and abs((first.date - second.date).days) <= window
+	)
+
+
+def open_legs(legs: Iterable[Leg], window: int) -> tuple[Leg, ...]:
+	"""The legs no other leg takes out of the transit account again. Two legs close each other when they are of
+	different bank accounts, in opposite directions, of the same amount and currency and at most ``window`` days
+	apart; the pairs nearest in time are taken first, and each leg closes at most one other."""
+	legs = sorted(legs, key=lambda leg: (leg.date, leg.voucher, leg.bank_transaction))
+	pairs = sorted(
+		(
+			(abs((first.date - second.date).days), index, other)
+			for (index, first), (other, second) in combinations(enumerate(legs), 2)
+			if _closes(first, second, window)
+		),
+	)
+	closed: set[int] = set()
+	for _days, index, other in pairs:
+		if index not in closed and other not in closed:
+			closed |= {index, other}
+	return tuple(leg for index, leg in enumerate(legs) if index not in closed)

@@ -7,10 +7,13 @@ json.dumps accepts; KEYS lists the keys of each, for a contract test against the
 amounts plain decimal texts (money.text); a fact the site does not have is {"known": false, "value": null}."""
 
 import dataclasses
+import hashlib
+import json
+import string
 import types
 import typing
 from collections import Counter
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from decimal import Decimal
 
@@ -25,12 +28,14 @@ from bankbote.reconciliation.facts import (
 	BankRow,
 	Known,
 	OwnBankAccount,
+	PostedVoucher,
 	Settings,
 	has_value,
 	is_known,
 	mask_iban,
 )
 from bankbote.reconciliation.ranking import Ranked, Reason
+from bankbote.reconciliation.transfers import Leg
 
 OPEN = "open"
 PROPOSAL = "proposal"
@@ -76,6 +81,7 @@ TRANSFER_LEG = "transfer_leg"
 COUNTER_ACCOUNT = "counter_account"
 DRAFT = "draft"
 PAYMENT = "payment"
+ASSIGN_VOUCHER = "assign_voucher"
 KIND_LABELS = {
 	BANK_FEE: "Bank fee",
 	TRANSFER_LEG: "Transfer leg",
@@ -95,6 +101,34 @@ SELECTION_EQUALS_AMOUNT = "selection_equals_amount"
 UNALLOCATED_CREDIT = "unallocated_credit"
 INVOICE_STAYS_OPEN = "invoice_stays_open"
 REMARK = "remark"
+ROW_STAYS_OPEN = "row_stays_open"
+VOUCHER_STAYS_OPEN = "voucher_stays_open"
+COUNTER_LEG = "counter_leg"
+TOO_MANY_ROWS = "too_many_rows"
+TOO_MANY_INVOICES = "too_many_invoices"
+TOO_MANY_VOUCHERS = "too_many_vouchers"
+TOO_MANY_LEGS = "too_many_legs"
+
+# The checks of a preview and the outcomes of each; the first outcome of a check is the one that lets it pass.
+PERIOD = "period"
+ROW = "row"
+CURRENCY = "currency"
+PERIOD_OPEN = "period_open"
+ACCOUNTS_FROZEN = "accounts_frozen"
+BOOKS_CLOSED = "books_closed"
+ACCOUNTING_PERIOD_CLOSED = "accounting_period_closed"
+ROW_FREE = "row_free"
+ROW_RECONCILED = "row_reconciled"
+ROW_RESERVED = "row_reserved"
+ROW_HELD = "row_held"
+ROW_DUPLICATE = "row_duplicate"
+CURRENCY_MATCHES = "currency_matches"
+FOREIGN_CURRENCY = "foreign_currency"
+CHECKS = {
+	PERIOD: (PERIOD_OPEN, ACCOUNTS_FROZEN, BOOKS_CLOSED, ACCOUNTING_PERIOD_CLOSED),
+	ROW: (ROW_FREE, ROW_RECONCILED, ROW_RESERVED, ROW_HELD, ROW_DUPLICATE),
+	CURRENCY: (CURRENCY_MATCHES, FOREIGN_CURRENCY),
+}
 TEMPLATES = {
 	NO_FEE_ACCOUNT: "No fee account is set in the Reconciliation Settings.",
 	NO_TRANSIT_ACCOUNT: "No transit account is set in the Reconciliation Settings.",
@@ -102,6 +136,47 @@ TEMPLATES = {
 	UNALLOCATED_CREDIT: "{amount} stays with {party} as unallocated credit.",
 	INVOICE_STAYS_OPEN: "{amount} of invoice {invoice} stays outstanding.",
 	REMARK: "Bank reconciliation, bank transaction {bank_transaction}",
+	ROW_STAYS_OPEN: "{amount} of the bank transaction stays open.",
+	VOUCHER_STAYS_OPEN: "{amount} of {voucher} stays open for other bank transactions.",
+	COUNTER_LEG: "The other leg of this transfer is bank transaction {bank_transaction}.",
+	TOO_MANY_ROWS: (
+		"More than {limit} bank transactions are open in this date range; only the first {limit} are shown. "
+		"Narrow the date range."
+	),
+	TOO_MANY_INVOICES: (
+		"There are more than {limit} open invoices, so invoices may be missing among the candidates. "
+		"Set an invoice pattern in the Reconciliation Settings or settle old invoices first."
+	),
+	TOO_MANY_VOUCHERS: (
+		"There are more than {limit} uncleared payments and journal entries around this date, so some may be "
+		"missing among the candidates. Reconcile the older ones first."
+	),
+	TOO_MANY_LEGS: "Only the latest {limit} entries on the transit account are checked for open legs.",
+	PERIOD_OPEN: "The bank date {date} is in an open period.",
+	ACCOUNTS_FROZEN: (
+		"The accounts of {company} are frozen up to {date}. Ask a person who may post in frozen periods, "
+		"or ask for the date to be moved."
+	),
+	BOOKS_CLOSED: (
+		"The books of {company} are closed up to {date} by a period closing voucher. "
+		"Nothing can be posted on {posting_date}."
+	),
+	ACCOUNTING_PERIOD_CLOSED: (
+		"The accounting period {period} is closed for {doctype}. Nothing can be posted on {posting_date}; "
+		"ask an Accounts Manager."
+	),
+	ROW_FREE: "The bank transaction is open for posting.",
+	ROW_RECONCILED: "The bank transaction is already fully reconciled. Reload the list.",
+	ROW_RESERVED: "Draft {voucher} reserves this bank transaction. Open the draft and submit or delete it.",
+	ROW_HELD: "The bank transaction is on hold. Release it before posting.",
+	ROW_DUPLICATE: (
+		"The bank transaction may be a duplicate. Settle it as a duplicate or as not a duplicate first."
+	),
+	CURRENCY_MATCHES: "The bank transaction is in the currency of the company, {currency}.",
+	FOREIGN_CURRENCY: (
+		"The bank transaction is in {currency}, the company books in {company_currency}. "
+		"The workbench posts only in the currency of the company."
+	),
 }
 
 TEXTS = tuple(
@@ -191,6 +266,7 @@ class RowView:
 class ListView:
 	groups: list[GroupView]
 	rows: list[RowView]
+	notes: list[SentenceView]
 
 
 @dataclass(frozen=True)
@@ -224,6 +300,7 @@ class DetailView:
 	not_unique: bool
 	kinds: list[KindView]
 	notes: list[SentenceView]
+	row_version: str
 
 
 @dataclass(frozen=True)
@@ -245,9 +322,19 @@ class AllocationView:
 
 
 @dataclass(frozen=True)
+class CheckView:
+	"""A check of a preview: its name, whether it passed and the sentence of its outcome."""
+
+	code: str
+	passed: bool
+	sentence: SentenceView
+
+
+@dataclass(frozen=True)
 class PreviewView:
 	kind: str
 	doctype: str
+	voucher_name: str
 	posting_date: str
 	reference_no: str
 	reference_date: str
@@ -260,6 +347,34 @@ class PreviewView:
 	balanced: bool
 	allocations: list[AllocationView]
 	unallocated: str
+	notes: list[SentenceView]
+	user_remark: str
+	checks: list[CheckView]
+	preview_digest: str
+
+
+@dataclass(frozen=True)
+class BalanceView:
+	currency: str
+	balance: str
+
+
+@dataclass(frozen=True)
+class LegView:
+	voucher: str
+	bank_transaction: str
+	bank_account: str
+	date: str
+	direction: str
+	amount: str
+	currency: str
+
+
+@dataclass(frozen=True)
+class TransitView:
+	account: str
+	balances: list[BalanceView]
+	open_legs: list[LegView]
 	notes: list[SentenceView]
 
 
@@ -276,6 +391,10 @@ MODELS = {
 	"preview": PreviewView,
 	"line": LineView,
 	"allocation": AllocationView,
+	"check": CheckView,
+	"transit": TransitView,
+	"balance": BalanceView,
+	"leg": LegView,
 }
 # The keys of each view model, in order: the contract between this module and the page.
 KEYS = {name: tuple(field.name for field in dataclasses.fields(model)) for name, model in MODELS.items()}
@@ -308,8 +427,19 @@ def _fact(value: Known[str]) -> FactView:
 	return FactView(True, value) if is_known(value) else FactView(False, None)
 
 
+def placeholders(template: str) -> set[str]:
+	return {name for _, name, _, _ in string.Formatter().parse(template) if name}
+
+
 def _sentence(code: str, **params: str) -> SentenceView:
+	if set(params) != placeholders(TEMPLATES[code]):
+		raise ValueError(f"the parameters of {code} are those of its template")
 	return SentenceView(code, TEMPLATES[code], params)
+
+
+def note(code: str, **params: str) -> dict:
+	"""A note of the list, the detail, a preview or the transit view."""
+	return _plain(_sentence(code, **params))
 
 
 def _reason(item: Reason) -> SentenceView:
@@ -319,15 +449,14 @@ def _reason(item: Reason) -> SentenceView:
 def possible_duplicates(rows: Iterable[BankRow]) -> frozenset[str]:
 	"""The rows that share a transaction_id with another row of the same bank account; ERPNext does not keep the
 	field unique."""
-	rows = tuple(rows)
-	keys = Counter(
-		(row.bank_account, row.transaction_id.strip()) for row in rows if has_value(row.transaction_id)
-	)
-	return frozenset(
-		row.name
-		for row in rows
-		if has_value(row.transaction_id) and keys[(row.bank_account, row.transaction_id.strip())] > 1
-	)
+	return duplicate_names((row.name, row.bank_account, row.transaction_id) for row in rows)
+
+
+def duplicate_names(entries: Iterable[tuple[str, str, Known[str]]]) -> frozenset[str]:
+	"""The same for (name, bank account, transaction_id) of rows, as a query of the site returns them."""
+	entries = [(name, account, tid.strip()) for name, account, tid in entries if has_value(tid)]
+	keys = Counter((account, tid) for _, account, tid in entries)
+	return frozenset(name for name, account, tid in entries if keys[(account, tid)] > 1)
 
 
 def row_state(row: BankRow, *, proposal: bool) -> str:
@@ -422,8 +551,8 @@ def row_view(row: BankRow, *, account: OwnBankAccount | None, proposal: bool, du
 	return _plain(_row(row, account, proposal=proposal, duplicate=duplicate))
 
 
-def list_view(groups: list[dict], rows: list[dict]) -> dict:
-	return {"groups": groups, "rows": rows}
+def list_view(groups: list[dict], rows: list[dict], notes: Sequence[dict] = ()) -> dict:
+	return {"groups": groups, "rows": rows, "notes": list(notes)}
 
 
 def _candidate(item: Ranked) -> CandidateView:
@@ -482,8 +611,10 @@ def detail_view(
 	settings: Settings,
 	proposal: bool,
 	duplicate: bool,
+	row_version: str = "",
 ) -> dict:
-	"""A row with its ranked candidates, the kinds of voucher that need no candidate, and its notes."""
+	"""A row with its ranked candidates, the kinds of voucher that need no candidate, and its notes.
+	``row_version`` is the version of the row it was built from, which a posting must present again."""
 	view = _row(row, account, proposal=proposal, duplicate=duplicate)
 	return _plain(
 		DetailView(
@@ -491,7 +622,8 @@ def detail_view(
 			candidates=[_candidate(item) for item in ranked],
 			not_unique=bool(ranked) and not ranked[0].unique,
 			kinds=_kinds(row, account, settings, view.actions),
-			notes=[_reason(note) for note in notes],
+			notes=[_reason(item) for item in notes],
+			row_version=row_version,
 		)
 	)
 
@@ -511,6 +643,8 @@ def _preview(
 	allocations: Sequence[AllocationView] = (),
 	unallocated: Decimal = money.ZERO,
 	notes: Sequence[SentenceView] = (),
+	voucher: PostedVoucher | None = None,
+	user_remark: str = "",
 ) -> dict:
 	debit = money.total(line[1] for line in lines)
 	credit = money.total(line[2] for line in lines)
@@ -518,8 +652,9 @@ def _preview(
 		PreviewView(
 			kind=kind,
 			doctype=doctype,
-			posting_date=row.date.isoformat(),
-			reference_no=row.name,
+			voucher_name=voucher.name if voucher else "",
+			posting_date=(voucher.posting_date if voucher else row.date).isoformat(),
+			reference_no=voucher.reference_no if voucher else row.name,
 			reference_date=row.date.isoformat(),
 			remark=_sentence(REMARK, bank_transaction=row.name),
 			party_type=party_type,
@@ -531,6 +666,9 @@ def _preview(
 			allocations=list(allocations),
 			unallocated=money.text(unallocated),
 			notes=list(notes),
+			user_remark=user_remark.strip(),
+			checks=[],
+			preview_digest="",
 		)
 	)
 
@@ -584,10 +722,17 @@ def payment_preview(row: BankRow, allocation: Allocation, bank_account: OwnBankA
 
 
 def bank_entry_preview(
-	row: BankRow, bank_account: OwnBankAccount, *, kind: str, counter_account: str
+	row: BankRow,
+	bank_account: OwnBankAccount,
+	*,
+	kind: str,
+	counter_account: str,
+	user_remark: str = "",
+	counter_row: str = "",
 ) -> dict:
 	"""A Journal Entry of the type Bank Entry over the unallocated amount: the bank against a counter account,
-	which is the fee account for a bank fee and the transit account for a transfer leg."""
+	which is the fee account for a bank fee and the transit account for a transfer leg. ``user_remark`` is what
+	the person adds to the remark; ``counter_row`` names the other leg of a transfer when it is known."""
 	if kind not in BANK_ENTRY_KINDS:
 		raise ValueError("a bank entry is a bank fee, a transfer leg or a booking on a counter account")
 	if not counter_account:
@@ -603,4 +748,98 @@ def bank_entry_preview(
 		kind=kind,
 		doctype=JOURNAL_ENTRY,
 		lines=[bank, counter] if row.direction == IN else [counter, bank],
+		notes=[_sentence(COUNTER_LEG, bank_transaction=counter_row)] if counter_row else [],
+		user_remark=user_remark,
 	)
+
+
+def assignment_preview(row: BankRow, voucher: PostedVoucher, allocable: object) -> dict:
+	"""Assigning a posted voucher to the row: nothing is posted, the voucher's amount still unallocated on the
+	bank's ledger account (``allocable``) goes to the row, at most the row's unallocated amount, as ERPNext
+	allocates it."""
+	allocable = money.to_decimal(allocable)
+	if allocable <= 0:
+		raise ValueError("a voucher without an unallocated amount cannot be assigned")
+	allocated = min(allocable, row.unallocated)
+	notes = []
+	if allocable > allocated:
+		notes.append(
+			_sentence(VOUCHER_STAYS_OPEN, amount=money.text(allocable - allocated), voucher=voucher.name)
+		)
+	if row.unallocated > allocated:
+		notes.append(_sentence(ROW_STAYS_OPEN, amount=money.text(row.unallocated - allocated)))
+	return _preview(
+		row,
+		kind=ASSIGN_VOUCHER,
+		doctype=voucher.doctype,
+		lines=[],
+		party_type=voucher.party_type,
+		party=voucher.party,
+		allocations=[
+			AllocationView(
+				voucher.doctype,
+				voucher.name,
+				money.text(allocable),
+				money.text(allocated),
+				money.text(allocable - allocated),
+			)
+		],
+		unallocated=row.unallocated - allocated,
+		notes=notes,
+		voucher=voucher,
+	)
+
+
+def check(name: str, code: str, **params: str) -> dict:
+	"""A check of a preview with the outcome ``code``; it passed when the outcome is the first of its check."""
+	if code not in CHECKS[name]:
+		raise ValueError(f"{code} is not an outcome of the check {name}")
+	return _plain(CheckView(name, code == CHECKS[name][0], _sentence(code, **params)))
+
+
+_UNSIGNED = ("checks", "preview_digest")
+
+
+def digest(preview: dict) -> str:
+	"""The SHA-256 of the voucher a preview shows, without its checks: the same voucher, the same digest."""
+	shown = {key: value for key, value in preview.items() if key not in _UNSIGNED}
+	return hashlib.sha256(json.dumps(shown, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+
+def shown(preview: dict, checks: Sequence[dict]) -> dict:
+	"""The preview as the page shows it: with its checks and the digest a posting must present again."""
+	return {**preview, "checks": list(checks), "preview_digest": digest(preview)}
+
+
+def failed(preview: dict) -> list[dict]:
+	return [item for item in preview["checks"] if not item["passed"]]
+
+
+def transit_view(
+	account: str, balances: Mapping[str, object], legs: Sequence[Leg], notes: Sequence[dict] = ()
+) -> dict:
+	"""The balance of the transit account per currency and the legs that are still open on it."""
+	return {
+		**_plain(
+			TransitView(
+				account=account,
+				balances=[
+					BalanceView(currency, money.text(balances[currency])) for currency in sorted(balances)
+				],
+				open_legs=[
+					LegView(
+						leg.voucher,
+						leg.bank_transaction,
+						leg.bank_account,
+						leg.date.isoformat(),
+						leg.direction,
+						money.text(leg.amount),
+						leg.currency,
+					)
+					for leg in legs
+				],
+				notes=[],
+			)
+		),
+		"notes": list(notes),
+	}

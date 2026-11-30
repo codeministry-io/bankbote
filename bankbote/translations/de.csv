@@ -160,3 +160,41 @@ Candidates,Kandidaten
 Choose a bank transaction in the list to see its candidates and the reasons for each.,"Eine Banktransaktion in der Liste wählen, um ihre Kandidaten mit den Gründen für jeden zu sehen."
 Preview,Vorschau
 Choose a candidate to see the voucher with its debit and credit lines before it is posted.,"Einen Kandidaten wählen, um den Beleg mit seinen Soll- und Habenzeilen vor dem Buchen zu sehen."
+{amount} of the bank transaction stays open.,{amount} der Banktransaktion bleiben offen.
+{amount} of {voucher} stays open for other bank transactions.,{amount} von {voucher} bleiben für andere Banktransaktionen offen.
+The other leg of this transfer is bank transaction {bank_transaction}.,Das andere Bein dieser Umbuchung ist die Banktransaktion {bank_transaction}.
+More than {limit} bank transactions are open in this date range; only the first {limit} are shown. Narrow the date range.,In diesem Zeitraum sind mehr als {limit} Banktransaktionen offen; nur die ersten {limit} werden gezeigt. Den Zeitraum verkleinern.
+"There are more than {limit} open invoices, so invoices may be missing among the candidates. Set an invoice pattern in the Reconciliation Settings or settle old invoices first.","Es gibt mehr als {limit} offene Rechnungen, daher können Rechnungen unter den Kandidaten fehlen. Ein Rechnungsmuster in den Abgleich-Einstellungen setzen oder zuerst alte Rechnungen erledigen."
+"There are more than {limit} uncleared payments and journal entries around this date, so some may be missing among the candidates. Reconcile the older ones first.","Um dieses Datum gibt es mehr als {limit} nicht abgeglichene Zahlungen und Buchungssätze, daher können einige unter den Kandidaten fehlen. Zuerst die älteren abgleichen."
+Only the latest {limit} entries on the transit account are checked for open legs.,Nur die letzten {limit} Buchungen auf dem Transitkonto werden auf offene Beine geprüft.
+The bank date {date} is in an open period.,Das Bankdatum {date} liegt in einer offenen Periode.
+"The accounts of {company} are frozen up to {date}. Ask a person who may post in frozen periods, or ask for the date to be moved.","Die Konten von {company} sind bis {date} gesperrt. Eine Person fragen, die in gesperrten Perioden buchen darf, oder um Verschieben des Datums bitten."
+The books of {company} are closed up to {date} by a period closing voucher. Nothing can be posted on {posting_date}.,Die Bücher von {company} sind durch einen Periodenabschluss bis {date} geschlossen. Auf den {posting_date} kann nichts gebucht werden.
+The accounting period {period} is closed for {doctype}. Nothing can be posted on {posting_date}; ask an Accounts Manager.,Die Buchungsperiode {period} ist für {doctype} geschlossen. Auf den {posting_date} kann nichts gebucht werden; einen Accounts Manager fragen.
+The bank transaction is open for posting.,Die Banktransaktion ist zum Buchen frei.
+The bank transaction is already fully reconciled. Reload the list.,Die Banktransaktion ist bereits vollständig abgeglichen. Die Liste neu laden.
+Draft {voucher} reserves this bank transaction. Open the draft and submit or delete it.,Der Entwurf {voucher} reserviert diese Banktransaktion. Den Entwurf öffnen und buchen oder löschen.
+The bank transaction is on hold. Release it before posting.,Die Banktransaktion ist zurückgestellt. Sie vor dem Buchen wieder aufnehmen.
+The bank transaction may be a duplicate. Settle it as a duplicate or as not a duplicate first.,Die Banktransaktion ist vielleicht eine Dublette. Sie zuerst als Dublette oder als keine Dublette erledigen.
+"The bank transaction is in the currency of the company, {currency}.","Die Banktransaktion ist in der Währung des Unternehmens, {currency}."
+"The bank transaction is in {currency}, the company books in {company_currency}. The workbench posts only in the currency of the company.","Die Banktransaktion ist in {currency}, das Unternehmen bucht in {company_currency}. Der Bankabgleich bucht nur in der Währung des Unternehmens."
+Not a duplicate,Keine Dublette
+The Reconciliation Workbench is not set up for {0}. Ask an Accounts Manager to enable its Reconciliation Settings.,"Der Bankabgleich ist für {0} nicht eingerichtet. Einen Accounts Manager bitten, die Abgleich-Einstellungen zu aktivieren."
+"Bank transaction {0} was not found, or you may not read it.","Die Banktransaktion {0} wurde nicht gefunden, oder Sie dürfen sie nicht lesen."
+Bank transaction {0} is not submitted. Only submitted bank transactions are reconciled.,Die Banktransaktion {0} ist nicht gebucht. Nur gebuchte Banktransaktionen werden abgeglichen.
+This kind of voucher is not offered. Choose one the page offers and try again.,Diese Belegart wird nicht angeboten. Eine der angebotenen wählen und erneut versuchen.
+The choice for this voucher is incomplete. Choose again on the page.,Die Auswahl für diesen Beleg ist unvollständig. Auf der Seite erneut wählen.
+{0} {1} is not an open invoice of {2} any more. Reload the bank transaction and choose again.,{0} {1} ist keine offene Rechnung von {2} mehr. Die Banktransaktion neu laden und erneut wählen.
+{0} {1} is not a submitted voucher of {2}. Reload the bank transaction and choose again.,{0} {1} ist kein gebuchter Beleg von {2}. Die Banktransaktion neu laden und erneut wählen.
+"{0} {1} does not book on the bank account of this bank transaction, so it cannot settle it.",{0} {1} bucht nicht auf das Bankkonto dieser Banktransaktion und kann sie daher nicht ausgleichen.
+"{0} {1} books in the other direction than this bank transaction, so it cannot settle it.",{0} {1} bucht in die andere Richtung als diese Banktransaktion und kann sie daher nicht ausgleichen.
+{0} {1} is fully reconciled with other bank transactions already.,{0} {1} ist bereits vollständig mit anderen Banktransaktionen abgeglichen.
+{0} {1} is already assigned to this bank transaction.,{0} {1} ist dieser Banktransaktion bereits zugeordnet.
+No fee account is set in the Reconciliation Settings. Ask an Accounts Manager to set one.,"In den Abgleich-Einstellungen ist kein Gebührenkonto gesetzt. Einen Accounts Manager bitten, eines zu setzen."
+No transit account is set in the Reconciliation Settings. Ask an Accounts Manager to set one.,"In den Abgleich-Einstellungen ist kein Transitkonto gesetzt. Einen Accounts Manager bitten, eines zu setzen."
+Bank transaction {0} is not a bank transaction of {1} you may read.,"Die Banktransaktion {0} ist keine Banktransaktion von {1}, die Sie lesen dürfen."
+The account {0} is not an account of {1} you may read. Choose another one.,"Das Konto {0} ist kein Konto von {1}, das Sie lesen dürfen. Ein anderes wählen."
+The account {0} is a group or disabled account. Choose an account that takes entries.,Das Konto {0} ist ein Gruppenkonto oder deaktiviert. Ein bebuchbares Konto wählen.
+"The account {0} is a {1} account. The workbench books no tax, party, bank, cash or stock lines: pay an invoice, book a transfer leg, or enter an expense with input tax as a paid purchase invoice.","Das Konto {0} ist ein Konto der Art {1}. Der Bankabgleich bucht keine Steuer-, Partei-, Bank-, Kassen- oder Lagerzeilen: eine Rechnung bezahlen, ein Umbuchungsbein buchen oder eine Ausgabe mit Vorsteuer als bezahlte Eingangsrechnung erfassen."
+The account {0} is kept in {1}. Choose an account in {2}.,Das Konto {0} wird in {1} geführt. Ein Konto in {2} wählen.
+This bank transaction has nothing left to reconcile.,Diese Banktransaktion hat nichts mehr abzugleichen.

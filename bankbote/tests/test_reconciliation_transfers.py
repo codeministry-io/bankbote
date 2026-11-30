@@ -1,6 +1,7 @@
 """The two legs of a transfer between own accounts and the pair of a payment service, without a bench."""
 
 from datetime import date
+from decimal import Decimal
 from unittest import TestCase
 
 from bankbote.reconciliation import transfers
@@ -200,3 +201,114 @@ class PaymentServicePairTest(TestCase):
 	def test_a_row_is_never_its_own_counterpart(self):
 		row = service_deposit(description="1AB23456CD", deposit=0, withdrawal=100.0)
 		self.assertEqual(found(self.find(row, [row])), [])
+
+
+class ServiceIbansTest(TestCase):
+	"""The IBANs a payment service uses on the bank statement come from the data: the counterparty IBANs of bank
+	rows already paired with a service row by its bank reference."""
+
+	def test_the_iban_of_a_bank_row_paired_with_a_service_row(self):
+		rows = [
+			service_deposit(),
+			bank_to_service(),
+			bank_to_service(name="unpaired", counterparty_iban=data.OTHER_IBAN, description="Rent"),
+		]
+		self.assertEqual(transfers.service_ibans(data.ACCOUNTS, rows), frozenset({data.SERVICE_IBAN}))
+
+	def test_the_iban_is_kept_normalised(self):
+		rows = [service_deposit(), bank_to_service(counterparty_iban=" de06 1234 5678 0000 0000 05 ")]
+		self.assertEqual(transfers.service_ibans(data.ACCOUNTS, rows), frozenset({data.SERVICE_IBAN}))
+
+	def test_a_reference_of_several_tokens_is_found_as_a_whole(self):
+		service = service_deposit(fields=((REFERENCE_FIELD, "1AB 23456"),))
+		self.assertEqual(
+			transfers.service_ibans(data.ACCOUNTS, [service, bank_to_service(description="x 1AB-23456 y")]),
+			frozenset({data.SERVICE_IBAN}),
+		)
+		self.assertEqual(
+			transfers.service_ibans(data.ACCOUNTS, [service, bank_to_service(description="x 1AB y 23456")]),
+			frozenset(),
+		)
+
+	def test_nothing_from_rows_that_are_no_pair(self):
+		for rows in (
+			[service_deposit(), bank_to_service(description="Something else")],
+			[service_deposit(transaction_type="T0006"), bank_to_service()],
+			[service_deposit(), bank_to_service(deposit=100.0, withdrawal=0)],
+			[service_deposit(), bank_to_service(counterparty_iban="")],
+			[service_deposit(), bank_to_service(counterparty_iban=UNKNOWN)],
+			[service_deposit(), bank_to_service(bank_account="Closed - Example")],
+			[service_deposit(bank_account="Closed - Example"), bank_to_service()],
+			[bank_to_service()],
+		):
+			with self.subTest(rows=[row.name for row in rows]):
+				self.assertEqual(transfers.service_ibans(data.ACCOUNTS, rows), frozenset())
+
+	def test_the_derived_ibans_give_a_row_without_a_pair_its_note(self):
+		ibans = transfers.service_ibans(data.ACCOUNTS, [service_deposit(), bank_to_service()])
+		findings = transfers.find(
+			bank_to_service(name="later", description="Payment service"),
+			data.ACCOUNTS,
+			[],
+			Settings(payment_service_ibans=ibans),
+		)
+		self.assertEqual([note.code for note in findings.notes], ["counterpart_missing"])
+
+
+def leg(name, account, day, direction, amount=500.0, currency="EUR"):
+	return transfers.Leg(
+		voucher=f"ACC-JV-{name}",
+		bank_transaction=name,
+		bank_account=account,
+		date=date(2027, 1, day),
+		direction=direction,
+		amount=amount,
+		currency=currency,
+	)
+
+
+class OpenLegsTest(TestCase):
+	"""A leg on the transit account is open until a leg of another bank account with the opposite direction and
+	the same amount, within the window, takes it out again."""
+
+	def test_two_legs_of_one_transfer_close_each_other(self):
+		legs = [leg("A", "Giro", 14, "in"), leg("B", "Savings", 16, "out")]
+		self.assertEqual(transfers.open_legs(legs, 5), ())
+
+	def test_a_leg_alone_is_open(self):
+		self.assertEqual(transfers.open_legs([leg("A", "Giro", 14, "in")], 5), (leg("A", "Giro", 14, "in"),))
+
+	def test_a_counter_leg_needs_another_account_the_opposite_direction_the_amount_the_currency_and_the_window(
+		self,
+	):
+		first = leg("A", "Giro", 14, "in")
+		for other in (
+			leg("B", "Giro", 15, "out"),
+			leg("B", "Savings", 15, "in"),
+			leg("B", "Savings", 15, "out", amount=499.99),
+			leg("B", "Savings", 15, "out", currency="USD"),
+			leg("B", "Savings", 20, "out"),
+		):
+			with self.subTest(other=other):
+				self.assertEqual(transfers.open_legs([first, other], 5), (first, other))
+
+	def test_each_leg_closes_only_one_other_the_nearest_first(self):
+		legs = [
+			leg("A", "Giro", 10, "in"),
+			leg("B", "Giro", 12, "in"),
+			leg("C", "Savings", 13, "out"),
+		]
+		self.assertEqual(transfers.open_legs(legs, 5), (leg("A", "Giro", 10, "in"),))
+
+	def test_a_leg_without_a_bank_account_pairs_with_any_other_account(self):
+		legs = [leg("A", "", 14, "in"), leg("B", "Savings", 14, "out")]
+		self.assertEqual(transfers.open_legs(legs, 0), ())
+
+	def test_the_open_legs_come_in_the_order_of_their_dates(self):
+		legs = [leg("B", "Giro", 20, "out", amount=1.0), leg("A", "Giro", 10, "in")]
+		self.assertEqual([item.bank_transaction for item in transfers.open_legs(legs, 5)], ["A", "B"])
+
+	def test_a_leg_has_a_direction_and_an_exact_amount(self):
+		self.assertEqual(leg("A", "Giro", 1, "in", amount=0.1).amount, Decimal("0.1"))
+		with self.assertRaises(ValueError):
+			leg("A", "Giro", 1, "sideways")

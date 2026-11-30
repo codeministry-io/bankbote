@@ -48,6 +48,8 @@ All candidates are for the row's company. The texts searched are the row's descr
 
 **Pair of a payment service.** A transfer between a bank account and the balance at a payment service shows on both: on the bank account with the service's IBAN, on the service account as a row with the T-code `T0300` (deposit from the bank), `T0400` or `T0403` (withdrawals to the bank) and the bank's reference in `bankbote_paypal_bank_reference_id`. The pair is the service row whose bank reference appears as whole tokens in the text of the bank row, in the opposite direction; it is searched from either side. A bank row whose counterparty IBAN is one of `payment_service_ibans` and for which no service row is found gets no transfer suggestion, but the note `counterpart_missing`. So does a service row of these T-codes with a bank reference and no bank row.
 
+**The IBANs of a payment service are learnt, not configured.** `transfers.service_ibans` returns the counterparty IBANs (normalised) of bank rows that are paired with a service row as above: a service row of one of the three T-codes whose bank reference appears as whole tokens in a text of a bank row of the opposite direction. The reading on the site passes it the rows of the last 400 days (see [Reconciliation Workbench](reconciliation.md#what-the-workbench-reads)); the result is `payment_service_ibans`. Each text is split into tokens once and the references are looked up by their first token, so the cost grows with the number of rows, not with rows times references.
+
 A candidate appears only with at least one reason of tiers 1 to 4 (see below). A candidate without a reason, or with only a reason of tier 5, does not appear.
 
 ## Reasons
@@ -110,6 +112,10 @@ The person selects one or several invoices of one party and their order. `alloca
 
 Each share of an invoice can carry adjustments besides the payment (code, amount, account), which settle part of the outstanding amount without being paid; they are the place for an early payment discount. The allocation adds none today.
 
+## The legs on the transit account
+
+Each leg of a transfer is booked on its own bank date against the transit account, so between the two dates the transit account holds the amount. `transfers.Leg` is one line on the transit account: `voucher`, `bank_transaction` (the row its voucher names, `""` when it names none), `bank_account` (that row's bank account), `date`, `direction` (`in` for a debit, money on its way from a bank account; `out` for a credit) and `amount`. `transfers.open_legs(legs, window)` returns the legs no other leg takes out again: two legs close each other when they are of different bank accounts (a leg without a bank account pairs with any), in opposite directions, of the same amount and currency, and at most `window` days apart. The pairs nearest in time are taken first, and each leg closes at most one other; the open legs come in the order of their dates.
+
 ## Rows, states and groups
 
 **State.** Where several apply, the first of these:
@@ -150,7 +156,7 @@ Every view model is a dict that `json.dumps` accepts. Dates are ISO texts (`"202
 
 **group**: `code`, `label` (English source text), `count`.
 
-**list**: `groups` (list of group), `rows` (list of row).
+**list**: `groups` (list of group), `rows` (list of row), `notes` (list of sentence: `too_many_rows`, `too_many_invoices`, `too_many_vouchers`, see below).
 
 **field**: `fieldname` (a field of the structured bank data), `label` (its English label), `value` (fact). A row lists every field of the app in the order of the app, also those the site does not have.
 
@@ -190,26 +196,75 @@ Every view model is a dict that `json.dumps` accepts. Dates are ISO texts (`"202
 
 **kind**: `code`, `label`, `available` (boolean), `suggested` (boolean), `reason` (sentence why it is not available, or `null`).
 
-**detail**: `row` (row), `candidates` (list of candidate, ranked), `not_unique` (the first rank is shared), `kinds` (list of kind, empty when the row does not allow `post`), `notes` (list of sentence, such as `counterpart_missing`).
+**detail**: `row` (row), `candidates` (list of candidate, ranked), `not_unique` (the first rank is shared), `kinds` (list of kind, empty when the row does not allow `post`), `notes` (list of sentence, such as `counterpart_missing` and the notes of the list), `row_version` (the version of the row the detail was built from; a posting presents it again and is refused when the row has changed since).
 
 **preview**: the voucher the page would post.
 
 | Key | Value |
 |---|---|
-| `kind` | `payment`, `bank_fee`, `transfer_leg` or `counter_account` |
+| `kind` | `payment`, `bank_fee`, `transfer_leg`, `counter_account` or `assign_voucher` |
 | `doctype` | Payment Entry or Journal Entry |
-| `posting_date` | always the bank date |
-| `reference_no`, `reference_date` | the name of the bank transaction and the bank date |
+| `voucher_name` | the voucher to assign; `""` for a voucher still to be posted |
+| `posting_date` | always the bank date; for an assignment, the posting date of the voucher, which does not change |
+| `reference_no`, `reference_date` | the name of the bank transaction and the bank date; for an assignment, the voucher's reference number and the bank date |
 | `remark` | sentence `remark`: `Bank reconciliation, bank transaction {bank_transaction}` |
 | `party_type`, `party` | the party of a payment, `""` for a bank entry |
 | `lines` | list of line, debit lines first |
 | `total_debit`, `total_credit`, `balanced` | sums of the lines and whether they are equal |
 | `allocations` | list of allocation, in the order chosen |
 | `unallocated` | what stays with the party as credit |
-| `notes` | list of sentence: `unallocated_credit` (`{amount} stays with {party} as unallocated credit.`), `invoice_stays_open` (`{amount} of invoice {invoice} stays outstanding.`), or, when neither applies, `selection_equals_amount` (`The selected invoices add up to the amount.`) |
+| `notes` | list of sentence: `unallocated_credit` (`{amount} stays with {party} as unallocated credit.`), `invoice_stays_open` (`{amount} of invoice {invoice} stays outstanding.`), or, when neither applies, `selection_equals_amount` (`The selected invoices add up to the amount.`); for a transfer leg whose other leg is named, `counter_leg`; for an assignment, `voucher_stays_open` and `row_stays_open` |
+| `user_remark` | what the person adds to the remark of a booking on a counter account, `""` otherwise |
+| `checks` | list of check, empty until the reading adds them |
+| `preview_digest` | SHA-256 (hex) of the preview without `checks` and `preview_digest`, `""` until the reading adds it; the same voucher gives the same digest |
 
 **line**: `account`, `debit`, `credit` (amounts, `"0.00"` on the other side), `party_type`, `party` (`""` for a line without a party).
 
-**allocation**: `doctype`, `invoice`, `outstanding`, `allocated`, `remainder`.
+**allocation**: `doctype`, `invoice`, `outstanding`, `allocated`, `remainder`. For an assignment, the one allocation is the voucher: `invoice` is its name, `outstanding` the amount of it still unallocated on the bank's ledger account, `allocated` what goes to the row (at most the row's unallocated amount, as ERPNext allocates it), `remainder` what stays for other rows.
+
+**check**: a check of a preview, which a posting repeats under a lock.
+
+| Key | Value |
+|---|---|
+| `code` | `period`, `row` or `currency` |
+| `passed` | boolean |
+| `sentence` | sentence of the outcome, see below |
+
+| Check | Outcome when it passes | Outcomes when it fails |
+|---|---|---|
+| `period` (not for an assignment, which posts nothing) | `period_open` | `accounts_frozen`, `books_closed`, `accounting_period_closed` |
+| `row` | `row_free` | `row_duplicate`, `row_held`, `row_reserved` (in this order of precedence), `row_reconciled` |
+| `currency` | `currency_matches` | `foreign_currency` |
+
+**transit**: `account` (the transit account of the settings, `""` without one), `balances` (list of balance, by currency), `open_legs` (list of leg, see [The legs on the transit account](#the-legs-on-the-transit-account)), `notes` (`no_transit_account`, `too_many_legs`).
+
+**balance**: `currency`, `balance` (debit minus credit; positive while money is on its way).
+
+**leg**: `voucher`, `bank_transaction`, `bank_account`, `date`, `direction`, `amount`, `currency`.
+
+**Notes and outcomes** (code and English template):
+
+| Code | Template |
+|---|---|
+| `row_stays_open` | `{amount} of the bank transaction stays open.` |
+| `voucher_stays_open` | `{amount} of {voucher} stays open for other bank transactions.` |
+| `counter_leg` | `The other leg of this transfer is bank transaction {bank_transaction}.` |
+| `too_many_rows` | `More than {limit} bank transactions are open in this date range; only the first {limit} are shown. Narrow the date range.` |
+| `too_many_invoices` | `There are more than {limit} open invoices, so invoices may be missing among the candidates. Set an invoice pattern in the Reconciliation Settings or settle old invoices first.` |
+| `too_many_vouchers` | `There are more than {limit} uncleared payments and journal entries around this date, so some may be missing among the candidates. Reconcile the older ones first.` |
+| `too_many_legs` | `Only the latest {limit} entries on the transit account are checked for open legs.` |
+| `period_open` | `The bank date {date} is in an open period.` |
+| `accounts_frozen` | `The accounts of {company} are frozen up to {date}. Ask a person who may post in frozen periods, or ask for the date to be moved.` |
+| `books_closed` | `The books of {company} are closed up to {date} by a period closing voucher. Nothing can be posted on {posting_date}.` |
+| `accounting_period_closed` | `The accounting period {period} is closed for {doctype}. Nothing can be posted on {posting_date}; ask an Accounts Manager.` |
+| `row_free` | `The bank transaction is open for posting.` |
+| `row_reconciled` | `The bank transaction is already fully reconciled. Reload the list.` |
+| `row_reserved` | `Draft {voucher} reserves this bank transaction. Open the draft and submit or delete it.` |
+| `row_held` | `The bank transaction is on hold. Release it before posting.` |
+| `row_duplicate` | `The bank transaction may be a duplicate. Settle it as a duplicate or as not a duplicate first.` |
+| `currency_matches` | `The bank transaction is in the currency of the company, {currency}.` |
+| `foreign_currency` | `The bank transaction is in {currency}, the company books in {company_currency}. The workbench posts only in the currency of the company.` |
+
+`views.shown(preview, checks)` adds the checks and the digest; `views.digest` computes the digest, `views.failed` returns the checks that did not pass. `views.duplicate_names` finds possible duplicates from (name, bank account, transaction id) as a query returns them.
 
 A payment received debits the bank's ledger account and credits the party's account; a payment made debits the party's account and credits the bank. A bank entry books the unallocated amount between the bank's ledger account and the counter account: the fee account for a bank fee, the transit account for a transfer leg, the account the person chooses for a counter account.

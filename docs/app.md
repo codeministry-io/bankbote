@@ -201,6 +201,20 @@ Frappe deletes the modules together with the DocTypes Bank Statement and Reconci
 
 The suite checks this in CI: after `uninstall-app`, the DocTypes, tables, modules, page, workspace, sidebar, block, dock entry and the fields on Bank Transaction no longer exist, their columns are still there, the role and its permissions are still there, the connections of a bank account show what ERPNext shows, the files are private and not readable for an Accounts User, and a further `bench migrate` runs through.
 
+## What the Reconciliation Workbench assumes about ERPNext
+
+The [Reconciliation Workbench](reconciliation.md) reads and posts through ERPNext's own documents and functions. What it relies on, checked in the source of ERPNext and Frappe at the tag `v16.61.0`; a new minor version of v16 is checked against this table:
+
+| Assumption | Source (ERPNext `v16.61.0` unless named) |
+|---|---|
+| `transaction_id` of a Bank Transaction is not unique, so the workbench marks rows with the same id on one bank account as possible duplicates | `erpnext/accounts/doctype/bank_transaction/bank_transaction.json:130-134`, no `unique` |
+| The unallocated amount of a row is its amount minus what its vouchers are allocated | `bank_transaction.py:110-118`, `update_allocated_amount` |
+| What a voucher can still give a row is the amount of its General Ledger lines on the bank's ledger account minus what other submitted rows already hold of it; ERPNext allocates the smaller of that and the row's unallocated amount, and the amount a caller passes is not used | `bank_transaction.py:481-515` (`get_related_bank_gl_entries`), `:518-554` (`get_total_allocated_amount`), `:202-224` (`allocate_payment_entries`, `min(allocable_amount, remaining_amount)`), `:154-173` (`add_payment_entries` appends every voucher with `allocated_amount` 0) |
+| Accounts are frozen up to the company's `accounts_frozen_till_date` for everyone but the role `role_allowed_for_frozen_entries`, and always for Administrator | `erpnext/accounts/general_ledger.py:843-863`, `check_freezing_date` |
+| Nothing is posted on or before the `period_end_date` of the last submitted Period Closing Voucher of the company | `general_ledger.py:881-893`, `validate_against_pcv` |
+| An enabled Accounting Period whose Closed Document row closes the voucher type refuses postings in its dates, except for its `exempted_role` | `general_ledger.py:156-188`, `validate_accounting_period`; `erpnext/accounts/doctype/accounting_period/accounting_period.py:109-153` |
+| Accounts User may read Bank Transactions, Bank Accounts, invoices, Payment and Journal Entries and GL Entries; it may write Bank Transactions but not cancel them | the `permissions` of `bank_transaction.json:291`, `payment_entry.json`, `journal_entry.json` |
+
 ## What is documented
 
 | Statement | Evidence |

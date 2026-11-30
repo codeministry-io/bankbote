@@ -2,6 +2,7 @@
 
 import dataclasses
 import json
+from datetime import date
 from unittest import TestCase
 
 from bankbote import bank_transaction_fields
@@ -39,6 +40,10 @@ class KeysTest(TestCase):
 				"preview",
 				"line",
 				"allocation",
+				"check",
+				"transit",
+				"balance",
+				"leg",
 			},
 		)
 		self.assertEqual(views.KEYS["fact"], ("known", "value"))
@@ -68,6 +73,17 @@ class DuplicateTest(TestCase):
 			data.row(name="H", transaction_id=UNKNOWN),
 		]
 		self.assertEqual(views.possible_duplicates(rows), frozenset({"A", "B"}))
+
+	def test_from_the_names_accounts_and_transaction_ids_alone(self):
+		entries = [
+			("A", "Giro", "t-1"),
+			("B", "Giro", "t-1 "),
+			("C", "Savings", "t-1"),
+			("D", "Giro", ""),
+			("E", "Giro", ""),
+			("F", "Giro", UNKNOWN),
+		]
+		self.assertEqual(views.duplicate_names(entries), frozenset({"A", "B"}))
 
 
 class StateTest(TestCase):
@@ -134,6 +150,25 @@ class GroupsTest(TestCase):
 		)
 		keys_of("list", value, self)
 		json.dumps(value)
+		self.assertEqual(value["notes"], [])
+
+	def test_the_list_with_a_note(self):
+		value = views.list_view([], [], [views.note("too_many_rows", limit="500")])
+		keys_of("list", value, self)
+		self.assertEqual(
+			value["notes"],
+			[
+				{
+					"code": "too_many_rows",
+					"template": views.TEMPLATES["too_many_rows"],
+					"params": {"limit": "500"},
+				}
+			],
+		)
+
+	def test_a_note_has_the_parameters_of_its_template(self):
+		with self.assertRaises(ValueError):
+			views.note("too_many_rows")
 
 
 class RowViewTest(TestCase):
@@ -350,6 +385,22 @@ class DetailTest(TestCase):
 		self.assertEqual([note["code"] for note in value["notes"]], ["counterpart_missing"])
 
 
+class RowVersionTest(TestCase):
+	def test_the_detail_carries_the_version_of_the_row_it_was_built_from(self):
+		value = views.detail_view(
+			data.row(),
+			account=data.GIRO,
+			ranked=(),
+			notes=(),
+			settings=SETTINGS,
+			proposal=False,
+			duplicate=False,
+			row_version="2027-01-14 10:00:00.000001",
+		)
+		keys_of("detail", value, self)
+		self.assertEqual(value["row_version"], "2027-01-14 10:00:00.000001")
+
+
 class PreviewTest(TestCase):
 	def test_a_payment_to_two_invoices_with_credit_left(self):
 		row = data.row(deposit=0, withdrawal=1000.0, unallocated=1000.0)
@@ -492,6 +543,179 @@ class PreviewTest(TestCase):
 		self.assertEqual(
 			(value["total_debit"], value["total_credit"], value["balanced"]), ("0.30", "0.30", True)
 		)
+
+	def test_a_bank_entry_with_the_persons_remark(self):
+		row = data.row(deposit=0, withdrawal=20.0, unallocated=20.0)
+		value = views.bank_entry_preview(
+			row, data.GIRO, kind="counter_account", counter_account="4980 - Other - EX", user_remark=" Rent "
+		)
+		self.assertEqual(value["user_remark"], "Rent")
+		self.assertEqual(value["voucher_name"], "")
+
+	def test_a_transfer_leg_names_the_other_leg(self):
+		row = data.row(deposit=0, withdrawal=500.0, unallocated=500.0)
+		value = views.bank_entry_preview(
+			row,
+			data.GIRO,
+			kind="transfer_leg",
+			counter_account="1360 - Transit - EX",
+			counter_row="ACC-BTN-2027-00011",
+		)
+		self.assertEqual(
+			[(note["code"], note["params"]) for note in value["notes"]],
+			[("counter_leg", {"bank_transaction": "ACC-BTN-2027-00011"})],
+		)
+
+
+class AssignmentPreviewTest(TestCase):
+	def test_a_voucher_that_settles_the_row(self):
+		value = views.assignment_preview(data.row(), data.payment(), 1190.0)
+		keys_of("preview", value, self)
+		json.dumps(value)
+		self.assertEqual(
+			{
+				key: value[key]
+				for key in ("kind", "doctype", "voucher_name", "posting_date", "party_type", "party")
+			},
+			{
+				"kind": "assign_voucher",
+				"doctype": "Payment Entry",
+				"voucher_name": "ACC-PAY-2027-00005",
+				"posting_date": "2027-01-13",
+				"party_type": "Customer",
+				"party": "10001",
+			},
+		)
+		self.assertEqual(value["lines"], [])
+		self.assertEqual(
+			value["allocations"],
+			[
+				{
+					"doctype": "Payment Entry",
+					"invoice": "ACC-PAY-2027-00005",
+					"outstanding": "1190.00",
+					"allocated": "1190.00",
+					"remainder": "0.00",
+				}
+			],
+		)
+		self.assertEqual((value["unallocated"], value["notes"]), ("0.00", []))
+
+	def test_a_voucher_larger_than_the_row_keeps_the_rest(self):
+		value = views.assignment_preview(data.row(unallocated=1000.0), data.payment(), 1190.0)
+		self.assertEqual(value["allocations"][0]["allocated"], "1000.00")
+		self.assertEqual(
+			[(note["code"], note["params"]) for note in value["notes"]],
+			[("voucher_stays_open", {"amount": "190.00", "voucher": "ACC-PAY-2027-00005"})],
+		)
+
+	def test_a_voucher_smaller_than_the_row_leaves_the_row_open(self):
+		value = views.assignment_preview(data.row(), data.payment(), 1000.0)
+		self.assertEqual(value["unallocated"], "190.00")
+		self.assertEqual(
+			[(note["code"], note["params"]) for note in value["notes"]],
+			[("row_stays_open", {"amount": "190.00"})],
+		)
+
+	def test_a_voucher_without_anything_left_to_allocate_is_refused(self):
+		with self.assertRaises(ValueError):
+			views.assignment_preview(data.row(), data.payment(), 0)
+
+
+class ChecksTest(TestCase):
+	def test_a_passed_and_a_failed_check(self):
+		passed = views.check("period", "period_open", date="2027-01-14")
+		failed = views.check("row", "row_held")
+		keys_of("check", passed, self)
+		self.assertEqual(
+			passed,
+			{
+				"code": "period",
+				"passed": True,
+				"sentence": {
+					"code": "period_open",
+					"template": "The bank date {date} is in an open period.",
+					"params": {"date": "2027-01-14"},
+				},
+			},
+		)
+		self.assertFalse(failed["passed"])
+
+	def test_every_outcome_belongs_to_its_check(self):
+		for name, codes in views.CHECKS.items():
+			for code in codes:
+				with self.subTest(code=code):
+					params = dict.fromkeys(views.placeholders(views.TEMPLATES[code]), "x")
+					self.assertEqual(views.check(name, code, **params)["code"], name)
+		with self.assertRaises(ValueError):
+			views.check("row", "period_open", date="2027-01-14")
+		with self.assertRaises(ValueError):
+			views.check("row", "row_reserved")
+
+	def test_the_shown_preview_carries_checks_and_a_digest_of_the_voucher(self):
+		row = data.row(deposit=0, withdrawal=7.5, unallocated=7.5)
+		preview = views.bank_entry_preview(
+			row, data.GIRO, kind="bank_fee", counter_account="4970 - Fees - EX"
+		)
+		checks = [views.check("row", "row_free"), views.check("row", "row_held")]
+		value = views.shown(preview, checks)
+		keys_of("preview", value, self)
+		self.assertEqual(value["checks"], checks)
+		self.assertEqual(len(value["preview_digest"]), 64)
+		self.assertEqual(value["preview_digest"], views.digest(preview))
+		self.assertEqual(value["preview_digest"], views.digest(value))
+		self.assertEqual(views.digest(views.shown(preview, [])), value["preview_digest"])
+		other = views.bank_entry_preview(row, data.GIRO, kind="bank_fee", counter_account="4980 - Other - EX")
+		self.assertNotEqual(views.digest(other), value["preview_digest"])
+		self.assertEqual(views.failed(value), [checks[1]])
+		self.assertEqual(views.failed(views.shown(preview, checks[:1])), [])
+
+
+class TransitViewTest(TestCase):
+	def test_the_balance_per_currency_and_the_open_legs(self):
+		legs = (
+			transfers.Leg(
+				voucher="ACC-JV-2027-00003",
+				bank_transaction="ACC-BTN-2027-00010",
+				bank_account=data.GIRO.name,
+				date=date(2027, 1, 14),
+				direction="in",
+				amount=500.0,
+				currency="EUR",
+			),
+		)
+		value = views.transit_view(
+			"1360 - Transit - EX",
+			{"USD": -0.1, "EUR": 500.0},
+			legs,
+			[views.note("too_many_legs", limit="500")],
+		)
+		keys_of("transit", value, self)
+		json.dumps(value)
+		self.assertEqual(value["account"], "1360 - Transit - EX")
+		self.assertEqual(
+			value["balances"],
+			[{"currency": "EUR", "balance": "500.00"}, {"currency": "USD", "balance": "-0.10"}],
+		)
+		self.assertEqual(
+			value["open_legs"],
+			[
+				{
+					"voucher": "ACC-JV-2027-00003",
+					"bank_transaction": "ACC-BTN-2027-00010",
+					"bank_account": data.GIRO.name,
+					"date": "2027-01-14",
+					"direction": "in",
+					"amount": "500.00",
+					"currency": "EUR",
+				}
+			],
+		)
+		self.assertEqual([note["code"] for note in value["notes"]], ["too_many_legs"])
+
+	def test_without_a_transit_account(self):
+		value = views.transit_view("", {}, (), [views.note("no_transit_account")])
+		self.assertEqual((value["account"], value["balances"], value["open_legs"]), ("", [], []))
 
 
 class DeterminismTest(TestCase):
