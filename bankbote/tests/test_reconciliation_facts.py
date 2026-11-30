@@ -138,4 +138,3 @@ class SettingsTest(TestCase):
 	def test_refuses_a_negative_window(self):
 		with self.assertRaises(ValueError):
 			Settings(transfer_window_days=-1)
-
