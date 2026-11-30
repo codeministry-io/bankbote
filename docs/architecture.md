@@ -251,7 +251,7 @@ Duplicates of this kind affect at most the window of one run and appear side by 
 | `transaction_type` | type (`art`) | shortened to 50 characters, the length of the field in ERPNext 16 |
 | `bank_party_name` | name of the counterparty | |
 | `bank_party_iban` | account of the counterparty, if it is a valid IBAN | normalised |
-| `bank_party_account_number` | account of the counterparty, if it is not an IBAN | |
+| `bank_party_account_number` | account of the counterparty, if it is not an IBAN | for PayPal, PayPal's id of the counterparty or their email address, see [PayPal](paypal.md#the-counterparty-of-a-row) |
 
 The fields of a PayPal row, including its description and `reference_number`, are described under [PayPal](paypal.md#fields-in-erpnext).
 
