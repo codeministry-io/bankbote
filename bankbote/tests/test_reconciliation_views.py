@@ -2,12 +2,13 @@
 
 import dataclasses
 import json
-from datetime import date
+from datetime import date, timedelta
 from unittest import TestCase
 
 from bankbote import bank_transaction_fields
-from bankbote.reconciliation import allocation, ranking, transfers, views
+from bankbote.reconciliation import allocation, discount, ranking, transfers, views
 from bankbote.reconciliation.facts import UNKNOWN, Settings
+from bankbote.tests import discount_data as d
 from bankbote.tests import reconciliation_data as data
 
 SETTINGS = Settings(transit_account="1360 - Transit - EX", fee_account="4970 - Fees - EX")
@@ -45,6 +46,8 @@ class KeysTest(TestCase):
 				"balance",
 				"leg",
 				"voucher",
+				"discount",
+				"discount_part",
 			},
 		)
 		self.assertEqual(views.KEYS["fact"], ("known", "value"))
@@ -805,3 +808,145 @@ class TextsTest(TestCase):
 	def test_the_view_models_are_frozen_dataclasses(self):
 		self.assertTrue(all(dataclasses.is_dataclass(model) for model in views.MODELS.values()))
 		self.assertEqual(set(views.MODELS), set(views.KEYS))
+
+
+def discounted_preview(row, invoices, settings=d.SKR03) -> dict:
+	settlement = discount.settle(row, invoices, settings)
+	return views.payment_preview(
+		row,
+		settlement.allocation,
+		data.GIRO,
+		discounts=settlement.discounts,
+		refusals=settlement.refusals,
+	)
+
+
+def booked(value: dict) -> list[tuple[str, str, str]]:
+	return [(line["account"], line["debit"], line["credit"]) for line in value["lines"]]
+
+
+class DiscountPreviewTest(TestCase):
+	def test_example_1_shows_the_deduction_lines_and_the_month_of_the_tax_correction(self):
+		value = discounted_preview(d.deposit(1166.20), [d.sale_19()])
+		keys_of("preview", value, self)
+		json.dumps(value)
+		self.assertEqual(
+			booked(value),
+			[
+				("1220 - Giro - EX", "1166.20", "0.00"),
+				(d.GRANTED_19, "20.00", "0.00"),
+				(d.OUTPUT_19, "3.80", "0.00"),
+				("1400 - Debtors - EX", "0.00", "1190.00"),
+			],
+		)
+		self.assertEqual([line["party"] for line in value["lines"]], ["", "", "", "10001"])
+		self.assertEqual(
+			(value["total_debit"], value["total_credit"], value["balanced"]), ("1190.00", "1190.00", True)
+		)
+		self.assertEqual(
+			value["allocations"],
+			[
+				{
+					"doctype": "Sales Invoice",
+					"invoice": "RE-2027-0003",
+					"outstanding": "1190.00",
+					"allocated": "1166.20",
+					"remainder": "0.00",
+				}
+			],
+		)
+		self.assertEqual(
+			value["discounts"],
+			[
+				{
+					"invoice": "RE-2027-0003",
+					"amount": "23.80",
+					"until": "2027-01-12",
+					"parts": [
+						{
+							"account": d.GRANTED_19,
+							"tax_accounts": [d.OUTPUT_19],
+							"rate": "19.00",
+							"amount": "23.80",
+							"net": "20.00",
+							"tax": "3.80",
+						}
+					],
+				}
+			],
+		)
+		self.assertEqual(
+			value["notes"],
+			[
+				{
+					"code": "discount_settles",
+					"template": "The amount settles the selected invoices with the early payment discount.",
+					"params": {},
+				},
+				{
+					"code": "discount_tax_month",
+					"template": "The tax on the early payment discount is corrected in {month} "
+					"(§ 17 (1) sentence 8 UStG).",
+					"params": {"month": "01/2027"},
+				},
+			],
+		)
+
+	def test_example_4_a_payment_made_lists_the_debit_lines_first(self):
+		value = discounted_preview(d.withdrawal(980.0), [d.reverse_charge()])
+		self.assertEqual(
+			booked(value),
+			[
+				("1600 - Creditors - EX", "1000.00", "0.00"),
+				(d.OUTPUT_13B, "3.80", "0.00"),
+				("1220 - Giro - EX", "0.00", "980.00"),
+				(d.CONSTRUCTION, "0.00", "20.00"),
+				(d.INPUT_13B, "0.00", "3.80"),
+			],
+		)
+		self.assertTrue(value["balanced"])
+		(part,) = value["discounts"][0]["parts"]
+		self.assertEqual(
+			(part["account"], part["tax_accounts"], part["net"], part["tax"]),
+			(d.CONSTRUCTION, [d.INPUT_13B, d.OUTPUT_13B], "20.00", "3.80"),
+		)
+
+	def test_example_3_shows_each_rate_as_a_part(self):
+		value = discounted_preview(d.deposit(897.68), [d.sale_19_and_7()])
+		self.assertEqual(
+			[
+				(p["account"], p["rate"], p["amount"], p["net"], p["tax"])
+				for p in value["discounts"][0]["parts"]
+			],
+			[
+				(d.GRANTED_19, "19.00", "11.90", "10.00", "1.90"),
+				(d.GRANTED_7, "7.00", "6.42", "6.00", "0.42"),
+			],
+		)
+
+	def test_t13_after_the_period_the_preview_says_why_there_is_no_discount(self):
+		row = d.deposit(1166.20, date=d.UNTIL + timedelta(days=1))
+		value = discounted_preview(row, [d.sale_19()])
+		self.assertEqual(value["discounts"], [])
+		self.assertEqual(
+			booked(value),
+			[("1220 - Giro - EX", "1166.20", "0.00"), ("1400 - Debtors - EX", "0.00", "1166.20")],
+		)
+		self.assertEqual(
+			[(note["code"], note["params"]) for note in value["notes"]],
+			[
+				("invoice_stays_open", {"amount": "23.80", "invoice": "RE-2027-0003"}),
+				("discount_period_ended", {"invoice": "RE-2027-0003", "date": "2027-01-12"}),
+			],
+		)
+		self.assertEqual(value["notes"][1]["template"], discount.TEMPLATES["discount_period_ended"])
+
+	def test_a_preview_without_discounts_has_an_empty_list(self):
+		row = data.row()
+		value = views.payment_preview(row, allocation.allocate(row, [data.sales_invoice()]), data.GIRO)
+		self.assertEqual(value["discounts"], [])
+
+	def test_every_new_text_is_a_text_to_translate(self):
+		for code in (views.DISCOUNT_SETTLES, views.DISCOUNT_TAX_MONTH):
+			with self.subTest(code=code):
+				self.assertIn(views.TEMPLATES[code], views.TEXTS)

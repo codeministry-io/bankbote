@@ -494,7 +494,7 @@ class RefusalTest(TestCase):
 				self.assertTrue(template.endswith("."))
 				if code != discount.ALREADY_DISCOUNTED:
 					self.assertTrue("manual voucher" in template, template)
-		self.assertEqual(discount.TEXTS, tuple(discount.TEMPLATES.values()))
+		self.assertEqual(discount.TEXTS, (*discount.TEMPLATES.values(), discount.DESCRIPTION))
 
 
 class OfferTest(TestCase):
