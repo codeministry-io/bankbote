@@ -81,12 +81,14 @@ class Notice:
 
 @dataclass(frozen=True)
 class Status:
-	"""Whether the workbench uses a provider in this request, the interface it speaks when it said one, and the
-	notice for the person when there is a provider the workbench cannot use."""
+	"""Whether the workbench uses a provider in this request, the interface it speaks when it said one, the
+	notice for the person when there is a provider the workbench cannot use, and the functions the provider names
+	in `describe()` (None when it names none)."""
 
 	available: bool
 	interface: int | None = None
 	notice: Notice | None = None
+	functions: frozenset[str] | None = None
 
 
 NONE = Status(False)
@@ -116,7 +118,23 @@ def described(description: object) -> Status:
 	if interface not in SUPPORTED:
 		known = ", ".join(str(version) for version in sorted(SUPPORTED))
 		return Status(False, interface, Notice(UNSUPPORTED, (app.strip(), str(interface), known)))
-	return Status(True, interface)
+	return Status(True, interface, functions=_functions(description.get("functions")))
+
+
+def _functions(value: object) -> frozenset[str] | None:
+	"""The additive key `functions` of a description, a list of names; anything else is ignored like an unknown
+	key."""
+	if isinstance(value, list | tuple) and all(isinstance(name, str) for name in value):
+		return frozenset(value)
+	return None
+
+
+def offers(status: Status, function: str, *, has_method: bool) -> bool:
+	"""Whether the workbench calls an optional function of a provider it uses: as the provider names its functions
+	in `describe()` when it does, otherwise as the provider object has the method."""
+	if not status.available:
+		return False
+	return function in status.functions if status.functions is not None else has_method
 
 
 def row_names(value: object) -> list[str] | None:
@@ -248,9 +266,10 @@ _SUCCESS = {
 	"reject": _record(ok=_constant(True), decision=_name),
 	"rule_draft": _record(ok=_constant(True), rule=_name, notes=_list(_text)),
 	"record_manual": _record(ok=_constant(True), decision=_name, created=_flag),
+	"record_undo": _record(ok=_constant(True), decision=_name),
 }
 REFUSING = ("proposals", "confirm", "reject", "rule_draft")
-"""The methods that answer a refusal; `record_manual` raises instead."""
+"""The methods that answer a refusal; `record_manual` and `record_undo` raise instead."""
 
 
 def _rows(asked: Sequence[str]) -> Schema:
@@ -286,19 +305,26 @@ def refusal(reason: str, message: str) -> dict:
 	return {"ok": False, "reason": reason, "message": message}
 
 
-def chosen_reference(kind: object, choice: object) -> dict | None:
-	"""The candidate a person chose for a posting, as {doctype, name}: the voucher assigned, or the first invoice
-	paid; None for a posting that chose no candidate, such as one to an account."""
+def chosen_references(kind: object, choice: object) -> list[dict]:
+	"""The candidates a person chose for a posting, each as {doctype, name} once, in the order chosen: the voucher
+	assigned, or every invoice paid; none for a posting that chose no candidate, such as one to an account."""
 	if not isinstance(choice, Mapping):
-		return None
+		return []
 	if kind == "pay_invoices":
 		invoices = choice.get("invoices")
-		choice = invoices[0] if isinstance(invoices, list | tuple) and invoices else None
-	elif kind != "assign_voucher":
+		chosen = list(invoices) if isinstance(invoices, list | tuple) else []
+	elif kind == "assign_voucher":
+		chosen = [choice]
+	else:
+		return []
+	references = [_reference(item) for item in chosen]
+	return list({tuple(item.values()): item for item in references if item is not None}.values())
+
+
+def _reference(item: object) -> dict | None:
+	if not isinstance(item, Mapping):
 		return None
-	if not isinstance(choice, Mapping):
-		return None
-	doctype, name = choice.get("doctype"), choice.get("name")
+	doctype, name = item.get("doctype"), item.get("name")
 	if isinstance(doctype, str) and doctype.strip() and isinstance(name, str) and name.strip():
 		return {"doctype": doctype, "name": name}
 	return None
@@ -325,37 +351,42 @@ def _shown_candidate(view: Mapping, translate: Callable[[str], str]) -> dict:
 	}
 
 
-def _index(candidates: Sequence[Mapping], chosen: Mapping | None) -> int | None:
+def _indexes(candidates: Sequence[Mapping], chosen: Mapping | Sequence[Mapping] | None) -> list[int]:
 	if chosen is None:
-		return None
-	for index, view in enumerate(candidates):
-		if (view.get("doctype"), view.get("name")) == (chosen.get("doctype"), chosen.get("name")):
-			return index
-	return None
+		return []
+	wanted = {
+		(item.get("doctype"), item.get("name"))
+		for item in ([chosen] if isinstance(chosen, Mapping) else chosen)
+	}
+	return [
+		index for index, view in enumerate(candidates) if (view.get("doctype"), view.get("name")) in wanted
+	]
 
 
 def shown(
 	candidates: Sequence[Mapping],
-	chosen: Mapping | None,
+	chosen: Mapping | Sequence[Mapping] | None,
 	preview_digest: str,
 	translate: Callable[[str], str],
 ) -> dict:
 	"""What a person was shown before posting by hand, as `record_manual` takes it: the candidates of the detail
 	view in their order with rank, kind, the document they name and their reasons as the person read them
-	(`translate` gives the template in the person's language), the index of the chosen candidate, and the digest
-	of the preview. At most SHOWN_CANDIDATES candidates: when the chosen one is further down, the last place goes
-	to it, so the order stays that of the page. At most SHOWN_REASONS reasons, each shortened to SHOWN_TEXT
-	characters. Raises ValueError for candidates or a digest the workbench itself got wrong."""
+	(`translate` gives the template in the person's language); `chosen`, the index of the one candidate chosen, the
+	list of the indexes in the order of the page when the person chose several (such as invoices paid together),
+	or None; and the digest of the preview. `chosen` comes in as the references of chosen_references (or one
+	reference). At most SHOWN_CANDIDATES candidates: chosen ones further down take the last places, so the order
+	stays that of the page; of more than SHOWN_CANDIDATES chosen ones, the first are kept. At most SHOWN_REASONS
+	reasons, each shortened to SHOWN_TEXT characters. Raises ValueError for candidates or a digest the workbench
+	itself got wrong."""
 	digest = preview_digest.strip() if isinstance(preview_digest, str) else ""
 	if not 0 < len(digest) <= SHOWN_DIGEST:
 		raise ValueError("preview_digest")
-	index = _index(candidates, chosen)
-	kept = list(candidates[:SHOWN_CANDIDATES])
-	if index is not None and index >= SHOWN_CANDIDATES:
-		kept[-1] = candidates[index]
-		index = SHOWN_CANDIDATES - 1
+	picked = _indexes(candidates, chosen)[:SHOWN_CANDIDATES]
+	others = [index for index in range(len(candidates)) if index not in picked]
+	kept = sorted(picked + others[: SHOWN_CANDIDATES - len(picked)])
+	positions = [kept.index(index) for index in picked]
 	return {
-		"candidates": [_shown_candidate(view, translate) for view in kept],
-		"chosen": index,
+		"candidates": [_shown_candidate(candidates[index], translate) for index in kept],
+		"chosen": None if not positions else positions[0] if len(positions) == 1 else positions,
 		"preview_digest": digest,
 	}

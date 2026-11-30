@@ -19,7 +19,8 @@ from bankbote.reconciliation import provider_contract as contract
 
 HOOK = "bankbote_reconciliation_providers"
 UNDO = "record_undo"
-"""The method that records an undo, called only when the provider has it: interface 1 does not name it yet."""
+"""The optional method that records an undo with the person's reason: called when the provider names it in the
+`functions` of `describe()`, or, when it names no functions, when the provider object has it."""
 SAVEPOINT = "bankbote_provider_call"
 LOG_TITLE = "Bankbote: the provider of rule proposals failed"
 
@@ -195,8 +196,8 @@ def _record(method: Callable, check: Callable[[object], dict | None], *args: obj
 def after_post(bank_transaction: str, result: dict, shown: dict) -> dict | None:
 	"""Records a booking by hand with the provider, in the caller's transaction, after the voucher `result`
 	({doctype, name}) was posted or assigned and reconciled with the row. `shown` is what the person saw: the
-	`candidates` of the detail view in their order, the `chosen` candidate as {doctype, name} or None
-	(contract.chosen_reference), and the `preview_digest` of the preview. Returns the provider's answer, or None
+	`candidates` of the detail view in their order, the `chosen` candidates as a list of {doctype, name}
+	(contract.chosen_references), and the `preview_digest` of the preview. Returns the provider's answer, or None
 	without a provider the workbench uses. Raises NotRecorded when the provider cannot record it: the caller then
 	rolls its booking back, for example to the savepoint it took before posting."""
 	found = find()
@@ -212,15 +213,18 @@ def after_post(bank_transaction: str, result: dict, shown: dict) -> dict | None:
 	)
 
 
-def after_undo(bank_transaction: str, result: dict) -> dict | None:
-	"""Tells the provider that the voucher `result` of the row was undone, in the caller's transaction, when the
-	provider has the method UNDO; otherwise nothing. Raises NotRecorded like after_post."""
+def after_undo(bank_transaction: str, result: dict, reason: str) -> dict | None:
+	"""Tells the provider that the person undid the voucher `result` ({doctype, name}) of the row with `reason`, in
+	the caller's transaction, when the provider offers UNDO (contract.offers); otherwise nothing. Returns the
+	provider's answer {"ok": True, "decision"}. Raises NotRecorded like after_post when the provider cannot record
+	it, also when it names the function but does not have it: the caller then rolls the undo back."""
 	found = find()
-	method = getattr(found.provider, UNDO, None)
-	if not found.status.available or not callable(method):
+	if not contract.offers(found.status, UNDO, has_method=callable(getattr(found.provider, UNDO, None))):
 		return None
-	return _record(method, _undone, bank_transaction, result)
-
-
-def _undone(answer: object) -> dict | None:
-	return {"ok": True} if isinstance(answer, dict) and answer.get("ok") is True else None
+	return _record(
+		lambda *args: getattr(found.provider, UNDO)(*args),
+		lambda answer: contract.fit(UNDO, answer),
+		bank_transaction,
+		result,
+		reason,
+	)
