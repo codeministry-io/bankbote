@@ -1,0 +1,226 @@
+"""The optional provider of rule proposals (docs/reconciliation.md, "Rule proposals"): an app that names an object
+under the hook `bankbote_reconciliation_providers`. The hook is read on every call and its entry resolved with
+frappe.get_attr; Bankbote imports nothing of a provider app and names none.
+
+The provider runs in the request of the person and in its transaction. A provider that is missing, speaks another
+interface or fails leaves the workbench in manual operation with a notice, and booking by hand stays possible. The
+exception is recording a booking by hand: `after_post` raises when the provider cannot record it, so that the
+caller rolls back its booking and no voucher stands without its entry in the provider's log."""
+
+from collections.abc import Callable, Iterator, Sequence
+from contextlib import contextmanager, suppress
+from dataclasses import dataclass
+
+import frappe
+from frappe import _
+from frappe.utils import strip_html
+
+from bankbote.reconciliation import provider_contract as contract
+
+HOOK = "bankbote_reconciliation_providers"
+UNDO = "record_undo"
+"""The method that records an undo, called only when the provider has it: interface 1 does not name it yet."""
+SAVEPOINT = "bankbote_provider_call"
+LOG_TITLE = "Bankbote: the provider of rule proposals failed"
+
+
+class NotRecorded(frappe.ValidationError):
+	"""The provider could not record a booking by hand; the caller rolls its booking back. `reason` is the code of
+	the workbench's refusal and the message says what is wrong in the person's language."""
+
+	reason = contract.NOT_RECORDED_REASON
+
+
+@dataclass(frozen=True)
+class Found:
+	provider: object | None
+	status: contract.Status
+
+
+@contextmanager
+def _quiet() -> Iterator[None]:
+	"""Drops what a failed provider left for the desk: the workbench says it with its own notice instead."""
+	log = frappe.local.message_log
+	count = len(log)
+	try:
+		yield
+	except Exception:
+		del log[count:]
+		raise
+
+
+def _log_failure() -> None:
+	# A failing error log must not turn manual operation into an error of the page.
+	with suppress(Exception):
+		frappe.log_error(title=LOG_TITLE, defer_insert=True)
+
+
+def find() -> Found:
+	"""The provider this request uses, or none with the status that says why."""
+	entry, status = contract.entry(frappe.get_hooks(HOOK))
+	if status is not None:
+		return Found(None, status)
+	try:
+		with _quiet():
+			provider = frappe.get_attr(entry)
+			description = provider.describe()
+	except Exception:
+		_log_failure()
+		return Found(None, contract.UNDESCRIBED)
+	status = contract.described(description)
+	return Found(provider if status.available else None, status)
+
+
+def _notice(status: contract.Status) -> str | None:
+	if status.notice is None:
+		return None
+	return _(status.notice.template).format(*status.notice.values)
+
+
+def status() -> dict:
+	"""Whether the workbench uses a provider now, its interface and the notice for the person."""
+	found = find()
+	return {
+		"available": found.status.available,
+		"interface": found.status.interface,
+		"message": _notice(found.status),
+	}
+
+
+def _unavailable(found: Found) -> dict:
+	return contract.refusal(contract.PROVIDER_UNAVAILABLE, _notice(found.status) or _(contract.NO_PROVIDER))
+
+
+def _failed() -> dict:
+	return contract.refusal(contract.PROVIDER_FAILED, _(contract.CALL_FAILED))
+
+
+def _call(
+	found: Found, method: str, *args: object, asked: Sequence[str] = (), writes: bool = False
+) -> dict | None:
+	"""The provider's answer in the shape of interface 1, or None when the call failed or the answer does not fit.
+	A call that writes runs after a savepoint and is rolled back to it when it fails."""
+	if writes:
+		frappe.db.savepoint(SAVEPOINT)
+	try:
+		with _quiet():
+			fitted = contract.fit(method, getattr(found.provider, method)(*args), asked)
+	except Exception:
+		fitted = None
+	if fitted is None:
+		_log_failure()
+		if writes:
+			frappe.db.rollback(save_point=SAVEPOINT)
+	return fitted
+
+
+def _proposals(found: Found, names: Sequence[str]) -> dict:
+	rows: dict = {}
+	for chunk in contract.chunks(names):
+		answer = _call(found, "proposals", chunk, asked=chunk)
+		if answer is None:
+			return _failed()
+		if not answer["ok"]:
+			return answer
+		rows.update(answer["rows"])
+	return {"ok": True, "rows": rows}
+
+
+def proposals(names: Sequence[str]) -> dict:
+	"""The answer of `proposals` for the rows, asked in calls of at most 200 names and merged; the provider's
+	refusal unchanged, or the workbench's own when there is no provider to ask or a call failed."""
+	found = find()
+	if not found.status.available:
+		return _unavailable(found)
+	return _proposals(found, names)
+
+
+def proposal_lookup(bank_transactions: Sequence[str]) -> dict:
+	"""For the list and the detail of the page: whether proposals are available in this request, the interface,
+	the notice for the person, and the rows that have an open proposal with its readable form. When a call fails
+	or is refused, no row has a proposal and the notice says so: the rows are reconciled by hand in this
+	request."""
+	names = contract.row_names(bank_transactions)
+	if names is None:
+		raise ValueError("bank_transactions is not a list of names")
+	found = find()
+	if not found.status.available:
+		return _lookup(found.status, {})
+	answer = _proposals(found, names)
+	if not answer["ok"]:
+		return {
+			"available": False,
+			"interface": found.status.interface,
+			"message": _(contract.CALL_FAILED),
+			"proposals": {},
+		}
+	return _lookup(found.status, {name: value for name, value in answer["rows"].items() if value is not None})
+
+
+def _lookup(status: contract.Status, found: dict) -> dict:
+	return {
+		"available": status.available,
+		"interface": status.interface,
+		"message": _notice(status),
+		"proposals": found,
+	}
+
+
+def call(method: str, *args: object) -> dict:
+	"""`confirm`, `reject` or `rule_draft` of the provider: its answer, its refusal unchanged, or the workbench's
+	refusal when there is no provider to ask or the call failed. What a failed call wrote is rolled back."""
+	found = find()
+	if not found.status.available:
+		return _unavailable(found)
+	return _call(found, method, *args, writes=True) or _failed()
+
+
+def _record(method: Callable, check: Callable[[object], dict | None], *args: object) -> dict:
+	try:
+		with _quiet():
+			answer = method(*args)
+	except Exception as error:
+		sentence = getattr(error, "reason", None) and strip_html(str(error)).strip()
+		if not sentence:
+			_log_failure()
+		message = _(contract.NOT_RECORDED).format(sentence) if sentence else _(contract.NOT_RECORDED_UNKNOWN)
+		raise NotRecorded(message) from error
+	fitted = check(answer)
+	if fitted is None:
+		_log_failure()
+		raise NotRecorded(_(contract.NOT_RECORDED_UNKNOWN))
+	return fitted
+
+
+def after_post(bank_transaction: str, result: dict, shown: dict) -> dict | None:
+	"""Records a booking by hand with the provider, in the caller's transaction, after the voucher `result`
+	({doctype, name}) was posted or assigned and reconciled with the row. `shown` is what the person saw: the
+	`candidates` of the detail view in their order, the `chosen` candidate as {doctype, name} or None
+	(contract.chosen_reference), and the `preview_digest` of the preview. Returns the provider's answer, or None
+	without a provider the workbench uses. Raises NotRecorded when the provider cannot record it: the caller then
+	rolls its booking back, for example to the savepoint it took before posting."""
+	found = find()
+	if not found.status.available:
+		return None
+	record = contract.shown(shown["candidates"], shown["chosen"], shown["preview_digest"], _)
+	return _record(
+		found.provider.record_manual,
+		lambda answer: contract.fit("record_manual", answer),
+		bank_transaction,
+		result,
+		record,
+	)
+
+
+def after_undo(bank_transaction: str, result: dict) -> dict | None:
+	"""Tells the provider that the voucher `result` of the row was undone, in the caller's transaction, when the
+	provider has the method UNDO; otherwise nothing. Raises NotRecorded like after_post."""
+	found = find()
+	method = getattr(found.provider, UNDO, None)
+	if not found.status.available or not callable(method):
+		return None
+	return _record(method, _undone, bank_transaction, result)
+
+
+def _undone(answer: object) -> dict | None:
+	return {"ok": True} if isinstance(answer, dict) and answer.get("ok") is True else None
