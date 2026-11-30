@@ -638,3 +638,35 @@ class DeductionLinesTest(TestCase):
 		self.assertEqual([(line.account, line.amount) for line in found], [(d.GRANTED_19, Decimal(-2))])
 		plain = allocation.allocate(row, [d.sale_19()])
 		self.assertEqual(discount.deduction_lines(plain, direction="in", cost_center=""), ())
+
+
+class ExpectedDiscountTest(TestCase):
+	"""The discount of a term from the grand total alone, as the reading uses it to pick the invoices whose
+	details it loads."""
+
+	def test_a_percentage_of_the_grand_total_rounded_half_up_or_the_amount(self):
+		self.assertEqual(discount.expected_discount(Decimal("1190"), d.term(2, 1190.0)), Decimal("23.80"))
+		self.assertEqual(discount.expected_discount(Decimal("31.25"), d.term(2, 31.25)), Decimal("0.63"))
+		self.assertEqual(
+			discount.expected_discount(Decimal("595"), d.term(10, 595.0, discount_type=AMOUNT)), Decimal(10)
+		)
+
+	def test_is_the_discount_of_the_offer(self):
+		for invoice in (d.sale_19(), d.sale_19_and_7(), d.rounding(), d.purchase_19()):
+			with self.subTest(total=invoice.details.grand_total):
+				(term,) = invoice.details.terms
+				self.assertEqual(
+					discount.expected_discount(invoice.details.grand_total, term),
+					discount.offer(invoice, d.UNTIL, d.SKR03).amount,
+				)
+
+
+class InvoiceCurrencyTest(TestCase):
+	def test_an_invoice_in_another_currency_on_a_party_account_in_the_company_currency_gets_none(self):
+		invoice = d.sale_19(invoice_currency="USD")
+		self.assertEqual(refused(invoice), ("discount_foreign_currency", {"invoice": "RE-2027-0003"}))
+
+	def test_an_invoice_currency_equal_to_the_company_currency_is_fine(self):
+		self.assertEqual(
+			discount.offer(d.sale_19(invoice_currency="EUR"), d.UNTIL, d.SKR03).amount, Decimal("23.80")
+		)
