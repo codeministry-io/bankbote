@@ -98,12 +98,12 @@ The header of the page. No parameters.
 | Frappe module "Bankbote Reconciliation" (*Abgleich*) | `bankbote/bankbote_reconciliation/`: only the DocType and the page |
 | DocType Reconciliation Settings | `bankbote/bankbote_reconciliation/doctype/reconciliation_settings/`, with the form script that filters the account fields |
 | Page `reconciliation-workbench` | `bankbote/bankbote_reconciliation/page/reconciliation_workbench/`; it loads the bundle with `frappe.require` |
-| Logic | the Python package `bankbote/reconciliation/`: `settings.py` (the rules) and `header.py` (the header, masking) without a Frappe import and covered to 100% by the tests without a bench; `api.py` with `check_access` and `context` |
+| Logic | the Python package `bankbote/reconciliation/`: `settings.py` (the rules) and `header.py` (the header, with the masking of `facts.py`) without a Frappe import and covered to 100% by the tests without a bench; `api.py` with `check_access` and `context` |
 | Vue components | `bankbote/public/js/reconciliation_workbench/`: `reconciliation_workbench.bundle.js` mounts `Workbench.vue`; the header, the list (`RowList.vue`), the detail (`RowDetail.vue`) and the preview (`VoucherPreview.vue`) are components of their own that read one store (`store.js`) |
 
 The components are Vue 3 single-file components that Frappe's own build compiles into an app bundle, as it does for its form and workflow builders: `bench build --app bankbote` writes `sites/assets/bankbote/dist/js/reconciliation_workbench.bundle.<hash>.js` with the styles of the components in front. Vue comes with Frappe; the app has no `package.json` and adds no dependency. After updating the app, `bench build --app bankbote` (which `bench update` runs) brings the new bundle; `bench migrate` alone does not.
 
-The module adds no field to an ERPNext document, no hook on ERPNext documents, no form script on ERPNext's DocTypes and no scheduled job. Nothing of the connector's API (`bankbote.api`) imports the workbench; `bankbote/tests/test_reconciliation_files.py` checks that line.
+The module adds no field to an ERPNext document, no hook on ERPNext documents, no form script on ERPNext's DocTypes and no scheduled job. Nothing of the connector's API (`bankbote.api`) imports the workbench, and `settings.py` and `header.py` import no Frappe; `bankbote/tests/test_reconciliation_boundary.py` checks both.
 
 ## Removal
 

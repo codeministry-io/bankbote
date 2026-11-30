@@ -3,19 +3,12 @@ accounts of each, with the IBAN masked as everywhere else in Bankbote."""
 
 from collections.abc import Iterable, Mapping
 
-# The first and the last four characters of an IBAN stay visible: the country and check digits, and the end of
-# the account number, which is how people tell their accounts apart.
-SHOWN = 4
-ELLIPSIS = "…"
+from bankbote.reconciliation import facts
 
 
-def mask_iban(iban: str | None) -> str | None:
-	compact = "".join((iban or "").split()).upper()
-	if not compact:
-		return None
-	if len(compact) <= 2 * SHOWN:
-		return ELLIPSIS
-	return f"{compact[:SHOWN]}{ELLIPSIS}{compact[-SHOWN:]}"
+def _masked(iban: str | None) -> str | None:
+	"""A bank account without an IBAN, such as one of a payment service, has none to show."""
+	return facts.mask_iban(iban) if iban and iban.strip() else None
 
 
 def build(
@@ -30,7 +23,7 @@ def build(
 				{
 					"name": account["name"],
 					"label": account["account_name"] or account["name"],
-					"iban": mask_iban(account["iban"]),
+					"iban": _masked(account["iban"]),
 				}
 			)
 	return {

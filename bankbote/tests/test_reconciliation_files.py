@@ -1,8 +1,7 @@
 """The module Bankbote Reconciliation as bench installs it, read from the files without a bench: the DocType
-Reconciliation Settings, the page Reconciliation Workbench and its bundle of Vue components, and the line between
-the workbench and the transport of the connector."""
+Reconciliation Settings, the page Reconciliation Workbench and its bundle of Vue components. What the modules of
+the reconciliation may import is in test_reconciliation_boundary.py."""
 
-import ast
 import json
 import re
 from pathlib import Path
@@ -14,7 +13,6 @@ MODULE = APP / "bankbote_reconciliation"
 SETTINGS = MODULE / "doctype" / "reconciliation_settings"
 PAGE = MODULE / "page" / "reconciliation_workbench"
 BUNDLE = APP / "public" / "js" / "reconciliation_workbench"
-PACKAGE = APP / "reconciliation"
 
 FIELDS = {
 	"company": ("Link", "Company"),
@@ -46,23 +44,10 @@ PERMISSIONS = {
 }
 PAGE_ROLES = {"Accounts User", "Accounts Manager"}
 PANES = ("RowList.vue", "RowDetail.vue", "VoucherPreview.vue")
-# The modules of the transport that the connector calls; the workbench is not part of what they need.
-TRANSPORT = ("api.py", "install.py", "bank_transaction_fields.py", "rules.py")
 
 
 def read_json(path: Path) -> dict:
 	return json.loads(path.read_text(encoding="utf-8"))
-
-
-def imported_modules(path: Path) -> set[str]:
-	tree = ast.parse(path.read_text(encoding="utf-8"))
-	found = set()
-	for node in ast.walk(tree):
-		if isinstance(node, ast.Import):
-			found |= {alias.name for alias in node.names}
-		elif isinstance(node, ast.ImportFrom) and node.module:
-			found |= {node.module} | {f"{node.module}.{alias.name}" for alias in node.names}
-	return found
 
 
 class ModuleTest(TestCase):
@@ -92,26 +77,6 @@ class ModuleTest(TestCase):
 			),
 			["reconciliation_workbench"],
 		)
-
-	def test_the_transport_imports_nothing_of_the_workbench(self):
-		for name in TRANSPORT:
-			with self.subTest(module=name):
-				self.assertEqual(
-					sorted(
-						module
-						for module in imported_modules(APP / name)
-						if module.startswith(("bankbote.reconciliation", "bankbote.bankbote_reconciliation"))
-					),
-					[],
-				)
-
-	def test_the_pure_modules_of_the_workbench_import_no_frappe(self):
-		for path in (PACKAGE / "settings.py", PACKAGE / "header.py"):
-			with self.subTest(module=path.name):
-				self.assertEqual(
-					sorted(module for module in imported_modules(path) if module.split(".")[0] == "frappe"),
-					[],
-				)
 
 
 class SettingsDefinitionTest(TestCase):

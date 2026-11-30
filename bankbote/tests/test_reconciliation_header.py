@@ -11,24 +11,6 @@ NORTH_IBAN = "DE33123456780000000101"
 SOUTH_IBAN = "DE22123456780000000202"
 
 
-class MaskTest(TestCase):
-	def test_shows_the_first_four_and_the_last_four_characters(self):
-		self.assertEqual(header.mask_iban(NORTH_IBAN), "DE33…0101")
-
-	def test_reads_an_iban_written_in_groups_or_in_lower_case(self):
-		self.assertEqual(header.mask_iban("de22 1234 5678 0000 0002 02"), "DE22…0202")
-
-	def test_no_iban_is_none(self):
-		for value in (None, "", "   "):
-			with self.subTest(value=value):
-				self.assertIsNone(header.mask_iban(value))
-
-	def test_hides_a_value_too_short_to_keep_anything_hidden(self):
-		for value in ("DE33", "DE331234", "DE33 1234"):
-			with self.subTest(value=value):
-				self.assertEqual(header.mask_iban(value), "…")
-
-
 class HeaderTest(TestCase):
 	def test_lists_each_company_with_its_bank_accounts_in_order(self):
 		built = header.build(
@@ -97,6 +79,24 @@ class HeaderTest(TestCase):
 
 	def test_no_company_set_up_yet(self):
 		self.assertEqual(header.build([], [], can_set_up=True), {"companies": [], "can_set_up": True})
+
+	def test_an_iban_in_groups_is_masked_and_a_blank_one_is_none(self):
+		built = header.build(
+			[{"company": NORTH}],
+			[
+				{
+					"name": "A",
+					"account_name": "Giro",
+					"company": NORTH,
+					"iban": "de33 1234 5678 0000 0001 01",
+				},
+				{"name": "B", "account_name": "Kasse", "company": NORTH, "iban": "  "},
+			],
+			can_set_up=False,
+		)
+		self.assertEqual(
+			[account["iban"] for account in built["companies"][0]["bank_accounts"]], ["DE33…0101", None]
+		)
 
 	def test_never_holds_a_full_iban(self):
 		built = header.build(
