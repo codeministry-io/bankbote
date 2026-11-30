@@ -77,11 +77,19 @@ class ModuleTest(TestCase):
 			["__init__.py", "doctype", "page"],
 		)
 		self.assertEqual(
-			sorted(path.name for path in (MODULE / "doctype").iterdir() if path.is_dir()),
+			sorted(
+				path.name
+				for path in (MODULE / "doctype").iterdir()
+				if path.is_dir() and path.name != "__pycache__"
+			),
 			["reconciliation_settings"],
 		)
 		self.assertEqual(
-			sorted(path.name for path in (MODULE / "page").iterdir() if path.is_dir()),
+			sorted(
+				path.name
+				for path in (MODULE / "page").iterdir()
+				if path.is_dir() and path.name != "__pycache__"
+			),
 			["reconciliation_workbench"],
 		)
 

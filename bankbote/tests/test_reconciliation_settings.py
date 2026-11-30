@@ -119,7 +119,8 @@ class ReconciliationSettingsTest(IntegrationTestCase):
 	def test_changes_are_tracked(self):
 		doc = self.new().insert()
 		doc.transfer_window_days = 3
-		doc.save()
+		# Frappe writes no versions in tests unless asked to (Document.save, ignore_version).
+		doc.save(ignore_version=False)
 		self.assertTrue(frappe.db.exists("Version", {"ref_doctype": DOCTYPE, "docname": NORTH}))
 
 
