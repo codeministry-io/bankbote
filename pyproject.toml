@@ -79,6 +79,8 @@ testpaths = [
     "bankbote/tests/test_reconciliation_header.py",
     "bankbote/tests/test_reconciliation_files.py",
     "bankbote/tests/test_reconciliation_provider_contract.py",
+    "bankbote/tests/test_reconciliation_document_data.py",
+    "bankbote/tests/test_reconciliation_einvoice.py",
     "bankbote/tests/test_reconciliation_page_contract.py",
 ]
 addopts = "--strict-markers"
@@ -100,6 +102,8 @@ source = [
     "bankbote.reconciliation.settings",
     "bankbote.reconciliation.header",
     "bankbote.reconciliation.provider_contract",
+    "bankbote.reconciliation.document_data",
+    "bankbote.reconciliation.einvoice",
 ]
 branch = true
 
