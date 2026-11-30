@@ -107,3 +107,6 @@ The selected invoices add up to the amount.,Die gewählten Rechnungen ergeben zu
 {amount} stays with {party} as unallocated credit.,{amount} bleibt als nicht zugeordnetes Guthaben bei {party}.
 {amount} of invoice {invoice} stays outstanding.,{amount} von Rechnung {invoice} bleiben offen.
 "Bank reconciliation, bank transaction {bank_transaction}","Bankabgleich, Banktransaktion {bank_transaction}"
+Reconciliation Workbench,Bankabgleich
+Reconciliation Setup,Abgleich einrichten
+Bank reconciliation,Bankabgleich
