@@ -22,7 +22,16 @@ from frappe.query_builder.functions import Sum
 from frappe.utils import getdate, strip_html
 
 from bankbote import bank_transaction_fields
-from bankbote.reconciliation import allocation, discount, facts, money, ranking, transfers, views
+from bankbote.reconciliation import (
+	allocation,
+	discount,
+	document_sources,
+	facts,
+	money,
+	ranking,
+	transfers,
+	views,
+)
 from bankbote.reconciliation.facts import (
 	BANK_TRANSACTION,
 	BY_TAX_ACCOUNT,
@@ -1205,14 +1214,15 @@ def detail_of(values: dict, proposals: Proposals = NO_PROPOSALS) -> dict:
 	if not views.has_strong(ranked) and not notes and row.unallocated > 0:
 		notes = ranking.explain(row, site.index(), site.parties, site.names)
 	vouchers = reconciled(row.name)
+	# The vouchers first: of the documents of one detail only the first ones have their files and providers read.
 	documents = [
-		(item.candidate.doctype, item.candidate.name)
-		for item in ranked[: views.SHOWN_CANDIDATES + views.MORE_CANDIDATES]
-	]
-	documents += [
 		(doctype, name)
 		for doctype, name, _amount, _here in vouchers
 		if frappe.has_permission(doctype, "read", doc=name)
+	]
+	documents += [
+		(item.candidate.doctype, item.candidate.name)
+		for item in ranked[: views.SHOWN_CANDIDATES + views.MORE_CANDIDATES]
 	]
 	found_files = files(documents)
 	detail = views.detail_view(
@@ -1227,6 +1237,7 @@ def detail_of(values: dict, proposals: Proposals = NO_PROPOSALS) -> dict:
 		vouchers=vouchers,
 		files=found_files,
 		documents=printed_documents(documents, found_files),
+		data=document_sources.read(documents, found_files),
 	)
 	return detail | {"notes": [*site.notes, *detail["notes"]]}
 

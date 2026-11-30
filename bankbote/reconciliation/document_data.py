@@ -464,7 +464,7 @@ def _line(item: Mapping) -> LineData:
 	return LineData(
 		position=str(item.get("idx") or ""),
 		item=str(item.get("item_name") or item.get("item_code") or ""),
-		quantity=decimal_text(item["qty"]) if _present(item, "qty") else "",
+		quantity=f"{money.to_decimal(item['qty']).normalize():f}" if _present(item, "qty") else "",
 		unit=str(item.get("uom") or ""),
 		unit_price=_amount(item, "rate"),
 		line_net=_amount(item, "amount"),
