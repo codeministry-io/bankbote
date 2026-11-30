@@ -15,6 +15,8 @@ The Frappe app `bankbote` lives at the root of the repository, next to the servi
 | Fields on Bank Transaction | section "Structured Bank Data" | SEPA references, codes of the bank and references from PayPal, see [Structured bank data](#structured-bank-data) |
 | API | `bankbote.api.ping`, `bankbote.api.deliver_statement` | see [API](#api) |
 | Methods of the page | `bankbote.reconciliation.api.context` | for the page only, refused to the role `Bankbote`, see [Reconciliation Workbench](reconciliation.md#permissions) |
+| Methods of the page for rule proposals | `bankbote.reconciliation.provider_api.status`, `proposals`, `confirm`, `reject`, `rule_draft` | pass on the answers of an optional app that provides rule proposals, see [Rule proposals](reconciliation.md#rule-proposals) |
+| Hook read by the app | `bankbote_reconciliation_providers` | where an app that provides rule proposals names its provider; Bankbote reads it and defines no entry itself, see [Interface for a provider of rule proposals](#interface-for-a-provider-of-rule-proposals) |
 | Connections on the bank account | group "Statements" | the statements of a bank account in the form of the bank account, next to what ERPNext shows there |
 | Workspace | Bankbote | Bank Statements, Bank Transactions and Bank Accounts, then the Reconciliation Workbench and its settings, below them the "About Bankbote" block with the installed version |
 | Sidebar | Bankbote | the same lists, the page and the workspace, each with an icon, reached through an entry in the ERPNext dock |
@@ -185,6 +187,16 @@ GET /api/resource/Bank Statement?filters=[["bank_account","=","<bank account>"]]
 
 The role's permission Read is enough.
 
+## Interface for a provider of rule proposals
+
+Next to the API for the connector, the app has a second, optional interface: another app that keeps rules for bank transactions can show its proposals on the Reconciliation Workbench and record what a person booked by hand. Bankbote names no such app and imports nothing of it.
+
+- **Hook:** the provider app sets `bankbote_reconciliation_providers = ["<module path>.PROVIDER"]` in its `hooks.py`. Bankbote reads the hook on every call and resolves the entry with `frappe.get_attr`.
+- **Methods of the provider:** `describe`, `proposals`, `confirm`, `reject`, `record_manual` and `rule_draft`, called in the person's request and transaction; optionally `record_undo`.
+- **Version:** `describe()` says which interface the provider speaks. This Bankbote supports interface 1. Any other answer, a provider that fails, or a second provider leaves the workbench in manual operation with a notice; recording a booking by hand fails closed and rolls the booking back.
+
+The shapes of interface 1, what Bankbote calls when and what it does in each case are in [Rule proposals](reconciliation.md#rule-proposals). The connector's API (`bankbote.api`, `api` 1) does not change.
+
 ## Removal
 
 ```bash
@@ -232,5 +244,6 @@ The [Reconciliation Workbench](reconciliation.md) reads and posts through ERPNex
 | `ping` names the fields | `test_api.py`, `test_structured_fields.py`; against the connector `ErpNextStatementDocumentsIT` |
 | Removal | the job `frappe` in `.github/workflows/app.yml` |
 | Reconciliation Workbench: settings, page, methods, bundle | see [Reconciliation Workbench](reconciliation.md#what-is-tested) |
+| Interface for a provider of rule proposals | see [Reconciliation Workbench](reconciliation.md#what-is-tested) |
 
 The app has not yet run against a production ERPNext or against the connector in document mode.

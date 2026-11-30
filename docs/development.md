@@ -117,6 +117,8 @@ The tests with Frappe create invented companies, bank accounts and users and com
 | `test_reconciliation_files.py` | module, DocType, page and Vue bundle of the workbench from their files, and that the transport imports nothing of it |
 | `test_reconciliation_settings.py`, `test_reconciliation_api.py` | the settings in a site with their rules and permissions; `context` and `check_access` over HTTP and directly |
 | `test_reconciliation_reading.py` | what the workbench reads in a site ([Reconciliation Workbench](reconciliation.md#what-the-workbench-reads)): list, detail, preview, transit, permissions and the number of queries, on a company with a full chart of accounts that `tests/reconciliation_site.py` makes |
+| `test_reconciliation_provider_contract.py` | without a bench: which provider of rule proposals the workbench uses, every shape of interface 1 and what a person was shown (`provider_contract.py`, covered to 100%) |
+| `test_reconciliation_providers.py` | in a site, with the fake provider `reconciliation_fake_provider.py` registered under the hook through `patch_hooks`: no provider, interface 1, older and newer interfaces, failing and misfitting calls, refusals, `record_manual` rolling the booking back ([Rule proposals](reconciliation.md#rule-proposals)) |
 
 Before the installation, the job `frappe` in `app.yml` creates the role `Bankbote` by hand, as the connector's instructions used to require, installs the app, runs `bench migrate` twice and then compares the permissions on Bank Transaction and Bank Account (`bankbote/tests/ci.py`), builds the assets of the app with `bench build --app bankbote` and checks the page, the DocType and the bundle of the workbench, runs the tests with coverage, removes the app and checks the site without it.
 
