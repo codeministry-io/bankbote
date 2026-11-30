@@ -1153,20 +1153,44 @@ class AttachmentsTest(TestCase):
 		self.assertEqual([item["name"] for item in found], ["f0", "f1", "f2", "f3", "f4"])
 		self.assertEqual(found[0]["mime_type"], "application/octet-stream")
 
-	def test_without_a_file_the_print_of_the_document(self):
+	def test_without_a_file_the_internal_print_of_a_purchase_invoice(self):
+		"""Frappe's generic format, without letterhead: never the format a site prints for sending, which may
+		refuse an ordinary purchase invoice."""
 		self.assertEqual(
 			views.attachments("Purchase Invoice", "ACC-PINV-2027/1", []),
 			[
 				{
 					"name": "",
 					"file_name": "ACC-PINV-2027/1.pdf",
-					"url": "/api/method/frappe.utils.print_format.download_pdf?doctype=Purchase%20Invoice&name=ACC-PINV-2027%2F1",
+					"url": "/api/method/frappe.utils.print_format.download_pdf"
+					"?doctype=Purchase%20Invoice&name=ACC-PINV-2027%2F1&format=Standard&no_letterhead=1",
 					"mime_type": "application/pdf",
 					"size": None,
 					"kind": "print",
 				}
 			],
 		)
+
+	def test_payments_and_journal_entries_print_internally_too(self):
+		for doctype, name, query in (
+			("Payment Entry", "ACC-PAY-1", "doctype=Payment%20Entry&name=ACC-PAY-1"),
+			("Journal Entry", "ACC-JV-1", "doctype=Journal%20Entry&name=ACC-JV-1"),
+		):
+			with self.subTest(doctype=doctype):
+				(printed,) = views.attachments(doctype, name, [])
+				self.assertEqual(
+					printed["url"],
+					f"/api/method/frappe.utils.print_format.download_pdf?{query}&format=Standard&no_letterhead=1",
+				)
+
+	def test_a_sales_invoice_prints_as_the_customer_received_it(self):
+		"""The site's default print format of Sales Invoice, which is the invoice that was sent."""
+		(printed,) = views.attachments("Sales Invoice", "RE-2027-0003", [])
+		self.assertEqual(
+			printed["url"],
+			"/api/method/frappe.utils.print_format.download_pdf?doctype=Sales%20Invoice&name=RE-2027-0003",
+		)
+		self.assertEqual(printed["kind"], "print")
 
 	def test_a_bank_transaction_has_none_here(self):
 		self.assertEqual(views.attachments("Bank Transaction", "ACC-BTN-1", [self.FILE]), [])
