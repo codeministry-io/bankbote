@@ -167,6 +167,84 @@ Each method costs a fixed number of database queries, whatever the number of row
 
 The candidates are compared in memory: every open row against every open invoice of its direction. With the limits of 500 rows and 2,000 invoices that is at most a million comparisons of a few tokens; a company with that many open items narrows the date range or sets invoice patterns.
 
+## Rule proposals
+
+The workbench works completely on its own. Another app may add **rule proposals**: an app that keeps rules that propose a voucher for a bank transaction, such as [Automatisierungsbote](https://github.com/encircle360-oss/automatisierungsbote), and a person confirms or rejects such a proposal on the page. Bankbote imports nothing of such an app and decides only by a hook; it speaks to the provider through **interface 1**. The authoritative definition of interface 1, with every function, every key of its answers, the refusal codes, the transaction semantics and a fake provider for tests, is [Interface for the Bankbote reconciliation workbench](https://github.com/encircle360-oss/automatisierungsbote/blob/main/docs/en/bankbote-interface.md) in the Automatisierungsbote repository. This section describes what Bankbote does with it.
+
+**State of this version:** the server side is complete and tested on its own (`bankbote/reconciliation/providers.py`, `provider_api.py`, `provider_contract.py`). The page does not show proposals yet, and posting by hand does not call the provider yet; both follow when the list, the detail and posting are wired in.
+
+### The hook
+
+A provider app names one object in its `hooks.py`, as Automatisierungsbote does:
+
+```python
+bankbote_reconciliation_providers = ["automatisierungsbote.integrations.bankbote.PROVIDER"]
+```
+
+Bankbote reads `frappe.get_hooks("bankbote_reconciliation_providers")` on every call and resolves the entry with `frappe.get_attr`. Without Bankbote nobody reads the hook, so the entry costs the provider app nothing. The object has the functions of [interface 1](#interface-1-in-short). They are Python calls in the same process and the same request, not methods of the desk or of REST.
+
+### When the workbench uses a provider
+
+| Situation | What the workbench does |
+|---|---|
+| No app names an entry | Manual operation, no notice. The group "Proposal of a rule" is not shown. |
+| More than one distinct entry | Manual operation with a notice that asks the administrator to keep one of the apps. A row has at most one proposal of one provider, so the workbench does not merge two. |
+| The entry cannot be resolved, `describe()` raises or does not answer `app` (a non-empty text) and `interface` (an integer) | Manual operation with a notice that the app does not say which interface it speaks. |
+| `interface` is not one this Bankbote supports (today only `1`) | Manual operation with the notice "The app *app* speaks interface *n* for rule proposals, this Bankbote knows 1: update one of the two apps." No half proposals. |
+| A call raises, or its answer does not have the shape of interface 1 (a key missing, a value of another type, a row that was not asked for) | A notice and manual operation for this request; booking by hand stays possible. The answer is never passed on. What the call wrote is rolled back to a savepoint taken before it. The failure goes to the Error Log with the title "Bankbote: the provider of rule proposals failed". |
+| `record_manual` raises or does not answer in its shape | The booking by hand is not made: the caller rolls it back (see below). |
+
+The workbench checks `describe()` on every call, so updating either app takes effect with the next request. Keys of an answer that interface 1 does not name are dropped before the page sees it.
+
+### What the workbench calls, and when
+
+| Call | When |
+|---|---|
+| `describe()` | before every use of the provider |
+| `proposals(bank_transactions)` | when the page lists or shows rows, with the names of the rows, in calls of at most 200 names |
+| `confirm(decision, preview_digest)` | when a person confirms a proposal on the page |
+| `reject(decision, reason)` | when a person rejects a proposal with a reason |
+| `record_manual(bank_transaction, result, shown)` | after a person posted or assigned a voucher by hand and reconciled it, in the same transaction |
+| `rule_draft(decision)` | when a person asks for a rule made from a decision |
+| `record_undo(bank_transaction, result, reason)` | after a person undid a voucher of a row, in the same transaction, only if the provider offers this optional function (see below) |
+
+### Interface 1 in short
+
+The [definition of interface 1](https://github.com/encircle360-oss/automatisierungsbote/blob/main/docs/en/bankbote-interface.md) is authoritative; this is a summary.
+
+| Function | What it does | Answer |
+|---|---|---|
+| `describe()` | names the app, its version and the interface it speaks; may add `functions`, the names of the functions it offers | `{app, version, interface}` |
+| `proposals(bank_transactions)` | reads the open proposals of at most 200 rows | `{ok, rows: {name: proposal or None}}`; a proposal has its decision, rule, preview digest, headline, voucher as debit and credit, reasons, notes, checks and what the person may do |
+| `confirm(decision, preview_digest)` | posts the voucher of a proposal exactly as it was shown | `{ok, decision, voucher: {doctype, name}}` |
+| `reject(decision, reason)` | rejects a proposal; nothing is posted | `{ok, decision}` |
+| `record_manual(bank_transaction, result, shown)` | records a booking by hand with what the person was shown | `{ok, decision, created}`; raises when it cannot record |
+| `rule_draft(decision)` | saves a draft of a rule made from a decision | `{ok, rule, notes}` |
+| `record_undo(bank_transaction, result, reason)` | optional: records that the person undid a voucher, with the reason | `{ok, decision}`; raises when it cannot record |
+
+Every function runs in the person's request and transaction, checks the person's rights itself and never commits or rolls back the transaction. A refusal is `{"ok": False, "reason", "message"}` and has changed nothing; `record_manual` and `record_undo` raise instead.
+
+### What Bankbote does with the answers
+
+- **Shapes.** Every answer is checked against the shapes of interface 1 before it is handed on (`provider_contract.py`). Keys the interface does not name are dropped, so the page gets only the keys of interface 1; a refusal with a code Bankbote does not know is passed on with its message. Within interface 1 an answer may gain keys; anything else needs interface 2.
+- **Optional functions.** `record_undo` is called when the provider names it in the `functions` of `describe()`, or, when it names no functions, when the provider object has the method. A `functions` that is not a list of names is ignored like any unknown key.
+- **What the person was shown.** For `record_manual`, Bankbote builds `shown` from the candidates of the detail view within the limits of the interface: at most 50 candidates in the order of the page, where chosen candidates further down take the last places (of more than 50 chosen ones, the first 50 are kept); at most 20 reasons each, as the person read them, a longer sentence shortened to 500 characters with "…"; `chosen` is the index of the one candidate chosen (the voucher assigned), the list of the indexes in the order of the page when several were chosen (invoices paid together), or None for a posting to an account; and the digest of the preview the person saw.
+- **Fail closed.** When `record_manual` or `record_undo` raises or answers without its shape, or the provider names `record_undo` but does not have it, Bankbote raises `NotRecorded`: a `frappe.ValidationError` with `reason` `not_recorded` and a message that starts "Nothing was booked, because the app that provides rule proposals could not record the booking" and ends with the provider's sentence when it gave one. The code that posted or undid rolls its change back, for example to the savepoint it took before, so that no voucher stands, and no undo happens, without its entry in the provider's log.
+
+### The methods of the page
+
+Each starts with `check_access` (read to look; write to confirm and reject). The provider then checks the person's rights itself; a person without the role the provider requires gets its refusal, whose sentence the page shows. A provider the workbench cannot use answers `{"ok": false, "reason": "provider_unavailable", "message": …}` with the notice of the table above, or "No app that provides rule proposals is installed …" when there is none; a failed call answers `provider_failed`.
+
+| Method | HTTP | Right | Answer |
+|---|---|---|---|
+| `bankbote.reconciliation.provider_api.status()` | GET | read | `{"available": bool, "interface": int or null, "message": str or null}`: `available` is true only for a provider of interface 1; `interface` is the one the provider said; `message` is the notice when there is a provider the workbench cannot use |
+| `…provider_api.proposals(bank_transactions)` | GET | read | `bank_transactions` as a JSON list of names, any number of them; the answer of `proposals` above, merged from calls of 200 names. Anything but a list of names is refused with `invalid_input` |
+| `…provider_api.confirm(decision, preview_digest)` | POST | write | the answer of `confirm` above |
+| `…provider_api.reject(decision, reason)` | POST | write | the answer of `reject` above |
+| `…provider_api.rule_draft(decision)` | POST | read | the answer of `rule_draft` above; it changes no bank transaction, and the provider decides who may write rules |
+
+For the list, the detail and the preview, the reading of the site takes the provider as `providers.proposal_lookup()`, a `reading.Proposals`: `reading.NO_PROPOSALS` without a provider the workbench uses (no group "Proposal of a rule"), otherwise available with a look-up that gives the names of the rows with an open proposal, asked in calls of at most 200 names. When a call fails or is refused, the look-up gives no row, so every row is reconciled by hand in this request; the page learns why from `provider_api.proposals`, which then answers `provider_failed` with the notice.
+
 ## How it is built
 
 | Part | Where |
@@ -175,6 +253,7 @@ The candidates are compared in memory: every open row against every open invoice
 | DocType Reconciliation Settings | `bankbote/bankbote_reconciliation/doctype/reconciliation_settings/`, with the form script that filters the account fields |
 | Page `reconciliation-workbench` | `bankbote/bankbote_reconciliation/page/reconciliation_workbench/`; it loads the bundle with `frappe.require` |
 | Logic | the Python package `bankbote/reconciliation/`: `settings.py` (the rules) and `header.py` (the header, with the masking of `facts.py`) and the matching modules without a Frappe import and covered to 100% by the tests without a bench; `reading.py` reads the site; `api.py` with `check_access` and the methods of the page |
+| Rule proposals | `provider_contract.py` without a Frappe import (which provider, the shapes of interface 1, `shown`), `providers.py` (the hook, the calls, `after_post`, `proposal_lookup`) and `provider_api.py` (the methods of the page), see [Rule proposals](#rule-proposals) |
 | Vue components | `bankbote/public/js/reconciliation_workbench/`: `reconciliation_workbench.bundle.js` mounts `Workbench.vue`; the header, the list (`RowList.vue`), the detail (`RowDetail.vue`) and the preview (`VoucherPreview.vue`) are components of their own that read one store (`store.js`) |
 
 The components are Vue 3 single-file components that Frappe's own build compiles into an app bundle, as it does for its form and workflow builders: `bench build --app bankbote` writes `sites/assets/bankbote/dist/js/reconciliation_workbench.bundle.<hash>.js` with the styles of the components in front. Vue comes with Frappe; the app has no `package.json` and adds no dependency. After updating the app, `bench build --app bankbote` (which `bench update` runs) brings the new bundle; `bench migrate` alone does not.
@@ -197,5 +276,7 @@ The module adds no field to an ERPNext document, no hook on ERPNext documents, n
 | Page and DocType installed with their roles; the bundle builds; removal | the job `frappe` in `.github/workflows/app.yml` (`ci.py`, `check_the_workbench`), `test_desk.py` |
 | Sidebar, workspace, German texts of the form, the messages and the components | `test_menu.py`, `test_translations.py` |
 | List with groups, counts, paging, search, provider of proposals, notes; reserved, held, partly reconciled and duplicate rows; known and unknown facts; candidates of every kind; IBANs of the payment service learnt from pairs; every kind of preview, its refusals and checks, the three period locks; a preview writes nothing; transit balance and open legs; a person restricted to one company; the service user; queries per list | `test_reconciliation_reading.py` in a site, with a company with a full chart of accounts (`tests/reconciliation_site.py`) |
+| Rule proposals: which provider is used, the notices, every shape of interface 1, the limits of `shown`, calls of 200 names | `test_reconciliation_provider_contract.py` without a bench (`provider_contract.py`, covered to 100%) |
+| Rule proposals in a site: no provider, interface 1, an older and a newer interface, two providers, `describe` failing, a call failing or answering without its shape, refusals passed on, a failed write rolled back, `record_manual` rolling the booking back, `record_undo` with the reason, only when the provider offers it and rolling the undo back, several invoices paid sent as the list of their indexes, calls of 200 names, the service user refused | `test_reconciliation_providers.py` with a fake provider (`reconciliation_fake_provider.py`) registered under the hook through `patch_hooks` |
 
 What no test checks yet: how the page looks and behaves in a browser. There is no browser test in the CI; adding one would be a new dependency.
