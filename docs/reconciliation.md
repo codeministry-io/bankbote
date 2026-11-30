@@ -171,7 +171,7 @@ The candidates are compared in memory: every open row against every open invoice
 
 The workbench works completely on its own. Another app may add **rule proposals**: an app that keeps rules that propose a voucher for a bank transaction, such as [Automatisierungsbote](https://github.com/encircle360-oss/automatisierungsbote), and a person confirms or rejects such a proposal on the page. Bankbote imports nothing of such an app and decides only by a hook; it speaks to the provider through **interface 1**. The authoritative definition of interface 1, with every function, every key of its answers, the refusal codes, the transaction semantics and a fake provider for tests, is [Interface for the Bankbote reconciliation workbench](https://github.com/encircle360-oss/automatisierungsbote/blob/main/docs/en/bankbote-interface.md) in the Automatisierungsbote repository. This section describes what Bankbote does with it.
 
-**State of this version:** the server side is complete and tested on its own (`bankbote/reconciliation/providers.py`, `provider_api.py`, `provider_contract.py`). The page does not show proposals yet, and posting by hand does not call the provider yet; both follow when the list, the detail and posting are wired in.
+**State of this version:** the server side is complete (`bankbote/reconciliation/providers.py`, `provider_api.py`, `provider_contract.py`) and wired into the methods of the page: the list, the detail and the preview show the state and the group "Proposal of a rule" when a usable provider is installed, a posting by hand is recorded with `record_manual`, and an undo with `record_undo`. Without a provider nothing changes.
 
 ### The hook
 
@@ -229,7 +229,7 @@ Every function runs in the person's request and transaction, checks the person's
 - **Shapes.** Every answer is checked against the shapes of interface 1 before it is handed on (`provider_contract.py`). Keys the interface does not name are dropped, so the page gets only the keys of interface 1; a refusal with a code Bankbote does not know is passed on with its message. Within interface 1 an answer may gain keys; anything else needs interface 2.
 - **Optional functions.** `record_undo` is called when the provider names it in the `functions` of `describe()`, or, when it names no functions, when the provider object has the method. A `functions` that is not a list of names is ignored like any unknown key.
 - **What the person was shown.** For `record_manual`, Bankbote builds `shown` from the candidates of the detail view within the limits of the interface: at most 50 candidates in the order of the page, where chosen candidates further down take the last places (of more than 50 chosen ones, the first 50 are kept); at most 20 reasons each, as the person read them, a longer sentence shortened to 500 characters with "…"; `chosen` is the index of the one candidate chosen (the voucher assigned), the list of the indexes in the order of the page when several were chosen (invoices paid together), or None for a posting to an account; and the digest of the preview the person saw.
-- **Fail closed.** When `record_manual` or `record_undo` raises or answers without its shape, or the provider names `record_undo` but does not have it, Bankbote raises `NotRecorded`: a `frappe.ValidationError` with `reason` `not_recorded` and a message that starts "Nothing was booked, because the app that provides rule proposals could not record the booking" and ends with the provider's sentence when it gave one. The code that posted or undid rolls its change back, for example to the savepoint it took before, so that no voucher stands, and no undo happens, without its entry in the provider's log.
+- **Fail closed.** When `record_manual` or `record_undo` raises or answers without its shape, or the provider names `record_undo` but does not have it, Bankbote raises `NotRecorded`: a `frappe.ValidationError` with `reason` `not_recorded` and a message that starts "Nothing was booked, because the app that provides rule proposals could not record the booking" and ends with the provider's sentence when it gave one. The code that posted or undid rolls its change back, for example to the savepoint it took before, so that no voucher stands, and no undo happens, without its entry in the provider's log. The one exception: `record_undo` refusing with `not_recorded_by_hand` (no booking by hand of that voucher was recorded) is nothing to tell; `after_undo` then returns None and the undo goes on.
 
 ### The methods of the page
 
@@ -243,7 +243,7 @@ Each starts with `check_access` (read to look; write to confirm and reject). The
 | `…provider_api.reject(decision, reason)` | POST | write | the answer of `reject` above |
 | `…provider_api.rule_draft(decision)` | POST | read | the answer of `rule_draft` above; it changes no bank transaction, and the provider decides who may write rules |
 
-For the list, the detail and the preview, the reading of the site takes the provider as `providers.proposal_lookup()`, a `reading.Proposals`: `reading.NO_PROPOSALS` without a provider the workbench uses (no group "Proposal of a rule"), otherwise available with a look-up that gives the names of the rows with an open proposal, asked in calls of at most 200 names. When a call fails or is refused, the look-up gives no row, so every row is reconciled by hand in this request; the page learns why from `provider_api.proposals`, which then answers `provider_failed` with the notice.
+Every method of the page (`rows`, `row`, `preview` and every write) takes the provider once per request as `providers.proposal_lookup()`, a `reading.Proposals`: `reading.NO_PROPOSALS` without a provider the workbench uses (no group "Proposal of a rule"), otherwise available with a look-up that gives the names of the rows with an open proposal, asked in calls of at most 200 names. When a call fails or is refused, the look-up gives no row, so every row is reconciled by hand in this request; the page learns why from `provider_api.proposals`, which then answers `provider_failed` with the notice.
 ## What the workbench books and how
 
 Every write is a `POST` to `bankbote.reconciliation.api`, runs as the person who is logged in and starts with `check_access("write", company)`: a person who has only the role `Bankbote` is refused everywhere. Beyond that, the rights of the voucher's DocType apply to the person, because the voucher is inserted, submitted and cancelled as the person (create, submit and cancel on Payment Entry or Journal Entry, cancel on Bank Transaction to settle a duplicate). A permission Frappe or ERPNext refuses is an exception (403); every other refusal is a normal answer `{"ok": false, "reason": "<code>", "message": "<translated sentence>"}`. Posting is `bankbote/reconciliation/posting.py`.
@@ -275,7 +275,7 @@ The workbench does not use ERPNext's `get_payment_entry`, which posts on today, 
 3. builds the preview anew under the lock and refuses `preview_changed` when its digest is not `preview_digest`, and with the reason of the first failed check (`row_held`, `accounts_frozen`, …) when a check fails;
 4. creates, submits and reconciles the voucher;
 5. reads back the voucher and the row and compares them exactly with the preview: date, reference, reference date, remark, the General Ledger lines of the voucher by account and party, the references and the unallocated amount of a payment, no taxes and no deductions, and the amount the row received; any difference is refused as `readback_mismatch`;
-6. calls `posting.after_post(bank_transaction, result, shown)`, which does nothing here and where the provider of rule proposals connects; if it raises, the posting is refused as `after_post_failed`.
+6. calls `posting.after_post(bank_transaction, result, shown)`, which records the booking by hand with the provider of rule proposals, if one is used ([Rule proposals](#rule-proposals)): `result` is the voucher `{doctype, name}`, `shown` what the person saw, that is the candidates of the detail in the order of the page, the chosen ones (`provider_contract.chosen_references`) and the digest of the preview. When the provider cannot record it, the posting is rolled back and refused as `not_recorded` with the provider's sentence; in `post_many` only that row is skipped. Any other failure there is refused as `after_post_failed`.
 
 Steps 4 to 6 run in a savepoint: a refusal or an error rolls back the voucher and everything ERPNext changed, and drops the callbacks and messages ERPNext queued meanwhile. A validation error of ERPNext is refused as `erpnext_refused` with ERPNext's message. Answer: `{"ok": true, "voucher": {"doctype", "name"}, "row": <detail after>}`.
 
@@ -290,7 +290,7 @@ Steps 4 to 6 run in a savepoint: a refusal or an error rolls back the voucher an
 | `row_changed`, `preview_changed` | see above |
 | `row_held`, `row_reserved`, `row_duplicate`, `row_reconciled`, `accounts_frozen`, `books_closed`, `accounting_period_closed`, `foreign_currency` | a failed check |
 | every refusal of the preview | the choice cannot be shown any more |
-| `readback_mismatch`, `after_post_failed`, `erpnext_refused` | see above |
+| `readback_mismatch`, `after_post_failed`, `erpnext_refused`, `not_recorded` | see above |
 | `too_many`, `not_permitted` | `post_many` |
 | `not_linked`, `reason_missing`, `mode_not_possible` | undo |
 | `no_draft_of_an_assignment` | draft |
@@ -306,6 +306,7 @@ Steps 4 to 6 run in a savepoint: a refusal or an error rolls back the voucher an
 - A voucher reconciled outside the workbench, or assigned in it, offers `cancel` and `unlink`, and the person chooses: unlinking removes the link from the row and keeps the voucher, with its clearance date removed.
 - `cancel` is offered only to a person who may cancel the voucher. The **reversal date** is the posting date of the voucher, or today when ERPNext's immutable ledger is enabled; a reversal date in a frozen or closed period is refused with the reason.
 - The reason is required and stays as a comment on the voucher. Afterwards the row is open again.
+- After the cancel or unlink, inside the same savepoint, the provider of rule proposals is told with `record_undo` when it offers that function. When it cannot record the undo, the undo is rolled back and refused as `not_recorded`. When it answers that no booking by hand of that voucher was recorded (`not_recorded_by_hand`), there is nothing to tell, and the undo goes through.
 
 ### Drafts, holds and duplicates
 
