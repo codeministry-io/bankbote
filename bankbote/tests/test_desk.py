@@ -21,6 +21,8 @@ SIDEBAR_LINKS = [
 	("DocType", "Bank Statement", "Bank Statements"),
 	("DocType", "Bank Transaction", "Bank Transactions"),
 	("DocType", "Bank Account", "Bank Accounts"),
+	("Page", "reconciliation-workbench", "Reconciliation Workbench"),
+	("DocType", "Reconciliation Settings", "Reconciliation Setup"),
 ]
 # The groups ERPNext 16 shows in the connections of a Bank Account (the links of its DocType).
 ERPNEXT_GROUPS = ["Transactions", "Accounting", "Party"]
@@ -32,7 +34,13 @@ class WorkspaceTest(IntegrationTestCase):
 		self.assertEqual((workspace.module, workspace.public), (MODULE, 1))
 		self.assertEqual(
 			sorted((shortcut.type, shortcut.link_to) for shortcut in workspace.shortcuts),
-			[("DocType", "Bank Account"), ("DocType", "Bank Statement"), ("DocType", "Bank Transaction")],
+			[
+				("DocType", "Bank Account"),
+				("DocType", "Bank Statement"),
+				("DocType", "Bank Transaction"),
+				("DocType", "Reconciliation Settings"),
+				("Page", "reconciliation-workbench"),
+			],
 		)
 		page = get_desktop_page(json.dumps({"name": "Bankbote", "title": "Bankbote", "public": 1}))
 		self.assertIn(about.BLOCK, [block.label for block in page["custom_blocks"]["items"]])
