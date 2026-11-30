@@ -206,3 +206,25 @@ This bank transaction has nothing left to reconcile.,Diese Banktransaktion hat n
 "Nothing was booked, because the app that provides rule proposals could not record the booking: {0}","Es wurde nichts gebucht, weil die App, die Regelvorschläge liefert, die Buchung nicht festhalten konnte: {0}"
 "Nothing was booked, because the app that provides rule proposals could not record the booking. Try again; if this happens again, ask your administrator.","Es wurde nichts gebucht, weil die App, die Regelvorschläge liefert, die Buchung nicht festhalten konnte. Erneut versuchen; passiert das wieder, den Administrator fragen."
 Name the bank transactions as a list of their names.,Die Banktransaktionen als Liste ihrer Namen angeben.
+"The bank transaction has changed since it was shown, perhaps by another person. Reload it and check the preview again.","Die Banktransaktion hat sich seit der Anzeige geändert, vielleicht durch eine andere Person. Sie neu laden und die Vorschau erneut prüfen."
+The voucher would now differ from the preview you saw. Look at the new preview and post again.,Der Beleg würde jetzt von der gezeigten Vorschau abweichen. Die neue Vorschau ansehen und erneut buchen.
+"ERPNext would have posted something other than the preview showed, so nothing was posted. Reload the bank transaction; if this happens again, open it as a draft and check the voucher.","ERPNext hätte etwas anderes gebucht, als die Vorschau zeigte, daher wurde nichts gebucht. Die Banktransaktion neu laden; geschieht das erneut, sie als Entwurf öffnen und den Beleg prüfen."
+"ERPNext refused the voucher, so nothing was posted: {0}","ERPNext hat den Beleg abgelehnt, daher wurde nichts gebucht: {0}"
+"Recording the posting failed, so nothing was posted: {0}","Das Festhalten der Buchung ist fehlgeschlagen, daher wurde nichts gebucht: {0}"
+At most {0} bank transactions can be posted at once. Select fewer.,Höchstens {0} Banktransaktionen können auf einmal gebucht werden. Weniger auswählen.
+You may not post this bank transaction: {0},Sie dürfen diese Banktransaktion nicht buchen: {0}
+{0} {1} is not reconciled with this bank transaction. Reload it.,{0} {1} ist nicht mit dieser Banktransaktion abgeglichen. Sie neu laden.
+This voucher cannot be undone this way. Choose one of the ways offered.,Dieser Beleg lässt sich so nicht rückgängig machen. Einen der angebotenen Wege wählen.
+Give a reason. It is kept as a comment on the voucher.,Einen Grund angeben. Er bleibt als Kommentar am Beleg.
+"Give a note, so that others know why the bank transaction waits.","Eine Notiz angeben, damit andere wissen, warum die Banktransaktion wartet."
+The bank transaction is already on hold.,Die Banktransaktion ist bereits zurückgestellt.
+The bank transaction is not on hold.,Die Banktransaktion ist nicht zurückgestellt.
+The bank transaction is not a possible duplicate. Reload it.,Die Banktransaktion ist keine mögliche Dublette. Sie neu laden.
+"The bank transaction is reconciled, at least in part. Undo its vouchers before you settle it as a duplicate.","Die Banktransaktion ist zumindest teilweise abgeglichen. Ihre Belege rückgängig machen, bevor sie als Dublette erledigt wird."
+"Only a person who may cancel bank transactions, such as an Accounts Manager, can settle one as a duplicate.","Nur eine Person, die Banktransaktionen stornieren darf, etwa ein Accounts Manager, kann eine als Dublette erledigen."
+Decide whether the bank transaction is a duplicate or not.,"Entscheiden, ob die Banktransaktion eine Dublette ist oder nicht."
+"An existing voucher is assigned, not drafted. Choose another kind.","Ein vorhandener Beleg wird zugeordnet, nicht als Entwurf angelegt. Eine andere Belegart wählen."
+Cancelled in the Reconciliation Workbench for bank transaction {0}. Reason: {1},Im Bankabgleich für die Banktransaktion {0} storniert. Grund: {1}
+Unlinked from bank transaction {0} in the Reconciliation Workbench. Reason: {1},Im Bankabgleich von der Banktransaktion {0} gelöst. Grund: {1}
+Cancelled in the Reconciliation Workbench as a duplicate of {0}.,Im Bankabgleich als Dublette von {0} storniert.
+Settled in the Reconciliation Workbench as not a duplicate of {0}.,Im Bankabgleich als keine Dublette von {0} erledigt.

@@ -5,7 +5,7 @@ import frappe
 from frappe import _
 from frappe.utils import getdate
 
-from bankbote.reconciliation import header, reading
+from bankbote.reconciliation import header, posting, reading
 
 SETTINGS = "Reconciliation Settings"
 # The roles the page is open to. The role Bankbote of the connector holds rights on Bank Transaction too, so the
@@ -119,3 +119,59 @@ def transit(company: str) -> dict:
 	"""The balance of the transit account per currency and its open legs."""
 	check_access("read", company)
 	return reading.transit(company)
+
+
+@frappe.whitelist(methods=["POST"])
+def post(bank_transaction: str, kind: str, choice: str | dict, preview_digest: str, row_version: str) -> dict:
+	"""Post exactly the preview that was shown and reconcile it with the row (docs/reconciliation.md)."""
+	values = _row(bank_transaction, "write")
+	return posting.post(values.name, kind, choice, preview_digest, row_version, proposals())
+
+
+@frappe.whitelist(methods=["POST"])
+def post_many(items: str | list) -> dict:
+	"""Up to 100 postings, each checked and posted on its own."""
+	check_access("write")
+	return posting.post_many(items, lambda name: _row(name, "write"), proposals())
+
+
+@frappe.whitelist(methods=["GET"])
+def undo_options(bank_transaction: str, voucher_doctype: str, voucher_name: str) -> dict:
+	"""How a voucher of the row can be undone, and the date of the reversal a cancellation books."""
+	values = _row(bank_transaction, "read")
+	return posting.undo_options(values, voucher_doctype, voucher_name)
+
+
+@frappe.whitelist(methods=["POST"])
+def undo(bank_transaction: str, voucher_doctype: str, voucher_name: str, mode: str, reason: str) -> dict:
+	"""Cancel a voucher or unlink it from the row, with the reason as a comment on the voucher."""
+	values = _row(bank_transaction, "write")
+	return posting.undo(values.name, voucher_doctype, voucher_name, mode, reason)
+
+
+@frappe.whitelist(methods=["POST"])
+def draft(bank_transaction: str, kind: str, choice: str | dict | None = None) -> dict:
+	"""A draft voucher with the row as its reference, which the page opens in the full form."""
+	values = _row(bank_transaction, "write")
+	return posting.draft(values.name, kind, choice, proposals())
+
+
+@frappe.whitelist(methods=["POST"])
+def hold(bank_transaction: str, note: str) -> dict:
+	"""Put the row on hold with a note."""
+	values = _row(bank_transaction, "write")
+	return posting.hold(values.name, note)
+
+
+@frappe.whitelist(methods=["POST"])
+def release(bank_transaction: str) -> dict:
+	"""Take the row off hold."""
+	values = _row(bank_transaction, "write")
+	return posting.release(values.name)
+
+
+@frappe.whitelist(methods=["POST"])
+def settle_duplicate(bank_transaction: str, decision: str) -> dict:
+	"""Settle a possible duplicate: "is_duplicate" or "not_a_duplicate"."""
+	values = _row(bank_transaction, "write")
+	return posting.settle_duplicate(values.name, decision)

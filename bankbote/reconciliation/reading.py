@@ -9,6 +9,7 @@ They only decide whether a row may be posted, and hiding one of them from a pers
 row twice. Each list or detail costs a fixed number of queries, whatever the number of rows; the limits below keep
 each query bounded and say so in a note when they cut something off."""
 
+import html
 from collections.abc import Callable, Collection, Iterable, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import date, timedelta
@@ -644,7 +645,7 @@ def states(company: str, rows: Sequence[dict], proposals: Proposals) -> States:
 			fields=["reference_name", "description"],
 			order_by="creation asc",
 		):
-			note = strip_html(todo.description or "").strip()
+			note = html.unescape(strip_html(todo.description or "")).strip()
 			held[todo.reference_name] = "\n".join(
 				text for text in (held.get(todo.reference_name), note) if text
 			)
