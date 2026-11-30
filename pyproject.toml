@@ -70,6 +70,7 @@ testpaths = [
     "bankbote/tests/test_reconciliation_money.py",
     "bankbote/tests/test_reconciliation_facts.py",
     "bankbote/tests/test_reconciliation_ranking.py",
+    "bankbote/tests/test_reconciliation_transfers.py",
 ]
 addopts = "--strict-markers"
 
@@ -83,6 +84,7 @@ source = [
     "bankbote.reconciliation.money",
     "bankbote.reconciliation.facts",
     "bankbote.reconciliation.ranking",
+    "bankbote.reconciliation.transfers",
 ]
 branch = true
 
