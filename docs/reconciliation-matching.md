@@ -124,6 +124,10 @@ Each share of an invoice can carry adjustments besides the payment (code, amount
 
 **Early payment discount.** `discount.settle(row, invoices, settings)` allocates the payment like `allocate` and, when the row's unallocated amount is exactly the outstanding amounts less the discounts the invoices allow on the bank date, gives each invoice with a discount its adjustments: `early_payment_discount` on the account of the net part and `early_payment_discount_tax` on each tax account, the latter negative for a row that deducts; they add up to the discount of the invoice. It returns the allocation, the discounts with their parts per group, and the refusals of the invoices that stay partly open. `discount.deduction_lines(allocation, direction=, cost_center=)` adds the adjustments of all invoices per account into the deduction lines of the Payment Entry (account, signed amount, cost centre, the invoices for the description `Early payment discount on {invoices}`). The rules, the refusals with their codes and the worked examples are in [Early payment discount](reconciliation.md#early-payment-discount).
 
+## An index of open invoices
+
+A list ranks every open row of the range. `ranking.InvoiceIndex` looks the open invoices up by the first token of their number, their outstanding amount, their party and whether they may allow an early payment discount, so that a row is compared only with the invoices that can be its candidates; `ranking.candidates` takes it in place of the invoices and gives the same result. For the group of a row only its strong candidates count, so a list asks the index without the party (`strong_only`) and leaves out the invoices only the party's IBAN would bring.
+
 ## The legs on the transit account
 
 Each leg of a transfer is booked on its own bank date against the transit account, so between the two dates the transit account holds the amount. `transfers.Leg` is one line on the transit account: `voucher`, `bank_transaction` (the row its voucher names, `""` when it names none), `bank_account` (that row's bank account), `date`, `direction` (`in` for a debit, money on its way from a bank account; `out` for a credit) and `amount`. `transfers.open_legs(legs, window)` returns the legs no other leg takes out again: two legs close each other when they are of different bank accounts (a leg without a bank account pairs with any), in opposite directions, of the same amount and currency, and at most `window` days apart. The pairs nearest in time are taken first, and each leg closes at most one other; the open legs come in the order of their dates.
@@ -170,7 +174,7 @@ Every view model is a dict that `json.dumps` accepts. Dates are ISO texts (`"202
 
 **group**: `code`, `label` (English source text), `count`.
 
-**list**: `groups` (list of group), `rows` (list of row), `notes` (list of sentence: `too_many_rows`, `too_many_invoices`, `too_many_vouchers`, `too_many_discounts`, see below).
+**list**: `groups` (list of group), `rows` (list of row), `total` (the number of open rows of the range), `notes` (list of sentence: `too_many_rows`, `too_many_invoices`, `too_many_vouchers`, `too_many_discounts`, see below).
 
 **field**: `fieldname` (a field of the structured bank data), `label` (its English label, which the page translates), `kind` (`amount` for a plain decimal text the page formats, `text` otherwise), `value` (fact). A row lists every field of the app in the order of the app, also those the site does not have. The original amount is known and empty (`""`) when the row has no original currency: its column holds 0 where nothing was delivered.
 
@@ -211,10 +215,11 @@ Every view model is a dict that `json.dumps` accepts. Dates are ISO texts (`"202
 | `reasons` | list of sentence, in the order of their tiers |
 | `weak` | `true` when the candidate is weak (only the party's IBAN and a date) |
 | `closeness` | days between the bank date and the document, as described under [Ranking](#ranking); 0 is as close as can be; a hint for the person, no reason and no score |
+| `attachments` | list of attachment for an invoice, Payment Entry or Journal Entry, empty for a bank row |
 
 **kind**: `code`, `label`, `available` (boolean), `suggested` (boolean), `reason` (sentence why it is not available, or `null`).
 
-**detail**: `row` (row), `candidates` (list of candidate, ranked, strong before weak, at most 60), `shown_count` (how many of them the page shows at once: the strong ones, at most 10), `more_count` (how many candidates the row has beyond those, also beyond the 60 sent; the page shows a count it can expand), `not_unique` (the first rank among the strong candidates is shared; weak candidates never make a row "not unique"), `kinds` (list of kind, empty when the row does not allow `post`), `notes` (list of sentence, such as `counterpart_missing` and the notes of the list), `vouchers` (list of voucher: the vouchers reconciled with the row, in the order ERPNext keeps them), `row_version` (the version of the row the detail was built from; a posting presents it again and is refused when the row has changed since).
+**detail**: `row` (row), `candidates` (list of candidate, ranked, strong before weak, at most 60), `shown_count` (how many of them the page shows at once: the strong ones, at most 10), `more_count` (how many candidates the row has beyond those, also beyond the 60 sent; the page shows a count it can expand), `not_unique` (the first rank among the strong candidates is shared; weak candidates never make a row "not unique"), `kinds` (list of kind, empty when the row does not allow `post`), `notes` (list of sentence, such as `counterpart_missing` and the notes of the list), `vouchers` (list of voucher: the vouchers reconciled with the row, in the order ERPNext keeps them), `group` (the group of the list the row is in, `null` when it is reconciled), `row_version` (the version of the row the detail was built from; a posting presents it again and is refused when the row has changed since).
 
 **preview**: the voucher the page would post.
 
@@ -241,7 +246,9 @@ Every view model is a dict that `json.dumps` accepts. Dates are ISO texts (`"202
 
 **allocation**: `doctype`, `invoice`, `outstanding`, `allocated`, `remainder`. For an assignment, the one allocation is the voucher: `invoice` is its name, `outstanding` the amount of it still unallocated on the bank's ledger account, `allocated` what goes to the row (at most the row's unallocated amount, as ERPNext allocates it), `remainder` what stays for other rows.
 
-**voucher**: `doctype`, `name`, `amount` (what it gives the row), `created_here` (whether the workbench created it; see [Undo](reconciliation.md#undo)).
+**voucher**: `doctype`, `name`, `amount` (what it gives the row), `created_here` (whether the workbench created it; see [Undo](reconciliation.md#undo)), `attachments` (list of attachment, as plain objects).
+
+**attachment**: a file of a document the page shows next to the row (`views.attachments`): `name` (the File, `""` for a print), `file_name`, `url`, `mime_type` (from the file name), `size` (bytes, `null` for a print), `kind` (`original`, or `print` for the document's standard print as PDF, offered when it has no file). At most five per document, newest first. The candidate and voucher view models hold them as plain objects, not as nested view models, so a page that does not show them yet stays within its contract.
 
 **check**: a check of a preview, which a posting repeats under a lock.
 
