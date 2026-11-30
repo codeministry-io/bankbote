@@ -1,0 +1,215 @@
+# Reconciliation: candidates, reasons and view models
+
+The reconciliation workbench of the app shows, for each open bank transaction of a company, the documents that may settle it, each with the reasons why, and builds the voucher it would post as a preview. This page describes the logic behind it: how candidates are found, which reasons exist, how they are ranked, how a payment is allocated to invoices, and the exact shape of the data the page renders. The logic lives in the package `bankbote/reconciliation/` in modules without a Frappe import, tested without a bench and covered to 100 %:
+
+| Module | What it does |
+|---|---|
+| `money.py` | amounts as exact `Decimal`, comparison, sums, text for the page |
+| `facts.py` | the input: bank row, open invoice, posted voucher, own bank account, bank account of a party, settings |
+| `ranking.py` | tokens, invoice numbers, reasons, candidates of invoices and vouchers, the ranking |
+| `transfers.py` | the counter leg of a transfer between own accounts, the pair of a payment service |
+| `allocation.py` | one payment to one or several invoices of one party |
+| `views.py` | the view models: groups, row, candidates, kinds of voucher, detail, preview |
+
+Reading from the site and posting are not part of these modules. A module with Frappe fills the inputs and passes the view models to the page; the page renders them and decides nothing.
+
+## Facts, known and unknown
+
+Every input is a frozen dataclass. A fact the site does not have, because the field does not exist on the site or the value was never delivered, is **unknown** (`facts.UNKNOWN`). A fact the site has without a value is the **empty text** `""`. The two are never the same: the page shows an unknown fact as "Not known", and no reason is ever built on an unknown or empty fact. Amounts may be given as the floats Frappe delivers.
+
+| Input | Fields |
+|---|---|
+| `BankRow` | `name`, `bank_account`, `date`, `deposit`, `withdrawal`, `unallocated` (ERPNext's unallocated amount), `currency`; known or unknown: `description`, `reference_number`, `counterparty_name`, `counterparty_iban`, `transaction_id`, `transaction_type`, `party_type`, `party` (the party ERPNext's own matching set); `fields` (the structured bank data of the app the site has, by field name; a field the site does not have is unknown); `reserved_by` (a draft voucher with the row as its reference, or `""`); `hold_note` (the note of an open assignment, `None` when the row is not on hold) |
+| `OpenInvoice` | `doctype` (Sales Invoice or Purchase Invoice), `name`, `party_type`, `party`, `party_name`, `party_account`, `posting_date`, `due_date` (or `None`), `currency`, `outstanding`, `bill_no` (the supplier's number of a Purchase Invoice) |
+| `PostedVoucher` | `doctype` (Payment Entry or Journal Entry), `name`, `posting_date`, `direction` of its line on the bank's ledger account, `amount`, `currency`, `reference_no` (`cheque_no` of a Journal Entry), `party_type`, `party`, `party_name` |
+| `OwnBankAccount` | `name`, `gl_account`, `iban`, `account_number`; an account whose Bank Account No begins with `PAYPAL:` is the balance at a payment service |
+| `PartyBankAccount` | `party_type`, `party`, `party_name`, `iban` of a bank account of an enabled customer or supplier |
+| `Settings` | `transfer_window_days` (5), `transit_account`, `fee_account`, `sales_invoice_pattern`, `purchase_invoice_pattern`, `payment_service_ibans` |
+
+A bank row is either a deposit (direction `in`) or a withdrawal (direction `out`). Its amount is the deposit or the withdrawal; its allocated amount is the amount minus the unallocated amount.
+
+## Amounts
+
+Frappe delivers Currency fields as floats. A float becomes the `Decimal` of its shortest decimal representation, which is the number the desk shows: `0.1` is `Decimal("0.1")`, never `0.1000000000000000055…`. From there on, every comparison and every sum is exact, and nothing is rounded. Amounts in view models are plain decimal texts with at least two decimal places: `"1190.00"`, `"0.125"`.
+
+## How candidates are found
+
+All candidates are for the row's company. The texts searched are the row's description and its reference, each on its own: a number never spans the two.
+
+**Tokens.** A text is split into runs of letters and digits; case does not matter. A number or reference is found in a text when its tokens appear in the text's tokens next to each other and in the same order. `RE-2027-0003` is found in `Invoice RE-2027-0003, thank you` and in `RE 2027 0003`, but not in `RE-2027-00031`; `4711` is not found in `47110`. A number without letters or digits is never found. There is no fuzzy comparison of any kind.
+
+**Open invoices.** Submitted Sales Invoices for a deposit, submitted Purchase Invoices for a withdrawal, in the row's currency, with an outstanding amount above zero. The number of a Sales Invoice is its name, the number of a Purchase Invoice is the supplier's `bill_no`; a Purchase Invoice without one has no number. When the settings hold a pattern for the kind of invoice, a number counts only if it matches the pattern completely (a regular expression), so short numbers such as `12` can be kept out of the search.
+
+**Posted vouchers.** Submitted Payment Entries and Journal Entries on the ledger account of the bank account, without a clearance date, in the row's direction and currency.
+
+**The party.** The party of a row is found only through the **exact IBAN**: the row's counterparty IBAN, without spaces and in upper case, equal to the IBAN of a bank account of an enabled customer or supplier. The party ERPNext's own matching sets on the row (by name, among others) is shown, but is never a reason.
+
+**Counter leg of a transfer.** When the counterparty IBAN of a row is the IBAN of another own bank account, a row of that account in the opposite direction, with the same amount, at most `transfer_window_days` days before or after, is a counter leg.
+
+**Pair of a payment service.** A transfer between a bank account and the balance at a payment service shows on both: on the bank account with the service's IBAN, on the service account as a row with the T-code `T0300` (deposit from the bank), `T0400` or `T0403` (withdrawals to the bank) and the bank's reference in `bankbote_paypal_bank_reference_id`. The pair is the service row whose bank reference appears as whole tokens in the text of the bank row, in the opposite direction; it is searched from either side. A bank row whose counterparty IBAN is one of `payment_service_ibans` and for which no service row is found gets no transfer suggestion, but the note `counterpart_missing`. So does a service row of these T-codes with a bank reference and no bank row.
+
+A candidate appears only with at least one reason of tiers 1 to 4 (see below). A candidate without a reason, or with only a reason of tier 5, does not appear.
+
+## Reasons
+
+A reason is a stable code, an English sentence template with named placeholders and the values to fill in. The page translates the template (each has a German row in `bankbote/translations/de.csv`) and then fills it in.
+
+| Code | Tier | Template | When |
+|---|---|---|---|
+| `voucher_names_row` | 1 | `{voucher} names this bank transaction as its reference.` | the voucher's reference number is the name of the bank transaction |
+| `invoice_number_in_text` | 2 | `Invoice number {number} is in the description or reference.` | the invoice's number is found in a text of the row |
+| `reference_matches` | 2 | `The reference {reference} is the reference of {voucher}.` | the row's reference, without surrounding spaces, equals the voucher's reference number |
+| `service_reference_in_text` | 2 | `The bank reference {reference} of {service_transaction} is in the description of {bank_transaction}.` | the pair of a payment service |
+| `own_account_iban` | 2 | `The counterparty IBAN {iban} is the own bank account {bank_account}.` | a counter leg; the IBAN is masked |
+| `amount_equals_outstanding` | 3 | `The amount equals the outstanding amount of {amount}.` | the row's unallocated amount equals the invoice's outstanding amount |
+| `amount_equals_document` | 3 | `The amount equals the amount of {document}.` | the row's unallocated amount equals the voucher's amount; for a counter leg or a service pair, the two rows' amounts are equal |
+| `party_iban` | 4 | `The IBAN is a bank account of {party}.` | the party of the invoice or voucher has a bank account with the row's counterparty IBAN; `{party}` is `name (id)` |
+| `within_payment_terms` | 5 | `The bank date is on or before the due date {due_date}.` | the bank date is on or before the invoice's due date |
+| `within_transfer_window` | 5 | `The two dates are {days} days apart, within the window of {window} days.` | a counter leg |
+
+A note of a row, not a reason of a candidate:
+
+| Code | Template |
+|---|---|
+| `counterpart_missing` | `The counterpart of this transfer is missing: no transaction with a matching bank reference was found.` |
+
+## Ranking
+
+The ranking is fixed and lexicographic. For each candidate, the tiers 1 to 5 are checked in this order: does the candidate have a reason of this tier? A candidate with a reason of an earlier tier always comes before one without it, whatever follows:
+
+1. a voucher names the row;
+2. a number or reference in the text, or the own account by its IBAN;
+3. the exact amount;
+4. the IBAN of the party;
+5. the date within the payment terms or the transfer window.
+
+Candidates with the same tiers come in the order of their date (the posting date of the invoice or voucher, the bank date of a row), oldest first, then by document type and name; this order only makes the list stable. They share their **rank**, and each is **not unique**. Ranks are numbered 1, 2, 3 without gaps. The page says "Not unique" when the first rank is shared. The same input always gives the same candidates in the same order.
+
+Example: a deposit of 1,190.00 with `RE-2027-0003` in the text, from the IBAN of customer 10001, on 14 January:
+
+| Rank | Candidate | Reasons |
+|---|---|---|
+| 1 | Payment Entry with the row as its reference | `voucher_names_row`, `amount_equals_document`, `party_iban` |
+| 2 | RE-2027-0003, outstanding 1,190.00, due 16 January | `invoice_number_in_text`, `amount_equals_outstanding`, `party_iban`, `within_payment_terms` |
+| 3 | RE-2027-0001, outstanding 595.00, due 16 January | `party_iban`, `within_payment_terms` |
+
+## Allocation of a payment
+
+The person selects one or several invoices of one party and their order. `allocation.allocate` gives the row's unallocated amount to the invoices in that order, each at most its outstanding amount. What is left stays with the party as unallocated credit, and the preview says so. An invoice that receives less than its outstanding amount keeps the rest open, and the preview says that too. The selection is refused, with a code, a template and the invoice, when:
+
+| Code | Template |
+|---|---|
+| `no_invoice` | `Select at least one invoice.` |
+| `invoice_twice` | `Invoice {invoice} is selected twice.` |
+| `wrong_direction` | `Invoice {invoice} does not fit the direction of the bank transaction.` |
+| `other_currency` | `Invoice {invoice} is in another currency than the bank transaction.` |
+| `nothing_outstanding` | `Invoice {invoice} has no outstanding amount.` |
+| `several_parties` | `One payment pays the invoices of one party; invoice {invoice} belongs to another party.` |
+| `several_party_accounts` | `Invoice {invoice} is booked on another party account; pay it separately.` |
+| `amount_used_up` | `The amount is used up before invoice {invoice}; deselect it.` |
+
+Each share of an invoice can carry adjustments besides the payment (code, amount, account), which settle part of the outstanding amount without being paid; they are the place for an early payment discount. The allocation adds none today.
+
+## Rows, states and groups
+
+**State.** Where several apply, the first of these:
+
+| State | `state_label` | Recognised by | `actions` |
+|---|---|---|---|
+| `reconciled` | Fully reconciled | unallocated amount 0 | `undo` |
+| `held` | Put on hold | an open assignment on the row | `release` |
+| `reserved` | Reserved by draft | a draft voucher with the row as its reference | `open_draft` |
+| `proposal` | Proposal of a rule | an open proposal of a rule for the row | `confirm`, `reject`, `post` |
+| `partly` | Partly reconciled | allocated amount above 0 | `post`, `undo` |
+| `open` | Not reconciled | none of the above | `post`, `hold`, `draft` |
+
+**Possible duplicate.** Rows with the same `transaction_id` on the same bank account are possible duplicates, because ERPNext does not keep the field unique. A possible duplicate that is not reconciled allows only `settle_duplicate`, so neither row is reconciled before the person has settled one as a duplicate. An empty or unknown `transaction_id` is never a duplicate.
+
+**Groups.** The list groups the rows that are not reconciled, in this order, each with its count, also when it is 0: `proposal` "Proposal of a rule" (only when a provider of proposals is installed), `candidate_found` "Candidate found", `nothing_found` "Nothing found", `partly` "Partly reconciled", `reserved` "Reserved by draft", `held` "Put on hold". An open row is in `candidate_found` when it has at least one candidate, otherwise in `nothing_found`; every other row is in the group of its state.
+
+**Kinds of voucher without a candidate.** For a row that allows `post`: `bank_fee` "Bank fee" (only for a withdrawal; suggested for a fee row of a payment service, whose T-code ends in `-fee`), `transfer_leg` "Transfer leg", `counter_account` "Counter account", `draft` "Open as draft". A bank fee without a fee account and a transfer leg without a transit account in the settings are not available and say why: `no_fee_account` "No fee account is set in the Reconciliation Settings.", `no_transit_account` "No transit account is set in the Reconciliation Settings.".
+
+## View models
+
+Every view model is a dict that `json.dumps` accepts. Dates are ISO texts (`"2027-01-14"`), amounts decimal texts (`"1190.00"`). `views.KEYS` lists the keys of every view model in order, and `views.NESTED` names the keys that hold another view model; a contract test can compare the page's components against them. A view model has exactly these keys, no more and no fewer.
+
+**fact**: a fact of the site.
+
+| Key | Value |
+|---|---|
+| `known` | `false` when the site does not have the fact; the page shows "Not known" |
+| `value` | the text, `""` for known and empty, `null` when not known |
+
+**sentence**: a reason, a note or a remark.
+
+| Key | Value |
+|---|---|
+| `code` | stable code, see the tables above |
+| `template` | English template, translated by the page |
+| `params` | object of placeholder name to text |
+
+**group**: `code`, `label` (English source text), `count`.
+
+**list**: `groups` (list of group), `rows` (list of row).
+
+**field**: `fieldname` (a field of the structured bank data), `label` (its English label), `value` (fact). A row lists every field of the app in the order of the app, also those the site does not have.
+
+**row**:
+
+| Key | Value |
+|---|---|
+| `name`, `bank_account`, `currency` | texts |
+| `date` | bank date |
+| `direction` | `in` or `out` |
+| `amount`, `unallocated`, `allocated` | amounts, without sign |
+| `counterparty` | fact: the counterparty's name |
+| `iban` | fact: the counterparty IBAN, masked to its first and last four characters (`DE60…0003`); a value of eight characters or fewer is masked completely (`…`) |
+| `description`, `reference`, `transaction_id`, `transaction_type` | facts |
+| `suggested_party_type`, `suggested_party` | facts: the party ERPNext's own matching set; shown, never a reason |
+| `fields` | list of field |
+| `state`, `state_label` | see the table of states |
+| `possible_duplicate` | boolean; the page labels it "Possible duplicate" |
+| `held`, `hold_note` | whether the row is on hold, and the note (`""` without) |
+| `reserved_by` | the draft voucher that reserves the row, `""` without |
+| `payment_service` | whether the row is on the balance at a payment service |
+| `service_fee` | whether it is a fee row of a payment service |
+| `actions` | list of action codes, see the table of states |
+
+**candidate**:
+
+| Key | Value |
+|---|---|
+| `rank` | 1, 2, 3 …; equal reasons, equal rank |
+| `unique` | `false` when another candidate has the same rank; the page labels it "Not unique" |
+| `kind` | `invoice`, `voucher`, `transfer_leg` or `service_pair` |
+| `doctype`, `name` | the document: Sales Invoice, Purchase Invoice, Payment Entry, Journal Entry or Bank Transaction |
+| `date` | posting date of an invoice or voucher, bank date of a row |
+| `amount` | outstanding amount of an invoice (the page labels it "Outstanding amount"), amount of anything else |
+| `party_type`, `party`, `party_name` | `""` where there is none |
+| `reasons` | list of sentence, in the order of their tiers |
+
+**kind**: `code`, `label`, `available` (boolean), `suggested` (boolean), `reason` (sentence why it is not available, or `null`).
+
+**detail**: `row` (row), `candidates` (list of candidate, ranked), `not_unique` (the first rank is shared), `kinds` (list of kind, empty when the row does not allow `post`), `notes` (list of sentence, such as `counterpart_missing`).
+
+**preview**: the voucher the page would post.
+
+| Key | Value |
+|---|---|
+| `kind` | `payment`, `bank_fee`, `transfer_leg` or `counter_account` |
+| `doctype` | Payment Entry or Journal Entry |
+| `posting_date` | always the bank date |
+| `reference_no`, `reference_date` | the name of the bank transaction and the bank date |
+| `remark` | sentence `remark`: `Bank reconciliation, bank transaction {bank_transaction}` |
+| `party_type`, `party` | the party of a payment, `""` for a bank entry |
+| `lines` | list of line, debit lines first |
+| `total_debit`, `total_credit`, `balanced` | sums of the lines and whether they are equal |
+| `allocations` | list of allocation, in the order chosen |
+| `unallocated` | what stays with the party as credit |
+| `notes` | list of sentence: `unallocated_credit` (`{amount} stays with {party} as unallocated credit.`), `invoice_stays_open` (`{amount} of invoice {invoice} stays outstanding.`), or, when neither applies, `selection_equals_amount` (`The selected invoices add up to the amount.`) |
+
+**line**: `account`, `debit`, `credit` (amounts, `"0.00"` on the other side), `party_type`, `party` (`""` for a line without a party).
+
+**allocation**: `doctype`, `invoice`, `outstanding`, `allocated`, `remainder`.
+
+A payment received debits the bank's ledger account and credits the party's account; a payment made debits the party's account and credits the bank. A bank entry books the unallocated amount between the bank's ledger account and the counter account: the fee account for a bank fee, the transit account for a transfer leg, the account the person chooses for a counter account.

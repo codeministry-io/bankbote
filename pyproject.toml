@@ -67,12 +67,30 @@ testpaths = [
     "bankbote/tests/test_menu.py",
     "bankbote/tests/test_translations.py",
     "bankbote/tests/test_bank_transaction_fields.py",
+    "bankbote/tests/test_reconciliation_money.py",
+    "bankbote/tests/test_reconciliation_facts.py",
+    "bankbote/tests/test_reconciliation_ranking.py",
+    "bankbote/tests/test_reconciliation_transfers.py",
+    "bankbote/tests/test_reconciliation_allocation.py",
+    "bankbote/tests/test_reconciliation_views.py",
+    "bankbote/tests/test_reconciliation_boundary.py",
 ]
 addopts = "--strict-markers"
 
 [tool.coverage.run]
 # The modules without a Frappe import, which the tests without a bench reach completely.
-source = ["bankbote.rules", "bankbote.about", "bankbote.bank_transaction_fields"]
+# The reconciliation is listed module by module: its api module imports Frappe and is tested with a bench.
+source = [
+    "bankbote.rules",
+    "bankbote.about",
+    "bankbote.bank_transaction_fields",
+    "bankbote.reconciliation.money",
+    "bankbote.reconciliation.facts",
+    "bankbote.reconciliation.ranking",
+    "bankbote.reconciliation.transfers",
+    "bankbote.reconciliation.allocation",
+    "bankbote.reconciliation.views",
+]
 branch = true
 
 [tool.coverage.report]
