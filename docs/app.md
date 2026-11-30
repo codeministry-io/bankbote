@@ -189,13 +189,13 @@ The role's permission Read is enough.
 
 ## Interface for a provider of rule proposals
 
-Next to the API for the connector, the app has a second, optional interface: another app that keeps rules for bank transactions can show its proposals on the Reconciliation Workbench and record what a person booked by hand. Bankbote names no such app and imports nothing of it.
+Next to the API for the connector, the app has a second, optional interface: another app that keeps rules for bank transactions, such as Automatisierungsbote, can show its proposals on the Reconciliation Workbench and record what a person booked by hand. Bankbote imports nothing of such an app and finds it only through a hook.
 
 - **Hook:** the provider app sets `bankbote_reconciliation_providers = ["<module path>.PROVIDER"]` in its `hooks.py`. Bankbote reads the hook on every call and resolves the entry with `frappe.get_attr`.
 - **Methods of the provider:** `describe`, `proposals`, `confirm`, `reject`, `record_manual` and `rule_draft`, called in the person's request and transaction; optionally `record_undo`, when `describe()` names it in `functions` or the provider has it.
 - **Version:** `describe()` says which interface the provider speaks. This Bankbote supports interface 1. Any other answer, a provider that fails, or a second provider leaves the workbench in manual operation with a notice; recording a booking by hand fails closed and rolls the booking back.
 
-The shapes of interface 1, what Bankbote calls when and what it does in each case are in [Rule proposals](reconciliation.md#rule-proposals). The connector's API (`bankbote.api`, `api` 1) does not change.
+Interface 1 is defined in [Interface for the Bankbote reconciliation workbench](https://github.com/encircle360-oss/automatisierungsbote/blob/main/docs/en/bankbote-interface.md) in the Automatisierungsbote repository. What Bankbote calls when and what it does in each case are in [Rule proposals](reconciliation.md#rule-proposals). The connector's API (`bankbote.api`, `api` 1) does not change.
 
 ## Removal
 

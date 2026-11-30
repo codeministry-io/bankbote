@@ -169,19 +169,19 @@ The candidates are compared in memory: every open row against every open invoice
 
 ## Rule proposals
 
-The workbench works completely on its own. Another app may add **rule proposals**: an app that provides rule proposals keeps rules that propose a voucher for a bank transaction, and a person confirms or rejects such a proposal on the page. Bankbote knows no such app by name and imports nothing of it; it finds one at run time through a hook and speaks to it through **interface 1**, described here so that any app can provide it.
+The workbench works completely on its own. Another app may add **rule proposals**: an app that keeps rules that propose a voucher for a bank transaction, such as [Automatisierungsbote](https://github.com/encircle360-oss/automatisierungsbote), and a person confirms or rejects such a proposal on the page. Bankbote imports nothing of such an app and decides only by a hook; it speaks to the provider through **interface 1**. The authoritative definition of interface 1, with every function, every key of its answers, the refusal codes, the transaction semantics and a fake provider for tests, is [Interface for the Bankbote reconciliation workbench](https://github.com/encircle360-oss/automatisierungsbote/blob/main/docs/en/bankbote-interface.md) in the Automatisierungsbote repository. This section describes what Bankbote does with it.
 
 **State of this version:** the server side is complete and tested on its own (`bankbote/reconciliation/providers.py`, `provider_api.py`, `provider_contract.py`). The page does not show proposals yet, and posting by hand does not call the provider yet; both follow when the list, the detail and posting are wired in.
 
 ### The hook
 
-A provider app names one object in its `hooks.py`:
+A provider app names one object in its `hooks.py`, as Automatisierungsbote does:
 
 ```python
-bankbote_reconciliation_providers = ["example_rules.integrations.bankbote.PROVIDER"]
+bankbote_reconciliation_providers = ["automatisierungsbote.integrations.bankbote.PROVIDER"]
 ```
 
-Bankbote reads `frappe.get_hooks("bankbote_reconciliation_providers")` on every call and resolves the entry with `frappe.get_attr`. Without Bankbote nobody reads the hook, so the entry costs the provider app nothing. The object has the methods below. They are Python calls in the same process and the same request, not methods of the desk or of REST.
+Bankbote reads `frappe.get_hooks("bankbote_reconciliation_providers")` on every call and resolves the entry with `frappe.get_attr`. Without Bankbote nobody reads the hook, so the entry costs the provider app nothing. The object has the functions of [interface 1](#interface-1-in-short). They are Python calls in the same process and the same request, not methods of the desk or of REST.
 
 ### When the workbench uses a provider
 
@@ -208,50 +208,28 @@ The workbench checks `describe()` on every call, so updating either app takes ef
 | `rule_draft(decision)` | when a person asks for a rule made from a decision |
 | `record_undo(bank_transaction, result, reason)` | after a person undid a voucher of a row, in the same transaction, only if the provider offers this optional function (see below) |
 
-### Interface 1
+### Interface 1 in short
 
-**Transactions and rights.** Every method runs in the request of the person logged in (`frappe.session.user`) and checks that person's rights itself. No method commits or rolls back the transaction; a method that writes uses savepoints of its own and rolls back only to them, so that what the workbench posted and what the provider recorded are committed or rolled back together. Arguments are Python values, not JSON text. Every answer is a dict that `json.dumps` writes as it is, with the key `ok`, except the answer of `describe`. Texts of an answer are in the language of the person and are for showing.
+The [definition of interface 1](https://github.com/encircle360-oss/automatisierungsbote/blob/main/docs/en/bankbote-interface.md) is authoritative; this is a summary.
 
-**Refusals.** A method that refuses returns `{"ok": False, "reason": <code>, "message": <sentence>}` and has changed nothing. `reason` is a stable code of the provider, and `message` says in the person's language what is wrong and what to do. The workbench passes a refusal to the page unchanged and shows the message also for a code it does not know. Only `record_manual` raises instead of refusing.
-
-**`describe()`** never refuses and needs no right: `{"app": <str>, "version": <str>, "interface": 1}`. It may add `functions`, the list of the names of the functions the provider offers; the workbench then decides by this list whether to call an optional function, and otherwise by whether the provider object has the method. A `functions` that is not a list of names is ignored like any unknown key.
-
-**`proposals(bank_transactions)`** reads only. `bank_transactions` is a list of at most 200 names of Bank Transactions. The answer is `{"ok": True, "rows": {<name>: <proposal or None>}}`: one key for each named row the person may read, never one for a row that was not asked for; `None` when the row has no proposal that waits for a person. A proposal is a dict:
-
-| Key | Type | Meaning |
+| Function | What it does | Answer |
 |---|---|---|
-| `decision` | str, not empty | the provider's name of the decision, for `confirm` and `reject` |
-| `bank_transaction` | str | the name of the row, the same as its key in `rows` |
-| `generation` | int, from 1 | the count of the evaluation of the row |
-| `rule` | dict | `name` (str, not empty), `key` (str), `version` (int), `title` (str, may be empty) |
-| `preview_digest` | str | 64 lower-case hexadecimal characters; passed back to `confirm` unchanged |
-| `headline` | list of str | what the row is and what is proposed |
-| `voucher` | dict or None | the voucher that would be posted: `title` (str), `rows` (list of `{label, value}`, str each), `lines` (list of `{account, debit, credit, party}`, str each, empty where a line has none), `totals` (`{debit, credit}`, str each, or None), `remark` (str) |
-| `no_voucher` | str | why there is no voucher when `voucher` is None, otherwise `""` |
-| `reasons` | list of str | why the rule proposes this voucher |
-| `notes` | list of str | why a person decides |
-| `checks` | dict | `failed`, `not_evaluated` and `passed`, each a list of `{name, title, text}`, str each |
-| `actions` | dict | `confirm` and `reject`, each `{allowed: bool, reason: str or None, message: str or None}`; when `allowed` is false, `reason` and `message` are not empty, and the page shows the closed button with that sentence |
+| `describe()` | names the app, its version and the interface it speaks; may add `functions`, the names of the functions it offers | `{app, version, interface}` |
+| `proposals(bank_transactions)` | reads the open proposals of at most 200 rows | `{ok, rows: {name: proposal or None}}`; a proposal has its decision, rule, preview digest, headline, voucher as debit and credit, reasons, notes, checks and what the person may do |
+| `confirm(decision, preview_digest)` | posts the voucher of a proposal exactly as it was shown | `{ok, decision, voucher: {doctype, name}}` |
+| `reject(decision, reason)` | rejects a proposal; nothing is posted | `{ok, decision}` |
+| `record_manual(bank_transaction, result, shown)` | records a booking by hand with what the person was shown | `{ok, decision, created}`; raises when it cannot record |
+| `rule_draft(decision)` | saves a draft of a rule made from a decision | `{ok, rule, notes}` |
+| `record_undo(bank_transaction, result, reason)` | optional: records that the person undid a voucher, with the reason | `{ok, decision}`; raises when it cannot record |
 
-**`confirm(decision, preview_digest)`** posts the voucher of an open proposal exactly as it was shown and refuses when the digest is not that of the stored preview: `{"ok": True, "decision": <str>, "voucher": {"doctype": <str>, "name": <str>}}`.
+Every function runs in the person's request and transaction, checks the person's rights itself and never commits or rolls back the transaction. A refusal is `{"ok": False, "reason", "message"}` and has changed nothing; `record_manual` and `record_undo` raise instead.
 
-**`reject(decision, reason)`** rejects an open proposal with the person's reason; nothing is posted: `{"ok": True, "decision": <str>}`.
+### What Bankbote does with the answers
 
-**`rule_draft(decision)`** saves a draft of a rule made from a decision: `{"ok": True, "rule": <str, the name to open the form>, "notes": [<str>, …]}`.
-
-**`record_manual(bank_transaction, result, shown)`** records that the person posted or assigned a voucher for the row by hand. `result` is `{"doctype": <str>, "name": <str>}` of the submitted voucher that is reconciled with the row. `shown` is what the person saw, with exactly these keys:
-
-| Key | Type | Meaning |
-|---|---|---|
-| `candidates` | list, at most 50 | the candidates of the detail view in the order shown, each with exactly `rank` (int, from 1; equal ranks share it), `kind` (a plain name: lower-case words joined by `_`, in groups joined by `.`, such as `invoice`), `reference` (`{doctype, name}` or None) and `reasons` (at most 20 sentences as the person read them, each 1 to 500 characters) |
-| `chosen` | int, list of int, or None | the index of the candidate the person chose, from 0; the list of the distinct indexes, in the order of the page, when the person chose several, such as invoices paid together; None for a posting that chose none, such as one to an account |
-| `preview_digest` | str, 1 to 128 characters | the `preview_digest` of the preview the person saw before posting |
-
-The workbench builds `shown` within these limits: chosen candidates further down than the 50th take the last places, so the order stays that of the page (of more than 50 chosen ones, the first 50 are kept); reasons beyond 20 are left out and a longer sentence is shortened with "…"; the chosen candidates are the voucher assigned or every invoice paid, a single one as its index and several as the list of their indexes. The answer is `{"ok": True, "decision": <str>, "created": <bool>}`. **Fail closed:** whatever the provider cannot record, it raises, for a refusal with an exception whose attribute `reason` is its code and whose message is its sentence. The workbench then raises `NotRecorded` (a `frappe.ValidationError` with `reason` `not_recorded` and a message that starts "Nothing was booked, because the app that provides rule proposals could not record the booking" and ends with the provider's sentence), and the code that posted rolls its posting back, for example to the savepoint it took before posting, so that no voucher stands without its entry in the provider's log.
-
-**`record_undo(bank_transaction, result, reason)`**, an optional function, tells the provider that the person undid the voucher `result` (`{doctype, name}`) of the row, with the person's `reason` (str, required). The workbench calls it when the provider names it in `functions`, or, when `describe()` names no functions, when the provider object has the method; otherwise the undo goes on without it. It answers `{"ok": True, "decision": <str>, …}` and raises like `record_manual` when it cannot record the undo; the workbench then raises `NotRecorded` and the code that undid rolls the undo back. An answer without `decision`, or a provider that names the function but does not have it, counts as a failure too.
-
-**Versioning.** Within interface 1, an answer may gain keys and a refusal may come with a code not named here; the workbench ignores the keys and shows the message. Anything else, such as removing or renaming a key, changing its type or meaning, a new required argument or other transaction semantics, needs interface 2, and an app speaking it leaves this Bankbote in manual operation with the notice above until Bankbote supports it. The workbench sends only the arguments named here.
+- **Shapes.** Every answer is checked against the shapes of interface 1 before it is handed on (`provider_contract.py`). Keys the interface does not name are dropped, so the page gets only the keys of interface 1; a refusal with a code Bankbote does not know is passed on with its message. Within interface 1 an answer may gain keys; anything else needs interface 2.
+- **Optional functions.** `record_undo` is called when the provider names it in the `functions` of `describe()`, or, when it names no functions, when the provider object has the method. A `functions` that is not a list of names is ignored like any unknown key.
+- **What the person was shown.** For `record_manual`, Bankbote builds `shown` from the candidates of the detail view within the limits of the interface: at most 50 candidates in the order of the page, where chosen candidates further down take the last places (of more than 50 chosen ones, the first 50 are kept); at most 20 reasons each, as the person read them, a longer sentence shortened to 500 characters with "…"; `chosen` is the index of the one candidate chosen (the voucher assigned), the list of the indexes in the order of the page when several were chosen (invoices paid together), or None for a posting to an account; and the digest of the preview the person saw.
+- **Fail closed.** When `record_manual` or `record_undo` raises or answers without its shape, or the provider names `record_undo` but does not have it, Bankbote raises `NotRecorded`: a `frappe.ValidationError` with `reason` `not_recorded` and a message that starts "Nothing was booked, because the app that provides rule proposals could not record the booking" and ends with the provider's sentence when it gave one. The code that posted or undid rolls its change back, for example to the savepoint it took before, so that no voucher stands, and no undo happens, without its entry in the provider's log.
 
 ### The methods of the page
 
