@@ -80,6 +80,8 @@ PAGE_KEYS = {
 	"u",
 	"/",
 	"escape",
+	"v",
+	"f",
 }
 
 
@@ -485,3 +487,20 @@ class BundleTest(TestCase):
 		store = self.sources()["store.js"]
 		self.assertRegex(store, r'settle_duplicate", \{[^}]*reason')
 		self.assertIn('"duplicate"', self.sources()["components/RowActions.vue"])
+
+	def test_the_document_shows_beside_the_booking_in_the_page_itself(self):
+		"""A PDF in the browser's own viewer in a frame of the same site, an image as an image, loaded only when
+		shown; no dialog, so the list and the candidates stay usable."""
+		view = self.sources()["components/DocumentView.vue"]
+		self.assertRegex(view, r"<iframe[^>]*loading=\"lazy\"")
+		self.assertIn("<img", view)
+		self.assertNotIn("frappe.ui.Dialog", view)
+		self.assertIn("DocumentView", self.sources()["Workbench.vue"])
+
+	def test_the_page_masks_no_iban(self):
+		for name, source in self.sources().items():
+			with self.subTest(file=name):
+				self.assertNotRegex(source, r"mask|slice\(-4\)")
+
+	def test_an_amount_of_the_bank_data_is_formatted_as_an_amount(self):
+		self.assertIn('field.kind === "amount"', self.sources()["components/RowFacts.vue"])
