@@ -121,11 +121,12 @@ The server checks every rule when the settings are saved, also when they come th
 |---|---|
 | Transit and fee account belong to the company of the settings, are no group accounts and are not disabled | a voucher of one company cannot book on an account of another, and a group account takes no entries |
 | The transit account is not of the account type Bank or Cash | ERPNext counts every line on such an account into the clearance of a voucher, so a transfer leg booked against it would look like a bank movement of its own |
+| The transit account is an asset account of no special kind: not a receivable, payable, tax, stock, fixed-asset, depreciation, valuation, opening (Temporary), equity, round-off or chargeable account | money in transit is an asset of the company; these kinds belong to other bookings, as for the counter account of a bank entry. ERPNext gives accounts for prepayments or deferred tax no kind, so the rule cannot keep them out. Settings saved with such an account before this rule keep it: saving them again shows a warning instead of refusing, until another account is chosen |
 | The fee account is an expense account (root type Expense) | fees are an expense |
 | The transfer window is a whole number from 1 to 31 | |
 | A pattern, if given, is a valid regular expression | the candidate search compiles it |
 
-The form offers in its account fields only accounts that pass these rules: accounts of the company that are no groups and not disabled; for the transit account none of type Bank or Cash, for the fee account only expense accounts. Changing the company of new settings empties both account fields. Every change is kept in the history of the document (`track_changes`).
+The form offers in its account fields only accounts that pass these rules: accounts of the company that are no groups and not disabled; for the transit account only asset accounts of no special kind (`NOT_A_TRANSIT_ACCOUNT` in `settings.py`), for the fee account only expense accounts. Changing the company of new settings empties both account fields. Every change is kept in the history of the document (`track_changes`).
 
 ## Early payment discount
 
