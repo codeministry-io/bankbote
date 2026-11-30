@@ -251,7 +251,9 @@ public final class PayPalSource implements TransactionSource {
 
   /**
    * The gross row and, when PayPal charged or refunded a fee, the fee row of a booked record. The
-   * reference of both is PayPal's id of the record, the id a person searches for at PayPal.
+   * reference of both is PayPal's id of the record, the id a person searches for at PayPal. Only
+   * the gross row carries the event code as its transaction code: the fee is not the event the code
+   * names, and a rule keyed on the code must not book the fee as the payment.
    */
   private void rows(
       PayPalTransaction record,
@@ -276,7 +278,9 @@ public final class PayPalSource implements TransactionSource {
             "",
             new SourceIdentity(day, id, "m"),
             StructuredData.payPal(
-                PayPalDescription.clean(record.details().bankReferenceId()), related(record))));
+                record.eventCode(),
+                PayPalDescription.clean(record.details().bankReferenceId()),
+                related(record))));
     if (record.hasFee()) {
       rows.add(
           new SourceTransaction(
@@ -292,7 +296,7 @@ public final class PayPalSource implements TransactionSource {
               id,
               "",
               new SourceIdentity(day, id, "f"),
-              StructuredData.payPal("", related(record))));
+              StructuredData.payPal("", "", related(record))));
     }
   }
 

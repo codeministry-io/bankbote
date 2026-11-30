@@ -1163,17 +1163,36 @@ class PayPalSourceTest {
     List<SourceTransaction> rows = booked(read(source("EUR"), "EUR"));
 
     assertThat(ofType(rows, "T0300").structured())
-        .isEqualTo(StructuredData.payPal("1234567890123", "1AB34567CD890123E"));
+        .isEqualTo(StructuredData.payPal("T0300", "1234567890123", "1AB34567CD890123E"));
     assertThat(ofType(rows, "T0300-fee").structured())
-        .isEqualTo(StructuredData.payPal("", "1AB34567CD890123E"));
+        .isEqualTo(StructuredData.payPal("", "", "1AB34567CD890123E"));
     assertThat(ofType(rows, "T0400").structured())
-        .isEqualTo(StructuredData.payPal("9876543210", ""));
-    assertThat(ofType(rows, "T0003").structured()).isEqualTo(StructuredData.NONE);
+        .isEqualTo(StructuredData.payPal("T0400", "9876543210", ""));
+    assertThat(ofType(rows, "T0003").structured())
+        .isEqualTo(StructuredData.payPal("T0003", "", ""));
     assertThat(rows.stream().filter(row -> row.type().equals("T0006")))
         .extracting(SourceTransaction::structured)
-        .containsOnly(StructuredData.NONE);
+        .containsOnly(StructuredData.payPal("T0006", "", ""));
     assertThat(ofType(rows, "T0300").purpose())
         .contains("Bank reference: 1234567890123", "PayPal reference TXN 1AB34567CD890123E");
+  }
+
+  @Test
+  void theEventCodeIsAlsoTheTransactionCodeOfTheGrossRowAndTheFeeRowCarriesNone() throws Exception {
+    paypal.balance("EUR", "0.00", "0.00", "0.00");
+    bare("1AB34567CD890123E", "2026-11-20T10:00:00Z", "119.00", "T0006").fee("-3.79");
+    bare("2AB34567CD890123E", "2026-11-20T10:00:01Z", "0.42", "T1199");
+
+    List<SourceTransaction> rows = booked(read(source("EUR"), "EUR"));
+
+    assertThat(rows)
+        .extracting(SourceTransaction::type, row -> row.structured().transactionCode())
+        .containsExactly(
+            org.assertj.core.groups.Tuple.tuple("T0006", "T0006"),
+            org.assertj.core.groups.Tuple.tuple("T0006-fee", ""),
+            org.assertj.core.groups.Tuple.tuple("T1199", "T1199"));
+    assertThat(rows)
+        .allSatisfy(row -> assertThat(row.structured().transactionCodeAddition()).isEmpty());
   }
 
   @Test

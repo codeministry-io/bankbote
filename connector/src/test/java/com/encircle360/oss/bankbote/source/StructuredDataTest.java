@@ -15,7 +15,7 @@ class StructuredDataTest {
         StructuredData.sepa("E2E-1", "MANDATE-1", "DE00ZZZ00000000001", "105", "997", "GDDS");
 
     assertThat(data.toString()).isEqualTo("StructuredData[]");
-    assertThat(StructuredData.payPal("1234567890123", "1AB34567CD890123E").toString())
+    assertThat(StructuredData.payPal("T0300", "1234567890123", "1AB34567CD890123E").toString())
         .isEqualTo("StructuredData[]");
   }
 
@@ -23,7 +23,9 @@ class StructuredDataTest {
   void holdsNoNull() {
     assertThatThrownBy(() -> StructuredData.sepa(null, "", "", "", "", ""))
         .isInstanceOf(NullPointerException.class);
-    assertThatThrownBy(() -> StructuredData.payPal("", null))
+    assertThatThrownBy(() -> StructuredData.payPal("", "", null))
+        .isInstanceOf(NullPointerException.class);
+    assertThatThrownBy(() -> StructuredData.payPal(null, "", ""))
         .isInstanceOf(NullPointerException.class);
   }
 

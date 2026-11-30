@@ -14,7 +14,8 @@ import java.util.Objects;
  * @param endToEndId the SEPA end-to-end reference
  * @param mandateReference the mandate reference of a SEPA direct debit
  * @param creditorId the creditor identifier of a SEPA direct debit
- * @param transactionCode the business transaction code of the bank (GVC)
+ * @param transactionCode the business transaction code of the bank (GVC), or the event code
+ *     (T-code) of a PayPal record
  * @param transactionCodeAddition what the bank adds to the business transaction code
  * @param purposeCode the ISO 20022 purpose code
  * @param payPalBankReferenceId PayPal's reference of the bank for a deposit or withdrawal
@@ -63,9 +64,13 @@ public record StructuredData(
         "");
   }
 
-  /** The references of a PayPal record. */
-  public static StructuredData payPal(String bankReferenceId, String referenceId) {
-    return new StructuredData("", "", "", "", "", "", bankReferenceId, referenceId);
+  /**
+   * The event code and references of a PayPal record. The event code (T-code) stands where a bank
+   * puts its business transaction code, so that one field names the kind of a row for both.
+   */
+  public static StructuredData payPal(
+      String eventCode, String bankReferenceId, String referenceId) {
+    return new StructuredData("", "", "", eventCode, "", "", bankReferenceId, referenceId);
   }
 
   @Override

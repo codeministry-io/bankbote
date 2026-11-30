@@ -264,7 +264,7 @@ If the target's site has the Bankbote app, a new Bank Transaction also carries t
 | `bankbote_end_to_end_id` | `endtoendid`, without `NOTPROVIDED` and `NONREF` | empty |
 | `bankbote_mandate_reference` | `mandateid`, likewise | empty |
 | `bankbote_creditor_id` | `creditorid`, likewise, only for a debit | empty |
-| `bankbote_transaction_code` | `gvcode` | empty |
+| `bankbote_transaction_code` | `gvcode` | `transaction_event_code` (T-code), only in the gross row |
 | `bankbote_transaction_code_addition` | `addkey` | empty |
 | `bankbote_purpose_code` | `purposecode` | empty |
 | `bankbote_paypal_bank_reference_id` | empty | `bank_reference_id`, only in the gross row |
