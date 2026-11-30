@@ -564,7 +564,23 @@ class UndoTest(PostingCase):
 		self.assert_refused(
 			self.as_user(s.ACCOUNTANT, api.undo, name, "Journal Entry", "x", "cancel", "x"), "not_linked"
 		)
-		self.assertFalse(posting.created_here(name, "Sales Invoice", "x"))
+		self.assertFalse(reading.created_here(name, "Sales Invoice", "x"))
+
+
+class VouchersOfTheRowTest(PostingCase):
+	def test_the_detail_lists_every_voucher_of_the_row_and_whether_it_was_created_here(self):
+		name = s.bank_row(self.site.giro, -300.0)
+		payment = s.payment(self.site, 100.0, payment_type="Pay", reference_no="OUT")
+		self.assign(name, "Payment Entry", payment)
+		voucher = self.assert_posted(self.post(name, "bank_entry", {"account": self.site.rent}))["name"]
+		self.assertEqual(
+			self.detail(name)["vouchers"],
+			[
+				{"doctype": "Payment Entry", "name": payment, "amount": "100.00", "created_here": False},
+				{"doctype": "Journal Entry", "name": voucher, "amount": "200.00", "created_here": True},
+			],
+		)
+		self.assertEqual(self.detail(s.bank_row(self.site.giro, -1.0))["vouchers"], [])
 
 
 class DraftHoldDuplicateTest(PostingCase):
@@ -575,7 +591,11 @@ class DraftHoldDuplicateTest(PostingCase):
 		self.assertEqual(
 			frappe.db.get_value("Journal Entry", answer["name"], ["docstatus", "cheque_no"]), (0, name)
 		)
-		self.assertEqual(self.detail(name)["row"]["state"], "reserved")
+		row = self.detail(name)["row"]
+		self.assertEqual(
+			(row["state"], row["reserved_by"], row["reserved_doctype"]),
+			("reserved", answer["name"], "Journal Entry"),
+		)
 		self.assert_refused(self.as_user(s.ACCOUNTANT, api.draft, name, "bank_fee", "{}"), "row_reserved")
 		invoice = s.purchase_invoice(10.0, bill_no="1")
 		other = s.bank_row(self.site.giro, -10.0)
@@ -592,6 +612,33 @@ class DraftHoldDuplicateTest(PostingCase):
 		self.assert_refused(
 			self.as_user(s.ACCOUNTANT, api.draft, other, "assign_voucher", "{}"), "no_draft_of_an_assignment"
 		)
+
+	def test_a_bank_entry_without_a_counter_account_is_drafted_with_the_bank_line_only(self):
+		name = s.bank_row(self.site.giro, -7.5, days_ago=4)
+		answer = self.as_user(s.ACCOUNTANT, api.draft, name, "bank_entry", "{}")
+		entry = frappe.get_doc("Journal Entry", answer["name"])
+		self.assertEqual(
+			(
+				entry.docstatus,
+				entry.voucher_type,
+				entry.posting_date,
+				entry.cheque_no,
+				entry.cheque_date,
+				entry.user_remark,
+			),
+			(0, "Bank Entry", s.day(4), name, s.day(4), REMARK.format(name)),
+		)
+		self.assertEqual(
+			[(line.account, line.debit, line.credit) for line in entry.accounts],
+			[(self.site.giro_ledger, 0.0, 7.5)],
+		)
+		self.assertEqual(self.detail(name)["row"]["state"], "reserved")
+		held = s.bank_row(self.site.giro, -7.5)
+		assign_to.add(
+			{"assign_to": [s.ACCOUNTANT], "doctype": "Bank Transaction", "name": held, "description": "Wait"}
+		)
+		self.assert_refused(self.as_user(s.ACCOUNTANT, api.draft, held, "bank_entry", "{}"), "row_held")
+		self.assert_refused(self.preview(name, "bank_entry", {}), "invalid_choice")
 
 	def test_a_draft_is_made_also_in_a_closed_period(self):
 		name = s.bank_row(self.site.giro, -7.5, days_ago=10)
