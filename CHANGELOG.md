@@ -2,6 +2,12 @@
 
 All notable changes to Bankbote are documented in this file. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/). Each release gets a section `## [X.Y.Z] - YYYY-MM-DD`; the Release workflow copies it into the release notes.
 
+## [Unreleased]
+
+### Fixed
+
+- **Reconciliation Workbench: one truth for counts, groups and proposals.** The total follows the search like the counts and the rows. When the provider of rule proposals fails for one row, the others keep their proposals in the list as in the detail, and the list says how many rows went without. The list carries the row the person has open, with its current group. An invoice dated after the bank date gets no evidence from its due date and ranks below the documents that existed at the payment. Candidates label their posting date, invoice date, due date and whether they are opening items. A row with nothing found says what was looked for.
+
 ## [0.8.1] - 2026-11-30
 
 ### Added

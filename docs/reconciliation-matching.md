@@ -79,7 +79,8 @@ A reason is a stable code, an English sentence template with named placeholders 
 | `party_name_in_counterparty` | 5 | `The counterparty's name {name} contains every word of the name of {party}: {words}.` | |
 | `counterparty_name_in_party` | 5 | `Every word of the counterparty's name {name} is in the name of {party}: {words}.` | |
 | `name_with_initial` | 6 | `The counterparty's name {name} matches the name of {party} but for an initial: {words}.` | |
-| `within_payment_terms` | 7 | `The bank date is on or before the due date {due_date}.` | the bank date is on or before the invoice's due date |
+| `within_payment_terms` | 7 | `The bank date is on or before the due date {due_date}.` | the bank date is on or before the invoice's due date, and the invoice existed at the bank date (its invoice date, else its posting date, is on or before it) |
+| `dated_after_payment` | none | `Invoice {invoice} is dated {date}, after the bank date: it did not exist when the money moved.` | an invoice dated after the bank date, within the window of 31 days; it is no evidence and says why the candidate ranks below the others |
 | `within_transfer_window` | 7 | `The two dates are {days} days apart, within the window of {window} days.` | a counter leg |
 
 A note of a row, not a reason of a candidate:
@@ -87,6 +88,12 @@ A note of a row, not a reason of a candidate:
 | Code | Template |
 |---|---|
 | `counterpart_missing` | `The counterpart of this transfer is missing: no transaction with a matching bank reference was found.` |
+| `no_party` | `No customer or supplier has the IBAN {iban} or the name {name}.` |
+| `party_without_open_items` | `{party} has no open {kind}.` |
+| `party_only_other_direction` | `{party} has open invoices, but no open {kind}, which this bank transaction would pay.` |
+| `no_open_item_of_this_amount` | `{party} has {count} open invoices, none of {amount}; the nearest are {nearest}.` |
+| `amount_of_other_parties` | `Open invoices of other parties are of {amount}: {invoices}.` |
+| `invoices_dated_after_window` | `Invoices of {party} dated more than {days} days after the bank date are not offered: {invoices}.` |
 | `name_of_several_parties` | `The name {name} fits several parties ({parties}), so it points to none of them.` |
 | `iban_of_several_parties` | `The IBAN {iban} is recorded for several parties ({parties}), so it points to none of them.` |
 
@@ -134,6 +141,10 @@ A match needs at least one matched word of three letters or more, so "AB" alone 
 
 **Cost.** Two queries per request for the names; in memory, each row looks up its words in the index and compares only the parties that share one.
 
+## What nothing found looked for
+
+A row without a strong candidate and without another note gets up to three notes that say what was looked for and not found, the most specific first (`ranking.explain`): no party by IBAN or name (`no_party`); the party found by its IBAN or name has no open invoice (`party_without_open_items`), only invoices of the other direction (`party_only_other_direction`), or none of this amount, with the three nearest amounts (`no_open_item_of_this_amount`); open invoices of other parties have the amount (`amount_of_other_parties`); invoices of the party are left out because they are dated more than 31 days after the bank date (`invoices_dated_after_window`). `{kind}` is `sales invoice` or `purchase invoice`, which the page translates as well. They use only what the search computed anyway.
+
 ## Ranking
 
 The ranking is fixed and lexicographic. For each candidate, the tiers 1 to 5 are checked in this order: does the candidate have a reason of this tier? A candidate with a reason of an earlier tier always comes before one without it, whatever follows:
@@ -146,7 +157,7 @@ The ranking is fixed and lexicographic. For each candidate, the tiers 1 to 5 are
 6. the name of the party, by all its words but an initial;
 7. the date within the payment terms or the transfer window.
 
-Candidates with the same tiers come in the order of how likely they are, without a score: an invoice dated after the bank date last; then by **closeness** in days to the bank date, for an invoice 0 when the bank date lies between its posting date and its due date and otherwise the days to the nearer of the two (a payment falls between invoice and due date, an early one near the invoice, a late one past the due date; either date alone predicts worse), for a voucher or another bank row the days between its date and the bank date; then by the difference between its amount and the row's unallocated amount; then by document type and name. They share their **rank**, and each is **not unique**. Ranks are numbered 1, 2, 3 without gaps. The page says "Not unique" when the first rank is shared, and shows `closeness` with each candidate, so two candidates of the same evidence that lie far apart in time are not shown as equal. The same input always gives the same candidates in the same order.
+An invoice dated after the bank date (its invoice date, else its posting date) did not exist when the money moved: it gets no `within_payment_terms` and ranks below every candidate that existed at the payment, whatever its tiers; among themselves such candidates follow the same order. Candidates with the same tiers come in the order of how likely they are, without a score: an invoice dated after the bank date last; then by **closeness** in days to the bank date, for an invoice 0 when the bank date lies between its posting date and its due date and otherwise the days to the nearer of the two (a payment falls between invoice and due date, an early one near the invoice, a late one past the due date; either date alone predicts worse), for a voucher or another bank row the days between its date and the bank date; then by the difference between its amount and the row's unallocated amount; then by document type and name. They share their **rank**, and each is **not unique**. Ranks are numbered 1, 2, 3 without gaps. The page says "Not unique" when the first rank is shared, and shows `closeness` with each candidate, so two candidates of the same evidence that lie far apart in time are not shown as equal. The same input always gives the same candidates in the same order.
 
 Example: a deposit of 1,190.00 with `RE-2027-0003` in the text, from the IBAN of customer 10001, on 14 January:
 
@@ -225,7 +236,7 @@ Every view model is a dict that `json.dumps` accepts. Dates are ISO texts (`"202
 
 **group**: `code`, `label` (English source text), `count`.
 
-**list**: `groups` (list of group), `rows` (list of row), `total` (the number of open rows of the range), `notes` (list of sentence: `too_many_rows`, `too_many_invoices`, `too_many_vouchers`, `too_many_discounts`, see below).
+**list**: `groups` (list of group), `rows` (list of row), `total` (the number of open rows that pass the filters, the search included; the counts of the groups add up to it), `selected` (the row view of the row the person has open, with its current `group`, or `null` when it is no open row of the filters any more; a plain object), `notes` (list of sentence: `too_many_rows`, `too_many_invoices`, `too_many_vouchers`, `too_many_discounts`, `proposals_incomplete`, see below).
 
 **field**: `fieldname` (a field of the structured bank data), `label` (its English label, which the page translates), `kind` (`amount` for a plain decimal text the page formats, `text` otherwise), `value` (fact). A row lists every field of the app in the order of the app, also those the site does not have. The original amount is known and empty (`""`) when the row has no original currency: its column holds 0 where nothing was delivered.
 
@@ -251,6 +262,8 @@ Every view model is a dict that `json.dumps` accepts. Dates are ISO texts (`"202
 | `payment_service` | whether the row is on the balance at a payment service |
 | `service_fee` | whether it is a fee row of a payment service |
 | `actions` | list of action codes, see the table of states |
+| `group` | the group of the list the row is in, by its state and whether it has a strong candidate; `null` when it is reconciled |
+| `has_proposal` | whether the provider of rule proposals has an open proposal for the row, also when the row is held, reserved or a possible duplicate and so in another group |
 
 **candidate**:
 
@@ -260,7 +273,10 @@ Every view model is a dict that `json.dumps` accepts. Dates are ISO texts (`"202
 | `unique` | `false` when another candidate has the same rank; the page labels it "Not unique" |
 | `kind` | `invoice`, `voucher`, `transfer_leg` or `service_pair` |
 | `doctype`, `name` | the document: Sales Invoice, Purchase Invoice, Payment Entry, Journal Entry or Bank Transaction |
-| `date` | posting date of an invoice or voucher, bank date of a row |
+| `date`, `posting_date` | posting date of an invoice or voucher, bank date of a row |
+| `invoice_date` | the date printed on the document where it differs from the posting date (the bill date of a Purchase Invoice), `""` without one |
+| `due_date` | due date of an invoice, `""` without one |
+| `opening` | whether the invoice is an opening item (its posting date is then the opening date, and `invoice_date` the original one where the document holds it) |
 | `amount` | outstanding amount of an invoice (the page labels it "Outstanding amount"), amount of anything else |
 | `party_type`, `party`, `party_name` | `""` where there is none |
 | `reasons` | list of sentence, in the order of their tiers |

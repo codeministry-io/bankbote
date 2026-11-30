@@ -317,7 +317,7 @@ A company is read only when its settings are enabled; otherwise the methods refu
 
 ### `GET /api/method/bankbote.reconciliation.api.rows`
 
-Parameters: `company`, `from_date`, `to_date` (bank dates), optional `bank_account`, `search`, `group`, `start`. Returns the list view model (`groups`, `rows`, `notes`, `total`): every group with its count, the number of open rows of the range (`total`, of the bank account when one is chosen), and 50 rows of `group` from `start`, by default of the first group that has rows, ordered by bank date and then by name, oldest first; `start` pages through all of them. The counts cover every open row of the range: every row is ranked, through an index of the open invoices by number, amount, party and discount, so that a row is compared only with the invoices that can be its candidates, and for the group only the strong candidates are looked for. A reconciled row is never in the list. `search` matches a row whose amount equals it exactly (a comma counts as decimal point) or whose description, reference, counterparty, party or name contains it, ignoring case. The counts follow the filters.
+Parameters: `company`, `from_date`, `to_date` (bank dates), optional `bank_account`, `search`, `group`, `start`, `selected`. Returns the list view model (`groups`, `rows`, `notes`, `total`, `selected`): every group with its count and the number of open rows (`total`), all following the same filters (company, bank account, date range and search), so the counts add up to the total; the row view of the row named by `selected` with its current group, wherever it is listed, or `null` when it is no open row of the filters any more (the page then drops a remembered selection); and 50 rows of `group` from `start`, by default of the first group that has rows, ordered by bank date and then by name, oldest first; `start` pages through all of them. The counts cover every open row of the range: every row is ranked, through an index of the open invoices by number, amount, party and discount, so that a row is compared only with the invoices that can be its candidates, and for the group only the strong candidates are looked for. A reconciled row is never in the list. `search` matches a row whose amount equals it exactly (a comma counts as decimal point) or whose description, reference, counterparty, party or name contains it, ignoring case. The counts follow the filters.
 
 ### `GET /api/method/bankbote.reconciliation.api.row`
 
@@ -382,6 +382,10 @@ bankbote_reconciliation_providers = ["automatisierungsbote.integrations.bankbote
 ```
 
 Bankbote reads `frappe.get_hooks("bankbote_reconciliation_providers")` on every call and resolves the entry with `frappe.get_attr`. Without Bankbote nobody reads the hook, so the entry costs the provider app nothing. The object has the functions of [interface 1](#interface-1-in-short). They are Python calls in the same process and the same request, not methods of the desk or of REST.
+
+### When one row fails
+
+The list and the detail ask the provider for proposals with the same function. When a call fails, the workbench asks again in halves, so that a row the provider cannot answer for costs only itself: every other row keeps its proposal in the list and the detail alike, and the list says how many rows went without (`proposals_incomplete`). A row's group and the chip of a proposal on it come from the same answer: `row.state` and `row.group` say where it is, `row.has_proposal` whether a proposal waits for it.
 
 ### When the workbench uses a provider
 
