@@ -81,7 +81,7 @@ What can only be checked against a real Hibiscus Server and a real ERPNext is de
 
 ## The app
 
-The app needs Python 3.14, and for its tests with Frappe a bench with Frappe and ERPNext 16 and a site with ERPNext. Without a bench, the modules without a Frappe import (`bankbote/rules.py`, `bankbote/about.py`, `bankbote/bank_transaction_fields.py`) and the tests that only read files run:
+The app needs Python 3.14, and for its tests with Frappe a bench with Frappe and ERPNext 16 and a site with ERPNext. Without a bench, the modules without a Frappe import (`bankbote/rules.py`, `bankbote/about.py`, `bankbote/bank_transaction_fields.py` and those of the reconciliation listed in `pyproject.toml`) and the tests that only read files run:
 
 ```bash
 python3.14 -m venv .venv && .venv/bin/pip install -r requirements-dev.txt
@@ -104,6 +104,7 @@ The tests with Frappe create invented companies, bank accounts and users and com
 | Test | checks |
 |---|---|
 | `test_rules.py` | year, number, file name, source path, content, SHA-256 and title of a delivered statement |
+| `test_reconciliation_*.py` | amounts, facts, tokens, reasons and ranking, transfers, allocation and view models of the reconciliation ([Reconciliation](reconciliation-matching.md)); the pure modules import no Frappe |
 | `test_bank_transaction_fields.py` | names, types, properties and order of the fields of the structured bank data that the app creates and names in `ping` |
 | `test_structured_fields.py` | the fields in a site after installation and migrate, a second migrate, a field created by hand, `ping`, a bank transaction with all fields through the REST API with the role Bankbote |
 | `test_doctype_files.py`, `test_app_files.py` | definition of the DocType according to the contract with the connector, package data, hooks, the version against that of the connector, no further changes to ERPNext |

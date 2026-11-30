@@ -4,6 +4,10 @@ All notable changes to Bankbote are documented in this file. The format follows 
 
 ## [Unreleased]
 
+### Added
+
+- **The logic of a reconciliation workbench, without Frappe.** The package `bankbote/reconciliation/` finds candidates for an open bank transaction (open invoices, posted vouchers, the counter leg of a transfer between own accounts, the pair of a PayPal transfer) with reasons as sentences, ranks them in a fixed, documented order, allocates one payment to several invoices of one party with capping and remainder, and builds the view models a page will render, including the preview of a voucher as debit and credit lines. The party is found only by the exact IBAN; there is no score and no fuzzy matching of names. Nothing a user sees changes yet: the page and the reading from the site follow. See [Reconciliation: candidates, reasons and view models](docs/reconciliation-matching.md).
+
 ### Changed
 
 - **The documentation is in English.** README, every page under `docs/`, the contribution guide, the security policy, the notes for coding agents, this changelog and the issue and pull request templates are now English, because the PayPal source is useful outside Germany. `README.de.md` is a short German entry point that links to the English pages. The user interface of the app stays bilingual: English in the source with the German translation in `bankbote/translations/de.csv`. Six pages have new names, so links to them from elsewhere break, and every anchor of a translated heading changes with it:
