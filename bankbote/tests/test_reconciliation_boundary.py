@@ -7,7 +7,17 @@ from pathlib import Path
 from unittest import TestCase
 
 APP = Path(__file__).resolve().parents[1]
-PURE = ("money", "facts", "ranking", "transfers", "allocation", "views", "settings", "header")
+PURE = (
+	"money",
+	"facts",
+	"ranking",
+	"transfers",
+	"allocation",
+	"views",
+	"settings",
+	"header",
+	"provider_contract",
+)
 # The only module outside the reconciliation that its pure modules may import: the names of the app's fields.
 ALLOWED = {"bankbote.bank_transaction_fields"}
 
