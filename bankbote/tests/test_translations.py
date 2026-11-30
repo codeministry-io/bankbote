@@ -4,10 +4,12 @@ DocType, the labels of the menu and of the connections, and every message of the
 import ast
 import csv
 import json
+import string
 from pathlib import Path
 from unittest import TestCase
 
 from bankbote import about, bank_transaction_fields, rules
+from bankbote.reconciliation import allocation, ranking, views
 
 APP = Path(__file__).resolve().parents[1]
 TRANSLATIONS = APP / "translations" / "de.csv"
@@ -40,6 +42,11 @@ def messages(path: Path) -> set[str]:
 	return found
 
 
+def placeholders(text: str) -> list[str]:
+	"""The named placeholders of a sentence template, which the desk fills after translating it."""
+	return sorted(name for _, name, _, _ in string.Formatter().parse(text) if name)
+
+
 def doctype_texts() -> set[str]:
 	texts = set()
 	for path in DOCTYPES.glob("*/*.json"):
@@ -66,6 +73,10 @@ class TranslationsTest(TestCase):
 			texts |= messages(path)
 		self.assertEqual(sorted(texts - self.german.keys()), [])
 
+	def test_every_label_and_sentence_template_of_the_reconciliation(self):
+		texts = set(ranking.TEXTS) | set(allocation.TEXTS) | set(views.TEXTS)
+		self.assertEqual(sorted(texts - self.german.keys()), [])
+
 	def test_the_connections_group_of_the_bank_account(self):
 		self.assertIn("Statements", self.german)
 
@@ -84,3 +95,4 @@ class TranslationsTest(TestCase):
 		for english, german in self.german.items():
 			with self.subTest(text=english):
 				self.assertEqual(english.count("{0}"), german.count("{0}"))
+				self.assertEqual(placeholders(english), placeholders(german))
