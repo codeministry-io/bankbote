@@ -8,8 +8,16 @@ from bankbote.tests import helpers
 from bankbote.tests.helpers import NORTH, SOUTH, request
 
 CONTEXT = "/api/method/bankbote.reconciliation.api.context"
-NORTH_ACCOUNT = {"name": f"Giro Nord - {helpers.BANK}", "label": "Giro Nord", "iban": "DE33…0101"}
-SOUTH_ACCOUNT = {"name": f"Giro Süd - {helpers.BANK}", "label": "Giro Süd", "iban": "DE22…0202"}
+NORTH_ACCOUNT = {
+	"name": f"Giro Nord - {helpers.BANK}",
+	"label": "Giro Nord",
+	"iban": "DE33 1234 5678 0000 0001 01",
+}
+SOUTH_ACCOUNT = {
+	"name": f"Giro Süd - {helpers.BANK}",
+	"label": "Giro Süd",
+	"iban": "DE22 1234 5678 0000 0002 02",
+}
 
 
 class ContextTest(IntegrationTestCase):
@@ -51,7 +59,7 @@ class ContextTest(IntegrationTestCase):
 		finally:
 			frappe.set_user("Administrator")
 
-	def test_an_accounts_user_gets_the_companies_with_their_bank_accounts_and_masked_ibans(self):
+	def test_an_accounts_user_gets_the_companies_with_their_bank_accounts_and_full_ibans(self):
 		response = request("GET", CONTEXT, self.reader)
 		self.assertEqual(response.status, 200, response.text)
 		self.assertEqual(
@@ -64,8 +72,7 @@ class ContextTest(IntegrationTestCase):
 				"can_set_up": False,
 			},
 		)
-		for secret in (helpers.NORTH_IBAN, helpers.SOUTH_IBAN, helpers.SUPPLIER_IBAN, "0000000101"):
-			self.assertNotIn(secret, response.text)
+		self.assertNotIn(helpers.SUPPLIER_IBAN, response.text)
 
 	def test_a_user_permission_on_a_company_leaves_only_that_company(self):
 		response = request("GET", CONTEXT, self.reader_north)

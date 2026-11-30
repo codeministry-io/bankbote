@@ -918,17 +918,19 @@ class WeakCandidatesInASiteTest(ReadingCase):
 		detail = self.detail(name)
 		self.assertEqual(detail["candidates"], [])
 		self.assertEqual(codes(detail["notes"]), ["iban_of_several_parties"])
-		self.assertNotIn(data.CUSTOMER_IBAN, json.dumps(detail))
 
 	def test_the_next_invoice_of_a_recurring_bill_is_no_candidate_for_last_years_row(self):
 		s.sales_invoice(119.0, days_ago=5)
 		name = s.bank_row(self.site.giro, 119.0, description="Monthly fee", days_ago=370)
 		self.assertEqual(self.detail(name)["candidates"], [])
 
-	def test_the_description_shows_an_iban_masked(self):
-		name = s.bank_row(self.site.giro, -7.5, description=f"SEPA {data.CUSTOMER_IBAN} fee")
-		self.assertEqual(self.detail(name)["row"]["description"]["value"], "SEPA DE60…0003 fee")
-		self.assertNotIn(data.CUSTOMER_IBAN, json.dumps(self.rows(group="nothing_found")))
+	def test_the_iban_is_shown_in_full_in_groups_of_four(self):
+		name = s.bank_row(
+			self.site.giro, -7.5, description=f"SEPA {data.CUSTOMER_IBAN} fee", iban=data.CUSTOMER_IBAN
+		)
+		row = self.detail(name)["row"]
+		self.assertEqual(row["description"]["value"], f"SEPA {data.CUSTOMER_IBAN} fee")
+		self.assertEqual(row["iban"]["value"], "DE60 1234 5678 0000 0000 03")
 
 	def test_an_original_amount_not_given_is_empty(self):
 		name = s.bank_row(self.site.giro, -7.5)

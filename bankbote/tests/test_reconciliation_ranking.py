@@ -1,6 +1,7 @@
 """Candidates, their reasons and their fixed ranking, without a bench."""
 
 import string
+from dataclasses import replace
 from datetime import date, timedelta
 from decimal import Decimal
 from unittest import TestCase
@@ -230,11 +231,11 @@ class RankTest(TestCase):
 		self.assertEqual([item.rank for item in ranked], [1, 2, 3, 4, 5, 6])
 		self.assertTrue(all(item.unique for item in ranked))
 
-	def test_equal_reasons_are_an_equal_rank_and_not_unique_ordered_by_date(self):
+	def test_equal_reasons_are_an_equal_rank_and_not_unique_ordered_by_closeness(self):
 		candidates = [
-			self.candidate("Z", ranking.PARTY_IBAN, posting_date=date(2027, 1, 3)),
-			self.candidate("Y", ranking.PARTY_IBAN, posting_date=date(2027, 1, 2)),
-			self.candidate("X", ranking.PARTY_IBAN, posting_date=date(2027, 1, 2)),
+			replace(self.candidate("Z", ranking.PARTY_IBAN), closeness=9),
+			replace(self.candidate("Y", ranking.PARTY_IBAN), closeness=2),
+			replace(self.candidate("X", ranking.PARTY_IBAN), closeness=2),
 			self.candidate("A", ranking.INVOICE_NUMBER_IN_TEXT),
 		]
 		ranked = ranking.rank(candidates)
@@ -297,7 +298,7 @@ class DiscountReasonTest(TestCase):
 			)
 		)
 		self.assertEqual(
-			[(item.candidate.name, item.rank) for item in found], [("RE-2027-0003", 1), ("RE-2027-0009", 1)]
+			[(item.candidate.name, item.rank) for item in found], [("RE-2027-0009", 1), ("RE-2027-0003", 1)]
 		)
 		self.assertFalse(found[0].unique)
 
@@ -366,7 +367,10 @@ class SeveralPartiesTest(TestCase):
 		self.assertEqual(note.code, "iban_of_several_parties")
 		self.assertEqual(
 			dict(note.params),
-			{"iban": "DE60…0003", "parties": "Example Customer (10001), Other Customer (10002)"},
+			{
+				"iban": "DE60 1234 5678 0000 0000 03",
+				"parties": "Example Customer (10001), Other Customer (10002)",
+			},
 		)
 		self.assertEqual(ranking.notes(data.row(), data.PARTIES), ())
 		self.assertEqual(ranking.notes(data.row(counterparty_iban=UNKNOWN), self.SHARED), ())
@@ -395,3 +399,55 @@ class LaterInvoiceTest(TestCase):
 					row, invoices=[invoice], vouchers=[], parties=data.PARTIES, settings=Settings()
 				)
 				self.assertEqual(bool(ranked), found)
+
+
+class ClosenessTest(TestCase):
+	"""Within the same evidence, the candidate closest in time to the bank row comes first: an invoice the row
+	pays between its posting date and its due date, then the nearest in days, then the nearest amount; an invoice
+	dated after the bank date comes last."""
+
+	def ranked(self, row, invoices):
+		return ranking.candidates(
+			row, invoices=invoices, vouchers=[], parties=data.PARTIES, settings=Settings()
+		)
+
+	def test_an_invoice_of_last_week_before_one_of_january(self):
+		row = data.row(date=date(2027, 10, 1), unallocated=999.0, description="Payment")
+		invoices = [
+			data.sales_invoice(name="JAN", posting_date=date(2027, 1, 5), due_date=None),
+			data.sales_invoice(name="SEP", posting_date=date(2027, 9, 24), due_date=None),
+			data.sales_invoice(name="AUG", posting_date=date(2027, 8, 1), due_date=None),
+			data.sales_invoice(name="OCT", posting_date=date(2027, 10, 3), due_date=None),
+		]
+		ranked = self.ranked(row, invoices)
+		self.assertEqual([item.candidate.name for item in ranked], ["SEP", "AUG", "JAN", "OCT"])
+		self.assertEqual([item.candidate.closeness for item in ranked], [7, 61, 269, 2])
+		self.assertEqual({item.rank for item in ranked}, {1})
+
+	def test_a_row_between_posting_date_and_due_date_is_as_close_as_can_be(self):
+		row = data.row(date=date(2027, 10, 1), unallocated=999.0, description="Payment")
+		within = data.sales_invoice(name="IN", posting_date=date(2027, 9, 1), due_date=date(2027, 10, 15))
+		late = data.sales_invoice(name="LATE", posting_date=date(2027, 8, 1), due_date=date(2027, 9, 20))
+		self.assertEqual(ranking.invoice_closeness(within, row.date), 0)
+		self.assertEqual(ranking.invoice_closeness(late, row.date), 11)
+
+	def test_then_the_nearest_amount_then_the_name(self):
+		row = data.row(unallocated=100.0, deposit=100.0, description="Payment")
+		day = row.date - timedelta(days=3)
+		invoices = [
+			data.sales_invoice(name="B", outstanding=150.0, posting_date=day, due_date=None),
+			data.sales_invoice(name="C", outstanding=99.0, posting_date=day, due_date=None),
+			data.sales_invoice(name="A", outstanding=99.0, posting_date=day, due_date=None),
+		]
+		self.assertEqual([item.candidate.name for item in self.ranked(row, invoices)], ["A", "C", "B"])
+
+	def test_vouchers_and_transfer_legs_by_their_distance_in_days(self):
+		row = data.row(description="Payment", reference_number="R-1")
+		vouchers = [
+			data.payment(name="FAR", reference_no="R-1", posting_date=row.date - timedelta(days=40)),
+			data.payment(name="NEAR", reference_no="R-1", posting_date=row.date + timedelta(days=1)),
+		]
+		ranked = ranking.candidates(row, invoices=[], vouchers=vouchers, parties=(), settings=Settings())
+		self.assertEqual(
+			[(item.candidate.name, item.candidate.closeness) for item in ranked], [("NEAR", 1), ("FAR", 40)]
+		)

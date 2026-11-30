@@ -37,11 +37,10 @@ class IbanTest(TestCase):
 	def test_normalises_spaces_and_case(self):
 		self.assertEqual(facts.normalise_iban(" de17 1234 5678 0000 0000 01 "), data.GIRO_IBAN)
 
-	def test_masks_all_but_the_first_and_last_four_characters(self):
-		self.assertEqual(facts.mask_iban("DE17 1234 5678 0000 0000 01"), "DE17…0001")
-
-	def test_masks_a_short_value_completely(self):
-		self.assertEqual(facts.mask_iban("DE171234"), "…")
+	def test_shows_an_iban_in_full_in_groups_of_four(self):
+		self.assertEqual(facts.group_iban(" de17123456780000000001"), "DE17 1234 5678 0000 0000 01")
+		self.assertEqual(facts.group_iban("DE17 1234 5678 0000 0000 01"), "DE17 1234 5678 0000 0000 01")
+		self.assertEqual(facts.group_iban("DE1712"), "DE17 12")
 
 
 class BankRowTest(TestCase):
@@ -261,22 +260,3 @@ class InvoiceDetailsTest(TestCase):
 		self.assertEqual(data.sales_invoice().discount_side, facts.GRANTED)
 		self.assertEqual(data.purchase_invoice().discount_side, facts.RECEIVED)
 		self.assertIsNone(data.sales_invoice().details)
-
-
-class MaskIbansInTest(TestCase):
-	def test_an_iban_in_a_text_is_masked_as_the_iban_fact(self):
-		cases = (
-			(f"From {data.CUSTOMER_IBAN}.", "From DE60…0003."),
-			("from de60123456780000000003 x", "from DE60…0003 x"),
-			("IBAN DE60 1234 5678 0000 0000 03 RENT 2027", "IBAN DE60…0003 RENT 2027"),
-			(f"{data.CUSTOMER_IBAN}/{data.SUPPLIER_IBAN}", "DE60…0003/DE33…0004"),
-			(
-				"DE61123456780000000003 has a wrong check digit",
-				"DE61123456780000000003 has a wrong check digit",
-			),
-			("Invoice RE-2027-0003 thanks", "Invoice RE-2027-0003 thanks"),
-			("", ""),
-		)
-		for text, masked in cases:
-			with self.subTest(text=text):
-				self.assertEqual(facts.mask_ibans_in(text), masked)

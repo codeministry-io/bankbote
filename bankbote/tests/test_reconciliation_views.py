@@ -198,7 +198,7 @@ class RowViewTest(TestCase):
 			},
 		)
 		self.assertEqual((value["unallocated"], value["allocated"]), ("1190.00", "0.00"))
-		self.assertEqual(value["iban"], {"known": True, "value": "DE60…0003"})
+		self.assertEqual(value["iban"], {"known": True, "value": "DE60 1234 5678 0000 0000 03"})
 		self.assertEqual(value["counterparty"], {"known": True, "value": "Example Customer"})
 		self.assertEqual(value["suggested_party"], {"known": True, "value": "10001"})
 		self.assertEqual(
@@ -990,20 +990,31 @@ class FieldKindTest(TestCase):
 				self.assertEqual(fields["bankbote_original_amount"]["value"], {"known": True, "value": ""})
 
 
-class MaskedTextTest(TestCase):
-	def test_ibans_in_the_description_and_the_reference_are_masked(self):
+class FullTextTest(TestCase):
+	def test_the_description_and_the_reference_are_shown_as_the_bank_gave_them(self):
 		value = views.row_view(
-			data.row(
-				description=f"Transfer from {data.CUSTOMER_IBAN} thanks",
-				reference_number="DE60 1234 5678 0000 0000 03 RENT",
-			),
+			data.row(description=f"Transfer from {data.CUSTOMER_IBAN} thanks", reference_number="RENT"),
 			account=data.GIRO,
 			proposal=False,
 			duplicate=False,
 		)
-		self.assertEqual(value["description"]["value"], "Transfer from DE60…0003 thanks")
-		self.assertEqual(value["reference"]["value"], "DE60…0003 RENT")
-		self.assertNotIn("123456780000000003", json.dumps(value))
+		self.assertEqual(value["description"]["value"], f"Transfer from {data.CUSTOMER_IBAN} thanks")
+		self.assertEqual(value["reference"]["value"], "RENT")
+
+	def test_a_candidate_says_how_close_it_is(self):
+		ranked = ranking.candidates(
+			data.row(), invoices=[data.sales_invoice()], vouchers=[], parties=data.PARTIES, settings=SETTINGS
+		)
+		(candidate,) = views.detail_view(
+			data.row(),
+			account=data.GIRO,
+			ranked=ranked,
+			notes=(),
+			settings=SETTINGS,
+			proposal=False,
+			duplicate=False,
+		)["candidates"]
+		self.assertEqual(candidate["closeness"], 0)
 
 
 class CandidateSplitTest(TestCase):

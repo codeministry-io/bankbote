@@ -96,7 +96,7 @@ class CounterLegTest(TestCase):
 		self.assertEqual(
 			[reason.as_dict()["params"] for reason in candidate.reasons],
 			[
-				{"iban": "DE87…0002", "bank_account": "Savings - Example"},
+				{"iban": "DE87 1234 5678 0000 0000 02", "bank_account": "Savings - Example"},
 				{"document": "ACC-BTN-2027-00011"},
 				{"days": "2", "window": "5"},
 			],
