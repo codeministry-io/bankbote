@@ -403,7 +403,7 @@ def ubl(
 	)
 	return document(
 		UBL_CREDIT_NOTE_ROOT if credit_note else UBL_INVOICE_ROOT,
-		x("cbc:CustomizationID", "urn:cen.eu:en16931:2017#compliant#urn:xeinkauf.de:kosit:xrechnung_3.0"),
+		x("cbc:CustomizationID", "urn:cen.eu:en16931:2017"),
 		x("cbc:ID", number),
 		x("cbc:IssueDate", "2027-01-15"),
 		*([] if credit_note else [x("cbc:DueDate", "2027-02-14")]),
