@@ -201,7 +201,7 @@ Against **PayPal** in the CI only with the fake server `FakePayPal`, which follo
 The repository holds two parts with one version and one tag:
 
 - **Bankbote Connector** under `connector/`: the service as described above, as the image `ghcr.io/encircle360-oss/bankbote-connector` and, for running without containers, as an executable jar and a native program for Linux on the GitHub release, see [Running without containers](docs/without-containers.md). For transactions, ERPNext needs nothing else.
-- **The Frappe app `bankbote`** in the root directory, optional: it gives ERPNext 16 a document type of its own for electronic statements (`Bank Statement`), the role `Bankbote` for the service user, fields for structured bank data on Bank Transaction, and an API through which the connector delivers statements. Installation with `bench get-app` and `bench install-app`, see [App](docs/app.md). With `statement-mode: document`, the connector delivers statements to the app; without it, it attaches them to the bank account as before, see [Operation](docs/operation.md#attachment-or-document).
+- **The Frappe app `bankbote`** in the root directory, optional: it gives ERPNext 16 a document type of its own for electronic statements (`Bank Statement`), the role `Bankbote` for the service user, fields for structured bank data on Bank Transaction, an API through which the connector delivers statements, and the [Reconciliation Workbench](docs/reconciliation.md), a page for reconciling bank transactions that is being built up. Installation with `bench get-app` and `bench install-app`, see [App](docs/app.md). With `statement-mode: document`, the connector delivers statements to the app; without it, it attaches them to the bank account as before, see [Operation](docs/operation.md#attachment-or-document).
 
 ## Documentation
 
@@ -213,6 +213,7 @@ The repository holds two parts with one version and one tag:
 - [Configuration](docs/configuration.md): all keys and how they are checked
 - [Security](docs/security.md): security model, assumptions, limits
 - [App](docs/app.md): the Frappe app for ERPNext: statements as a document type of their own, role of the service user, API, installation and removal
+- [Reconciliation Workbench](docs/reconciliation.md): the page of the app for reconciling bank transactions, its settings per company and its permissions
 - [Development](docs/development.md): structure, tests, style, CI
 - [Contributing](CONTRIBUTING.md), [Notes for coding agents](AGENTS.md), [Reporting vulnerabilities](SECURITY.md), [Changes](CHANGELOG.md)
 

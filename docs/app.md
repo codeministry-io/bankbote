@@ -7,15 +7,19 @@ The Frappe app `bankbote` lives at the root of the repository, next to the servi
 | What | Name | What for |
 |---|---|---|
 | Module | Bankbote | holds the DocType, the workspace and the sidebar |
+| Module | Bankbote Reconciliation (Abgleich in the German user interface) | holds the DocType Reconciliation Settings and the page Reconciliation Workbench, see [Reconciliation Workbench](reconciliation.md) |
+| DocType | `Reconciliation Settings` (Abgleich-Einstellungen) | per company: transit account, fee account, window for transfers, optional patterns for invoice numbers |
+| Page | `reconciliation-workbench`, Reconciliation Workbench (Bankabgleich) | the bank reconciliation of a company for Accounts User and Accounts Manager, built from Vue components that Frappe's build compiles |
 | DocType | `Bank Statement` (Kontoauszug in the German user interface) | one statement as a private PDF file on a bank account of the company |
 | Role | `Bankbote` | the role of the service user, see [The role Bankbote](#the-role-bankbote) |
 | Fields on Bank Transaction | section "Structured Bank Data" | SEPA references, codes of the bank and references from PayPal, see [Structured bank data](#structured-bank-data) |
 | API | `bankbote.api.ping`, `bankbote.api.deliver_statement` | see [API](#api) |
+| Methods of the page | `bankbote.reconciliation.api.context` | for the page only, refused to the role `Bankbote`, see [Reconciliation Workbench](reconciliation.md#permissions) |
 | Connections on the bank account | group "Statements" | the statements of a bank account in the form of the bank account, next to what ERPNext shows there |
-| Workspace | Bankbote | Bank Statements, Bank Transactions and Bank Accounts, below them the "About Bankbote" block with the installed version |
-| Sidebar | Bankbote | the same three lists and the workspace, each with an icon, reached through an entry in the ERPNext dock |
+| Workspace | Bankbote | Bank Statements, Bank Transactions and Bank Accounts, then the Reconciliation Workbench and its settings, below them the "About Bankbote" block with the installed version |
+| Sidebar | Bankbote | the same lists, the page and the workspace, each with an icon, reached through an entry in the ERPNext dock |
 
-Apart from that, the app changes nothing a user sees: no further fields on ERPNext documents, no scripts in their forms, no scheduled jobs, no emails. The sidebars and workspaces of ERPNext stay unchanged; the app brings its own, so that an ERPNext update does not overwrite them.
+Apart from that, the app changes nothing on ERPNext's own documents: no further fields, no scripts in their forms. It has no scheduled jobs and sends no emails. Its own page and its own DocType for the reconciliation have their own form script and Vue components; they act only when a person opens them. The sidebars and workspaces of ERPNext stay unchanged; the app brings its own, so that an ERPNext update does not overwrite them.
 
 ## Installation
 
@@ -187,7 +191,7 @@ The role's permission Read is enough.
 bench --site <site> uninstall-app bankbote
 ```
 
-Frappe deletes the module together with the DocType Bank Statement, its table, the workspace, the sidebar and the fields of the structured bank data on Bank Transaction, because they carry the module. The app then deletes what has no module: its entry in the ERPNext dock with all rows that point to the sidebar, and the "About Bankbote" block. On removal, Frappe deletes the sidebar without running its `on_trash` (`frappe/installer.py`, `_delete_linked_documents`), which would otherwise take the dock rows with it.
+Frappe deletes the modules together with the DocTypes Bank Statement and Reconciliation Settings, their tables, the page Reconciliation Workbench, the workspace, the sidebar and the fields of the structured bank data on Bank Transaction, because they carry a module of the app. The app then deletes what has no module: its entry in the ERPNext dock with all rows that point to the sidebar, and the "About Bankbote" block. On removal, Frappe deletes the sidebar without running its `on_trash` (`frappe/installer.py`, `_delete_linked_documents`), which would otherwise take the dock rows with it.
 
 **What stays:**
 
@@ -195,7 +199,7 @@ Frappe deletes the module together with the DocType Bank Statement, its table, t
 - **The columns of the structured bank data in the table of Bank Transaction**, with the values of the delivered transactions. Frappe never deletes a Custom Field's column when it removes the field; the desk no longer shows the values, and installing the app again shows them again.
 - **The role `Bankbote` and its permissions on Bank Transaction and Bank Account.** A connector that keeps delivering transactions keeps working without the app. Whoever no longer needs the role removes its rules in the Role Permissions Manager and then the role.
 
-The suite checks this in CI: after `uninstall-app`, the DocType, table, module, workspace, sidebar, block, dock entry and the fields on Bank Transaction no longer exist, their columns are still there, the role and its permissions are still there, the connections of a bank account show what ERPNext shows, the files are private and not readable for an Accounts User, and a further `bench migrate` runs through.
+The suite checks this in CI: after `uninstall-app`, the DocTypes, tables, modules, page, workspace, sidebar, block, dock entry and the fields on Bank Transaction no longer exist, their columns are still there, the role and its permissions are still there, the connections of a bank account show what ERPNext shows, the files are private and not readable for an Accounts User, and a further `bench migrate` runs through.
 
 ## What is documented
 
@@ -213,5 +217,6 @@ The suite checks this in CI: after `uninstall-app`, the DocType, table, module, 
 | Fields of the structured bank data: names, types, properties, order, a field created by hand, German labels | `test_bank_transaction_fields.py` and `test_translations.py` without a bench; `test_structured_fields.py` in a site: present after installation and migrate, a second migrate changes nothing, a field created by hand stays and is missing from `ping`, the service user creates a submitted bank transaction with all fields through the REST API |
 | `ping` names the fields | `test_api.py`, `test_structured_fields.py`; against the connector `ErpNextStatementDocumentsIT` |
 | Removal | the job `frappe` in `.github/workflows/app.yml` |
+| Reconciliation Workbench: settings, page, methods, bundle | see [Reconciliation Workbench](reconciliation.md#what-is-tested) |
 
 The app has not yet run against a production ERPNext or against the connector in document mode.
