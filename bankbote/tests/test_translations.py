@@ -11,7 +11,15 @@ from pathlib import Path
 from unittest import TestCase
 
 from bankbote import about, bank_transaction_fields, rules
-from bankbote.reconciliation import allocation, discount, provider_contract, ranking, settings, views
+from bankbote.reconciliation import (
+	allocation,
+	discount,
+	document_data,
+	provider_contract,
+	ranking,
+	settings,
+	views,
+)
 
 APP = Path(__file__).resolve().parents[1]
 TRANSLATIONS = APP / "translations" / "de.csv"
@@ -117,6 +125,12 @@ class TranslationsTest(TestCase):
 		texts = set(ranking.TEXTS) | set(allocation.TEXTS) | set(discount.TEXTS) | set(views.TEXTS)
 		self.assertEqual(sorted(texts - self.german.keys()), [])
 
+	def test_every_word_the_server_names_by_code_in_the_data_of_a_document(self):
+		"""The words for document types, units, payment means and VAT categories reach the page as English
+		words, which it translates like any text."""
+		self.assertGreater(len(document_data.TEXTS), 40)
+		self.assertEqual(sorted(set(document_data.TEXTS) - self.german.keys()), [])
+
 	def test_every_label_of_the_facts_above_a_print(self):
 		labels = {label for facts in views.DOCUMENT_FACTS.values() for _fieldname, label, _kind in facts}
 		self.assertEqual(sorted(labels - set(views.TEXTS)), [])
@@ -145,7 +159,7 @@ class TranslationsTest(TestCase):
 	def test_a_german_row_says_it_in_german(self):
 		"""A label left in English reads as untranslated; only words German uses as they are stay."""
 		same = {english for english, german in self.german.items() if english == german}
-		self.assertLessEqual(same, {"IBAN", "Name", "Original", "{0} KB", "{0} MB"})
+		self.assertLessEqual(same, {"IBAN", "BIC", "Name", "Original", "{0} KB", "{0} MB"})
 
 
 class WordsOfBookkeepingTest(TestCase):
