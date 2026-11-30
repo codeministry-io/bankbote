@@ -19,10 +19,25 @@ class ContextTest(IntegrationTestCase):
 		helpers.make_reconciliation_accounts()
 		helpers.make_settings(NORTH)
 		helpers.make_settings(SOUTH)
+		# Settings other test classes committed for their own companies stay out of the header until the end.
+		cls.others = frappe.get_all(
+			"Reconciliation Settings",
+			filters={"company": ["not in", [NORTH, SOUTH]], "enabled": 1},
+			pluck="name",
+		)
+		for name in cls.others:
+			frappe.db.set_value("Reconciliation Settings", name, "enabled", 0)
 		cls.reader = helpers.api_token(helpers.READER)
 		cls.reader_north = helpers.api_token(helpers.READER_NORTH_ONLY)
 		cls.manager = helpers.api_token(helpers.MANAGER)
 		cls.service = helpers.api_token(helpers.SERVICE)
+
+	@classmethod
+	def tearDownClass(cls):
+		for name in cls.others:
+			frappe.db.set_value("Reconciliation Settings", name, "enabled", 1)
+		frappe.db.commit()  # nosemgrep: frappe-manual-commit -- undoes what setUpClass committed for the requests
+		super().tearDownClass()
 
 	def tearDown(self):
 		frappe.set_user("Administrator")
