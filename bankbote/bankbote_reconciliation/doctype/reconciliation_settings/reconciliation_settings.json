@@ -1,0 +1,140 @@
+{
+ "actions": [],
+ "allow_rename": 0,
+ "autoname": "field:company",
+ "creation": "2026-11-30 12:00:00.000000",
+ "description": "Which accounts the Reconciliation Workbench books to for one company, and how it finds the two sides of a transfer.",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "company",
+  "column_break_company",
+  "enabled",
+  "section_accounts",
+  "transit_account",
+  "column_break_accounts",
+  "fee_account",
+  "section_transfers",
+  "transfer_window_days",
+  "section_advanced",
+  "sales_invoice_pattern",
+  "column_break_patterns",
+  "purchase_invoice_pattern"
+ ],
+ "fields": [
+  {
+   "fieldname": "company",
+   "fieldtype": "Link",
+   "options": "Company",
+   "label": "Company",
+   "reqd": 1,
+   "unique": 1,
+   "set_only_once": 1,
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "description": "The company these settings are for. Each company has settings of its own, and the company cannot be changed later."
+  },
+  {
+   "fieldname": "column_break_company",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "enabled",
+   "fieldtype": "Check",
+   "label": "Use in the workbench",
+   "default": "1",
+   "in_list_view": 1,
+   "description": "When ticked, the Reconciliation Workbench offers this company. Untick it to hide the company there without losing these settings."
+  },
+  {
+   "fieldname": "section_accounts",
+   "fieldtype": "Section Break",
+   "label": "Booking accounts"
+  },
+  {
+   "fieldname": "transit_account",
+   "fieldtype": "Link",
+   "options": "Account",
+   "label": "Transit account",
+   "description": "Money that moves between two of the company's own accounts, for example from the current account to the savings account, is booked through this account, each side on its own bank date. Its balance shows what is still on the way. Choose an account for money in transit; a bank or cash account cannot be used. Without it, the workbench offers no transfers between own accounts."
+  },
+  {
+   "fieldname": "column_break_accounts",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "fee_account",
+   "fieldtype": "Link",
+   "options": "Account",
+   "label": "Bank fee account",
+   "description": "The expense account that bank fees and the fees of payment services are booked to, without tax. Without it, the workbench offers no booking of fees."
+  },
+  {
+   "fieldname": "section_transfers",
+   "fieldtype": "Section Break",
+   "label": "Transfers between own accounts"
+  },
+  {
+   "fieldname": "transfer_window_days",
+   "fieldtype": "Int",
+   "label": "Transfer window in days",
+   "default": "5",
+   "reqd": 1,
+   "description": "How many days apart the two sides of a transfer between the company's own accounts may be booked by the banks and still be shown as a pair. A whole number from 1 to 31."
+  },
+  {
+   "fieldname": "section_advanced",
+   "fieldtype": "Section Break",
+   "label": "Advanced: invoice numbers",
+   "collapsible": 1,
+   "description": "Usually these stay empty: the workbench looks for the own number of each invoice in the text of a bank transaction. Fill one in only if invoice numbers appear in payment texts in a form the workbench does not find on its own."
+  },
+  {
+   "fieldname": "sales_invoice_pattern",
+   "fieldtype": "Data",
+   "label": "Pattern for sales invoice numbers",
+   "description": "A regular expression that matches the numbers of your sales invoices in payment texts. Example: RE-\\d{4}-\\d{4} matches RE-2027-0003. Leave it empty to look for the own number of each invoice."
+  },
+  {
+   "fieldname": "column_break_patterns",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "purchase_invoice_pattern",
+   "fieldtype": "Data",
+   "label": "Pattern for purchase invoice numbers",
+   "description": "A regular expression that matches the invoice numbers of your suppliers in payment texts. Example: \\d{5,} matches numbers of five digits or more. Leave it empty to look for the supplier invoice number of each purchase invoice."
+  }
+ ],
+ "index_web_pages_for_search": 0,
+ "links": [],
+ "modified": "2026-11-30 12:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Bankbote Reconciliation",
+ "name": "Reconciliation Settings",
+ "naming_rule": "By fieldname",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "role": "Accounts Manager",
+   "create": 1,
+   "delete": 1,
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "share": 1,
+   "write": 1
+  },
+  {
+   "role": "Accounts User",
+   "read": 1
+  }
+ ],
+ "row_format": "Dynamic",
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "states": [],
+ "track_changes": 1
+}
