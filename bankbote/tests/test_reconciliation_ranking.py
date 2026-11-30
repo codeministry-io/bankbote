@@ -506,3 +506,23 @@ class InvoiceIndexTest(TestCase):
 			(),
 		)
 		self.assertEqual([invoice.name for invoice in pool], ["RE-2027-0001", "RE-2027-0042", "RE-2027-9001"])
+
+
+class StrongOnlyTest(TestCase):
+	"""A list needs to know only whether a row has a strong candidate; the index then leaves out the invoices that
+	only the party's IBAN would bring, which are many for a card or marketplace debit."""
+
+	def test_the_strong_candidates_are_the_same_and_no_weak_one_is_looked_at(self):
+		invoices = [data.sales_invoice(name=f"P-{n:03}", outstanding=10.0 + n) for n in range(100)]
+		invoices.append(data.sales_invoice(name="EXACT", outstanding=1190.0))
+		index = ranking.InvoiceIndex(invoices, Settings())
+		row = data.row(description="Card")
+		full = ranking.candidates(row, invoices=index, vouchers=[], parties=data.PARTIES, settings=Settings())
+		strong = ranking.candidates(
+			row, invoices=index, vouchers=[], parties=data.PARTIES, settings=Settings(), strong_only=True
+		)
+		self.assertEqual(len(full), 101)
+		self.assertEqual([item.candidate.name for item in strong], ["EXACT"])
+		self.assertEqual(
+			[item.candidate for item in strong], [item.candidate for item in full if not item.weak]
+		)
