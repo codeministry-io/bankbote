@@ -233,7 +233,7 @@ class StateTest(ReadingCase):
 		found = reading.states(
 			COMPANY, [frappe._dict(name=name, reserved_voucher="ACC-JV-OTHER")], reading.NO_PROPOSALS
 		)
-		self.assertEqual(found.reserved, {name: "ACC-JV-OTHER"})
+		self.assertEqual(found.reserved, {name: ("", "ACC-JV-OTHER")})
 		self.assertEqual(
 			reading.states(COMPANY, [], reading.NO_PROPOSALS),
 			reading.States({}, {}, frozenset(), frozenset()),

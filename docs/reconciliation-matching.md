@@ -19,7 +19,7 @@ Every input is a frozen dataclass. A fact the site does not have, because the fi
 
 | Input | Fields |
 |---|---|
-| `BankRow` | `name`, `bank_account`, `date`, `deposit`, `withdrawal`, `unallocated` (ERPNext's unallocated amount), `currency`; known or unknown: `description`, `reference_number`, `counterparty_name`, `counterparty_iban`, `transaction_id`, `transaction_type`, `party_type`, `party` (the party ERPNext's own matching set); `fields` (the structured bank data of the app the site has, by field name; a field the site does not have is unknown); `reserved_by` (a draft voucher with the row as its reference, or `""`); `hold_note` (the note of an open assignment, `None` when the row is not on hold) |
+| `BankRow` | `name`, `bank_account`, `date`, `deposit`, `withdrawal`, `unallocated` (ERPNext's unallocated amount), `currency`; known or unknown: `description`, `reference_number`, `counterparty_name`, `counterparty_iban`, `transaction_id`, `transaction_type`, `party_type`, `party` (the party ERPNext's own matching set); `fields` (the structured bank data of the app the site has, by field name; a field the site does not have is unknown); `reserved_by` (a draft voucher with the row as its reference, or `""`); `reserved_doctype` (its DocType, `""` when not known); `hold_note` (the note of an open assignment, `None` when the row is not on hold) |
 | `OpenInvoice` | `doctype` (Sales Invoice or Purchase Invoice), `name`, `party_type`, `party`, `party_name`, `party_account`, `posting_date`, `due_date` (or `None`), `currency`, `outstanding`, `bill_no` (the supplier's number of a Purchase Invoice) |
 | `PostedVoucher` | `doctype` (Payment Entry or Journal Entry), `name`, `posting_date`, `direction` of its line on the bank's ledger account, `amount`, `currency`, `reference_no` (`cheque_no` of a Journal Entry), `party_type`, `party`, `party_name` |
 | `OwnBankAccount` | `name`, `gl_account`, `iban`, `account_number`; an account whose Bank Account No begins with `PAYPAL:` is the balance at a payment service |
@@ -177,6 +177,7 @@ Every view model is a dict that `json.dumps` accepts. Dates are ISO texts (`"202
 | `possible_duplicate` | boolean; the page labels it "Possible duplicate" |
 | `held`, `hold_note` | whether the row is on hold, and the note (`""` without) |
 | `reserved_by` | the draft voucher that reserves the row, `""` without |
+| `reserved_doctype` | its DocType (Journal Entry or Payment Entry), so the page can open it; `""` without a reservation and for a reservation through a field another app may add, which names no DocType |
 | `payment_service` | whether the row is on the balance at a payment service |
 | `service_fee` | whether it is a fee row of a payment service |
 | `actions` | list of action codes, see the table of states |
@@ -196,7 +197,7 @@ Every view model is a dict that `json.dumps` accepts. Dates are ISO texts (`"202
 
 **kind**: `code`, `label`, `available` (boolean), `suggested` (boolean), `reason` (sentence why it is not available, or `null`).
 
-**detail**: `row` (row), `candidates` (list of candidate, ranked), `not_unique` (the first rank is shared), `kinds` (list of kind, empty when the row does not allow `post`), `notes` (list of sentence, such as `counterpart_missing` and the notes of the list), `row_version` (the version of the row the detail was built from; a posting presents it again and is refused when the row has changed since).
+**detail**: `row` (row), `candidates` (list of candidate, ranked), `not_unique` (the first rank is shared), `kinds` (list of kind, empty when the row does not allow `post`), `notes` (list of sentence, such as `counterpart_missing` and the notes of the list), `vouchers` (list of voucher: the vouchers reconciled with the row, in the order ERPNext keeps them), `row_version` (the version of the row the detail was built from; a posting presents it again and is refused when the row has changed since).
 
 **preview**: the voucher the page would post.
 
@@ -221,6 +222,8 @@ Every view model is a dict that `json.dumps` accepts. Dates are ISO texts (`"202
 **line**: `account`, `debit`, `credit` (amounts, `"0.00"` on the other side), `party_type`, `party` (`""` for a line without a party).
 
 **allocation**: `doctype`, `invoice`, `outstanding`, `allocated`, `remainder`. For an assignment, the one allocation is the voucher: `invoice` is its name, `outstanding` the amount of it still unallocated on the bank's ledger account, `allocated` what goes to the row (at most the row's unallocated amount, as ERPNext allocates it), `remainder` what stays for other rows.
+
+**voucher**: `doctype`, `name`, `amount` (what it gives the row), `created_here` (whether the workbench created it; see [Undo](reconciliation.md#undo)).
 
 **check**: a check of a preview, which a posting repeats under a lock.
 

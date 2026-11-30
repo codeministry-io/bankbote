@@ -44,6 +44,7 @@ class KeysTest(TestCase):
 				"transit",
 				"balance",
 				"leg",
+				"voucher",
 			},
 		)
 		self.assertEqual(views.KEYS["fact"], ("known", "value"))
@@ -203,6 +204,7 @@ class RowViewTest(TestCase):
 		)
 		self.assertEqual(value["actions"], ["post", "hold", "draft"])
 		self.assertEqual((value["held"], value["hold_note"], value["reserved_by"]), (False, "", ""))
+		self.assertEqual(value["reserved_doctype"], "")
 		self.assertEqual((value["payment_service"], value["service_fee"]), (False, False))
 		self.assertEqual(
 			[field["fieldname"] for field in value["fields"]], list(bank_transaction_fields.VALUE_FIELDS)
@@ -250,6 +252,13 @@ class RowViewTest(TestCase):
 			data.row(reserved_by="ACC-PAY-2027-00009"), account=data.GIRO, proposal=False, duplicate=False
 		)
 		self.assertEqual((reserved["state"], reserved["reserved_by"]), ("reserved", "ACC-PAY-2027-00009"))
+		typed = views.row_view(
+			data.row(reserved_by="ACC-PAY-2027-00009", reserved_doctype="Payment Entry"),
+			account=data.GIRO,
+			proposal=False,
+			duplicate=False,
+		)
+		self.assertEqual(typed["reserved_doctype"], "Payment Entry")
 		duplicate = views.row_view(data.row(), account=data.GIRO, proposal=False, duplicate=True)
 		self.assertEqual(
 			(duplicate["possible_duplicate"], duplicate["actions"]), (True, ["settle_duplicate"])
@@ -399,6 +408,41 @@ class RowVersionTest(TestCase):
 		)
 		keys_of("detail", value, self)
 		self.assertEqual(value["row_version"], "2027-01-14 10:00:00.000001")
+		self.assertEqual(value["vouchers"], [])
+
+	def test_the_detail_lists_the_vouchers_reconciled_with_the_row(self):
+		value = views.detail_view(
+			data.row(unallocated=0),
+			account=data.GIRO,
+			ranked=(),
+			notes=(),
+			settings=SETTINGS,
+			proposal=False,
+			duplicate=False,
+			vouchers=[
+				("Payment Entry", "ACC-PAY-2027-00005", 1000.0, False),
+				("Journal Entry", "ACC-JV-2027-00001", 190.0, True),
+			],
+		)
+		keys_of("detail", value, self)
+		json.dumps(value)
+		self.assertEqual(
+			value["vouchers"],
+			[
+				{
+					"doctype": "Payment Entry",
+					"name": "ACC-PAY-2027-00005",
+					"amount": "1000.00",
+					"created_here": False,
+				},
+				{
+					"doctype": "Journal Entry",
+					"name": "ACC-JV-2027-00001",
+					"amount": "190.00",
+					"created_here": True,
+				},
+			],
+		)
 
 
 class PreviewTest(TestCase):

@@ -4,7 +4,7 @@ The Frappe app `bankbote` brings a desk page on which a person works through the
 
 How the candidates are found and ranked, and what the page will render, is in [Reconciliation: candidates, reasons and view models](reconciliation-matching.md).
 
-**State of this version:** the page is a working shell. It shows the header with company, bank account, date range and search, and the empty three panes for the list, the candidates and the preview. The settings of a company and the permission check are complete, and the server reads everything the page needs: the list with its groups, a transaction with its candidates, the preview of every kind of voucher with its checks, and the transit account ([What the workbench reads](#what-the-workbench-reads)). Posting follows in a later version; until then the list says so instead of pretending that nothing is open.
+**State of this version:** the page is a working shell. It shows the header with company, bank account, date range and search, and the empty three panes for the list, the candidates and the preview. The settings of a company and the permission check are complete, and the server reads everything the page needs: the list with its groups, a transaction with its candidates, the preview of every kind of voucher with its checks, and the transit account ([What the workbench reads](#what-the-workbench-reads)), and it books ([What the workbench books and how](#what-the-workbench-books-and-how)). The page uses these methods in a later version; until then the list says so instead of pretending that nothing is open.
 
 ## What it is not
 
@@ -123,7 +123,7 @@ Parameters: `company`, `from_date`, `to_date` (bank dates), optional `bank_accou
 
 ### `GET /api/method/bankbote.reconciliation.api.row`
 
-Parameter: `bank_transaction`. Returns the detail view model with the ranked candidates and their reasons, the kinds of voucher without a candidate, the notes and `row_version`.
+Parameter: `bank_transaction`. Returns the detail view model with the ranked candidates and their reasons, the kinds of voucher without a candidate, the notes, the vouchers already reconciled with it (`vouchers`, each with `created_here`) and `row_version`.
 
 ### `GET /api/method/bankbote.reconciliation.api.preview`
 
@@ -161,7 +161,7 @@ Each method costs a fixed number of database queries, whatever the number of row
 | Method | Queries |
 |---|---|
 | `rows` | 16 (one fewer per party type no row's IBAN belongs to; one more with a payment service account) |
-| `row` | 17 |
+| `row` | 18, plus one for each voucher already reconciled with the row |
 | `preview` | 11 to 12 |
 | `transit` | 4 |
 
@@ -244,6 +244,74 @@ Each starts with `check_access` (read to look; write to confirm and reject). The
 | `…provider_api.rule_draft(decision)` | POST | read | the answer of `rule_draft` above; it changes no bank transaction, and the provider decides who may write rules |
 
 For the list, the detail and the preview, the reading of the site takes the provider as `providers.proposal_lookup()`, a `reading.Proposals`: `reading.NO_PROPOSALS` without a provider the workbench uses (no group "Proposal of a rule"), otherwise available with a look-up that gives the names of the rows with an open proposal, asked in calls of at most 200 names. When a call fails or is refused, the look-up gives no row, so every row is reconciled by hand in this request; the page learns why from `provider_api.proposals`, which then answers `provider_failed` with the notice.
+## What the workbench books and how
+
+Every write is a `POST` to `bankbote.reconciliation.api`, runs as the person who is logged in and starts with `check_access("write", company)`: a person who has only the role `Bankbote` is refused everywhere. Beyond that, the rights of the voucher's DocType apply to the person, because the voucher is inserted, submitted and cancelled as the person (create, submit and cancel on Payment Entry or Journal Entry, cancel on Bank Transaction to settle a duplicate). A permission Frappe or ERPNext refuses is an exception (403); every other refusal is a normal answer `{"ok": false, "reason": "<code>", "message": "<translated sentence>"}`. Posting is `bankbote/reconciliation/posting.py`.
+
+### What is booked
+
+| `kind` | Voucher | Built and reconciled with |
+|---|---|---|
+| `assign_voucher` | none; the posted voucher is linked | ERPNext's `reconcile_vouchers`, which checks write on the row and the voucher |
+| `pay_invoices` | Payment Entry, Receive or Pay, of one party | built by the workbench: bank against the party's account, one reference per invoice with at most its outstanding amount, the rest unallocated credit of the party; `insert`, `submit`, then `reconcile_vouchers` |
+| `bank_entry`, `bank_fee`, `transfer_leg` | Journal Entry, type Bank Entry, over the unallocated amount of the row | built by the workbench from the lines of the preview: bank against the chosen account, the fee account or the transit account; a line on an income or expense account gets the company's cost center; `insert`, `submit`, then `reconcile_vouchers` |
+
+Every voucher the workbench creates:
+
+- is posted on the **bank date** of the row, never another date; each leg of a transfer on its own bank date;
+- names the row as its reference (`reference_no` of a Payment Entry, `cheque_no` of a Journal Entry) and the bank date as reference date (`reference_date`, `cheque_date`);
+- has the remark `Bank reconciliation, bank transaction <row>` in the language of the person who posts (German: `Bankabgleich, Banktransaktion <row>`), followed by `: <remark>` when the person adds one to a bank entry; the remark is kept as written (`custom_remarks` of a Payment Entry, `custom_remark` of a Journal Entry);
+- has no tax line, no deduction and no early payment discount: an expense with input tax is entered in ERPNext as a paid purchase invoice and assigned. The deductions of a payment come from the adjustments of the allocation, which the workbench does not add today; that is where an early payment discount will be booked;
+- never sets `created_from_bank_transaction`, a field another app may add.
+
+The workbench does not use ERPNext's `get_payment_entry`, which posts on today, allocates the outstanding amount of an invoice even when the payment is smaller or larger, and deducts an early payment discount on its own when the reference date lies in the discount period. Nor does it use `create_bank_entry_and_reconcile`, which writes the bank transaction's description as the remark and builds its lines from the caller's entries.
+
+### Exactly what was shown
+
+`post(bank_transaction, kind, choice, preview_digest, row_version)`:
+
+1. locks the row with `SELECT … FOR UPDATE` and reads it again;
+2. refuses `row_changed` when its `modified` is not `row_version`, the version the detail showed;
+3. builds the preview anew under the lock and refuses `preview_changed` when its digest is not `preview_digest`, and with the reason of the first failed check (`row_held`, `accounts_frozen`, …) when a check fails;
+4. creates, submits and reconciles the voucher;
+5. reads back the voucher and the row and compares them exactly with the preview: date, reference, reference date, remark, the General Ledger lines of the voucher by account and party, the references and the unallocated amount of a payment, no taxes and no deductions, and the amount the row received; any difference is refused as `readback_mismatch`;
+6. calls `posting.after_post(bank_transaction, result, shown)`, which does nothing here and where the provider of rule proposals connects; if it raises, the posting is refused as `after_post_failed`.
+
+Steps 4 to 6 run in a savepoint: a refusal or an error rolls back the voucher and everything ERPNext changed, and drops the callbacks and messages ERPNext queued meanwhile. A validation error of ERPNext is refused as `erpnext_refused` with ERPNext's message. Answer: `{"ok": true, "voucher": {"doctype", "name"}, "row": <detail after>}`.
+
+**Two people on one row:** the second posting presents a `row_version` that no longer matches and is refused; nothing is posted twice. ERPNext's own check that a row is "already fully reconciled" (`bank_transaction.py:161-162`) stays as the last lock and is refused as `erpnext_refused`, with everything rolled back.
+
+**Periods:** the posting date is always the bank date. A date in a frozen or closed period is refused with the reason, by the same three locks ERPNext applies: the company's freezing date, the last Period Closing Voucher and a closed Accounting Period ([assumptions](app.md#what-the-reconciliation-workbench-assumes-about-erpnext)).
+
+`post_many(items)` takes at most 100 items of the same shape as `post` and answers `{"ok": true, "results": [{bank_transaction, ok, voucher | reason + message}, …]}`; each item is checked and posted on its own, in its own savepoint, and an item the person may not post is `not_permitted`.
+
+| `reason` of a write | When |
+|---|---|
+| `row_changed`, `preview_changed` | see above |
+| `row_held`, `row_reserved`, `row_duplicate`, `row_reconciled`, `accounts_frozen`, `books_closed`, `accounting_period_closed`, `foreign_currency` | a failed check |
+| every refusal of the preview | the choice cannot be shown any more |
+| `readback_mismatch`, `after_post_failed`, `erpnext_refused` | see above |
+| `too_many`, `not_permitted` | `post_many` |
+| `not_linked`, `reason_missing`, `mode_not_possible` | undo |
+| `no_draft_of_an_assignment` | draft |
+| `note_missing`, `already_held`, `not_held` | hold and release |
+| `invalid_decision`, `not_a_possible_duplicate`, `duplicate_reconciled` | settle a duplicate |
+
+### Undo
+
+`GET undo_options(bank_transaction, voucher_doctype, voucher_name)` → `{"ok": true, "modes", "reversal_date", "created_here"}`; `POST undo(bank_transaction, voucher_doctype, voucher_name, mode, reason)` → `{"ok": true, "row", "reversal_date"}`.
+
+- **Created here** means: the voucher names the row as its reference and its remark begins with the workbench's remark in English or in a language the app translates. ERPNext's reconciliation type of the link ("Voucher Created" or "Matched") is never relied on, because another app may store every link as "Matched".
+- A voucher created here offers only `cancel`: it is cancelled explicitly with `Document.cancel()`, and ERPNext removes it from the row when it is cancelled (`accounts_controller.py:2301`).
+- A voucher reconciled outside the workbench, or assigned in it, offers `cancel` and `unlink`, and the person chooses: unlinking removes the link from the row and keeps the voucher, with its clearance date removed.
+- `cancel` is offered only to a person who may cancel the voucher. The **reversal date** is the posting date of the voucher, or today when ERPNext's immutable ledger is enabled; a reversal date in a frozen or closed period is refused with the reason.
+- The reason is required and stays as a comment on the voucher. Afterwards the row is open again.
+
+### Drafts, holds and duplicates
+
+- `draft(bank_transaction, kind, choice)` → `{"ok": true, "doctype", "name"}`: the voucher of the kind as a draft, with the row as its reference, the bank date and the remark; the page opens it in the full form. The draft **reserves** the row until it is submitted (then it is the first candidate, "names this bank transaction") or deleted. `bank_entry` with an empty choice drafts a Bank Entry with only the line on the bank's ledger account over the unallocated amount, for the person to complete; ERPNext checks the balance of a Journal Entry only on submit. A draft is made also in a closed period, because the person can change the date in the form; a held, reserved or duplicate row is refused. `assign_voucher` cannot be drafted.
+- `hold(bank_transaction, note)` assigns the row to the person with Frappe's own assignment (a ToDo) with the note; `release(bank_transaction)` closes every open assignment on it. No field of the app.
+- `settle_duplicate(bank_transaction, decision)`: `is_duplicate` cancels the row, which ERPNext offers for a Bank Transaction and which takes it out of every list, with a comment that names its twins; it needs the right to cancel bank transactions (Accounts Manager; Accounts User has none) and a row without any voucher. The answer is `{"ok": true, "row": null}`, because a cancelled row has no detail. `not_a_duplicate` tags the row `Not a duplicate`, Frappe's own mark that anyone sees in the desk and can remove to flag the row again, with a comment that names the twins; a tagged row no longer counts as a duplicate of anything.
 
 ## How it is built
 
@@ -252,8 +320,8 @@ For the list, the detail and the preview, the reading of the site takes the prov
 | Frappe module "Bankbote Reconciliation" (*Abgleich*) | `bankbote/bankbote_reconciliation/`: only the DocType and the page |
 | DocType Reconciliation Settings | `bankbote/bankbote_reconciliation/doctype/reconciliation_settings/`, with the form script that filters the account fields |
 | Page `reconciliation-workbench` | `bankbote/bankbote_reconciliation/page/reconciliation_workbench/`; it loads the bundle with `frappe.require` |
-| Logic | the Python package `bankbote/reconciliation/`: `settings.py` (the rules) and `header.py` (the header, with the masking of `facts.py`) and the matching modules without a Frappe import and covered to 100% by the tests without a bench; `reading.py` reads the site; `api.py` with `check_access` and the methods of the page |
 | Rule proposals | `provider_contract.py` without a Frappe import (which provider, the shapes of interface 1, `shown`), `providers.py` (the hook, the calls, `after_post`, `proposal_lookup`) and `provider_api.py` (the methods of the page), see [Rule proposals](#rule-proposals) |
+| Logic | the Python package `bankbote/reconciliation/`: `settings.py` (the rules) and `header.py` (the header, with the masking of `facts.py`) and the matching modules without a Frappe import and covered to 100% by the tests without a bench; `reading.py` reads the site, `posting.py` books; `api.py` with `check_access` and the methods of the page |
 | Vue components | `bankbote/public/js/reconciliation_workbench/`: `reconciliation_workbench.bundle.js` mounts `Workbench.vue`; the header, the list (`RowList.vue`), the detail (`RowDetail.vue`) and the preview (`VoucherPreview.vue`) are components of their own that read one store (`store.js`) |
 
 The components are Vue 3 single-file components that Frappe's own build compiles into an app bundle, as it does for its form and workflow builders: `bench build --app bankbote` writes `sites/assets/bankbote/dist/js/reconciliation_workbench.bundle.<hash>.js` with the styles of the components in front. Vue comes with Frappe; the app has no `package.json` and adds no dependency. After updating the app, `bench build --app bankbote` (which `bench update` runs) brings the new bundle; `bench migrate` alone does not.
@@ -278,5 +346,6 @@ The module adds no field to an ERPNext document, no hook on ERPNext documents, n
 | List with groups, counts, paging, search, provider of proposals, notes; reserved, held, partly reconciled and duplicate rows; known and unknown facts; candidates of every kind; IBANs of the payment service learnt from pairs; every kind of preview, its refusals and checks, the three period locks; a preview writes nothing; transit balance and open legs; a person restricted to one company; the service user; queries per list | `test_reconciliation_reading.py` in a site, with a company with a full chart of accounts (`tests/reconciliation_site.py`) |
 | Rule proposals: which provider is used, the notices, every shape of interface 1, the limits of `shown`, calls of 200 names | `test_reconciliation_provider_contract.py` without a bench (`provider_contract.py`, covered to 100%) |
 | Rule proposals in a site: no provider, interface 1, an older and a newer interface, two providers, `describe` failing, a call failing or answering without its shape, refusals passed on, a failed write rolled back, `record_manual` rolling the booking back, `record_undo` with the reason, only when the provider offers it and rolling the undo back, several invoices paid sent as the list of their indexes, calls of 200 names, the service user refused | `test_reconciliation_providers.py` with a fake provider (`reconciliation_fake_provider.py`) registered under the hook through `patch_hooks` |
+| Every kind of voucher with date, reference, remark (also in German), lines and allocations; capping and unallocated credit; partial payment; no early payment discount; transfer legs on their own dates; a partly reconciled row; every refusal; two people on one row; ERPNext's own guard; a voucher other than the preview rolled back; the hook after posting; the rights of the voucher's DocType; `post_many`; undo by cancelling and unlinking, with an immutable ledger, in a closed period, with a link stored as "Matched"; the vouchers of a row; drafts, holds and duplicates | `test_reconciliation_posting.py` in a site |
 
 What no test checks yet: how the page looks and behaves in a browser. There is no browser test in the CI; adding one would be a new dependency.

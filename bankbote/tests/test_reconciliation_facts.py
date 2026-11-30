@@ -73,7 +73,7 @@ class BankRowTest(TestCase):
 		):
 			with self.subTest(name=name):
 				self.assertIs(getattr(row, name), UNKNOWN)
-		self.assertEqual((row.reserved_by, row.hold_note), ("", None))
+		self.assertEqual((row.reserved_by, row.reserved_doctype, row.hold_note), ("", "", None))
 
 	def test_a_field_of_the_app_is_unknown_when_the_site_does_not_have_it(self):
 		row = data.row(fields=(("bankbote_end_to_end_id", ""), ("bankbote_purpose_code", "SALA")))
