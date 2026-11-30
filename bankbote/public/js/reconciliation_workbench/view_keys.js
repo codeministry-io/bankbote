@@ -5,7 +5,7 @@
 
 // The view models of bankbote/reconciliation/views.py, by the name views.KEYS gives them.
 export const VIEW_KEYS = {
-	list: ["groups", "rows", "notes"],
+	list: ["groups", "rows", "notes", "total"],
 	group: ["code", "label", "count"],
 	row: [
 		"name",
@@ -35,7 +35,7 @@ export const VIEW_KEYS = {
 		"actions",
 	],
 	fact: ["known", "value"],
-	field: ["fieldname", "label", "value"],
+	field: ["fieldname", "label", "value", "kind"],
 	sentence: ["code", "template", "params"],
 	candidate: [
 		"rank",
@@ -48,9 +48,12 @@ export const VIEW_KEYS = {
 		"party",
 		"party_name",
 		"reasons",
+		"weak",
+		"closeness",
+		"attachments",
 	],
 	kind: ["code", "label", "available", "suggested", "reason"],
-	detail: ["row", "candidates", "not_unique", "kinds", "notes", "vouchers", "row_version"],
+	detail: ["row", "candidates", "not_unique", "kinds", "notes", "vouchers", "row_version", "group", "shown_count", "more_count"],
 	preview: [
 		"doctype",
 		"voucher_name",
@@ -72,7 +75,8 @@ export const VIEW_KEYS = {
 		"preview_digest",
 	],
 	line: ["account", "debit", "credit", "party"],
-	voucher: ["doctype", "name", "amount", "created_here"],
+	voucher: ["doctype", "name", "amount", "created_here", "attachments"],
+	attachment: ["file_name", "url", "mime_type", "size", "kind"],
 	discount: ["invoice", "amount", "until", "parts"],
 	discount_part: ["account", "tax_accounts", "rate", "net", "tax"],
 	allocation: ["invoice", "outstanding", "allocated", "remainder"],
@@ -83,7 +87,8 @@ export const VIEW_KEYS = {
 
 // The answers of the methods of bankbote.reconciliation.api that are no view model (docs/reconciliation.md).
 export const RESULT_KEYS = {
-	result: ["ok", "message", "voucher", "row", "results", "doctype", "name"],
+	result: ["ok", "message", "voucher", "row", "results", "doctype", "name", "transit_changed"],
+	duplicate: ["ok", "message", "twins", "reason_required", "is_duplicate", "not_a_duplicate"],
 	item: ["bank_transaction", "ok", "voucher", "message"],
 	options: ["ok", "message", "modes", "reversal_date"],
 	context: ["companies", "can_set_up"],

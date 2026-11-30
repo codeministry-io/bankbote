@@ -147,6 +147,11 @@ const store = reactive({
 	last_posted: null,
 	requested: null,
 
+	show_more: false,
+	focused_candidate: null,
+	show_document: false,
+	document_index: 0,
+
 	get bank_accounts() {
 		const company = this.companies.find((company) => company.name === this.company);
 		return company ? company.bank_accounts : [];
@@ -175,6 +180,29 @@ const store = reactive({
 
 	get allows() {
 		return this.detail ? this.detail.row.actions : [];
+	},
+
+	// The candidates on screen: as many as the server shows at once, the rest after "More".
+	get visible_candidates() {
+		if (!this.detail) return [];
+		const candidates = this.detail.candidates;
+		return this.show_more ? candidates : candidates.slice(0, this.detail.shown_count);
+	},
+
+	// Whose document the document pane shows: the candidate the person chose or pointed at last, otherwise the
+	// first voucher already reconciled with the row, otherwise the first candidate.
+	get document_owner() {
+		if (!this.detail) return null;
+		const candidate = this.detail.candidates.find((candidate) => candidate.name === this.focused_candidate);
+		if (candidate) return candidate;
+		const voucher = this.detail.vouchers.find((voucher) => voucher.name === this.focused_candidate);
+		if (voucher) return voucher;
+		if (this.detail.vouchers.length) return this.detail.vouchers[0];
+		return this.detail.candidates[0] || null;
+	},
+
+	get documents() {
+		return this.document_owner ? this.document_owner.attachments : [];
 	},
 
 	async load() {
@@ -324,6 +352,22 @@ const store = reactive({
 		this.clear_detail();
 	},
 
+	// A row that is no longer in the group on screen, such as one reconciled meanwhile, leaves the list.
+	drop_if_moved(name, group) {
+		if (!this.list || group === undefined || group === this.group) return;
+		this.list.rows = this.list.rows.filter((row) => row.name !== name);
+	},
+
+	point_at(candidate) {
+		this.focused_candidate = candidate.name;
+		this.document_index = 0;
+	},
+
+	next_document() {
+		if (!this.documents.length) return false;
+		this.document_index = (this.document_index + 1) % this.documents.length;
+	},
+
 	// After a click on a button of the page the keys belong to the list or the row again.
 	focus_pane() {
 		this.focus_request += 1;
@@ -370,12 +414,16 @@ const store = reactive({
 		this.focus = focus;
 		this.clear_choice();
 		this.proposal = null;
+		this.show_more = false;
+		this.focused_candidate = null;
+		this.document_index = 0;
 		this.detail_state = "loading";
 		try {
 			const detail = await read("row", { bank_transaction: name });
 			if (this.selected !== name) return;
 			this.detail = detail;
 			this.detail_state = "ready";
+			this.drop_if_moved(name, detail.group);
 			if (detail.row.state === "proposal" && this.provider.available) this.load_proposal(name);
 			this.preview_suggestion();
 		} catch (error) {
@@ -458,6 +506,7 @@ const store = reactive({
 	},
 
 	choose_candidate(candidate) {
+		this.point_at(candidate);
 		if (!this.allows.includes("post")) return;
 		if (candidate.kind === "invoice") return this.toggle_invoice(candidate);
 		this.invoices = [];
@@ -542,8 +591,9 @@ const store = reactive({
 		try {
 			const result = await request;
 			if (result.ok) {
-				// What a write changed on the transit account shows at once.
-				this.load_transit();
+				// What a write changed on the transit account shows at once; an answer without the flag is read
+				// as a change.
+				if (result.transit_changed !== false) this.load_transit();
 				return result;
 			}
 			this.refusal = result;
@@ -580,24 +630,22 @@ const store = reactive({
 		this.choose_undo_voucher(vouchers[0]);
 	},
 
-	// The rows this one duplicates are named in the question, as far as the person may read them.
+	// The question before a row is cancelled as a duplicate: the server's sentences and the rows it duplicates,
+	// or the page's own sentence when the server cannot answer.
 	async start_duplicate_form() {
-		this.form = { type: "duplicate", twins: [] };
+		this.form = { type: "duplicate", twins: [], text: null, other: null, reason_required: true };
 		const form = this.form;
-		const row = this.detail.row;
-		if (!row.transaction_id.known) return;
 		try {
-			const found = await frappe.db.get_list("Bank Transaction", {
-				filters: {
-					bank_account: row.bank_account,
-					transaction_id: row.transaction_id.value,
-					docstatus: 1,
-					name: ["!=", row.name],
-				},
-				fields: ["name"],
-				limit: 5,
-			});
-			if (this.form === form) form.twins = (found || []).map((twin) => twin.name);
+			const duplicate = await read("duplicate_options", { bank_transaction: this.selected });
+			if (this.form !== form) return;
+			if (!duplicate.ok) {
+				form.refused = duplicate.message;
+				return;
+			}
+			form.twins = duplicate.twins;
+			form.text = duplicate.is_duplicate;
+			form.other = duplicate.not_a_duplicate;
+			form.reason_required = duplicate.reason_required;
 		} catch (error) {
 			form.twins = [];
 		}
@@ -651,7 +699,7 @@ const store = reactive({
 	async release() {
 		const name = this.selected;
 		const result = await this.call_write("release", { bank_transaction: name });
-		if (result) this.updated(name);
+		if (result) this.updated(name, result.row);
 	},
 
 	// "is_duplicate" cancels the row and needs the reason; "not_a_duplicate" only marks it.
@@ -664,13 +712,18 @@ const store = reactive({
 		});
 		if (!result) return false;
 		// A row settled as a duplicate is cancelled and has no detail any more; the list moves on.
-		if (result.row) this.updated(name);
+		if (result.row) this.updated(name, result.row);
 		else this.after_done(name);
 		return true;
 	},
 
 	// A row that stays open stays selected, also when it moved to another group, and the list is usable again.
-	updated(name) {
+	updated(name, detail = null) {
+		// The row's group in the answer, where the server gives it, is opened with the row in it.
+		if (detail && detail.group) {
+			this.group = detail.group;
+			this.collapsed = false;
+		}
 		this.load_rows({ start: 0, keep: name, force: true });
 	},
 

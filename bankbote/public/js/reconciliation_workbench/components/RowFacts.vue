@@ -1,10 +1,13 @@
 <template>
 	<div class="bankbote-facts">
 		<div class="bankbote-facts-head">
-			<span class="bankbote-muted">{{ date_text(row.date) }}</span>
-			<strong class="bankbote-amount" :class="row.direction">
+			<span class="bankbote-direction" :class="row.direction">
+				{{ row.direction === "in" ? __("Money in") : __("Money out") }}
+			</span>
+			<strong class="bankbote-amount bankbote-big" :class="row.direction">
 				{{ signed_money(row.amount, row.currency, row.direction) }}
 			</strong>
+			<span class="bankbote-date">{{ date_text(row.date) }}</span>
 			<strong>{{ fact_text(row.counterparty) }}</strong>
 			<span class="bankbote-chip">{{ __(row.state_label) }}</span>
 			<span v-if="row.possible_duplicate" class="bankbote-chip danger">{{ __("Possible duplicate") }}</span>
@@ -13,11 +16,24 @@
 		</div>
 		<dl class="bankbote-fact-list">
 			<dt>{{ __("Description") }}</dt>
-			<dd :class="{ unknown: !is_known(row.description) }">{{ fact_text(row.description) }}</dd>
+			<dd :class="{ unknown: !is_known(row.description) }">
+				<template v-if="is_known(row.description)">
+					<component :is="piece.hit ? 'mark' : 'span'" v-for="(piece, index) in pieces(row.description.value)" :key="index">{{ piece.text }}</component>
+				</template>
+				<template v-else>{{ fact_text(row.description) }}</template>
+			</dd>
 			<dt>{{ __("Reference") }}</dt>
-			<dd :class="{ unknown: !is_known(row.reference) }">{{ fact_text(row.reference) }}</dd>
+			<dd :class="{ unknown: !is_known(row.reference) }">
+				<template v-if="is_known(row.reference)">
+					<component :is="piece.hit ? 'mark' : 'span'" v-for="(piece, index) in pieces(row.reference.value)" :key="index">{{ piece.text }}</component>
+				</template>
+				<template v-else>{{ fact_text(row.reference) }}</template>
+			</dd>
 			<dt>{{ __("IBAN") }}</dt>
-			<dd :class="{ unknown: !is_known(row.iban) }">{{ fact_text(row.iban) }}</dd>
+			<dd class="bankbote-iban" :class="{ unknown: !is_known(row.iban) }">
+				<mark v-if="iban_found && is_known(row.iban)">{{ row.iban.value }}</mark>
+				<template v-else>{{ fact_text(row.iban) }}</template>
+			</dd>
 			<dt>{{ __("Bank Account") }}</dt>
 			<dd>{{ row.bank_account }}</dd>
 			<template v-if="row.state === 'partly'">
@@ -50,6 +66,14 @@
 						</a>
 						{{ money(voucher.amount, row.currency) }}
 						<span v-if="voucher.created_here" class="bankbote-muted">{{ __("created here") }}</span>
+						<button
+							v-if="voucher.attachments.length"
+							type="button"
+							class="btn btn-link btn-xs"
+							@click="show_document(voucher)"
+						>
+							{{ __("Show the document") }}
+						</button>
 					</div>
 				</dd>
 			</template>
@@ -63,7 +87,9 @@
 				<dd :class="{ unknown: !is_known(row.transaction_type) }">{{ fact_text(row.transaction_type) }}</dd>
 				<template v-for="field in row.fields" :key="field.fieldname">
 					<dt>{{ __(field.label) }}</dt>
-					<dd :class="{ unknown: !is_known(field.value) }">{{ fact_text(field.value) }}</dd>
+					<dd :class="{ unknown: !is_known(field.value) }">
+						{{ field.kind === "amount" && is_known(field.value) ? money(field.value.value, row.currency) : fact_text(field.value) }}
+					</dd>
 				</template>
 			</dl>
 		</details>
@@ -72,11 +98,33 @@
 
 <script setup>
 import { computed } from "vue";
+import { useStore } from "../store.js";
+import { found_texts, marked_pieces, names_iban } from "../evidence.js";
 import { date_text, fact_text, is_known, money, signed_money } from "../format.js";
 
 const props = defineProps({ detail: { type: Object, required: true } });
 
 const row = computed(() => props.detail.row);
+
+// The bank text marks what the candidate in view was found by: the one chosen or pointed at, otherwise those of
+// the first rank.
+const store = useStore();
+const in_view = computed(() => {
+	const candidates = props.detail.candidates;
+	const pointed = candidates.filter((candidate) => candidate.name === store.focused_candidate);
+	return pointed.length ? pointed : candidates.filter((candidate) => candidate.rank === 1);
+});
+const needles = computed(() => in_view.value.flatMap((candidate) => found_texts(candidate.reasons)));
+const iban_found = computed(() => in_view.value.some((candidate) => names_iban(candidate.reasons)));
+
+function show_document(voucher) {
+	store.point_at(voucher);
+	store.show_document = true;
+}
+
+function pieces(text) {
+	return marked_pieces(text, needles.value);
+}
 const link = computed(() => frappe.utils.get_form_link("Bank Transaction", props.detail.row.name));
 const suggested_party = computed(() => party_text(props.detail.row));
 
@@ -96,8 +144,36 @@ function party_text(row) {
 	color: var(--heading-color);
 }
 
-.bankbote-facts-head .bankbote-amount {
-	font-size: var(--text-lg);
+.bankbote-big {
+	font-size: var(--text-xl, 1.25rem);
+	font-variant-numeric: tabular-nums;
+}
+
+.bankbote-direction {
+	padding: 0 6px;
+	border-radius: var(--border-radius-full);
+	font-size: var(--text-xs);
+	font-weight: var(--weight-medium);
+	background: var(--subtle-fg);
+	color: var(--text-color);
+}
+
+.bankbote-direction.in {
+	background: var(--alert-bg-success);
+	color: var(--alert-text-success);
+}
+
+.bankbote-iban {
+	white-space: nowrap;
+	font-variant-numeric: tabular-nums;
+	letter-spacing: 0.02em;
+}
+
+.bankbote-facts mark {
+	padding: 0 2px;
+	border-radius: 3px;
+	background: var(--alert-bg-warning);
+	color: var(--alert-text-warning);
 }
 
 .bankbote-open {

@@ -6,6 +6,9 @@
 		</div>
 		<p v-else-if="!store.list" class="bankbote-empty">{{ __("Loading the bank transactions…") }}</p>
 		<template v-else>
+			<p v-if="store.list.total" class="bankbote-muted bankbote-total">
+				{{ __("{0} bank transactions in this date range", [store.list.total]) }}
+			</p>
 			<p v-for="sentence in store.list.notes" :key="sentence.code" class="bankbote-notice" role="note">
 				{{ sentence_text(sentence) }}
 			</p>

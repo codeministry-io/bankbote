@@ -1,0 +1,77 @@
+// The evidence of a candidate as four marks in a fixed order, each lit when the server gave a reason of its
+// kind: the number in the text, the exact amount, the IBAN of the party, the date. The marks only sort the
+// server's reasons for the eye; which reasons there are, and the ranking, are the server's.
+const MARKS = [
+	{
+		code: "number",
+		short: () => __("No."),
+		label: () => __("Number in the text"),
+		reasons: ["voucher_names_row", "invoice_number_in_text", "reference_matches", "service_reference_in_text"],
+	},
+	{
+		code: "amount",
+		short: () => __("Amt."),
+		label: () => __("Exact amount"),
+		reasons: ["amount_equals_outstanding", "amount_equals_document"],
+	},
+	{
+		code: "iban",
+		short: () => __("IBAN"),
+		label: () => __("IBAN of the party"),
+		reasons: ["party_iban", "own_account_iban"],
+	},
+	{
+		code: "date",
+		short: () => __("Date"),
+		label: () => __("Date fits"),
+		reasons: ["within_payment_terms", "within_transfer_window"],
+	},
+];
+
+export function evidence_marks(reasons) {
+	const codes = new Set(reasons.map((sentence) => sentence.code));
+	return MARKS.map((mark) => ({
+		code: mark.code,
+		short: mark.short(),
+		label: mark.label(),
+		on: mark.reasons.some((code) => codes.has(code)),
+	}));
+}
+
+// The texts a candidate was found by, to mark them in the bank text: the numbers and references of its reasons.
+export function found_texts(reasons) {
+	const texts = [];
+	for (const sentence of reasons) {
+		for (const key of ["number", "reference"]) {
+			if (sentence.params && sentence.params[key]) texts.push(sentence.params[key]);
+		}
+	}
+	return texts;
+}
+
+export function names_iban(reasons) {
+	return reasons.some((sentence) => ["party_iban", "own_account_iban"].includes(sentence.code));
+}
+
+// Built from a text, because Frappe's build target knows no Unicode classes in regular expression literals.
+const TOKEN = new RegExp("[\\p{L}\\p{N}]+", "gu");
+
+// Pieces of a text with the found numbers marked. A number is found as its runs of letters and digits in the
+// same order with anything else between them, as the server looks for it (docs/reconciliation-matching.md).
+export function marked_pieces(text, needles) {
+	const patterns = needles
+		.map((needle) => (String(needle).match(TOKEN) || []).map((token) => token.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")))
+		.filter((tokens) => tokens.length)
+		.map((tokens) => `(?<![\\p{L}\\p{N}])${tokens.join("[^\\p{L}\\p{N}]+")}(?![\\p{L}\\p{N}])`);
+	if (!text || !patterns.length) return [{ text: text || "", hit: false }];
+	const pattern = new RegExp(patterns.join("|"), "giu");
+	const pieces = [];
+	let last = 0;
+	for (const match of text.matchAll(pattern)) {
+		if (match.index > last) pieces.push({ text: text.slice(last, match.index), hit: false });
+		pieces.push({ text: match[0], hit: true });
+		last = match.index + match[0].length;
+	}
+	if (last < text.length) pieces.push({ text: text.slice(last), hit: false });
+	return pieces;
+}

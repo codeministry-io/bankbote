@@ -34,7 +34,14 @@
 		</template>
 
 		<template v-if="form.type === 'duplicate'">
+			<p v-if="form.refused" class="bankbote-refusal">{{ form.refused }}</p>
 			<p class="bankbote-warning">{{ duplicate_text }}</p>
+			<p v-if="form.other" class="bankbote-muted">
+				{{ form.other }}
+				<button type="button" class="btn btn-link btn-xs" @click="store.settle_duplicate('not_a_duplicate')">
+					{{ __("Not a duplicate") }}
+				</button>
+			</p>
 		</template>
 
 		<DeskControl
@@ -102,10 +109,12 @@ const submit_label = computed(
 );
 // Cancelling cannot be undone on this page, so the question says what happens and to which rows.
 const duplicate_text = computed(() =>
-	store.form.twins && store.form.twins.length
+	store.form.text
+		? store.form.text
+		: store.form.twins && store.form.twins.length
 		? __(
 				"This bank transaction will be cancelled as a duplicate of {0}. A cancelled bank transaction cannot be restored on this page.",
-				[store.form.twins.join(", ")]
+				[store.form.twins.map((twin) => (typeof twin === "string" ? twin : twin.name)).join(", ")]
 		  )
 		: __(
 				"This bank transaction will be cancelled as a duplicate of another bank transaction of this account with the same transaction ID. A cancelled bank transaction cannot be restored on this page."
@@ -131,7 +140,7 @@ function submit() {
 async function submit_with(entered) {
 	const reason = (entered || "").trim();
 	missing.value = "";
-	if (!reason) {
+	if (!reason && !(store.form.type === "duplicate" && store.form.reason_required === false)) {
 		missing.value = store.form.type === "hold" ? __("Write a note for the others.") : __("Give a reason.");
 		return;
 	}

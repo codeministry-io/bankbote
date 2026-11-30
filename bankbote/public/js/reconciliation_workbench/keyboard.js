@@ -29,6 +29,8 @@ function keys() {
 		{ shortcuts: ["d"], typed: ["d"], description: __("Open as draft"), run: (page) => page.kind("draft") },
 		{ shortcuts: ["z"], typed: ["z"], description: __("Put on hold (with a note)"), run: (page) => page.action("hold") },
 		{ shortcuts: ["u"], typed: ["u"], description: __("Undo (with a reason)"), run: (page) => page.action("undo") },
+		{ shortcuts: ["v"], typed: ["v"], description: __("Show the document, or the booking again"), run: (page) => page.document() },
+		{ shortcuts: ["f"], typed: ["f"], description: __("Next file of the document"), run: (page) => page.next_file() },
 		{ shortcuts: ["/"], typed: ["/"], description: __("Search"), run: (page) => page.search() },
 		{ shortcuts: ["escape"], typed: ["Escape"], description: __("Back"), run: (page) => page.back() },
 	];

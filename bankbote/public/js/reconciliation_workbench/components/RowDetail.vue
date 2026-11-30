@@ -34,47 +34,100 @@
 			<p v-if="!detail.candidates.length" class="bankbote-note">
 				{{ __("No candidate fits this bank transaction. Choose a kind of voucher below.") }}
 			</p>
-			<ol v-else class="bankbote-candidates">
-				<li
-					v-for="(candidate, index) in detail.candidates"
-					:key="candidate.doctype + candidate.name"
-					class="bankbote-candidate"
-					:class="{ chosen: is_chosen(candidate) }"
+			<template v-else>
+				<div class="bankbote-candidate-legend" aria-hidden="true">
+					<span></span>
+					<span>{{ __("Evidence") }}</span>
+					<span>{{ __("Document and party") }}</span>
+					<span class="number">{{ __("Amount") }}</span>
+				</div>
+				<ol class="bankbote-candidates">
+					<li
+						v-for="(candidate, index) in store.visible_candidates"
+						:key="candidate.doctype + candidate.name"
+						class="bankbote-candidate"
+						:class="{
+							chosen: is_chosen(candidate),
+							strongest: is_strongest(candidate),
+							weak: candidate.weak,
+							pointed: store.focused_candidate === candidate.name,
+						}"
+						@mouseenter="store.point_at(candidate)"
+					>
+						<label class="bankbote-candidate-line">
+							<span class="bankbote-pick">
+								<input
+									:type="candidate.kind === 'invoice' ? 'checkbox' : 'radio'"
+									name="bankbote-candidate"
+									tabindex="-1"
+									:checked="is_chosen(candidate)"
+									:disabled="!can_post"
+									@change="store.choose_candidate(candidate)"
+								/>
+								<kbd v-if="index < 9" class="bankbote-key">{{ index + 1 }}</kbd>
+							</span>
+							<span class="bankbote-marks" :title="__('Reasons: {0}', [reasons_text(candidate)])">
+								<span
+									v-for="mark in marks(candidate)"
+									:key="mark.code"
+									class="bankbote-evidence"
+									:class="{ on: mark.on }"
+									:aria-label="mark.on ? mark.label : __('{0}: no', [mark.label])"
+								>{{ mark.short }}</span>
+							</span>
+							<span class="bankbote-candidate-main">
+								<a :href="link(candidate)" target="_blank" rel="noopener" @click.stop>{{ candidate.name }}</a>
+								<span class="bankbote-party">{{ party_of(candidate) }}</span>
+							</span>
+							<span class="number bankbote-amount">{{ money(candidate.amount, detail.row.currency) }}</span>
+							<span class="bankbote-candidate-meta">
+								<span>{{ __(candidate.doctype) }}</span>
+								<span class="bankbote-date">{{ date_text(candidate.date) }}</span>
+								<span v-if="days_text(candidate.closeness)" :title="__('Days between the bank date and the date of the document')">
+									{{ days_text(candidate.closeness) }}
+								</span>
+								<span v-if="!candidate.unique" class="bankbote-chip warning">{{ __("Not unique") }}</span>
+								<button
+									v-if="candidate.attachments.length"
+									type="button"
+									class="btn btn-link btn-xs bankbote-doc-button"
+									:title="__('Show the document')"
+									:aria-label="__('Show the document')"
+									@click.prevent.stop="show_document(candidate)"
+									v-html="FILE_ICON"
+								></button>
+							</span>
+						</label>
+						<ul v-if="is_chosen(candidate) || store.focused_candidate === candidate.name" class="bankbote-reasons">
+							<li v-for="sentence in candidate.reasons" :key="sentence.code">
+								{{ sentence_text(sentence, detail.row.currency) }}
+							</li>
+						</ul>
+					</li>
+				</ol>
+				<button
+					v-if="detail.more_count && !store.show_more"
+					class="btn btn-link btn-xs"
+					@click="store.show_more = true"
 				>
-					<label class="bankbote-candidate-head">
-						<input
-							:type="candidate.kind === 'invoice' ? 'checkbox' : 'radio'"
-							name="bankbote-candidate"
-							tabindex="-1"
-							:checked="is_chosen(candidate)"
-							:disabled="!can_post"
-							@change="store.choose_candidate(candidate)"
-						/>
-						<kbd v-if="index < 9" class="bankbote-key">{{ index + 1 }}</kbd>
-						<span class="bankbote-rank">{{ __("Rank {0}", [candidate.rank]) }}</span>
-						<span v-if="!candidate.unique" class="bankbote-chip warning">{{ __("Not unique") }}</span>
-						<a :href="link(candidate)" target="_blank" rel="noopener" @click.stop>{{ candidate.name }}</a>
-						<span class="bankbote-muted">{{ __(candidate.doctype) }}</span>
-						<span class="bankbote-party">{{ party_of(candidate) }}</span>
-						<span class="bankbote-muted">{{ date_text(candidate.date) }}</span>
-						<span class="bankbote-amount">
-							<span v-if="candidate.kind === 'invoice'" class="bankbote-muted">{{ __("Outstanding amount") }}</span>
-							{{ money(candidate.amount, detail.row.currency) }}
-						</span>
-					</label>
-					<ul class="bankbote-reasons">
-						<li v-for="sentence in candidate.reasons" :key="sentence.code">✓ {{ sentence_text(sentence, detail.row.currency) }}</li>
-					</ul>
-				</li>
-			</ol>
-			<p v-if="store.invoices.length" class="bankbote-sum" :class="sum_state">
-				{{ __("Sum of the chosen invoices") }}
-				<strong>{{ money(chosen_sum, detail.row.currency) }}</strong>
-				·
-				{{ __("Amount of the bank transaction") }}
-				<strong>{{ money(detail.row.unallocated, detail.row.currency) }}</strong>
-				· <span>{{ sum_text }}</span>
-			</p>
+					{{ __("More ({0})", [detail.more_count]) }}
+				</button>
+			</template>
+			<div v-if="store.invoices.length" class="bankbote-meeting" :class="sum_state">
+				<div>
+					<span class="bankbote-muted">{{ __("Bank transaction") }}</span>
+					<strong class="number">{{ money(detail.row.unallocated, detail.row.currency) }}</strong>
+				</div>
+				<div>
+					<span class="bankbote-muted">{{ __("Chosen invoices") }}</span>
+					<strong class="number">{{ money(chosen_sum, detail.row.currency) }}</strong>
+				</div>
+				<div>
+					<span class="bankbote-muted">{{ __("Difference") }}</span>
+					<strong class="number">{{ sum_state === "equal" ? "0" : money(difference, detail.row.currency) }}</strong>
+				</div>
+				<p>{{ sum_text }}</p>
+			</div>
 
 			<template v-if="detail.kinds.length">
 				<h5 class="bankbote-heading">{{ __("Without a candidate") }}</h5>
@@ -120,7 +173,8 @@ import { computed, nextTick, ref, watch } from "vue";
 import { useStore } from "../store.js";
 import { KIND_KEYS } from "../keyboard.js";
 import { counter_account_df } from "../store.js";
-import { add_amounts, compare_amounts, date_text, money, sentence_text } from "../format.js";
+import { add_amounts, compare_amounts, date_text, money, sentence_text, subtract_amounts } from "../format.js";
+import { evidence_marks } from "../evidence.js";
 import DeskControl from "./DeskControl.vue";
 import ProposalView from "./ProposalView.vue";
 import RowActions from "./RowActions.vue";
@@ -149,6 +203,32 @@ function party_of(candidate) {
 }
 
 const chosen_sum = computed(() => add_amounts(store.invoices.map((invoice) => invoice.amount)));
+const difference = computed(() => subtract_amounts(chosen_sum.value, store.detail.row.unallocated));
+
+// The strongest candidates are those of the first rank that the server does not call weak.
+function is_strongest(candidate) {
+	return candidate.rank === 1 && !candidate.weak;
+}
+
+function marks(candidate) {
+	return evidence_marks(candidate.reasons);
+}
+
+function reasons_text(candidate) {
+	return candidate.reasons.map((sentence) => sentence_text(sentence, store.detail.row.currency)).join("\n");
+}
+
+function days_text(days) {
+	if (days === null || days === undefined) return "";
+	return __("{0} d", [days]);
+}
+
+const FILE_ICON = frappe.utils.icon("file", "sm");
+
+function show_document(candidate) {
+	store.point_at(candidate);
+	store.show_document = true;
+}
 const sum_state = computed(() => {
 	const order = compare_amounts(chosen_sum.value, store.detail.row.unallocated);
 	return order === 0 ? "equal" : order < 0 ? "below" : "above";
@@ -258,34 +338,171 @@ defineExpose({ focus_account: () => account_control.value?.focus() });
 	list-style: none;
 }
 
+/* One line per candidate with the same columns as the legend, so the eye runs down a column. */
+.bankbote-candidate-legend,
+.bankbote-candidate-line {
+	display: grid;
+	grid-template-columns: 2.75rem 8.75rem minmax(0, 1fr) max-content;
+	gap: 0 var(--margin-sm);
+	align-items: baseline;
+}
+
+.bankbote-candidate-line .bankbote-pick,
+.bankbote-candidate-line .bankbote-marks {
+	grid-row: span 2;
+	align-self: center;
+}
+
+.bankbote-candidate-main a {
+	white-space: nowrap;
+}
+
+.bankbote-candidate-main {
+	display: flex;
+	gap: var(--margin-sm);
+	min-width: 0;
+	align-items: baseline;
+}
+
+.bankbote-candidate-meta {
+	grid-column: 3 / span 2;
+	display: flex;
+	flex-wrap: wrap;
+	gap: 0 var(--margin-sm);
+	align-items: center;
+	color: var(--text-muted);
+	font-size: var(--text-xs);
+	font-variant-numeric: tabular-nums;
+}
+
+.bankbote-candidate-legend {
+	padding: 0 var(--padding-sm) 2px;
+	color: var(--text-muted);
+	font-size: var(--text-xs);
+}
+
 .bankbote-candidate {
-	padding: var(--padding-xs) var(--padding-sm);
-	border: 1px solid transparent;
+	border-left: 3px solid transparent;
 	border-radius: var(--border-radius-sm);
 }
 
 .bankbote-candidate + .bankbote-candidate {
-	border-top-color: var(--border-color);
+	margin-top: 2px;
 }
 
-.bankbote-candidate.chosen {
-	border-color: var(--primary-color);
-	background: var(--subtle-accent);
-}
-
-.bankbote-candidate-head {
-	display: flex;
-	flex-wrap: wrap;
-	gap: 2px var(--margin-sm);
-	align-items: baseline;
+.bankbote-candidate-line {
 	margin: 0;
+	padding: 5px var(--padding-sm);
 	font-size: var(--text-sm);
 	font-weight: var(--weight-regular);
 	cursor: pointer;
 }
 
-.bankbote-candidate-head .bankbote-amount {
-	margin-left: auto;
+.bankbote-candidate.strongest {
+	border-left-color: var(--primary-color);
+	background: var(--subtle-accent);
+}
+
+.bankbote-candidate.strongest .bankbote-amount {
+	font-weight: var(--weight-semibold);
+}
+
+.bankbote-candidate.weak {
+	opacity: 0.72;
+}
+
+.bankbote-candidate.pointed {
+	background: var(--fg-hover-color);
+}
+
+.bankbote-candidate.chosen {
+	border-left-color: var(--primary-color);
+	background: var(--subtle-fg);
+	box-shadow: inset 0 0 0 1px var(--primary-color);
+}
+
+.bankbote-pick {
+	display: flex;
+	gap: 4px;
+	align-items: center;
+}
+
+.bankbote-pick input {
+	margin: 0;
+}
+
+.bankbote-marks {
+	display: flex;
+	gap: 3px;
+}
+
+.bankbote-evidence {
+	min-width: 1.6rem;
+	padding: 0 3px;
+	border: 1px dashed var(--border-color);
+	border-radius: var(--border-radius-tiny, 3px);
+	color: var(--text-light, var(--text-muted));
+	font-size: 0.65rem;
+	line-height: 1.4;
+	text-align: center;
+}
+
+.bankbote-evidence.on {
+	border: 1px solid transparent;
+	background: var(--alert-bg-success);
+	color: var(--alert-text-success);
+	font-weight: var(--weight-semibold);
+}
+
+.bankbote-doc-button {
+	padding: 0 2px;
+	line-height: 1;
+}
+
+.bankbote-party {
+	overflow: hidden;
+	white-space: nowrap;
+	text-overflow: ellipsis;
+}
+
+.bankbote-detail .number {
+	text-align: right;
+	white-space: nowrap;
+	font-variant-numeric: tabular-nums;
+}
+
+.bankbote-meeting {
+	display: flex;
+	flex-wrap: wrap;
+	gap: var(--margin-xs) var(--margin-lg);
+	align-items: baseline;
+	margin-top: var(--margin-sm);
+	padding: var(--padding-xs) var(--padding-sm);
+	border-radius: var(--border-radius-sm);
+	background: var(--alert-bg-warning);
+	color: var(--alert-text-warning);
+	font-size: var(--text-sm);
+}
+
+.bankbote-meeting.equal {
+	background: var(--alert-bg-success);
+	color: var(--alert-text-success);
+}
+
+.bankbote-meeting div {
+	display: flex;
+	flex-direction: column;
+}
+
+.bankbote-meeting .bankbote-muted {
+	color: inherit;
+	opacity: 0.8;
+	font-size: var(--text-xs);
+}
+
+.bankbote-meeting p {
+	flex-basis: 100%;
+	margin: 0;
 }
 
 .bankbote-key {
@@ -304,25 +521,11 @@ defineExpose({ focus_account: () => account_control.value?.focus() });
 }
 
 .bankbote-reasons {
-	margin: 2px 0 0 1.75rem;
+	margin: 0 0 4px 3.5rem;
 	padding: 0;
 	list-style: none;
 	color: var(--text-muted);
 	font-size: var(--text-sm);
-}
-
-.bankbote-sum {
-	margin: var(--margin-sm) 0 0;
-	font-size: var(--text-sm);
-}
-
-.bankbote-sum.equal span {
-	color: var(--alert-text-success);
-}
-
-.bankbote-sum.above span,
-.bankbote-sum.below span {
-	color: var(--alert-text-warning);
 }
 
 .bankbote-kinds {
