@@ -42,6 +42,9 @@ public final class RunReportLog {
       if (target.error() != null) {
         LOG.warn("target {}: {}", target.name(), target.error());
       }
+      if (target.note() != null) {
+        LOG.info("target {}: {}", target.name(), target.note());
+      }
       for (AccountReport account : target.accounts()) {
         String line =
             "target {} account {}: found {}, delivered {}, existing {}, pending {}, failed {},"
@@ -105,6 +108,12 @@ public final class RunReportLog {
     }
     return "; denied "
         + details.denied()
+        + ", holds "
+        + details.holds()
+        + ", releases "
+        + details.releases()
+        + ", unresolved releases "
+        + details.unresolvedReleases()
         + ", outside window "
         + details.outsideWindow()
         + ", balance "

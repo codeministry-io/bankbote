@@ -98,6 +98,9 @@ public class DeliveryHealthIndicator implements HealthIndicator {
     if (target.statementMode() != null) {
       details.put("statementMode", target.statementMode());
     }
+    if (target.note() != null) {
+      details.put("note", target.note());
+    }
     List<Map<String, Object>> accounts =
         target.accounts().stream().map(DeliveryHealthIndicator::account).toList();
     details.put("accounts", accounts);
@@ -117,6 +120,9 @@ public class DeliveryHealthIndicator implements HealthIndicator {
     SourceDetails source = account.details();
     if (source != null) {
       details.put("denied", source.denied());
+      details.put("holds", source.holds());
+      details.put("releases", source.releases());
+      details.put("unresolvedReleases", source.unresolvedReleases());
       details.put("outsideWindow", source.outsideWindow());
       details.put("balance", source.balance().value());
     }

@@ -1,0 +1,31 @@
+name: Report a bug
+description: A transaction arrives wrong, twice, not at all or at the wrong company, or Bankbote does not start.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please do not paste real IBANs, purpose texts, names, amounts, master passwords, API keys, certificates or host names. The summary of a run from the log or the health endpoint contains only masked IBANs and counters and may be pasted as it is; amounts and accounts may be invented as long as the bug can still be followed with them.
+  - type: textarea
+    id: observed
+    attributes:
+      label: What happens?
+      description: Observed behaviour, error message, summary of the run.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What should happen?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Configuration without secrets, invented transactions that show the bug.
+  - type: input
+    id: versions
+    attributes:
+      label: Versions
+      description: Bankbote, Hibiscus Server, ERPNext.

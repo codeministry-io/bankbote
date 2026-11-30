@@ -4,12 +4,12 @@
 # two forms:
 #
 #   smoke-test.sh <image>
-#     the image, hardened as docs/betrieb.md describes it (read-only root file system with a tmpfs on
+#     the image, hardened as docs/operation.md describes it (read-only root file system with a tmpfs on
 #     /tmp only, no capabilities, no new privileges), with the file mounted at /config;
 #   smoke-test.sh --program <file>
 #     the native program, or the executable jar (*.jar) with the java on the PATH, outside a
 #     container: a systemd service under the system user bankbote with the hardening of the unit in
-#     docs/ohne-container.md, configuration and secret files owned by root and readable by the group
+#     docs/without-containers.md, configuration and secret files owned by root and readable by the group
 #     bankbote only. Needs systemd and sudo; creates the user bankbote if it is missing.
 #
 # It checks that Bankbote finds the file, binds its configuration, serves its health, answers on the
@@ -44,7 +44,7 @@ hardened=(--read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileg
 
 # --- the program -----------------------------------------------------------------------------------
 
-# The [Service] settings of the unit in docs/ohne-container.md that harden it; the program mode
+# The [Service] settings of the unit in docs/without-containers.md that harden it; the program mode
 # checks that the page states exactly these.
 hardening=(
   NoNewPrivileges=yes
@@ -148,7 +148,7 @@ if [[ $mode == image ]]; then
 else
   # Every hardening setting this test applies is in the unit of the documentation, and the unit
   # there has no other.
-  documentation=$(dirname "$0")/../../docs/ohne-container.md
+  documentation=$(dirname "$0")/../../docs/without-containers.md
   documented=$(awk '
     /^```ini$/ { ini = 1; next }
     /^```$/ { ini = 0; service = 0 }
@@ -159,7 +159,7 @@ else
   tested=$(printf '%s\n' "${hardening[@]}" | sort)
   if [[ $documented != "$tested" ]]; then
     diff <(echo "$tested") <(echo "$documented") || true
-    fail "the hardening of the unit in docs/ohne-container.md (>) differs from the tested one (<)"
+    fail "the hardening of the unit in docs/without-containers.md (>) differs from the tested one (<)"
   fi
 
   if ! id bankbote > /dev/null 2>&1; then

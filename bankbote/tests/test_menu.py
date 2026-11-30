@@ -1,6 +1,6 @@
-"""The menu of the module, read from the files without a bench: the sidebar Bankbote links the workspace, every
-list of the module and the stock lists a statement belongs with, each with an icon the desk has; the workspace
-leads to the same lists; the rail of ERPNext gets one entry for the sidebar.
+"""The menu of the app, read from the files without a bench: the sidebar Bankbote links the workspace, every
+list and page of the app's modules and the stock lists a statement belongs with, each with an icon the desk has;
+the workspace leads to the same lists and pages; the rail of ERPNext gets one entry for the sidebar.
 
 ERPNext shapes the sidebar of a module (erpnext/accounts/sidebar/accounts/accounts.json) as links with an icon of
 their own, the workspace first. The desk draws the icon of a link; a link without one gets the icon of a list. An
@@ -42,10 +42,21 @@ def translations() -> dict[str, str]:
 		return dict(csv.reader(file))
 
 
+def module_folders() -> list[Path]:
+	"""The folder of each module of the app, as Frappe derives it from modules.txt."""
+	names = (APP / "modules.txt").read_text(encoding="utf-8").split("\n")
+	return [APP / name.lower().replace(" ", "_") for name in names if name]
+
+
 def lists() -> set[str]:
-	"""The DocTypes of the module that are not child tables."""
-	definitions = (read_json(path) for path in (MODULE / "doctype").glob("*/*.json"))
+	"""The DocTypes of the app's modules that are not child tables."""
+	definitions = (read_json(path) for folder in module_folders() for path in folder.glob("doctype/*/*.json"))
 	return {definition["name"] for definition in definitions if not definition.get("istable")}
+
+
+def pages() -> set[str]:
+	"""The desk pages of the app's modules."""
+	return {read_json(path)["name"] for folder in module_folders() for path in folder.glob("page/*/*.json")}
 
 
 def desk_symbols() -> set[str]:
@@ -74,10 +85,11 @@ class SidebarMenuTest(TestCase):
 		self.sidebar = read_json(SIDEBAR)
 		self.items = self.sidebar["items"]
 
-	def test_links_the_workspace_every_list_of_the_module_and_the_stock_lists(self):
+	def test_links_the_workspace_every_list_and_page_of_the_app_and_the_stock_lists(self):
 		offered = (
 			{("Workspace", read_json(WORKSPACE)["name"])}
 			| {("DocType", name) for name in lists()}
+			| {("Page", name) for name in pages()}
 			| {("DocType", name) for name in STOCK_LISTS}
 		)
 		linked = {(item["link_type"], item["link_to"]) for item in self.items}
@@ -139,13 +151,20 @@ class WorkspaceMenuTest(TestCase):
 	def setUp(self):
 		self.workspace = read_json(WORKSPACE)
 
-	def test_leads_to_the_list_of_each_doctype_of_the_module_and_the_stock_lists(self):
+	def test_leads_to_the_list_of_each_doctype_of_the_app_and_the_stock_lists(self):
 		shortcuts = {
 			shortcut["link_to"]
 			for shortcut in self.workspace["shortcuts"]
 			if shortcut["type"] == "DocType" and shortcut.get("doc_view") == "List"
 		}
 		self.assertEqual(shortcuts, lists() | STOCK_LISTS)
+
+	def test_leads_to_each_page_of_the_app(self):
+		shortcuts = {
+			shortcut["link_to"] for shortcut in self.workspace["shortcuts"] if shortcut["type"] == "Page"
+		}
+		self.assertEqual(shortcuts, pages())
+		self.assertEqual({shortcut["type"] for shortcut in self.workspace["shortcuts"]}, {"DocType", "Page"})
 
 	def test_shows_every_shortcut_it_defines(self):
 		blocks = json.loads(self.workspace["content"])

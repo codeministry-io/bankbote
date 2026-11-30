@@ -141,6 +141,38 @@ class RoleTest(IntegrationTestCase):
 					self.assertFalse(frappe.permissions.has_permission(doctype, right, user=_service()))
 
 
+class WorkbenchRefusesTheRoleTest(IntegrationTestCase):
+	"""The Reconciliation Workbench runs as the person who reconciles; the service user of the connector has the role
+	Bankbote only, may not open the page, may not call its methods and gets no right to book."""
+
+	def tearDown(self):
+		frappe.set_user("Administrator")
+		super().tearDown()
+
+	def test_the_role_keeps_exactly_the_rights_of_the_connector(self):
+		self.assertEqual(
+			RIGHTS, {"Bank Transaction": ("read", "create", "submit"), "Bank Account": ("read",)}
+		)
+
+	def test_the_service_user_may_not_open_the_page(self):
+		page = frappe.get_doc("Page", "reconciliation-workbench")
+		frappe.set_user(_service())
+		self.assertFalse(page.is_permitted())
+
+	def test_the_service_user_may_not_call_the_methods_of_the_workbench(self):
+		from bankbote.reconciliation import api
+
+		frappe.set_user(_service())
+		with self.assertRaises(frappe.PermissionError):
+			api.context()
+		for right in ("read", "write"):
+			with self.subTest(right=right), self.assertRaises(frappe.PermissionError):
+				api.check_access(right)
+
+	def test_the_service_user_does_not_see_the_reconciliation_settings(self):
+		self.assertFalse(frappe.has_permission("Reconciliation Settings", "read", user=_service()))
+
+
 def _service() -> str:
 	from bankbote.tests import helpers
 

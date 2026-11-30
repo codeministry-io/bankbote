@@ -8,6 +8,7 @@ import com.encircle360.oss.bankbote.source.SourceEntries;
 import com.encircle360.oss.bankbote.source.SourceEntries.Unreadable;
 import com.encircle360.oss.bankbote.source.SourceException;
 import com.encircle360.oss.bankbote.source.SourceTransaction;
+import com.encircle360.oss.bankbote.source.StructuredData;
 import com.encircle360.oss.bankbote.source.TransactionSource;
 import java.math.BigDecimal;
 import java.time.Clock;
@@ -180,18 +181,37 @@ public final class HibiscusSource implements TransactionSource {
     if (HibiscusValues.pending(text(node, "flags"))) {
       return new SourceTransaction(id, null, null, BigDecimal.ZERO, true, "", "", "", "", "", "");
     }
+    BigDecimal amount = HibiscusValues.amount(text(node, "betrag"), currency);
     return new SourceTransaction(
         id,
         HibiscusValues.date(text(node, "datum")),
         HibiscusValues.optionalValueDate(text(node, "valuta")),
-        HibiscusValues.amount(text(node, "betrag"), currency),
+        amount,
         false,
         HibiscusValues.joinLines(text(node, "zweck"), text(node, "zweck2"), text(node, "zweck3")),
         HibiscusValues.joinWords(text(node, "empfaenger_name"), text(node, "empfaenger_name2")),
         text(node, "empfaenger_konto").strip(),
         text(node, "art").strip(),
         HibiscusValues.reference(text(node, "endtoendid"), text(node, "customerref")),
-        text(node, "txid").strip());
+        text(node, "txid").strip(),
+        null,
+        structured(node, amount));
+  }
+
+  /**
+   * The columns of a booking that hold SEPA data of their own (docs/hibiscus.md, "Structured bank
+   * data"). Hibiscus fills {@code creditorid} from the creditor of a debit and the debtor of a
+   * credit in CAMT, and the JSON does not say which format a booking came in; only a debit, where
+   * both formats name the creditor, delivers it.
+   */
+  private static StructuredData structured(JsonNode node, BigDecimal amount) {
+    return StructuredData.sepa(
+        HibiscusValues.identifier(text(node, "endtoendid")),
+        HibiscusValues.identifier(text(node, "mandateid")),
+        amount.signum() < 0 ? HibiscusValues.identifier(text(node, "creditorid")) : "",
+        text(node, "gvcode").strip(),
+        text(node, "addkey").strip(),
+        text(node, "purposecode").strip());
   }
 
   private static String text(JsonNode node, String field) {

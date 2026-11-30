@@ -40,7 +40,10 @@ import tools.jackson.databind.json.JsonMapper;
  *   <li>{@code GET /v1/reporting/transactions}: the parameters and {@code search_response} of the
  *       Transaction Search v1 OpenAPI document ({@code paths./v1/reporting/transactions}, {@code
  *       components.parameters}, {@code components.schemas.search_response}, {@code
- *       transaction_detail}, {@code transaction_info}, {@code payer_info}, {@code money}); {@code
+ *       transaction_detail}, {@code transaction_info}, {@code payer_info}, {@code shipping_info},
+ *       {@code cart_info}, {@code store_info}, {@code auction_info}, {@code money}); each part
+ *       other than {@code transaction_info} only when {@code fields} names it or is {@code all}
+ *       ({@code components.parameters.fields}, default {@code transaction_info}); {@code
  *       transaction_details} is left out when a page is empty, as the list has {@code minItems: 1};
  *       {@code RESULTSET_TOO_LARGE} with the message of {@code x-errors}.
  *   <li>{@code GET /v1/reporting/balances}: {@code balances_response} and {@code balance_detail} of
@@ -53,9 +56,12 @@ import tools.jackson.databind.json.JsonMapper;
  * <p>It refuses what a real PayPal is documented to refuse: a range over 31 days, a page size
  * outside 1 to 500, a page below 1, times that are no RFC 3339 date and time, a start older than
  * three years, a missing, unknown or expired token, a token without the scope of the endpoint, and
- * a token request with another grant type or other credentials. Which date the range filters on is
- * not documented; it filters on the initiation and, with {@link #filterOnUpdate}, on the last
- * update. Its answers are checked against the specification by hand; no schema validator is used.
+ * a token request with another grant type or other credentials. A token without the scope of the
+ * balances gets HTTP 403 {@code NOT_AUTHORIZED} from the balances, as documented, or, with {@link
+ * #balancesWithoutScope}, the balances, as observed in one real account. Which date the range
+ * filters on is not documented; it filters on the initiation and, with {@link #filterOnUpdate}, on
+ * the last update. Its answers are checked against the specification by hand; no schema validator
+ * is used.
  */
 public final class FakePayPal implements AutoCloseable {
 
@@ -75,6 +81,7 @@ public final class FakePayPal implements AutoCloseable {
   public static final class Row {
     private final Map<String, Object> info = new LinkedHashMap<>();
     private final Map<String, Object> payer = new LinkedHashMap<>();
+    private final Map<String, Object> parts = new LinkedHashMap<>();
     private final Instant initiated;
     private volatile Instant updated;
 
@@ -101,6 +108,25 @@ public final class FakePayPal implements AutoCloseable {
         payer.put(field, value);
       }
       return this;
+    }
+
+    /**
+     * Sets a part of {@code transaction_detail} other than {@code transaction_info} and {@code
+     * payer_info}, such as {@code cart_info}, which the server sends only when {@code fields} asks
+     * for it; null removes it.
+     */
+    public synchronized Row part(String name, Object value) {
+      if (value == null) {
+        parts.remove(name);
+      } else {
+        parts.put(name, value);
+      }
+      return this;
+    }
+
+    /** Sets {@code cart_info.item_details}, one map of fields per item. */
+    public Row items(List<Map<String, Object>> items) {
+      return part("cart_info", Map.of("item_details", items));
     }
 
     public Row status(String code) {
@@ -146,13 +172,23 @@ public final class FakePayPal implements AutoCloseable {
       return String.valueOf(info.get("transaction_id"));
     }
 
-    synchronized Map<String, Object> json(boolean withPayer) {
+    /** The record with the parts {@code fields} names; {@code all} names every part. */
+    synchronized Map<String, Object> json(Set<String> fields) {
       Map<String, Object> detail = new LinkedHashMap<>();
       detail.put("transaction_info", new LinkedHashMap<>(info));
-      if (withPayer && !payer.isEmpty()) {
+      if (asked(fields, "payer_info") && !payer.isEmpty()) {
         detail.put("payer_info", new LinkedHashMap<>(payer));
       }
+      parts.forEach((name, value) -> {
+        if (asked(fields, name)) {
+          detail.put(name, value);
+        }
+      });
       return detail;
+    }
+
+    private static boolean asked(Set<String> fields, String part) {
+      return fields.contains(part) || fields.contains("all");
     }
   }
 
@@ -167,6 +203,8 @@ public final class FakePayPal implements AutoCloseable {
   private final ConcurrentLinkedQueue<String> rateLimits = new ConcurrentLinkedQueue<>();
   private final Map<Integer, Runnable> beforePage = new ConcurrentHashMap<>();
   private final AtomicInteger expireTokens = new AtomicInteger();
+  private final List<java.util.Optional<String>> accountNumbers = new CopyOnWriteArrayList<>();
+  private final AtomicInteger searchAnswers = new AtomicInteger();
   private volatile Clock clock = Clock.systemUTC();
   private volatile String accountId = MERCHANT;
   private volatile Set<String> scopes = Set.of(SEARCH_SCOPE, BALANCES_SCOPE);
@@ -175,6 +213,7 @@ public final class FakePayPal implements AutoCloseable {
   private volatile boolean filterOnUpdate;
   private volatile String lastRefreshed;
   private volatile boolean balancesRefreshed = true;
+  private volatile boolean balancesWithoutScope;
 
   public FakePayPal(Path dir, String clientId, String clientSecret) {
     this.certificate = TestCertificate.create(dir, "paypal");
@@ -207,6 +246,28 @@ public final class FakePayPal implements AutoCloseable {
   public FakePayPal accountId(String id) {
     this.accountId = id;
     return this;
+  }
+
+  /**
+   * The {@code account_number} of the search answers from now on, one value per answer in turn, the
+   * last one repeating; null leaves the field out. Without this, it is the {@code account_id} of
+   * the balances.
+   */
+  public FakePayPal accountNumbers(String... values) {
+    accountNumbers.clear();
+    searchAnswers.set(0);
+    for (String value : values) {
+      accountNumbers.add(java.util.Optional.ofNullable(value));
+    }
+    return this;
+  }
+
+  private String accountNumber() {
+    if (accountNumbers.isEmpty()) {
+      return accountId;
+    }
+    int answer = Math.min(searchAnswers.getAndIncrement(), accountNumbers.size() - 1);
+    return accountNumbers.get(answer).orElse(null);
   }
 
   /** The scopes of every token issued from now on. */
@@ -242,6 +303,15 @@ public final class FakePayPal implements AutoCloseable {
   /** Leaves {@code last_refresh_time} out of the answers for the balances. */
   public FakePayPal withoutBalanceRefreshTime() {
     this.balancesRefreshed = false;
+    return this;
+  }
+
+  /**
+   * Answers the balances to a token whose {@code scope} lacks theirs, as one real business account
+   * did for a live app with "Transaction search" on 2026-11-29.
+   */
+  public FakePayPal balancesWithoutScope() {
+    this.balancesWithoutScope = true;
     return this;
   }
 
@@ -287,6 +357,32 @@ public final class FakePayPal implements AutoCloseable {
         .payer("payer_name", Map.of("given_name", "Erika", "surname", "Example-" + id));
     rows.add(row);
     return row;
+  }
+
+  /**
+   * A hold for an open authorization as one real account showed it: {@code T1501}, status {@code
+   * P}, a negative amount and no fee.
+   */
+  public Row hold(String id, String initiated, String value, String currency) {
+    return transaction(id, initiated, value, currency).event("T1501").status("P");
+  }
+
+  /**
+   * The release of {@code hold} as one real account showed it: {@code T1105}, status {@code S}, the
+   * opposite amount in the same currency, and {@code paypal_reference_id} the id of the hold with
+   * type {@code TXN}.
+   */
+  public Row release(String id, String initiated, Row hold) {
+    Map<String, Object> amount = hold.money("transaction_amount");
+    String value = String.valueOf(amount.get("value"));
+    return transaction(
+            id,
+            initiated,
+            value.startsWith("-") ? value.substring(1) : "-" + value,
+            String.valueOf(amount.get("currency_code")))
+        .event("T1105")
+        .info("paypal_reference_id", hold.id())
+        .info("paypal_reference_id_type", "TXN");
   }
 
   public FakePayPal remove(Row row) {
@@ -356,7 +452,11 @@ public final class FakePayPal implements AutoCloseable {
                 null));
       }
       boolean search = path.endsWith("transactions");
-      if (!granted.contains(search ? SEARCH_SCOPE : BALANCES_SCOPE)) {
+      boolean permitted =
+          search
+              ? granted.contains(SEARCH_SCOPE)
+              : granted.contains(BALANCES_SCOPE) || balancesWithoutScope;
+      if (!permitted) {
         return Response.json(
             403,
             error("NOT_AUTHORIZED", "Authorization failed due to insufficient permissions.", null));
@@ -434,9 +534,7 @@ public final class FakePayPal implements AutoCloseable {
     if (hook != null) {
       hook.run();
     }
-    boolean withPayer =
-        List.of(query.getOrDefault("fields", "transaction_info").split(",")).stream()
-            .anyMatch(field -> field.equals("payer_info") || field.equals("all"));
+    Set<String> fields = Set.of(query.getOrDefault("fields", "transaction_info").split(","));
     List<Row> selected = new ArrayList<>();
     for (Row row : rows) {
       Instant at = filterOnUpdate ? row.updatedOrInitiated() : row.initiated();
@@ -459,12 +557,15 @@ public final class FakePayPal implements AutoCloseable {
     Map<String, Object> answer = new LinkedHashMap<>();
     List<Map<String, Object>> details = new ArrayList<>();
     for (Row row : selected.subList(from, to)) {
-      details.add(row.json(withPayer));
+      details.add(row.json(fields));
     }
     if (!details.isEmpty()) {
       answer.put("transaction_details", details);
     }
-    answer.put("account_number", accountId);
+    String accountNumber = accountNumber();
+    if (accountNumber != null) {
+      answer.put("account_number", accountNumber);
+    }
     answer.put("start_date", query.get("start_date"));
     answer.put("end_date", query.get("end_date"));
     if (lastRefreshed != null) {

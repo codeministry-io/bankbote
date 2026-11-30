@@ -43,6 +43,9 @@ public final class ErpNextClient {
   private static final String PING = "api/method/bankbote.api.ping";
   private static final String DELIVER_STATEMENT = "api/method/bankbote.api.deliver_statement";
   private static final String APP = "bankbote";
+  private static final String BANK_TRANSACTION_FIELDS = "bank_transaction_fields";
+  private static final String CANNOT_READ_FIELDS =
+      "its Bankbote app names them in a way Bankbote cannot read";
 
   /** The version of the API of the Bankbote app this connector speaks. */
   static final int APP_API = 1;
@@ -178,6 +181,7 @@ public final class ErpNextClient {
     body.put("bank_party_name", document.bankPartyName());
     body.put("bank_party_iban", document.bankPartyIban());
     body.put("bank_party_account_number", document.bankPartyAccountNumber());
+    body.putAll(document.structuredFields());
     JsonNode data = data(send("POST", BANK_TRANSACTION, body));
     if (!document.transactionId().equals(text(data, "transaction_id"))) {
       throw new ErpNextException(
@@ -289,47 +293,93 @@ public final class ErpNextClient {
   }
 
   /**
-   * Makes sure ERPNext has the Bankbote app with the API this connector speaks. Frappe answers a
-   * method of an app that is not installed with HTTP 417 ({@code AppNotInstalledError} turned into
-   * a {@code ValidationError} by {@code frappe/handler.py}, {@code execute_cmd}).
+   * Makes sure ERPNext has the Bankbote app with the API this connector speaks.
+   *
+   * @see #ping()
    */
   public void requireApp() throws ErpNextException {
-    JsonNode answer;
+    ping().require();
+  }
+
+  /**
+   * Asks the Bankbote app of the target what it is and which custom fields of Bank Transaction it
+   * holds. Frappe answers a method of an app that is not installed with HTTP 417 ({@code
+   * AppNotInstalledError} turned into a {@code ValidationError} by {@code frappe/handler.py},
+   * {@code execute_cmd}); that, another API and an answer Bankbote cannot read are told in the
+   * result, never thrown, so the transactions of the target go on without the fields.
+   *
+   * @throws ErpNextException when the target cannot be reached, fails or refuses the API key, as
+   *     any other request to it would
+   */
+  public BankboteApp ping() throws ErpNextException {
+    String body;
     try {
-      answer = send("GET", PING, null);
+      body = exchange("GET", PING, null, null).body();
     } catch (ErpNextException e) {
-      if (e.kind() == Kind.REJECTED) {
-        throw new ErpNextException(
-            Kind.REJECTED,
-            "ERPNext "
-                + target
-                + " has no Bankbote app: its ping answered HTTP "
-                + e.status()
-                + "; install the app there or use the statement mode attachment",
-            e.status());
+      if (e.kind() != Kind.REJECTED) {
+        throw e;
       }
-      throw e;
+      return new BankboteApp(
+          new ErpNextException(
+              Kind.REJECTED,
+              "ERPNext "
+                  + target
+                  + " has no Bankbote app: its ping answered HTTP "
+                  + e.status()
+                  + "; install the app there or use the statement mode attachment",
+              e.status()),
+          List.of(),
+          "it has no Bankbote app");
     }
-    JsonNode message = answer.path("message");
+    JsonNode json = parse(body);
+    if (json == null) {
+      return unreadablePing();
+    }
+    JsonNode message = json.path("message");
     if (!message.isObject() || !APP.equals(text(message, "app")) || !message.path("api").isInt()) {
-      throw new ErpNextException(
-          Kind.INCONSISTENT,
-          "ERPNext "
-              + target
-              + " answered the ping of the Bankbote app with something Bankbote cannot read");
+      return unreadablePing();
     }
     int api = message.path("api").asInt();
     if (api != APP_API) {
-      throw new ErpNextException(
-          Kind.INCONSISTENT,
-          "ERPNext "
-              + target
-              + " has the Bankbote app with API "
-              + api
-              + ", but this connector speaks API "
-              + APP_API
-              + "; bring both to the same release");
+      return new BankboteApp(
+          new ErpNextException(
+              Kind.INCONSISTENT,
+              "ERPNext "
+                  + target
+                  + " has the Bankbote app with API "
+                  + api
+                  + ", but this connector speaks API "
+                  + APP_API
+                  + "; bring both to the same release"),
+          List.of(),
+          "its Bankbote app speaks API " + api);
     }
+    JsonNode fields = message.get(BANK_TRANSACTION_FIELDS);
+    if (fields == null) {
+      return new BankboteApp(null, List.of(), "its Bankbote app is older and has none");
+    }
+    if (!fields.isArray()) {
+      return new BankboteApp(null, List.of(), CANNOT_READ_FIELDS);
+    }
+    List<String> names = new ArrayList<>();
+    for (JsonNode field : fields) {
+      if (!field.isString()) {
+        return new BankboteApp(null, List.of(), CANNOT_READ_FIELDS);
+      }
+      names.add(field.asString());
+    }
+    return new BankboteApp(null, names, null);
+  }
+
+  private BankboteApp unreadablePing() {
+    return new BankboteApp(
+        new ErpNextException(
+            Kind.INCONSISTENT,
+            "ERPNext "
+                + target
+                + " answered the ping of the Bankbote app with something Bankbote cannot read"),
+        List.of(),
+        "its Bankbote app answered the ping with something Bankbote cannot read");
   }
 
   /** The Bank Statements of a Bank Account, without their files. */
@@ -483,6 +533,26 @@ public final class ErpNextClient {
   private JsonNode send(
       String method, String path, String contentType, HttpRequest.BodyPublisher body)
       throws ErpNextException {
+    JsonNode json = parse(exchange(method, path, contentType, body).body());
+    if (json == null || !json.isObject()) {
+      throw unreadable();
+    }
+    return json;
+  }
+
+  /** The JSON of an answer, or null when it is none. */
+  private static JsonNode parse(String body) {
+    try {
+      return JSON.readTree(body);
+    } catch (JacksonException e) {
+      return null;
+    }
+  }
+
+  /** The answer of a request that succeeded; every failure is thrown as its kind. */
+  private HttpResponse<String> exchange(
+      String method, String path, String contentType, HttpRequest.BodyPublisher body)
+      throws ErpNextException {
     HttpRequest.Builder request =
         HttpRequest.newBuilder(base.resolve(path))
             .timeout(requestTimeout)
@@ -522,12 +592,10 @@ public final class ErpNextClient {
               + "), which Bankbote does not follow",
           status);
     }
-    JsonNode json;
-    try {
-      json = JSON.readTree(response.body());
-    } catch (JacksonException e) {
-      json = null;
+    if (status < 400) {
+      return response;
     }
+    JsonNode json = parse(response.body());
     if (status >= 500) {
       String type = json == null ? "" : text(json, "exc_type");
       if (PDF_ERROR.matcher(type).matches()) {
@@ -545,16 +613,10 @@ public final class ErpNextClient {
       throw new ErpNextException(
           Kind.UNAVAILABLE, "ERPNext " + target + " is unavailable (HTTP " + status + ")", status);
     }
-    if (status >= 400) {
-      throw new ErpNextException(
-          Kind.REJECTED,
-          "ERPNext " + target + " rejected the request (HTTP " + status + exceptionType(json) + ")",
-          status);
-    }
-    if (json == null || !json.isObject()) {
-      throw unreadable();
-    }
-    return json;
+    throw new ErpNextException(
+        Kind.REJECTED,
+        "ERPNext " + target + " rejected the request (HTTP " + status + exceptionType(json) + ")",
+        status);
   }
 
   /** Frappe names the class of its exception in {@code exc_type}, which holds no data. */

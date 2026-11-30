@@ -1,0 +1,560 @@
+# The Reconciliation Workbench
+
+The Frappe app `bankbote` brings a desk page on which a person works through the bank transactions of a company that are not reconciled yet: for each transaction the candidates with the reasons why they fit, the voucher as a preview with debit and credit, posting and reconciling in one step, and undoing by cancelling. The page is called **Reconciliation Workbench** (*Bankabgleich* in the German user interface). It posts only through ERPNext's own functions and always as the person who is logged in.
+
+How the candidates are found and ranked, and what the page will render, is in [Reconciliation: candidates, reasons and view models](reconciliation-matching.md).
+
+The page renders what the server sends and decides nothing itself: which group a transaction is in, its state, what may be done with it, the candidates and their order, and the voucher with its lines all come from the server's view models ([Reconciliation: candidates, reasons and view models](reconciliation-matching.md#view-models)). How a person works with it is in [Working with the page](#working-with-the-page).
+
+## What it is not
+
+- **No automation.** No rules, no background job, no scheduled run. It posts only when a person confirms.
+- **No import.** The bank transactions come from the Bankbote Connector or from ERPNext's own import.
+- **No replacement for ERPNext's Payment Reconciliation**, which matches payments and invoices without a bank transaction.
+- **No tax logic, apart from the tax correction of an [early payment discount](#early-payment-discount).** An expense with input tax is entered in ERPNext as a paid purchase invoice and reconciled afterwards as an existing voucher.
+
+## Opening it
+
+In the sidebar *Bankbote* (the Bankbote entry in the ERPNext dock), or on the workspace *Bankbote*: **Reconciliation Workbench**. The address is `/app/reconciliation-workbench`. The page is open to the roles Accounts User and Accounts Manager.
+
+The header offers:
+
+| Field | What it holds |
+|---|---|
+| Company | the companies whose [settings](#settings) are enabled and that the person may use under their User Permissions on Company; the person's default company is selected when it is among them |
+| Bank Account | "All bank accounts" or one company bank account of that company that is not disabled, with its name and the IBAN in full in groups of four, such as `DE33 1234 5678 0000 0001 01` |
+| Date range | the first and the last bank date; at the start, the first day of the last month to today |
+| Search | text, party or amount |
+
+Below the header are the three panes: the bank transactions that are not reconciled, the selected transaction with its candidates, and the preview of the voucher. From a window width of 1,280 pixels they stand side by side; below that they are stacked.
+
+**No company set up yet:** the page says so instead of showing empty panes. An Accounts Manager gets a button that opens new [settings](#settings); everyone else is asked to turn to an Accounts Manager.
+
+## Working with the page
+
+The header holds the company, the bank account ("All bank accounts" or one), the first and last bank date and the search, all as fields of the desk; changing one loads the list again. The page remembers the company, bank account and dates per person in the browser and offers them again the next time, as long as the company is still offered; without the browser's storage it starts with the default company and the last month. The header wraps at every width. On the right it shows the balance of the transit account per currency and the number of open transfer legs, and a notice when the provider of rule proposals cannot be used or failed during the request (then the group "Proposal of a rule" counts 0 and the rows can be posted by hand), and the notes of the transit account. Balance and legs are read again after every posting, undo, hold, release, settling of a duplicate and bulk confirm.
+
+**The list** on the left shows the bank transactions that are not reconciled, in groups, each with its count, also when it is 0. One group is open at a time; a click on another group opens it. A row shows the bank date, the amount with its direction (+ received, − paid), a symbol of its state, the counterparty and the start of the text; an unknown counterparty reads "Not known". The list shows 50 rows at a time, and "Show the next 50" or moving past the last row with the keyboard loads the next ones.
+
+| Group | What is in it |
+|---|---|
+| Proposal of a rule | rows for which the provider of rule proposals has an open proposal; only when one is installed |
+| Candidate found | open rows with at least one candidate |
+| Nothing found | open rows without a candidate |
+| Partly reconciled | rows of which a part is reconciled |
+| Reserved by draft | rows that a draft voucher names as its reference |
+| Put on hold | rows with an open assignment and its note |
+
+The symbols: ● proposal, ◐ partly reconciled, ✎ reserved, ⏸ on hold, ⚠ possible duplicate.
+
+**The middle** shows the whole transaction: bank date, amount, counterparty, state, description, reference, IBAN (in full, in groups of four), bank account, for a partly reconciled row what is reconciled and what is open, the party ERPNext's own matching suggested (shown, never a reason), the note of a row on hold, the draft that reserves it, the vouchers already reconciled with it (amount, and whether the workbench created them), and under "Bank data" the transaction ID, the transaction type and every field of the structured bank data. A fact the site does not have reads "Not known", a fact the site has without a value "Not given". Below come the notes of the server, such as a missing counterpart of a transfer, the actions the row allows, the proposal of a rule, and the candidates with their rank and their reasons as sentences; "Not unique" marks candidates that share their rank. Invoices of one party can be chosen together; the page shows the sum of the chosen invoices beside the amount, and the preview shows what each invoice receives and what is left. Below the candidates are the kinds of voucher that need no candidate: Bank fee, Transfer leg, Counter account (with a field for an account of the company and an optional remark) and Open as draft; a kind that the settings do not allow says why.
+
+**At a glance.** The transaction's amount stands large with its direction in words ("Money in", "Money out"), sign and colour, followed by the bank date. IBANs are shown in full, in blocks of four. In the description and reference the numbers the candidate in view was found by are marked, and the IBAN when it is the IBAN of the candidate's party. Each candidate is one line with the same columns: marks of its evidence in a fixed order (number in the text, exact amount, IBAN of the party, term, name; a legend opens from the column header), lit with a tick and bold when the server gave such a reason and pale and dashed otherwise, the document and party, the amount, and below it the kind of document, its date and its distance in days to the bank date; the full sentences show for the candidate chosen or pointed at, and all of them in the marks' tooltip. Candidates of the first rank that the server does not call weak stand out; weak ones are paler; the server decides how many show at once, and "More" shows the rest. When invoices are chosen, the amount of the transaction, the sum of the chosen invoices and the difference stand side by side, green when they meet. The bank data format amounts as amounts.
+
+**The document.** Beside the booking the page shows the document of the candidate chosen or pointed at (or of the first voucher already reconciled with the row): a PDF in the browser's own viewer, an image as an image, several files switchable, the document's print marked as not the original when nothing is attached. From 1,700 pixels it has a column of its own; below, the right column switches between "Booking" and "Document" (`v`). A document loads only when it shows and stops loading when the person moves on.
+
+**The preview** on the right shows the voucher the server would post: its type, posting date (always the bank date) and party, the lines with debit and credit and their totals, the allocations to invoices with what remains of each, what stays unallocated, for a payment with an early payment discount a block of its own per invoice with the discount, the date it runs until and its deduction lines (discount account with the tax accounts corrected, tax rate, net and tax), the notes, the checks, the reference and the remark. **Post and reconcile** posts exactly this preview: the server builds it again and posts only when it is the same and the row has not changed since it was loaded. After posting, the list moves to the next row, and the bar "Posted last" above the preview offers to undo the voucher. A refusal of the server stays in the preview pane with its message and "Reload the bank transaction", which loads the list again and selects the row when it is still open, otherwise the row after it.
+
+| Action | Where | What happens |
+|---|---|---|
+| Post and reconcile | preview | posts the shown voucher and reconciles the row |
+| Put on hold | middle | asks for a note in the preview pane; the row moves to "Put on hold" |
+| Take up again | middle, row on hold | ends the hold |
+| Undo | middle, partly or fully reconciled row, or "Posted last" | offers the vouchers reconciled with the row and asks for one when there are several, shows the date of the reversal, asks whether to cancel the voucher or only unlink it when both are possible (a voucher the workbench created can only be cancelled; cancelling needs the right to cancel it), and for a reason; the row is open again |
+| Open as draft | middle, kinds without a candidate | creates a draft voucher with the row as its reference from the current choice, or without a choice a Bank Entry with only the bank line, and opens its form in a new tab; when the person returns, the row shows that the draft reserves it |
+| Open the draft | middle, reserved row | opens the reserving draft in a new tab; not offered for a reservation through a field another app may add, which names no DocType |
+| This is a duplicate… / Not a duplicate | middle, possible duplicate | "This is a duplicate…" asks first in the preview pane: it says that the row will be cancelled, that a cancelled row cannot be restored on this page and which row of the same account it duplicates, and asks for a reason; then it cancels the row (this needs the right to cancel bank transactions; without it the desk's sentence is shown and nothing changes) and the list moves on. "Not a duplicate" tags the row at once. Until then nothing else is offered for the row |
+| Confirm / Reject | middle, proposal of a rule | confirms the proposal through its provider, or rejects it with a reason; without the provider's role the buttons are locked and show the provider's sentence |
+| Bulk confirm | bar above the panes, when rows are marked | see below |
+
+Hold, undo and reject ask for their note or reason in the preview pane, so the transaction and its candidates stay in view.
+
+**Bulk confirm:** mark rows with their checkbox or the space bar; the bar above the panes, which keeps its place whether rows are marked or not, offers Bank fee, Transfer leg and Counter account (which first asks for the account). The dialog shows the lines of all vouchers summed per account, the rows that will be posted and those that cannot be posted this way with the reason, and posts them with one confirmation. Each row is checked and posted on its own; the result names every row as posted with its voucher, or as skipped with the reason. At most 100 rows at once.
+
+### Keys
+
+The keys work when no input field has the focus, only on this page, and act on the state of the page: after a click on a button, checkbox or link of the panes the keys belong to the list or the transaction again, so Enter posts the preview and does not press the button clicked last. When no group is open, `↓`/`j` opens the first group that has rows; after a write the list never ends up without an open group, and a row taken up again stays selected. They and leave the desk's own shortcuts (Ctrl+S, Ctrl+K, Ctrl+G, Shift+/, Shift+T, Shift+Ctrl+R) alone. `?` opens the desk's table of shortcuts, which lists these as the shortcuts of the page.
+
+| Key | What it does |
+|---|---|
+| `↓` or `j`, `↑` or `k` | next or previous bank transaction |
+| `→`, or `Enter` in the list | open the bank transaction |
+| `1` to `9` | choose the candidate with this number; for invoices, add or remove it |
+| `Space` | mark the bank transaction for bulk confirm |
+| `Enter` in the transaction | post the preview |
+| `a` | confirm the proposal of a rule |
+| `x` | reject the proposal (with a reason) |
+| `g`, `t`, `c`, `d` | bank fee, transfer leg, counter account, open as draft |
+| `z` | put on hold (with a note) |
+| `u` | undo (with a reason) |
+| `v` | show the document, or the booking again |
+| `f` | next file of the document |
+| `/` | search |
+| `?` | the table of shortcuts |
+| `Esc` | close the form in the preview pane, or go back from the transaction to the list |
+
+The counter account has `c`, not the `k` of the German *Gegenkonto*, because `k` moves up in the list.
+
+A form can open the page on one bank transaction with the route option `bank_transaction`, also on one that is already reconciled, so that its voucher can be undone.
+
+## Settings
+
+Each company that is reconciled on the page needs one document **Reconciliation Settings** (*Abgleich-Einstellungen*), named after the company. It is in the sidebar and on the workspace as **Reconciliation Setup** (*Abgleich einrichten*). Every field explains itself in the form; this is what they mean:
+
+| Field | Type | Required | What for |
+|---|---|---|---|
+| `company` Company | Link to Company | yes, unique, cannot change later | the company the settings are for; the document carries its name |
+| `enabled` Use in the workbench | Check, ticked for new settings | | the page offers only companies whose settings are enabled; unticking hides the company without losing the settings |
+| `transit_account` Transit account | Link to Account | no | the account through which a transfer between two of the company's own accounts is booked, each side on its own bank date, so that its balance shows what is still on the way. Without it, the page offers no transfers |
+| `fee_account` Bank fee account | Link to Account | no | the expense account for bank fees and fees of payment services, booked without tax. Without it, the page offers no booking of fees |
+| `transfer_window_days` Transfer window in days | Int, 5 | yes | how many days apart the two sides of a transfer between own accounts may be booked and still be shown as a pair |
+| `sales_invoice_pattern` Pattern for sales invoice numbers | Data | no | in the collapsed section "Advanced: invoice numbers": a regular expression (Python syntax) that the number of a sales invoice must match completely before it is looked for in a text, such as `RE-\d{4}-\d{4}` |
+| `purchase_invoice_pattern` Pattern for purchase invoice numbers | Data | no | the same for the supplier invoice number of a purchase invoice, such as `\d{5,}` |
+| `discount_accounts` Discount accounts | Table of Reconciliation Discount Account (*Skonto-Konto*) | no | in the section "Early payment discount", with the button "Propose discount accounts": the account of the net part of a discount per side and tax account, see [Early payment discount](#setting-up-the-discount-accounts) |
+| `cash_accounting` Taxed on payments received (cash accounting) | Check | | no discount is offered for the company |
+
+Without a pattern, the page looks for the number of every open invoice in the text of a bank transaction (the name of a sales invoice, the supplier invoice number of a purchase invoice). A pattern narrows this to numbers of one form: an invoice whose number does not match it is not looked for by its number. How numbers are found in a text is in [Reconciliation: candidates, reasons and view models](reconciliation-matching.md).
+
+The server checks every rule when the settings are saved, also when they come through the REST API, and says what is wrong and what to do:
+
+| Rule | Why |
+|---|---|
+| Transit and fee account belong to the company of the settings, are no group accounts and are not disabled | a voucher of one company cannot book on an account of another, and a group account takes no entries |
+| The transit account is not of the account type Bank or Cash | ERPNext counts every line on such an account into the clearance of a voucher, so a transfer leg booked against it would look like a bank movement of its own |
+| The fee account is an expense account (root type Expense) | fees are an expense |
+| The transfer window is a whole number from 1 to 31 | |
+| A pattern, if given, is a valid regular expression | the candidate search compiles it |
+
+The form offers in its account fields only accounts that pass these rules: accounts of the company that are no groups and not disabled; for the transit account none of type Bank or Cash, for the fee account only expense accounts. Changing the company of new settings empties both account fields. Every change is kept in the history of the document (`track_changes`).
+
+## Early payment discount
+
+When a customer pays a sales invoice early and deducts the discount of its payment terms, or the company does so with a purchase invoice, the workbench settles the invoice with the payment and the discount together. It books the net part of the discount on the **discount account of the tax rate** from the settings, not on the one Default Payment Discount Account of the company, and the tax part on the tax account of the invoice. An invoice with 19 % and 7 % has its discount split between the two rates.
+
+**State of this version:** complete on the server: the settings hold the discount accounts, a candidate gives the reason, the preview shows the deduction lines and the refusals, and posting books them on the Payment Entry and reads them back ([What is booked](#what-is-booked)).
+
+**Legal basis.** A discount taken reduces the taxable amount, and supplier and recipient correct the output tax or the input tax for the period in which the reduction occurs (§ 17 (1) sentences 1, 2 and 8 UStG). The administrative guidance requires no corrective document for this (UStAE 17.1 (3) and (3a)), splits the deduction into net amount and tax (UStAE 10.3 (1)) and records the reductions separately by tax rate (§ 22 (2) no. 1 UStG, UStAE 22.2 (2)).
+
+This page describes what the workbench does; it is no tax advice. Whether its treatment fits a company is for the company and its tax adviser to decide, and the cases below that it refuses are refused because their treatment is not settled.
+
+### When a discount is offered
+
+A discount is offered for an invoice only in the plain case, and only when **the amount of the bank transaction is exactly the outstanding amounts of the selected invoices less their discounts**, to the cent. Otherwise the payment is allocated without any discount, and an invoice that stays partly open says why it got none.
+
+- The payment schedule of the invoice has exactly one term with a discount, and no discount was taken on it yet.
+- The **bank date** is on or before the last day of the discount (`discount_date` of the term, which ERPNext computes from the invoice date and the validity of the payment term). The bank date is the date the money left or reached the company's account.
+- Nothing of the invoice is paid, credited or settled yet: its outstanding amount is its total and the outstanding amount of the term.
+- The invoice is in the company currency, its total is not rounded, it carries no cash or non-trade discount and no tax withheld, and each of its tax rows is calculated on the net total and does not count towards the valuation.
+- The settings have a discount account for every tax account (or account without tax) of the invoice, and the company is not marked as taxed on payments received.
+
+### How the discount is computed
+
+1. **Discount *D* of an invoice:** a percentage of the grand total, rounded half up to the cent, or the amount of the term.
+2. **Groups:** the lines of the invoice that carry the same tax rows form a group, keyed by the tax account of their tax row. Lines with two tax rows that cancel each other out (reverse charge, intra-community acquisition: one row adds, the other deducts or has a negative rate) are keyed by the row that deducts. Lines without tax are keyed by their own income or expense account. The gross amount of a group is the net amount of its lines (after any discount on the whole invoice) plus their taxes; the groups add up to the grand total, or the invoice gets no discount.
+3. ***D* is spread over the groups** in proportion to their gross amounts: each part rounded down to the cent, the cents left over to the parts with the largest remainders, on equal remainders to the higher rate and then to the smaller account.
+4. **The parts of all invoices of the payment are added per group**, and only then split: net part *N* = *D* / (1 + rate), rounded to the cent, tax *T* = *D* − *N*. For two rows that cancel out, *N* = *D* and *T* = *N* × rate on each of the two rows. Adding first keeps the tax of the voucher within one cent of its net part times the rate, however many invoices it pays, which is what a VAT return checks per voucher.
+5. **Deduction lines:** the net part on the discount account of the group (or, for reverse charge, on the account of the invoice line), the tax on the tax account of the invoice, the tax of a row that deducts the other way round. One line per account; positive (debit) for a payment received, negative (credit) for a payment made. `discount.deduction_lines` builds them with the company's cost centre for the module that posts the payment.
+
+The workbench builds these lines itself and does not use ERPNext's own split (Accounts Settings "Book tax loss on early payment discount"), which books the net part of every rate on one account, takes the net amount before a discount on the whole invoice (`base_total`), ignores whether a tax row deducts, and takes the original grand total also after a credit note (`erpnext/accounts/doctype/payment_entry/payment_entry.py:3754`, `:3766`, `:3665` and `:1094` at v16.61.0). It works the same whether that setting is ticked or not, and does not change it.
+
+### What it refuses
+
+The preview names the invoice and says why; each sentence ends with what to do, usually to book the discount with a manual voucher.
+
+| Code | When |
+|---|---|
+| `discount_cash_accounting` | the company is marked as taxed on payments received (cash accounting) |
+| `discount_foreign_currency` | the invoice is in another currency than the company |
+| `discount_several_terms` | the payment schedule has more than one term with a discount, such as a staggered discount |
+| `discount_already_taken` | a discount was already taken on the term |
+| `discount_without_date` | the discount term has no last day |
+| `discount_period_ended` | the bank date is after the last day of the discount; the payment is then a partial payment and the rest stays open |
+| `discount_after_credit_note` | a credit note was issued against the invoice |
+| `discount_after_payment` | part of the invoice is already paid or settled, such as by an advance or an earlier partial payment |
+| `discount_instalments` | the invoice is payable in instalments |
+| `discount_rounded_total` | the total of the invoice is rounded |
+| `discount_on_cash_discount` | the invoice carries a discount marked as cash or non-trade discount |
+| `discount_withholding_tax` | tax is withheld on the invoice |
+| `discount_tax_row_kind` | a tax row is not calculated on the net total, or counts towards the valuation |
+| `discount_mixed_taxes` | a line carries tax rows that cannot be split: more than two, two that do not cancel out, one that only deducts, or two rates on one tax account |
+| `discount_lines_do_not_add_up` | the lines and taxes do not add up to the grand total |
+| `discount_too_high` | the discount of the term is not less than the outstanding amount |
+| `discount_no_account` | the settings have no discount account for a tax account (or account without tax) of the invoice |
+| `discount_not_reverse_charge` | a reverse charge discount is to be booked on the account of the invoice line, but that account is none of the accounts for services whose tax the recipient owes (SKR03 3110–3146, SKR04 5910–5946) |
+| `discount_partial_payment` | the amount is less than the outstanding amounts less the discounts |
+| `discount_amount_mismatch` | the amount is more than that but less than the outstanding amounts, or more than them |
+
+Not settled, and therefore refused or not offered: a discount after the period, on a partial payment, after a credit note, and under cash accounting. Whether a payment order on the last day keeps the period when the money arrives a day later is not settled either; the workbench compares the bank date with the last day, without a tolerance. A payment by a third party (a central settlement office) is not handled yet.
+
+### Setting up the discount accounts
+
+The settings have a section **Early payment discount** (*Skonto*) with the table **Discount accounts** (*Skonto-Konten*). Each row says, for one side, which account the net part of the discount goes to:
+
+| Field | What for |
+|---|---|
+| Side | *Granted to customers* (sales invoices) or *Received from suppliers* (purchase invoices) |
+| Applies to | *Tax Account*: invoices whose tax rows book on the tax account of the row; *Account Without Tax*: invoice lines without tax, by their income or expense account |
+| Tax account | the tax account of the invoices, such as output tax 19 %; for reverse charge and intra-community acquisitions the tax the company owes as recipient (the row that deducts) |
+| Rate of the tax account | the rate stored on the tax account, shown to check the row |
+| Account without tax | the income account (granted) or expense account (received) of lines without tax |
+| Book on the account of the invoice line | only for discounts received keyed by the tax owed as recipient: the net part goes back to the expense account of the invoice line |
+| Discount account | the account of the net part; it needs its account number |
+| Note | a note for the bookkeeping |
+
+**Propose discount accounts** fills the table from the company's chart of accounts. It recognises SKR03 and SKR04 by the chart the company was set up with, or else by its tax account 1776 (SKR03) or 3806 (SKR04). It shows the rows it would add before adding them and adds nothing the person has not confirmed; it never changes or replaces a row already in the table. A row is proposed only when both its key account and its discount account exist in the company. The discount accounts the chart lacks are listed with number, name and the group they belong in (next to the discount accounts the chart already has, or else in the group of the revenue or purchase accounts), each with a button that opens a new Account form filled in with them; the workbench creates no account itself. ERPNext's own SKR03 chart has no discount account at all, its SKR04 chart all but 4734 and 5744.
+
+| Side | SKR03: key → discount account | SKR04: key → discount account |
+|---|---|---|
+| Granted | tax 1776 → 8736; 1771 → 8731 | 3806 → 4736; 3801 → 4731 |
+| Granted | tax 1778 → 8748; 1777 → 8746 (taxable EU supplies) | 3808 → 4748; 3807 → 4746 |
+| Granted | without tax 8125 → 8743 (intra-community supply) | 4125 → 4743 |
+| Granted | without tax 8336 → 8742 (service taxable in another EU country) | 4336 → 4742 |
+| Granted | without tax 8337 → 8741; 8335 → 8738 (recipient owes the tax) | 4337 → 4741; 4335 → 4738 |
+| Granted | without tax 8290 → 8734 (0 %) | 4290 → 4734 |
+| Received | tax 1576 → 3736; 1571 → 3731 | 1406 → 5736; 1401 → 5731 |
+| Received | tax 1774 → 3748; 1772 → 3746 (intra-community acquisition) | 3804 → 5748; 3802 → 5746 |
+| Received | tax 1787 → the account of the invoice line (reverse charge) | 3837 → the account of the invoice line |
+
+A company that keeps discounts on raw materials apart from those on goods changes the discount account of the row rather than adding a second one: the table tells discounts apart by tax account only. In other charts, the table is filled in by hand.
+
+The server checks the table when the settings are saved and says what is wrong and what to do:
+
+| Rule | Why |
+|---|---|
+| Every account belongs to the company, is no group and is not disabled | as for the other accounts of the settings |
+| A tax account is a balance sheet account (Asset or Liability) and no bank, cash, receivable or payable account | it is the account a tax row of an invoice books on; ERPNext's SKR04 chart gives some of them (3802, 3807, 3808, 3837, 1407) no account type Tax |
+| An account without tax is an income account for discounts granted and an expense account for discounts received | |
+| A discount account is an income or expense account and no tax, bank, cash, receivable or payable account | |
+| A discount account carries its account number | a VAT return that assigns accounts to its boxes by number cannot see an account without one |
+| A discount account is kept in the company currency | a Payment Entry books its deductions only in the company currency (`payment_entry.py:1908`) |
+| Booking on the account of the invoice line is only for discounts received, keyed by a tax account | it serves reverse charge purchases only |
+| One row per side and account | |
+
+A discount account whose number stands for no single tax rate (8730, 4730, 8745, 4745, 3744, 3745, 3151, 3154, 5951, 5954) is saved with a warning: a VAT return that assigns accounts by number may hold the return until the amount is on an account for one rate.
+
+**Taxed on payments received (cash accounting):** tick it for a company that pays VAT on the payments it receives. The workbench then offers no discount, since its treatment under cash accounting is not settled.
+
+### Worked examples
+
+SKR03, the discount accounts as proposed, the bank date within the period. Bank 1200, receivables 1400, payables 1600.
+
+| Example | Invoice | Bank | Deduction lines |
+|---|---|---|---|
+| 1 | sales, 1,000.00 + 19 % = 1,190.00, 2 % | 1,166.20 received | 8736 debit 20.00, 1776 debit 3.80 |
+| 2 | purchase, 1,190.00 at 19 %, 3 % | 1,154.30 paid | 3736 credit 30.00, 1576 credit 5.70 |
+| 3 | sales, 595.00 at 19 % and 321.00 at 7 % = 916.00, 2 % (*D* 18.32: 11.90 and 6.42) | 897.68 received | 8736 debit 10.00, 1776 debit 1.90, 8731 debit 6.00, 1771 debit 0.42 |
+| 4 | purchase of construction work, reverse charge, line on 3120, 1,000.00, rows 1577 adds and 1787 deducts 190.00, 2 % | 980.00 paid | 3120 credit 20.00, 1577 credit 3.80, 1787 debit 3.80 |
+| 5 | two sales invoices, 1,190.00 with 2 % and 595.00 without a discount | 1,761.20 received | 8736 debit 20.00, 1776 debit 3.80 |
+| 6 | sales, 10.23 at 19 % and 10.24 at 7 % = 20.47, 2 % (*D* 0.41: 0.20 and 0.21, the cent to the larger remainder) | 20.06 received | 8736 debit 0.17, 1776 debit 0.03, 8731 debit 0.20, 1771 debit 0.01 |
+
+In each, the party's account is credited (received) or debited (paid) with the full outstanding amount, the invoice is fully paid, and the tax of each rate is within a cent of its net part times the rate. Paid after the period, example 1 is a partial payment of 1,166.20 with 23.80 left open; paid with 583.10, it is a partial payment without discount; with a credit note of 119.00 against the invoice and 1,047.20 paid, it gets no discount.
+
+### What ERPNext shows afterwards
+
+The invoice is paid: its outstanding amount is 0 and its status *Paid*, the General Ledger and the tax are as in the examples. The **payment schedule** of the invoice is settled too: the references of the payment name the terms of the schedule ([What is booked](#what-is-booked)), so ERPNext updates each term on submit and puts it back on cancel. ERPNext splits what a term receives into *Paid Amount* and *Discounted Amount* by its own rule: it counts as discounted only deduction lines on the tax accounts of the invoice, its round-off account and the company's *Default Payment Discount Account* (`payment_entry.py:1062-1121`). The workbench books the net part of the discount on the discount account of the rate, so ERPNext counts only the tax correction as discounted and the net part as paid. In example 1 the term shows *Paid Amount* 1,186.20 and *Discounted Amount* 3.80 instead of 1,166.20 and 23.80; paid and discounted add up to the term, its *Outstanding* is 0, and every report that reads the payment schedule, such as Accounts Receivable based on payment terms, shows the invoice as paid. Only the split between the two columns in the payment schedule of the invoice is off; the discount itself is in the General Ledger as shown above. ERPNext offers no way to count a deduction on another account as discounted, so the workbench leaves that split to ERPNext.
+
+## Permissions
+
+| Role | Settings | Page and its methods |
+|---|---|---|
+| Accounts Manager | read, create, change, delete, export | yes |
+| Accounts User | read | yes |
+| `Bankbote` (the service user of the connector) | none | refused |
+| any other role | none | refused |
+
+User Permissions on Company apply: a person restricted to one company sees only its settings, and the page offers only that company.
+
+Every method of the page starts with one check, `bankbote.reconciliation.api.check_access(right, company)`: the person holds Accounts User or Accounts Manager; they have the right on Bank Transaction that the method needs (read to look, write to reconcile); and, if a company is named, they may read that company under their User Permissions. The role `Bankbote` holds read, create and submit on Bank Transaction, so the right on the DocType alone would let the service user in; the role check refuses it. The role `Bankbote` keeps exactly the permissions in [The role Bankbote](app.md#the-role-bankbote) and gets nothing to post with: ERPNext's posting functions require write on Bank Transaction, which it does not have.
+
+### `GET /api/method/bankbote.reconciliation.api.context`
+
+The header of the page. No parameters.
+
+```json
+{
+  "message": {
+    "companies": [
+      {
+        "name": "Bankbote Nord GmbH",
+        "bank_accounts": [
+          {"name": "Giro Nord - Bankbote Testbank", "label": "Giro Nord", "iban": "DE33 1234 5678 0000 0001 01"}
+        ]
+      }
+    ],
+    "can_set_up": false
+  }
+}
+```
+
+`companies` is sorted by name, `bank_accounts` by label; `iban` is `null` for an account without one. `can_set_up` is true when the person may create settings. A person without a role of the page gets 403 with the message that says which roles it is open to.
+
+## What the workbench reads
+
+The methods of the page are in `bankbote.reconciliation.api`; reading from the site is `bankbote/reconciliation/reading.py`. Every method starts with `check_access("read", company)`: a person without Accounts User or Accounts Manager, such as the service user with the role `Bankbote`, gets 403. A method that names a bank transaction looks it up with the person's permissions first and then checks its company; a transaction the person may not read is "not found". All read methods answer only `GET`.
+
+Every query is limited to the company and runs through `frappe.get_list`, so the person's permissions and User Permissions apply: a person restricted to one company never sees a row, invoice, voucher or account of another. Three queries deliberately read without the person's permissions, because they only decide whether a row may be posted and hiding one of them would let the person book a row twice: the draft vouchers that reserve a row, the open assignments that hold it, and the rows that share its transaction id. They return names and notes, nothing else.
+
+A company is read only when its settings are enabled; otherwise the methods refuse with "The Reconciliation Workbench is not set up for …".
+
+### What is read
+
+| Fact | From the site |
+|---|---|
+| bank rows | submitted Bank Transactions of the company with an unallocated amount above 0, between the dates widened by the transfer window (so the counter leg of every listed row is there), at most 5,000; beyond that the note `too_many_rows` says how many rows the range has (a count query) and that the list counts and shows the first 5,000 by bank date |
+| known and unknown | a field the site does not have, such as a field of the structured bank data on a site without it, is unknown ("Not known"); a field the site has without a value is known and empty |
+| own bank accounts | Bank Accounts of the company marked as company account, disabled ones included; an account whose Bank Account No begins with `PAYPAL:` is the balance at a payment service |
+| parties | Bank Accounts of enabled customers and suppliers whose IBAN is exactly a counterparty IBAN of the rows; one that names a company counts only for that company |
+| open invoices | submitted Sales and Purchase Invoices of the company with an outstanding amount above 0, no credit notes, oldest first, at most 2,000 of each (note `too_many_invoices`) |
+| posted vouchers | submitted Payment Entries and Journal Entries of the company without a clearance date that book on the ledger account of an own bank account, posted up to 60 days before or after, at most 200 of each (note `too_many_vouchers`) |
+| IBANs of the payment service | learnt from the data: the counterparty IBANs of bank rows of the last 400 days paired with a service row by its bank reference, at most 2,000 rows; no query when the company has no account at a payment service ([details](reconciliation-matching.md#how-candidates-are-found)) |
+| reserved | a draft Journal Entry whose reference number (`cheque_no`) or a draft Payment Entry whose `reference_no` is the name of the row; or, where the site has it, a field `reserved_voucher` another app may add to Bank Transaction |
+| on hold | an open ToDo (Frappe's own assignment) on the row; its description is the note |
+| possible duplicate | another submitted row of the same bank account with the same transaction id, except rows a person has settled as "not a duplicate" (tag `Not a duplicate`) |
+| proposal | rows for which the optional provider of rule proposals has an open proposal; without a provider, none and no group |
+| discount accounts | the table of the settings and the mark for cash accounting; a row that no longer fits its rules, or a second row for the same side and account, is left out |
+| early payment discount of an invoice | only for the invoices that need it: for the list and the detail, the invoices with one discount term whose outstanding amount less that discount is exactly the unallocated amount of a row in the range (at most 100 per request, note `too_many_discounts`); for the preview of `pay_invoices`, every chosen invoice with a discount term. Nothing is read when the settings have no discount account or the company is marked for cash accounting, except for a preview, which says why it books no discount. Read: the discount terms of the payment schedule with the grand total and the currency of the invoice; the tax rows (account, rate, whether the row deducts, charge type, category, withholding); the item-wise tax details (rate and amount per line and tax row); the lines with their income or expense account and its account number; the base rounding adjustment, a cash or non-trade discount, tax withheld, the cost centre; the credit notes against the invoice. The payment schedule, the tables and the credit notes of an invoice the person has read are read with the invoice's rights |
+
+### `GET /api/method/bankbote.reconciliation.api.rows`
+
+Parameters: `company`, `from_date`, `to_date` (bank dates), optional `bank_account`, `search`, `group`, `start`. Returns the list view model (`groups`, `rows`, `notes`, `total`): every group with its count, the number of open rows of the range (`total`, of the bank account when one is chosen), and 50 rows of `group` from `start`, by default of the first group that has rows, ordered by bank date and then by name, oldest first; `start` pages through all of them. The counts cover every open row of the range: every row is ranked, through an index of the open invoices by number, amount, party and discount, so that a row is compared only with the invoices that can be its candidates, and for the group only the strong candidates are looked for. A reconciled row is never in the list. `search` matches a row whose amount equals it exactly (a comma counts as decimal point) or whose description, reference, counterparty, party or name contains it, ignoring case. The counts follow the filters.
+
+### `GET /api/method/bankbote.reconciliation.api.row`
+
+Parameter: `bank_transaction`. Returns the detail view model with the ranked candidates and their reasons, the kinds of voucher without a candidate, the notes, the vouchers already reconciled with it (`vouchers`, each with `created_here`), the group of the list the row is in now (`group`, `null` once it is reconciled, so the page drops it from the list), and `row_version`. Each candidate that is an invoice, Payment Entry or Journal Entry, and each reconciled voucher the person may read, carries its `attachments`: the files attached to it, newest first, at most five, each with file name, URL as Frappe serves it, mime type, size and the kind `original`; a document without a file gets its standard print as PDF through Frappe's `download_pdf`, of the kind `print`, which is not the original. Frappe serves a private file only to a person who may read the document. The files of all documents of a detail cost one query.
+
+### `GET /api/method/bankbote.reconciliation.api.preview`
+
+Parameters: `bank_transaction`, `kind`, `choice` (JSON). Returns the preview view model with `checks` and `preview_digest`, and writes nothing. A choice that cannot be shown is a normal answer `{"ok": false, "reason": "<code>", "message": "<translated sentence>"}`.
+
+| `kind` | `choice` | Preview |
+|---|---|---|
+| `assign_voucher` | `{"doctype", "name"}`: a submitted Payment Entry or Journal Entry of the company | the voucher, what of it is still unallocated on the bank's ledger account (as ERPNext computes it) and what goes to the row |
+| `pay_invoices` | `{"invoices": [{"doctype", "name"}, …]}` in the chosen order | a Payment Entry: each invoice at most its outstanding amount, the rest as unallocated credit of the party; when the amount is exactly the outstanding amounts less the [early payment discounts](#early-payment-discount) the invoices allow on the bank date, the invoices are settled in full with the deduction lines of the discounts (`discounts` of the preview), and an invoice that stays partly open says in a note why it gets none |
+| `bank_entry` | `{"account", "remark"?}` | a Journal Entry (Bank Entry) of the unallocated amount against the account; the kind of the preview is `counter_account` |
+| `bank_fee` | `{}` | the same against the fee account of the settings |
+| `transfer_leg` | `{"counter_row"?}` | the same against the transit account, naming the other leg when given |
+
+| `reason` | When |
+|---|---|
+| `unknown_kind`, `invalid_choice` | a kind the page does not offer, a choice without what the kind needs |
+| `no_invoice`, `invoice_twice`, `wrong_direction`, `other_currency`, `nothing_outstanding`, `several_parties`, `several_party_accounts`, `amount_used_up` | the selection of invoices, see [Allocation](reconciliation-matching.md#allocation-of-a-payment) |
+| `invoice_not_open` | an invoice that is not submitted, paid, a credit note, of another company or not readable |
+| `voucher_not_found`, `voucher_not_on_account`, `voucher_wrong_direction`, `voucher_used_up`, `voucher_already_assigned` | the voucher to assign |
+| `no_fee_account`, `no_transit_account` | the settings lack the account |
+| `account_not_found`, `account_not_postable`, `account_not_a_counter_account`, `account_in_another_currency` | the account of a bank entry: not of the company or not readable; a group or disabled; a tax, receivable, payable, bank, cash or stock account (the workbench books no tax line: an expense with input tax is entered as a paid purchase invoice); another currency |
+| `counter_row_not_found` | the other leg is not a submitted row of the company the person may read |
+| `row_reconciled` | nothing is left to reconcile |
+
+The checks of a preview: the **period** (not for an assignment, which posts nothing) is open by ERPNext's three locks, the **row** is free (not a possible duplicate, not on hold, not reserved), and the **currency** of the row is that of the company. A check that fails stays in the preview with its sentence; posting refuses it.
+
+### `GET /api/method/bankbote.reconciliation.api.transit`
+
+Parameter: `company`. Returns the transit view model: the balance of the transit account per currency from the General Ledger, and the legs still open on it among its latest 500 lines (note `too_many_legs`), paired with the transfer window of the settings. Without a transit account, an empty view with the note `no_transit_account`. The person needs read on GL Entry.
+
+### Cost
+
+Each method costs a fixed number of database queries, whatever the number of rows, invoices or vouchers; the limits above keep every query bounded. Measured on a site (`test_reconciliation_reading.py` checks that the list costs the same for 3 and for 33 rows):
+
+| Method | Queries |
+|---|---|
+| `rows` | 17, one more (a count) when the range has more than 5,000 open rows (one fewer per party type no row's IBAN belongs to; one more with a payment service account); with discount accounts in the settings, up to two more for the discount terms (one per kind of open invoice), and up to five more per kind of invoice with an invoice whose amount less its discount a row pays |
+| `row` | 19 to 20, one of them for the attachments of every document, plus two for each voucher already reconciled with the row; the same additions for discounts as `rows` |
+| `preview` | 12 to 13; for `pay_invoices`, one more per kind of invoice chosen, and five more per kind with a chosen invoice with a discount term |
+| `transit` | 5 |
+
+The table of discount accounts costs one query in every method (the settings are read with it). The details of any number of invoices cost the same five queries per kind of invoice (`test_reconciliation_discount_site.py` checks that the list costs the same for 2 and for 12 rows paying an invoice less its discount).
+
+The candidates are compared in memory, each row only with the invoices the index gives it. On a test site with 1,500 open rows and 1,500 open invoices, the list took about 0.15 s for two months (226 rows) and 0.36 s for 400 days (1,500 rows), and a detail about 0.05 s; before the index, the same list for 400 days took about 4.2 s.
+
+## Rule proposals
+
+The workbench works completely on its own. Another app may add **rule proposals**: an app that keeps rules that propose a voucher for a bank transaction, such as [Automatisierungsbote](https://github.com/encircle360-oss/automatisierungsbote), and a person confirms or rejects such a proposal on the page. Bankbote imports nothing of such an app and decides only by a hook; it speaks to the provider through **interface 1**. The authoritative definition of interface 1, with every function, every key of its answers, the refusal codes, the transaction semantics and a fake provider for tests, is [Interface for the Bankbote reconciliation workbench](https://github.com/encircle360-oss/automatisierungsbote/blob/main/docs/en/bankbote-interface.md) in the Automatisierungsbote repository. This section describes what Bankbote does with it.
+
+**State of this version:** the server side is complete (`bankbote/reconciliation/providers.py`, `provider_api.py`, `provider_contract.py`) and wired into the methods of the page: the list, the detail and the preview show the state and the group "Proposal of a rule" when a usable provider is installed, a posting by hand is recorded with `record_manual`, and an undo with `record_undo`. Without a provider nothing changes. The page shows the proposals with Confirm and Reject ([Working with the page](#working-with-the-page)).
+
+### The hook
+
+A provider app names one object in its `hooks.py`, as Automatisierungsbote does:
+
+```python
+bankbote_reconciliation_providers = ["automatisierungsbote.integrations.bankbote.PROVIDER"]
+```
+
+Bankbote reads `frappe.get_hooks("bankbote_reconciliation_providers")` on every call and resolves the entry with `frappe.get_attr`. Without Bankbote nobody reads the hook, so the entry costs the provider app nothing. The object has the functions of [interface 1](#interface-1-in-short). They are Python calls in the same process and the same request, not methods of the desk or of REST.
+
+### When the workbench uses a provider
+
+| Situation | What the workbench does |
+|---|---|
+| No app names an entry | Manual operation, no notice. The group "Proposal of a rule" is not shown. |
+| More than one distinct entry | Manual operation with a notice that asks the administrator to keep one of the apps. A row has at most one proposal of one provider, so the workbench does not merge two. |
+| The entry cannot be resolved, `describe()` raises or does not answer `app` (a non-empty text) and `interface` (an integer) | Manual operation with a notice that the app does not say which interface it speaks. |
+| `interface` is not one this Bankbote supports (today only `1`) | Manual operation with the notice "The app *app* speaks interface *n* for rule proposals, this Bankbote knows 1: update one of the two apps." No half proposals. |
+| A call raises, or its answer does not have the shape of interface 1 (a key missing, a value of another type, a row that was not asked for) | A notice and manual operation for this request; booking by hand stays possible. The answer is never passed on. What the call wrote is rolled back to a savepoint taken before it. The failure goes to the Error Log with the title "Bankbote: the provider of rule proposals failed". |
+| `record_manual` raises or does not answer in its shape | The booking by hand is not made: the caller rolls it back (see below). |
+
+The workbench checks `describe()` on every call, so updating either app takes effect with the next request. Keys of an answer that interface 1 does not name are dropped before the page sees it.
+
+### What the workbench calls, and when
+
+| Call | When |
+|---|---|
+| `describe()` | before every use of the provider |
+| `proposals(bank_transactions)` | when the page lists or shows rows, with the names of the rows, in calls of at most 200 names |
+| `confirm(decision, preview_digest)` | when a person confirms a proposal on the page |
+| `reject(decision, reason)` | when a person rejects a proposal with a reason |
+| `record_manual(bank_transaction, result, shown)` | after a person posted or assigned a voucher by hand and reconciled it, in the same transaction |
+| `rule_draft(decision)` | when a person asks for a rule made from a decision |
+| `record_undo(bank_transaction, result, reason)` | after a person undid a voucher of a row, in the same transaction, only if the provider offers this optional function (see below) |
+
+### Interface 1 in short
+
+The [definition of interface 1](https://github.com/encircle360-oss/automatisierungsbote/blob/main/docs/en/bankbote-interface.md) is authoritative; this is a summary.
+
+| Function | What it does | Answer |
+|---|---|---|
+| `describe()` | names the app, its version and the interface it speaks; may add `functions`, the names of the functions it offers | `{app, version, interface}` |
+| `proposals(bank_transactions)` | reads the open proposals of at most 200 rows | `{ok, rows: {name: proposal or None}}`; a proposal has its decision, rule, preview digest, headline, voucher as debit and credit, reasons, notes, checks and what the person may do |
+| `confirm(decision, preview_digest)` | posts the voucher of a proposal exactly as it was shown | `{ok, decision, voucher: {doctype, name}}` |
+| `reject(decision, reason)` | rejects a proposal; nothing is posted | `{ok, decision}` |
+| `record_manual(bank_transaction, result, shown)` | records a booking by hand with what the person was shown | `{ok, decision, created}`; raises when it cannot record |
+| `rule_draft(decision)` | saves a draft of a rule made from a decision | `{ok, rule, notes}` |
+| `record_undo(bank_transaction, result, reason)` | optional: records that the person undid a voucher, with the reason | `{ok, decision}`; raises when it cannot record |
+
+Every function runs in the person's request and transaction, checks the person's rights itself and never commits or rolls back the transaction. A refusal is `{"ok": False, "reason", "message"}` and has changed nothing; `record_manual` and `record_undo` raise instead.
+
+### What Bankbote does with the answers
+
+- **Shapes.** Every answer is checked against the shapes of interface 1 before it is handed on (`provider_contract.py`). Keys the interface does not name are dropped, so the page gets only the keys of interface 1; a refusal with a code Bankbote does not know is passed on with its message. Within interface 1 an answer may gain keys; anything else needs interface 2.
+- **Optional functions.** `record_undo` is called when the provider names it in the `functions` of `describe()`, or, when it names no functions, when the provider object has the method. A `functions` that is not a list of names is ignored like any unknown key.
+- **What the person was shown.** For `record_manual`, Bankbote builds `shown` from the candidates of the detail view within the limits of the interface: at most 50 candidates in the order of the page, where chosen candidates further down take the last places (of more than 50 chosen ones, the first 50 are kept); at most 20 reasons each, as the person read them, a longer sentence shortened to 500 characters with "…"; `chosen` is the index of the one candidate chosen (the voucher assigned), the list of the indexes in the order of the page when several were chosen (invoices paid together), or None for a posting to an account; and the digest of the preview the person saw.
+- **Fail closed.** When `record_manual` or `record_undo` raises or answers without its shape, or the provider names `record_undo` but does not have it, Bankbote raises `NotRecorded`: a `frappe.ValidationError` with `reason` `not_recorded` and a message that starts "Nothing was booked, because the app that provides rule proposals could not record the booking" and ends with the provider's sentence when it gave one. The code that posted or undid rolls its change back, for example to the savepoint it took before, so that no voucher stands, and no undo happens, without its entry in the provider's log. The one exception: `record_undo` refusing with `not_recorded_by_hand` (no booking by hand of that voucher was recorded) is nothing to tell; `after_undo` then returns None and the undo goes on.
+
+### The methods of the page
+
+Each starts with `check_access` (read to look; write to confirm and reject). The provider then checks the person's rights itself; a person without the role the provider requires gets its refusal, whose sentence the page shows. A provider the workbench cannot use answers `{"ok": false, "reason": "provider_unavailable", "message": …}` with the notice of the table above, or "No app that provides rule proposals is installed …" when there is none; a failed call answers `provider_failed`.
+
+| Method | HTTP | Right | Answer |
+|---|---|---|---|
+| `bankbote.reconciliation.provider_api.status()` | GET | read | `{"available": bool, "interface": int or null, "message": str or null}`: `available` is true only for a provider of interface 1; `interface` is the one the provider said; `message` is the notice when there is a provider the workbench cannot use |
+| `…provider_api.proposals(bank_transactions)` | GET | read | `bank_transactions` as a JSON list of names, any number of them; the answer of `proposals` above, merged from calls of 200 names. Anything but a list of names is refused with `invalid_input` |
+| `…provider_api.confirm(decision, preview_digest)` | POST | write | the answer of `confirm` above |
+| `…provider_api.reject(decision, reason)` | POST | write | the answer of `reject` above |
+| `…provider_api.rule_draft(decision)` | POST | read | the answer of `rule_draft` above; it changes no bank transaction, and the provider decides who may write rules |
+
+Every method of the page (`rows`, `row`, `preview` and every write) takes the provider once per request as `providers.proposal_lookup()`, a `reading.Proposals`: `reading.NO_PROPOSALS` without a provider the workbench uses (no group "Proposal of a rule"), otherwise available with a look-up that gives the names of the rows with an open proposal, asked in calls of at most 200 names. When a call fails or is refused, the look-up gives no row, so every row is reconciled by hand in this request; the page learns why from `provider_api.proposals`, which then answers `provider_failed` with the notice.
+## What the workbench books and how
+
+Every write is a `POST` to `bankbote.reconciliation.api`, runs as the person who is logged in and starts with `check_access("write", company)`: a person who has only the role `Bankbote` is refused everywhere. Beyond that, the rights of the voucher's DocType apply to the person, because the voucher is inserted, submitted and cancelled as the person (create, submit and cancel on Payment Entry or Journal Entry, cancel on Bank Transaction to settle a duplicate). A permission Frappe or ERPNext refuses is an exception (403); every other refusal is a normal answer `{"ok": false, "reason": "<code>", "message": "<translated sentence>"}`. Posting is `bankbote/reconciliation/posting.py`.
+
+### What is booked
+
+| `kind` | Voucher | Built and reconciled with |
+|---|---|---|
+| `assign_voucher` | none; the posted voucher is linked | ERPNext's `reconcile_vouchers`, which checks write on the row and the voucher |
+| `pay_invoices` | Payment Entry, Receive or Pay, of one party | built by the workbench: bank against the party's account, each invoice at most its outstanding amount, the rest unallocated credit of the party; an invoice whose payment schedule names its terms gets one reference per term in due order, each at most the term's outstanding amount and the earliest first, as ERPNext's own payment by terms, so that ERPNext updates the schedule on submit and puts it back on cancel; an invoice whose schedule names no term (one made without a payment terms template) gets one reference without a term, and ERPNext leaves its schedule as its own payment would; with an early payment discount, the reference of an invoice is its full outstanding amount and the deductions are the lines of the discount; `insert`, `submit`, then `reconcile_vouchers` |
+| `bank_entry`, `bank_fee`, `transfer_leg` | Journal Entry, type Bank Entry, over the unallocated amount of the row | built by the workbench from the lines of the preview: bank against the chosen account, the fee account or the transit account; a line on an income or expense account gets the company's cost center; `insert`, `submit`, then `reconcile_vouchers` |
+
+Every voucher the workbench creates:
+
+- is posted on the **bank date** of the row, never another date; each leg of a transfer on its own bank date;
+- names the row as its reference (`reference_no` of a Payment Entry, `cheque_no` of a Journal Entry) and the bank date as reference date (`reference_date`, `cheque_date`);
+- has the remark `Bank reconciliation, bank transaction <row>` in the language of the person who posts (German: `Bankabgleich, Banktransaktion <row>`), followed by `: <remark>` when the person adds one to a bank entry; the remark is kept as written (`custom_remarks` of a Payment Entry, `custom_remark` of a Journal Entry);
+- has no tax line: an expense with input tax is entered in ERPNext as a paid purchase invoice and assigned. A payment has deductions only for an [early payment discount](#early-payment-discount): `discount.deduction_lines` gives one row per account (the discount account of each rate, the tax accounts of the invoices, the line's account for reverse charge), the amount positive for a payment received and negative for a payment made, the description `Early payment discount on <invoices>` in the language of the person, and the cost centre of the invoices when they share one, otherwise the company's;
+- never sets `created_from_bank_transaction`, a field another app may add.
+
+The workbench does not use ERPNext's `get_payment_entry`, which posts on today, allocates the outstanding amount of an invoice even when the payment is smaller or larger, and deducts an early payment discount on its own when the reference date lies in the discount period. Nor does it use `create_bank_entry_and_reconcile`, which writes the bank transaction's description as the remark and builds its lines from the caller's entries.
+
+### Exactly what was shown
+
+`post(bank_transaction, kind, choice, preview_digest, row_version)`:
+
+1. locks the row with `SELECT … FOR UPDATE` and reads it again;
+2. refuses `row_changed` when its `modified` is not `row_version`, the version the detail showed;
+3. builds the preview anew under the lock and refuses `preview_changed` when its digest is not `preview_digest`, and with the reason of the first failed check (`row_held`, `accounts_frozen`, …) when a check fails;
+4. creates, submits and reconciles the voucher;
+5. reads back the voucher and the row and compares them exactly with the preview: date, reference, reference date, remark, the General Ledger lines of the voucher by account and party (with the discount accounts and the tax corrections), the references and the unallocated amount of a payment, no taxes, exactly the deductions of the discount (account and amount), and the amount the row received; any difference is refused as `readback_mismatch`;
+6. calls `posting.after_post(bank_transaction, result, shown)`, which records the booking by hand with the provider of rule proposals, if one is used ([Rule proposals](#rule-proposals)): `result` is the voucher `{doctype, name}`, `shown` what the person saw, that is the candidates of the detail in the order of the page, the chosen ones (`provider_contract.chosen_references`) and the digest of the preview. When the provider cannot record it, the posting is rolled back and refused as `not_recorded` with the provider's sentence; in `post_many` only that row is skipped. Any other failure there is refused as `after_post_failed`.
+
+Steps 4 to 6 run in a savepoint: a refusal or an error rolls back the voucher and everything ERPNext changed, and drops the callbacks and messages ERPNext queued meanwhile. A validation error of ERPNext is refused as `erpnext_refused` with ERPNext's message. Answer: `{"ok": true, "voucher": {"doctype", "name"}, "row": <detail after>}`.
+
+**Two people on one row:** the second posting presents a `row_version` that no longer matches and is refused; nothing is posted twice. ERPNext's own check that a row is "already fully reconciled" (`bank_transaction.py:161-162`) stays as the last lock and is refused as `erpnext_refused`, with everything rolled back.
+
+**Periods:** the posting date is always the bank date. A date in a frozen or closed period is refused with the reason, by the same three locks ERPNext applies: the company's freezing date, the last Period Closing Voucher and a closed Accounting Period ([assumptions](app.md#what-the-reconciliation-workbench-assumes-about-erpnext)).
+
+Every answer of `post`, `post_many` and `undo` carries `transit_changed`: true when a voucher posted or cancelled has a line on the transit account, so the page fetches `transit` again for its header.
+
+`post_many(items)` takes at most 100 items of the same shape as `post` and answers `{"ok": true, "results": [{bank_transaction, ok, voucher | reason + message}, …]}`; each item is checked and posted on its own, in its own savepoint, and an item the person may not post is `not_permitted`.
+
+| `reason` of a write | When |
+|---|---|
+| `row_changed`, `preview_changed` | see above |
+| `row_held`, `row_reserved`, `row_duplicate`, `row_reconciled`, `accounts_frozen`, `books_closed`, `accounting_period_closed`, `foreign_currency` | a failed check |
+| every refusal of the preview | the choice cannot be shown any more |
+| `readback_mismatch`, `after_post_failed`, `erpnext_refused`, `not_recorded` | see above |
+| `too_many`, `not_permitted` | `post_many` |
+| `not_linked`, `reason_missing`, `mode_not_possible` | undo |
+| `no_draft_of_an_assignment` | draft |
+| `note_missing`, `already_held`, `not_held` | hold and release |
+| `invalid_decision`, `not_a_possible_duplicate`, `duplicate_reconciled` | settle a duplicate |
+
+### Undo
+
+`GET undo_options(bank_transaction, voucher_doctype, voucher_name)` → `{"ok": true, "modes", "reversal_date", "created_here"}`; `POST undo(bank_transaction, voucher_doctype, voucher_name, mode, reason)` → `{"ok": true, "row", "reversal_date"}`.
+
+- **Created here** means: the voucher names the row as its reference and its remark begins with the workbench's remark in English or in a language the app translates. ERPNext's reconciliation type of the link ("Voucher Created" or "Matched") is never relied on, because another app may store every link as "Matched".
+- A voucher created here offers only `cancel`: it is cancelled explicitly with `Document.cancel()`, and ERPNext removes it from the row when it is cancelled (`accounts_controller.py:2301`).
+- A voucher reconciled outside the workbench, or assigned in it, offers `cancel` and `unlink`, and the person chooses: unlinking removes the link from the row and keeps the voucher, with its clearance date removed.
+- `cancel` is offered only to a person who may cancel the voucher. The **reversal date** is the posting date of the voucher, or today when ERPNext's immutable ledger is enabled; a reversal date in a frozen or closed period is refused with the reason.
+- The reason is required and stays as a comment on the voucher. Afterwards the row is open again.
+- After the cancel or unlink, inside the same savepoint, the provider of rule proposals is told with `record_undo` when it offers that function. When it cannot record the undo, the undo is rolled back and refused as `not_recorded`. When it answers that no booking by hand of that voucher was recorded (`not_recorded_by_hand`), there is nothing to tell, and the undo goes through.
+
+### Drafts, holds and duplicates
+
+- `draft(bank_transaction, kind, choice)` → `{"ok": true, "doctype", "name"}`: the voucher of the kind as a draft, with the row as its reference, the bank date and the remark; the page opens it in the full form. The draft **reserves** the row until it is submitted (then it is the first candidate, "names this bank transaction") or deleted. `bank_entry` with an empty choice drafts a Bank Entry with only the line on the bank's ledger account over the unallocated amount, for the person to complete; ERPNext checks the balance of a Journal Entry only on submit. A draft is made also in a closed period, because the person can change the date in the form; a held, reserved or duplicate row is refused. `assign_voucher` cannot be drafted.
+- `hold(bank_transaction, note)` assigns the row to the person with Frappe's own assignment (a ToDo) with the note; `release(bank_transaction)` closes every open assignment on it. No field of the app.
+- `GET duplicate_options(bank_transaction)` → `{"ok": true, "twins", "reason_required": true, "is_duplicate", "not_a_duplicate"}`: the other rows with its transaction id and, in the person's language, what each decision will do, for the page to ask before it settles ("Bank transaction … will be cancelled as a duplicate of … It disappears from every list and cannot be restored from the workbench; … stays.").
+- `settle_duplicate(bank_transaction, decision, reason)`: `is_duplicate` needs a reason (`reason_missing` otherwise), which the comment on the cancelled row keeps; it cancels the row, which ERPNext offers for a Bank Transaction and which takes it out of every list, with a comment that names its twins; it needs the right to cancel bank transactions (Accounts Manager; Accounts User has none) and a row without any voucher. The answer is `{"ok": true, "row": null}`, because a cancelled row has no detail. `not_a_duplicate` tags the row `Not a duplicate`, Frappe's own mark that anyone sees in the desk and can remove to flag the row again, with a comment that names the twins; a tagged row no longer counts as a duplicate of anything.
+
+## How it is built
+
+| Part | Where |
+|---|---|
+| Frappe module "Bankbote Reconciliation" (*Abgleich*) | `bankbote/bankbote_reconciliation/`: only the DocType and the page |
+| DocType Reconciliation Settings | `bankbote/bankbote_reconciliation/doctype/reconciliation_settings/`, with the form script that filters the account fields and shows the proposal of discount accounts, and the method `propose_discount_accounts` (POST, write on the settings) |
+| Child DocType Reconciliation Discount Account | `bankbote/bankbote_reconciliation/doctype/reconciliation_discount_account/`: the rows of the discount accounts |
+| Page `reconciliation-workbench` | `bankbote/bankbote_reconciliation/page/reconciliation_workbench/`; it loads the bundle with `frappe.require` |
+| Rule proposals | `provider_contract.py` without a Frappe import (which provider, the shapes of interface 1, `shown`), `providers.py` (the hook, the calls, `after_post`, `proposal_lookup`) and `provider_api.py` (the methods of the page), see [Rule proposals](#rule-proposals) |
+| Logic | the Python package `bankbote/reconciliation/`: `settings.py` (the rules, the discount accounts and their proposal), `discount.py` (the early payment discount) and `header.py` (the header, with the IBAN grouping of `facts.py`) and the matching modules without a Frappe import and covered to 100% by the tests without a bench; `reading.py` reads the site, `posting.py` books; `api.py` with `check_access` and the methods of the page |
+| Vue components | `bankbote/public/js/reconciliation_workbench/`: `reconciliation_workbench.bundle.js` mounts `Workbench.vue`; the header, the list (`RowList.vue`), the detail (`RowDetail.vue` with `RowFacts.vue`, `RowActions.vue` and `ProposalView.vue`) and the preview (`VoucherPreview.vue` with `ActionForm.vue`) are components of their own that read one store (`store.js`), which alone calls the server. `DeskControl.vue` puts the desk's own controls into a component, `keyboard.js` binds the keys as page shortcuts of the desk, `bulk.js` holds bulk confirm, `format.js` the formatting of sentences, amounts and dates, and `view_keys.js` every key the page reads from what the server sends |
+
+The components are Vue 3 single-file components that Frappe's own build compiles into an app bundle, as it does for its form and workflow builders: `bench build --app bankbote` writes `sites/assets/bankbote/dist/js/reconciliation_workbench.bundle.<hash>.js` with the styles of the components in front. Vue comes with Frappe; the app has no `package.json` and adds no dependency. After updating the app, `bench build --app bankbote` (which `bench update` runs) brings the new bundle; `bench migrate` alone does not.
+
+The module adds no field to an ERPNext document, no hook on ERPNext documents, no form script on ERPNext's DocTypes and no scheduled job. Nothing of the connector's API (`bankbote.api`) imports the workbench, and `settings.py` and `header.py` import no Frappe; `bankbote/tests/test_reconciliation_boundary.py` checks both.
+
+## Removal
+
+`bench --site <site> uninstall-app bankbote` removes the module "Bankbote Reconciliation" with the DocTypes Reconciliation Settings and Reconciliation Discount Account, their tables with the settings of every company, and the page; the entries in the sidebar and on the workspace go with them. Vouchers and reconciliations made on the page belong to ERPNext and stay. The CI checks this after removing the app (`bankbote/tests/ci.py`, `check_the_site_without_the_app`).
+
+## What is tested
+
+| Statement | Evidence |
+|---|---|
+| Rules of the settings with their messages | `test_reconciliation_settings_rules.py` without a bench; `test_reconciliation_settings.py` in a site, also with the German message |
+| Discount accounts: rules, warning, proposal per chart, permission of the proposal | `test_reconciliation_settings_rules.py` without a bench; `test_reconciliation_settings.py` in a site |
+| Early payment discount: the six worked examples, the cases of each refusal, rounding, one cent per voucher, deduction lines | `test_reconciliation_discount.py` without a bench; reason and preview in `test_reconciliation_ranking.py` and `test_reconciliation_views.py` |
+| One settings per company, named by it; the company cannot change; changes tracked | `test_reconciliation_settings.py` |
+| Fields, descriptions, collapsed section, permissions, filters of the account fields | `test_reconciliation_files.py` without a bench |
+| Accounts Manager, Accounts User, User Permission on Company, service user | `test_reconciliation_settings.py`, `test_reconciliation_api.py` over HTTP, `test_role.py` |
+| Header: companies, bank accounts, IBAN in groups of four, disabled settings and bank accounts | `test_reconciliation_header.py` without a bench; `test_reconciliation_api.py` in a site |
+| Page and DocType installed with their roles; the bundle builds; removal | the job `frappe` in `.github/workflows/app.yml` (`ci.py`, `check_the_workbench`), `test_desk.py` |
+| Sidebar, workspace, German texts of the form, the messages and the components | `test_menu.py`, `test_translations.py` |
+| List with groups, counts, paging, search, provider of proposals, notes; reserved, held, partly reconciled and duplicate rows; known and unknown facts; candidates of every kind; IBANs of the payment service learnt from pairs; every kind of preview, its refusals and checks, the three period locks; a preview writes nothing; transit balance and open legs; a person restricted to one company; the service user; queries per list | `test_reconciliation_reading.py` in a site, with a company with a full chart of accounts (`tests/reconciliation_site.py`) |
+| Rule proposals: which provider is used, the notices, every shape of interface 1, the limits of `shown`, calls of 200 names | `test_reconciliation_provider_contract.py` without a bench (`provider_contract.py`, covered to 100%) |
+| Rule proposals in a site: no provider, interface 1, an older and a newer interface, two providers, `describe` failing, a call failing or answering without its shape, refusals passed on, a failed write rolled back, `record_manual` rolling the booking back, `record_undo` with the reason, only when the provider offers it and rolling the undo back, several invoices paid sent as the list of their indexes, calls of 200 names, the service user refused | `test_reconciliation_providers.py` with a fake provider (`reconciliation_fake_provider.py`) registered under the hook through `patch_hooks` |
+| The early payment discount in a site: the six worked examples read, shown, booked and read back with their General Ledger lines, invoices fully paid; the payment schedule settled by terms; after the period; after a credit note; a discount on the whole invoice; the same voucher whatever "Book tax loss on early payment discount" says; a discount account changed after the preview; undo restoring invoice and schedule; a discount as an amount on a line without tax; cash accounting; reverse charge on an ordinary expense account; the reason of a candidate; the cost of the details | `test_reconciliation_discount_site.py` |
+| Every kind of voucher with date, reference, remark (also in German), lines and allocations; capping and unallocated credit; partial payment; an invoice with a discount term but no discount account paid without a discount; transfer legs on their own dates; a partly reconciled row; every refusal; two people on one row; ERPNext's own guard; a voucher other than the preview rolled back; the hook after posting; the rights of the voucher's DocType; `post_many`; undo by cancelling and unlinking, with an immutable ledger, in a closed period, with a link stored as "Matched"; the vouchers of a row; drafts, holds and duplicates | `test_reconciliation_posting.py` in a site |
+| Every key the page reads is a key of its view model in `views.KEYS`, is declared in `view_keys.js` and is read; the page calls only whitelisted methods | `test_reconciliation_page_contract.py` without a bench |
+| The keys of the page, and that they leave the desk's shortcuts free | `test_reconciliation_files.py` without a bench |
+
+What no test checks yet: how the page and the proposal of discount accounts look and behave in a browser; there is no browser test in the CI, and adding one would be a new dependency. The VAT return of a company is not checked against the discounts booked: that needs the app that makes it. `python -m bankbote.tests.workbench_samples` writes sample view models of every state, built by `views.py` from the invented test data, for looking at the built bundle without a bench.

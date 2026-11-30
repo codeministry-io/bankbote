@@ -181,7 +181,25 @@ class PayPalValuesTest {
                 "INV-7",
                 "custom|7",
                 "COUNTERPARTY1",
-                "Erika Example"));
+                "Erika Example",
+                new PayPalDetails(
+                    "erika@example.com",
+                    "",
+                    "",
+                    "",
+                    "",
+                    java.util.List.of(),
+                    "",
+                    "",
+                    "",
+                    "",
+                    "",
+                    java.util.List.of(),
+                    "",
+                    "",
+                    "",
+                    "",
+                    null)));
     assertThat(transaction.deliverable()).isTrue();
     assertThat(transaction.hasFee()).isTrue();
   }
@@ -198,6 +216,7 @@ class PayPalValuesTest {
     assertThat(transaction.fee()).isNull();
     assertThat(transaction.hasFee()).isFalse();
     assertThat(transaction.subject()).isEmpty();
+    assertThat(transaction.details()).isEqualTo(PayPalDetails.NONE);
     assertThat(transaction.counterpartyAccountId()).isEmpty();
     assertThat(transaction.payerName()).isEmpty();
     assertThat(

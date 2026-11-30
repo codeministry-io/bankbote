@@ -13,7 +13,7 @@ public class InvalidConfigurationFailureAnalyzer
     return new FailureAnalysis(
         Character.toUpperCase(message.charAt(0)) + message.substring(1),
         "Correct the configuration under bankbote.*; every key is described in"
-            + " docs/konfiguration.md.",
+            + " docs/configuration.md.",
         cause);
   }
 }

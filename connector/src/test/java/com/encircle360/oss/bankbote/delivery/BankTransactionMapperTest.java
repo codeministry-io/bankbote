@@ -3,9 +3,13 @@ package com.encircle360.oss.bankbote.delivery;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.encircle360.oss.bankbote.erpnext.BankTransactionDocument;
+import com.encircle360.oss.bankbote.erpnext.StructuredFields;
 import com.encircle360.oss.bankbote.source.SourceTransaction;
+import com.encircle360.oss.bankbote.source.StructuredData;
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.util.List;
+import java.util.Map;
 import org.junit.jupiter.api.Test;
 
 class BankTransactionMapperTest {
@@ -140,5 +144,81 @@ class BankTransactionMapperTest {
     assertThat(document.withdrawal()).isEqualTo(new BigDecimal("50.00"));
     assertThat(document.date()).isEqualTo(LocalDate.of(2026, 11, 21));
     assertThat(document.transactionId()).isEqualTo(id).startsWith("b1-p-").endsWith("-1");
+  }
+
+  private static SourceTransaction withStructuredData(StructuredData data) {
+    SourceTransaction plain = transaction("-1234.56", "");
+    return new SourceTransaction(
+        plain.id(),
+        plain.bookingDate(),
+        plain.valueDate(),
+        plain.amount(),
+        false,
+        plain.purpose(),
+        plain.counterpartyName(),
+        plain.counterpartyAccount(),
+        plain.type(),
+        plain.reference(),
+        plain.bankId(),
+        null,
+        data);
+  }
+
+  @Test
+  void putsEveryValueOfTheStructuredDataInItsFieldInTheOrderOfTheApp() {
+    StructuredData data =
+        new StructuredData(
+            "E2E-1", "MANDATE-1", "DE00ZZZ00000000001", "105", "997", "GDDS", "BANKREF1", "1AB2");
+
+    BankTransactionDocument document =
+        BankTransactionMapper.map(
+            withStructuredData(data), ID, "Main - EX", "EUR", StructuredFields.FILLED);
+
+    assertThat(document.structuredFields())
+        .containsExactly(
+            Map.entry("bankbote_end_to_end_id", "E2E-1"),
+            Map.entry("bankbote_mandate_reference", "MANDATE-1"),
+            Map.entry("bankbote_creditor_id", "DE00ZZZ00000000001"),
+            Map.entry("bankbote_transaction_code", "105"),
+            Map.entry("bankbote_transaction_code_addition", "997"),
+            Map.entry("bankbote_purpose_code", "GDDS"),
+            Map.entry("bankbote_paypal_bank_reference_id", "BANKREF1"),
+            Map.entry("bankbote_paypal_reference_id", "1AB2"));
+    assertThat(document.referenceNumber()).isEqualTo("E2E-1");
+  }
+
+  @Test
+  void leavesOutWhatTheTargetDoesNotHoldWhatIsEmptyAndWhatIsLongerThanAField() {
+    StructuredData data = StructuredData.sepa("E2E-1", "M".repeat(141), "", "105", "", "GDDS");
+
+    BankTransactionDocument held =
+        BankTransactionMapper.map(
+            withStructuredData(data),
+            ID,
+            "Main - EX",
+            "EUR",
+            List.of(
+                StructuredFields.END_TO_END_ID,
+                StructuredFields.MANDATE_REFERENCE,
+                StructuredFields.CREDITOR_ID,
+                StructuredFields.PURPOSE_CODE));
+    BankTransactionDocument none =
+        BankTransactionMapper.map(withStructuredData(data), ID, "Main - EX", "EUR", List.of());
+    BankTransactionDocument longest =
+        BankTransactionMapper.map(
+            withStructuredData(StructuredData.sepa("E".repeat(140), "", "", "", "", "")),
+            ID,
+            "Main - EX",
+            "EUR",
+            StructuredFields.FILLED);
+
+    assertThat(held.structuredFields())
+        .containsExactly(
+            Map.entry("bankbote_end_to_end_id", "E2E-1"),
+            Map.entry("bankbote_purpose_code", "GDDS"));
+    assertThat(none.structuredFields()).isEmpty();
+    assertThat(none)
+        .isEqualTo(BankTransactionMapper.map(transaction("-1234.56", ""), ID, "Main - EX", "EUR"));
+    assertThat(longest.structuredFields()).containsOnlyKeys("bankbote_end_to_end_id");
   }
 }

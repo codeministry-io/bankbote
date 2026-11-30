@@ -21,6 +21,8 @@ SIDEBAR_LINKS = [
 	("DocType", "Bank Statement", "Bank Statements"),
 	("DocType", "Bank Transaction", "Bank Transactions"),
 	("DocType", "Bank Account", "Bank Accounts"),
+	("Page", "reconciliation-workbench", "Reconciliation Workbench"),
+	("DocType", "Reconciliation Settings", "Reconciliation Setup"),
 ]
 # The groups ERPNext 16 shows in the connections of a Bank Account (the links of its DocType).
 ERPNEXT_GROUPS = ["Transactions", "Accounting", "Party"]
@@ -32,7 +34,13 @@ class WorkspaceTest(IntegrationTestCase):
 		self.assertEqual((workspace.module, workspace.public), (MODULE, 1))
 		self.assertEqual(
 			sorted((shortcut.type, shortcut.link_to) for shortcut in workspace.shortcuts),
-			[("DocType", "Bank Account"), ("DocType", "Bank Statement"), ("DocType", "Bank Transaction")],
+			[
+				("DocType", "Bank Account"),
+				("DocType", "Bank Statement"),
+				("DocType", "Bank Transaction"),
+				("DocType", "Reconciliation Settings"),
+				("Page", "reconciliation-workbench"),
+			],
 		)
 		page = get_desktop_page(json.dumps({"name": "Bankbote", "title": "Bankbote", "public": 1}))
 		self.assertIn(about.BLOCK, [block.label for block in page["custom_blocks"]["items"]])
@@ -102,3 +110,28 @@ class BankAccountConnectionsTest(IntegrationTestCase):
 			found["count"], frappe.db.count("Bank Statement", {"bank_account": self.accounts.south})
 		)
 		self.assertGreaterEqual(found["count"], 2)
+
+
+class WorkbenchTest(IntegrationTestCase):
+	def test_the_page_is_installed_for_the_accounting_in_the_module_of_the_reconciliation(self):
+		page = frappe.get_doc("Page", "reconciliation-workbench")
+		self.assertEqual(
+			(page.module, page.title, page.standard),
+			("Bankbote Reconciliation", "Reconciliation Workbench", "Yes"),
+		)
+		self.assertEqual(sorted(row.role for row in page.roles), ["Accounts Manager", "Accounts User"])
+		self.assertTrue(
+			frappe.db.exists("Module Def", {"name": "Bankbote Reconciliation", "app_name": "bankbote"})
+		)
+		self.assertEqual(frappe.get_meta("Reconciliation Settings").module, "Bankbote Reconciliation")
+
+	def test_the_page_opens_for_an_accounts_user(self):
+		helpers.make_user(helpers.READER, ["Accounts User"])
+		page = frappe.get_doc("Page", "reconciliation-workbench")
+		frappe.set_user(helpers.READER)
+		try:
+			self.assertTrue(page.is_permitted())
+		finally:
+			frappe.set_user("Administrator")
+		page.load_assets()
+		self.assertIn('frappe.require("reconciliation_workbench.bundle.js")', page.script)

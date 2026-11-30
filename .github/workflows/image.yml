@@ -14,7 +14,7 @@ on:
       - .github/scripts/smoke-test.sh
       - .github/scripts/check-glibc.sh
       - .github/workflows/image.yml
-      - docs/ohne-container.md
+      - docs/without-containers.md
   pull_request:
     paths:
       - connector/Containerfile
@@ -27,7 +27,7 @@ on:
       - .github/scripts/smoke-test.sh
       - .github/scripts/check-glibc.sh
       - .github/workflows/image.yml
-      - docs/ohne-container.md
+      - docs/without-containers.md
   workflow_dispatch:
   # release.yml builds, tests and publishes a release with this workflow.
   workflow_call:
@@ -222,7 +222,7 @@ jobs:
         env:
           PROGRAM: ${{ runner.temp }}/program/bankbote-connector-linux-${{ matrix.arch }}
         run: |
-          printf 'glibc in Version **2.0** oder neuer\n' > "$RUNNER_TEMP/too-old.md"
+          printf 'glibc **2.0** or newer\n' > "$RUNNER_TEMP/too-old.md"
           if .github/scripts/check-glibc.sh "$PROGRAM" "$RUNNER_TEMP/too-old.md"; then
             echo "::error::The glibc check passed although the program needs a newer glibc than 2.0."
             exit 1
@@ -231,7 +231,7 @@ jobs:
       - name: Check that the program needs no library but glibc and no newer glibc than documented
         env:
           PROGRAM: ${{ runner.temp }}/program/bankbote-connector-linux-${{ matrix.arch }}
-        run: .github/scripts/check-glibc.sh "$PROGRAM" docs/ohne-container.md
+        run: .github/scripts/check-glibc.sh "$PROGRAM" docs/without-containers.md
 
       - name: Start the program as a hardened systemd service and check health, probe port and start check
         env:

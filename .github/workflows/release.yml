@@ -88,7 +88,7 @@ jobs:
           {
             echo "Image: \`${TAGS//,/\`, \`}\`"
             echo
-            echo "Ohne Container: [docs/ohne-container.md](https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_REF_NAME/docs/ohne-container.md)"
+            echo "Without containers: [docs/without-containers.md](https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_REF_NAME/docs/without-containers.md)"
             echo
             awk -v version="${GITHUB_REF_NAME#v}" '
               /^## / {
