@@ -1,0 +1,212 @@
+"""Sample view models of the Reconciliation Workbench, built by views.py from the invented test data, as the
+page receives them: one row in each state and group, its detail, and the previews of its vouchers. For looking
+at the page without a bench (a stubbed desk renders the built bundle with them) and for the contract test.
+
+	python -m bankbote.tests.workbench_samples > samples.json
+"""
+
+import json
+import sys
+from datetime import date
+
+from bankbote.reconciliation import allocation, ranking, transfers, views
+from bankbote.reconciliation.facts import Settings
+from bankbote.tests import reconciliation_data as data
+
+SETTINGS = Settings(
+	transit_account="1360 - Transit - EX",
+	fee_account="4970 - Fees - EX",
+	payment_service_ibans=(data.SERVICE_IBAN,),
+)
+
+INVOICES = (
+	data.sales_invoice(),
+	data.sales_invoice(name="RE-2027-0001", outstanding=595.0, posting_date=date(2026, 12, 20)),
+	data.purchase_invoice(),
+	data.purchase_invoice(name="ACC-PINV-2027-00012", bill_no="4712", outstanding=357.0),
+	data.purchase_invoice(name="ACC-PINV-2027-00009", bill_no="4698", outstanding=120.0),
+)
+
+ROWS = (
+	data.row(),
+	data.row(
+		name="ACC-BTN-2027-00003",
+		date=date(2027, 1, 16),
+		deposit=0.0,
+		withdrawal=952.0,
+		unallocated=952.0,
+		description="RE 4711 RE 4712",
+		counterparty_name="Example Supplier",
+		counterparty_iban=data.SUPPLIER_IBAN,
+		transaction_id="b1-r-0003",
+		party_type="Supplier",
+		party="70002",
+	),
+	data.unknown_row(),
+	data.row(
+		name="ACC-BTN-2027-00004",
+		date=date(2027, 1, 17),
+		deposit=0.0,
+		withdrawal=500.0,
+		unallocated=500.0,
+		description="Transfer to savings",
+		counterparty_name="Example GmbH",
+		counterparty_iban=data.SAVINGS_IBAN,
+		transaction_id="b1-r-0004",
+	),
+	data.row(
+		name="ACC-BTN-2027-00005",
+		bank_account=data.SAVINGS.name,
+		date=date(2027, 1, 18),
+		deposit=500.0,
+		unallocated=500.0,
+		description="Transfer from giro",
+		counterparty_name="Example GmbH",
+		counterparty_iban=data.GIRO_IBAN,
+		transaction_id="b2-r-0001",
+	),
+	data.row(
+		name="ACC-BTN-2027-00006",
+		date=date(2027, 1, 18),
+		deposit=0.0,
+		withdrawal=49.0,
+		unallocated=49.0,
+		description="Subscription January 2027 customer 88812",
+		counterparty_name="Example Software",
+		counterparty_iban=data.OTHER_IBAN,
+		transaction_id="b1-r-0006",
+		hold_note="Ask the office whether this is a business expense.",
+	),
+	data.row(
+		name="ACC-BTN-2027-00007",
+		date=date(2027, 1, 19),
+		deposit=0.0,
+		withdrawal=230.0,
+		unallocated=230.0,
+		description="Rent February",
+		counterparty_name="Example Landlord",
+		counterparty_iban=data.OTHER_IBAN,
+		transaction_id="b1-r-0007",
+		reserved_by="ACC-JV-2027-00031",
+	),
+	data.row(
+		name="ACC-BTN-2027-00008",
+		date=date(2027, 1, 20),
+		deposit=1000.0,
+		unallocated=405.0,
+		description="Invoice RE-2027-0001 and advance",
+		transaction_id="b1-r-0008",
+	),
+	data.row(
+		name="ACC-BTN-2027-00009",
+		date=date(2027, 1, 21),
+		deposit=0.0,
+		withdrawal=19.9,
+		unallocated=19.9,
+		description="Card payment 4471",
+		counterparty_name="Example Shop",
+		counterparty_iban=data.OTHER_IBAN,
+		transaction_id="b1-r-0009",
+	),
+	data.row(
+		name="ACC-BTN-2027-00010",
+		date=date(2027, 1, 21),
+		deposit=0.0,
+		withdrawal=19.9,
+		unallocated=19.9,
+		description="Card payment 4471",
+		counterparty_name="Example Shop",
+		counterparty_iban=data.OTHER_IBAN,
+		transaction_id="b1-r-0009",
+	),
+	data.row(
+		name="ACC-BTN-2027-00011",
+		date=date(2027, 1, 22),
+		deposit=0.0,
+		withdrawal=7.5,
+		unallocated=7.5,
+		description="Account fee January",
+		counterparty_name="Example Bank",
+		counterparty_iban=data.OTHER_IBAN,
+		transaction_id="b1-r-0011",
+	),
+	data.row(
+		name="ACC-BTN-2027-00012",
+		bank_account=data.SERVICE.name,
+		date=date(2027, 1, 22),
+		deposit=0.0,
+		withdrawal=3.79,
+		unallocated=3.79,
+		description="Fee of payment 9XY12345AB678901C",
+		counterparty_name="PayPal",
+		counterparty_iban="",
+		transaction_id="p-0012",
+		transaction_type="T0006-fee",
+	),
+)
+PROPOSALS = frozenset({"ACC-BTN-2027-00011"})
+
+
+def _account(row):
+	return next(account for account in data.ACCOUNTS if account.name == row.bank_account)
+
+
+def _ranked(row):
+	found = transfers.find(row, data.ACCOUNTS, ROWS, SETTINGS)
+	ranked = ranking.candidates(
+		row,
+		invoices=INVOICES,
+		vouchers=[],
+		parties=data.PARTIES,
+		settings=SETTINGS,
+		others=found.candidates,
+	)
+	return ranked, found.notes
+
+
+def samples() -> dict:
+	duplicates = views.possible_duplicates(ROWS)
+	rows, details, codes = {}, {}, []
+	for row in ROWS:
+		ranked, notes = _ranked(row)
+		proposal = row.name in PROPOSALS
+		duplicate = row.name in duplicates
+		state = views.row_state(row, proposal=proposal)
+		code = views.row_group(state, has_candidates=bool(ranked))
+		codes.append(code)
+		rows.setdefault(code, []).append(
+			views.row_view(row, account=_account(row), proposal=proposal, duplicate=duplicate)
+		)
+		details[row.name] = views.detail_view(
+			row,
+			account=_account(row),
+			ranked=ranked,
+			notes=notes,
+			settings=SETTINGS,
+			proposal=proposal,
+			duplicate=duplicate,
+		)
+	supplier_row = ROWS[1]
+	return {
+		"groups": views.groups(codes, with_proposals=True),
+		"rows": rows,
+		"details": details,
+		"previews": {
+			"pay_invoices": views.payment_preview(
+				supplier_row, allocation.allocate(supplier_row, INVOICES[2:4]), data.GIRO
+			),
+			"pay_invoice_with_credit": views.payment_preview(
+				ROWS[0], allocation.allocate(ROWS[0], INVOICES[1:2]), data.GIRO
+			),
+			"bank_fee": views.bank_entry_preview(
+				ROWS[-2], data.GIRO, kind="bank_fee", counter_account=SETTINGS.fee_account
+			),
+			"transfer_leg": views.bank_entry_preview(
+				ROWS[3], data.GIRO, kind="transfer_leg", counter_account=SETTINGS.transit_account
+			),
+		},
+	}
+
+
+if __name__ == "__main__":
+	json.dump(samples(), sys.stdout, indent="\t", ensure_ascii=False)
