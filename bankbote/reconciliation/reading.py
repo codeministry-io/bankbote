@@ -1057,7 +1057,9 @@ def _matches(row: BankRow, search: str) -> bool:
 	)
 
 
-def _assess(row: BankRow, site: Site) -> tuple[tuple[ranking.Ranked, ...], tuple[ranking.Reason, ...]]:
+def _assess(
+	row: BankRow, site: Site, *, strong_only: bool = False
+) -> tuple[tuple[ranking.Ranked, ...], tuple[ranking.Reason, ...]]:
 	account = site.account(row.bank_account)
 	findings = transfers.find(row, site.accounts, site.others(row), site.settings)
 	ranked = ranking.candidates(
@@ -1067,6 +1069,7 @@ def _assess(row: BankRow, site: Site) -> tuple[tuple[ranking.Ranked, ...], tuple
 		parties=site.parties,
 		settings=site.settings,
 		others=findings.candidates,
+		strong_only=strong_only,
 	)
 	return ranked, (*ranking.notes(row, site.parties), *findings.notes)
 
@@ -1107,7 +1110,7 @@ def list_rows(
 	for row in shown:
 		row = with_state(row, found)
 		state = views.row_state(row, proposal=row.name in found.proposals)
-		has_candidates = state == views.OPEN and views.has_strong(_assess(row, site)[0])
+		has_candidates = state == views.OPEN and views.has_strong(_assess(row, site, strong_only=True)[0])
 		placed.append((row, views.row_group(state, has_candidates=has_candidates)))
 	counts = views.groups((code for _row, code in placed), with_proposals=proposals.available)
 	if group is None:

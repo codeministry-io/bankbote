@@ -405,12 +405,22 @@ def candidates(
 	parties: Iterable[PartyBankAccount],
 	settings: Settings,
 	others: Iterable[Candidate] = (),
+	strong_only: bool = False,
 ) -> tuple[Ranked, ...]:
 	"""All candidates of a row ranked together: invoices, vouchers and the transfer candidates of transfers.py.
-	``invoices`` may be an InvoiceIndex of them."""
+	``invoices`` may be an InvoiceIndex of them; with ``strong_only`` only the strong candidates come back, and
+	the index is not asked for the invoices only the party's IBAN would bring."""
 	parties = tuple(parties)
 	if isinstance(invoices, InvoiceIndex):
-		invoices = invoices.pool(row, parties_of_iban(row, parties))
+		invoices = invoices.pool(row, () if strong_only else parties_of_iban(row, parties))
+	if strong_only:
+		return tuple(
+			item
+			for item in candidates(
+				row, invoices=invoices, vouchers=vouchers, parties=parties, settings=settings, others=others
+			)
+			if not item.weak
+		)
 	return rank(
 		(
 			*invoice_candidates(row, invoices, parties, settings),
