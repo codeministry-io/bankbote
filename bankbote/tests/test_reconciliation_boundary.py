@@ -13,6 +13,7 @@ PURE = (
 	"ranking",
 	"transfers",
 	"allocation",
+	"discount",
 	"views",
 	"settings",
 	"header",
