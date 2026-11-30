@@ -3,6 +3,30 @@ const PROPOSE =
 	"bankbote.bankbote_reconciliation.doctype.reconciliation_settings.reconciliation_settings.propose_discount_accounts";
 const TAX_ACCOUNT = "Tax Account";
 const RECEIVED = "Received from suppliers";
+// The kinds of account the server refuses as transit account (NOT_A_TRANSIT_ACCOUNT in settings.py).
+const NOT_A_TRANSIT = [
+	"Bank",
+	"Cash",
+	"Receivable",
+	"Payable",
+	"Tax",
+	"Stock",
+	"Fixed Asset",
+	"Accumulated Depreciation",
+	"Capital Work in Progress",
+	"Depreciation",
+	"Asset Received But Not Billed",
+	"Service Received But Not Billed",
+	"Stock Received But Not Billed",
+	"Stock Adjustment",
+	"Cost of Goods Sold",
+	"Expenses Included In Asset Valuation",
+	"Expenses Included In Valuation",
+	"Temporary",
+	"Equity",
+	"Round Off",
+	"Chargeable",
+];
 
 frappe.ui.form.on("Reconciliation Settings", {
 	setup(frm) {
@@ -11,7 +35,8 @@ frappe.ui.form.on("Reconciliation Settings", {
 				company: frm.doc.company,
 				is_group: 0,
 				disabled: 0,
-				account_type: ["not in", ["Bank", "Cash"]],
+				account_type: ["not in", NOT_A_TRANSIT],
+				root_type: "Asset",
 			},
 		}));
 		frm.set_query("fee_account", () => ({

@@ -14,6 +14,32 @@ DEFAULT_WINDOW_DAYS = 5
 # ERPNext counts every line on an account of these types into the clearance of a voucher, so a transfer leg
 # booked against one would look like a bank movement of its own.
 BANK_OR_CASH = frozenset({"Bank", "Cash"})
+# The kinds of account money in transit cannot be on: bank and cash (above), party, tax and stock accounts, as for
+# a counter account of a bank entry, and the accounts of fixed assets, valuation, opening balances and the like.
+# Accounts for prepayments or deferred tax carry no kind in ERPNext, so no rule can tell them apart.
+NOT_A_TRANSIT_ACCOUNT = BANK_OR_CASH | frozenset(
+	{
+		"Receivable",
+		"Payable",
+		"Tax",
+		"Stock",
+		"Fixed Asset",
+		"Accumulated Depreciation",
+		"Capital Work in Progress",
+		"Depreciation",
+		"Asset Received But Not Billed",
+		"Service Received But Not Billed",
+		"Stock Received But Not Billed",
+		"Stock Adjustment",
+		"Cost of Goods Sold",
+		"Expenses Included In Asset Valuation",
+		"Expenses Included In Valuation",
+		"Temporary",
+		"Equity",
+		"Round Off",
+		"Chargeable",
+	}
+)
 
 ACCOUNT_OF_ANOTHER_COMPANY = "The account {0} belongs to another company. Choose an account of {1}."
 ACCOUNT_IS_A_GROUP = "The account {0} is a group account. Choose an account below it that takes entries."
@@ -21,6 +47,12 @@ ACCOUNT_IS_DISABLED = "The account {0} is disabled. Choose an account in use, or
 TRANSIT_IS_BANK_OR_CASH = (
 	"The transit account {0} is a bank or cash account. Choose an account of another type, "
 	"such as one for money in transit."
+)
+TRANSIT_OF_ANOTHER_KIND = (
+	"The transit account {0} is an account of the kind {1}. Choose an asset account for money in transit."
+)
+TRANSIT_NOT_AN_ASSET = (
+	"The transit account {0} is not an asset account. Choose an asset account for money in transit."
 )
 FEE_NOT_AN_EXPENSE = "The fee account {0} is not an expense account. Choose an expense account for bank fees."
 WINDOW_INVALID = "The transfer window must be a whole number of days from 1 to 31."
@@ -94,6 +126,8 @@ MESSAGES = (
 	ACCOUNT_IS_A_GROUP,
 	ACCOUNT_IS_DISABLED,
 	TRANSIT_IS_BANK_OR_CASH,
+	TRANSIT_OF_ANOTHER_KIND,
+	TRANSIT_NOT_AN_ASSET,
 	FEE_NOT_AN_EXPENSE,
 	WINDOW_INVALID,
 	SALES_PATTERN_INVALID,
@@ -157,10 +191,24 @@ def _check_account(account: Account, company: str) -> None:
 		raise Refused(ACCOUNT_IS_DISABLED, account.name)
 
 
-def check_transit_account(account: Account, company: str) -> None:
+def check_transit_account(
+	account: Account, company: str, *, kept: bool = False
+) -> tuple[str, tuple[str, ...]] | None:
+	"""Refuse an account money in transit cannot be on. An asset account of no special kind is right; settings
+	that ``kept`` an account of another kind from before this rule keep it, and the warning (message, values)
+	comes back instead of a refusal. A bank or cash account is never kept."""
 	_check_account(account, company)
 	if account.account_type in BANK_OR_CASH:
 		raise Refused(TRANSIT_IS_BANK_OR_CASH, account.name)
+	if account.account_type in NOT_A_TRANSIT_ACCOUNT:
+		found = (TRANSIT_OF_ANOTHER_KIND, (account.name, account.account_type))
+	elif account.root_type != "Asset":
+		found = (TRANSIT_NOT_AN_ASSET, (account.name,))
+	else:
+		return None
+	if not kept:
+		raise Refused(found[0], *found[1])
+	return found
 
 
 def check_fee_account(account: Account, company: str) -> None:

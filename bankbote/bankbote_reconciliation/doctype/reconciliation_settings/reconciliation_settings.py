@@ -51,8 +51,13 @@ class ReconciliationSettings(Document):
 			self.transfer_window_days = settings.transfer_window_days(
 				_whole_number(self.transfer_window_days)
 			)
+			warning = None
 			if self.transit_account:
-				settings.check_transit_account(_account(self.transit_account), self.company)
+				before = self.get_doc_before_save()
+				kept = bool(before) and before.transit_account == self.transit_account
+				warning = settings.check_transit_account(
+					_account(self.transit_account), self.company, kept=kept
+				)
 			if self.fee_account:
 				settings.check_fee_account(_account(self.fee_account), self.company)
 			self.sales_invoice_pattern = settings.invoice_pattern(
@@ -66,6 +71,8 @@ class ReconciliationSettings(Document):
 			settings.discount_accounts(rows, self.company, currency)
 		except settings.Refused as refused:
 			frappe.throw(_(refused.message).format(*refused.arguments))
+		if warning:
+			frappe.msgprint(_(warning[0]).format(*warning[1]), indicator="orange", alert=True)
 		for message, arguments in settings.discount_warnings(rows):
 			frappe.msgprint(_(message).format(*arguments), indicator="orange", alert=True)
 

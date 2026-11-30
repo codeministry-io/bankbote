@@ -66,6 +66,32 @@ class ReconciliationSettingsTest(IntegrationTestCase):
 					self.new(transit_account=account), settings.TRANSIT_IS_BANK_OR_CASH, account
 				)
 
+	def test_a_receivable_or_a_liability_account_is_no_transit_account(self):
+		receivable = helpers.make_account(NORTH, "Forderungen Test", "Asset", account_type="Receivable")
+		self.assert_refused(
+			self.new(transit_account=receivable), settings.TRANSIT_OF_ANOTHER_KIND, receivable, "Receivable"
+		)
+		liability = helpers.make_account(NORTH, "Verbindlichkeit Test", "Liability")
+		self.assert_refused(self.new(transit_account=liability), settings.TRANSIT_NOT_AN_ASSET, liability)
+
+	def test_settings_saved_with_such_an_account_before_keep_working_with_a_warning(self):
+		payable = helpers.make_account(NORTH, "Kreditoren Test", "Liability", account_type="Payable")
+		doc = self.new(transit_account=self.accounts.transit).insert()
+		frappe.db.set_value(DOCTYPE, NORTH, "transit_account", payable)
+		doc = frappe.get_doc(DOCTYPE, NORTH)
+		frappe.local.message_log = []
+		doc.transfer_window_days = 7
+		doc.save()
+		self.assertEqual(
+			frappe.db.get_value(DOCTYPE, NORTH, ["transit_account", "transfer_window_days"]), (payable, 7)
+		)
+		self.assertTrue(
+			any(
+				settings.TRANSIT_OF_ANOTHER_KIND.format(payable, "Payable") in str(item)
+				for item in frappe.local.message_log
+			)
+		)
+
 	def test_an_account_of_another_company_a_group_or_a_disabled_account_is_refused(self):
 		for account, message, arguments in (
 			(self.accounts.transit_south, settings.ACCOUNT_OF_ANOTHER_COMPANY, (NORTH,)),
