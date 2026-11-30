@@ -1,0 +1,265 @@
+"""Candidates, their reasons and their fixed ranking, without a bench."""
+
+import string
+from datetime import date
+from decimal import Decimal
+from unittest import TestCase
+
+from bankbote.reconciliation import ranking
+from bankbote.reconciliation.facts import UNKNOWN, Settings
+from bankbote.reconciliation.ranking import Candidate, reason
+from bankbote.tests import reconciliation_data as data
+
+
+def codes(candidate: Candidate) -> list[str]:
+	return [item.code for item in candidate.reasons]
+
+
+class TokensTest(TestCase):
+	def test_splits_at_everything_that_is_not_a_letter_or_digit_and_ignores_case(self):
+		self.assertEqual(
+			ranking.tokens("RE-2027/0003, Müller_GmbH"), ("re", "2027", "0003", "müller", "gmbh")
+		)
+		self.assertEqual(ranking.tokens(" -- "), ())
+
+	def test_finds_only_whole_tokens_in_their_order(self):
+		self.assertTrue(ranking.contains(("Invoice RE-2027-0003 thanks",), "re 2027 0003"))
+		self.assertTrue(ranking.contains(("first", "RE 4711 RE 4712"), "4712"))
+		self.assertFalse(ranking.contains(("RE-2027-00031",), "RE-2027-0003"))
+		self.assertFalse(ranking.contains(("47110",), "4711"))
+		self.assertFalse(ranking.contains(("0003 2027 RE",), "RE-2027-0003"))
+
+	def test_nothing_spans_two_texts(self):
+		self.assertFalse(ranking.contains(("payment RE", "4711"), "RE 4711"))
+
+	def test_a_needle_without_tokens_is_never_found(self):
+		self.assertFalse(ranking.contains(("- / -",), "-/-"))
+
+
+class InvoiceNumberTest(TestCase):
+	def test_a_sales_invoice_is_known_by_its_name_a_purchase_invoice_by_the_suppliers_number(self):
+		settings = Settings()
+		self.assertEqual(ranking.invoice_number(data.sales_invoice(), settings), "RE-2027-0003")
+		self.assertEqual(ranking.invoice_number(data.purchase_invoice(), settings), "4711")
+
+	def test_a_purchase_invoice_without_the_suppliers_number_has_none(self):
+		for bill_no in (UNKNOWN, "", "  "):
+			with self.subTest(bill_no=bill_no):
+				self.assertIsNone(ranking.invoice_number(data.purchase_invoice(bill_no=bill_no), Settings()))
+
+	def test_a_pattern_admits_only_numbers_it_matches_completely(self):
+		settings = Settings(sales_invoice_pattern=r"RE-\d{4}-\d{4}", purchase_invoice_pattern=r"\d{4,}")
+		self.assertEqual(ranking.invoice_number(data.sales_invoice(), settings), "RE-2027-0003")
+		self.assertIsNone(ranking.invoice_number(data.sales_invoice(name="RE-2027-0003-1"), settings))
+		self.assertEqual(ranking.invoice_number(data.purchase_invoice(), settings), "4711")
+		self.assertIsNone(ranking.invoice_number(data.purchase_invoice(bill_no="12"), settings))
+
+
+class ReasonTest(TestCase):
+	def test_carries_a_stable_code_its_template_and_its_parameters(self):
+		item = reason(ranking.INVOICE_NUMBER_IN_TEXT, number="RE-2027-0003")
+		self.assertEqual(
+			item.as_dict(),
+			{
+				"code": "invoice_number_in_text",
+				"template": "Invoice number {number} is in the description or reference.",
+				"params": {"number": "RE-2027-0003"},
+			},
+		)
+		self.assertEqual(item.tier, 2)
+
+	def test_refuses_parameters_that_do_not_fit_the_template(self):
+		with self.assertRaises(ValueError):
+			reason(ranking.INVOICE_NUMBER_IN_TEXT)
+		with self.assertRaises(ValueError):
+			reason(ranking.INVOICE_NUMBER_IN_TEXT, number="1", other="2")
+
+	def test_every_template_names_exactly_its_parameters_and_every_ranking_reason_has_a_tier(self):
+		for code, template in ranking.TEMPLATES.items():
+			with self.subTest(code=code):
+				names = {name for _, name, _, _ in string.Formatter().parse(template) if name}
+				self.assertTrue(all(name.isidentifier() for name in names))
+		self.assertLessEqual(set(ranking.TIERS), set(ranking.TEMPLATES))
+		self.assertEqual(set(ranking.TIERS.values()), {1, 2, 3, 4, 5})
+		self.assertEqual(ranking.TEXTS, tuple(ranking.TEMPLATES.values()))
+
+
+class InvoiceCandidatesTest(TestCase):
+	def find(self, row, invoices, settings=None):
+		return ranking.invoice_candidates(row, invoices, data.PARTIES, settings or Settings())
+
+	def test_number_amount_iban_and_due_date(self):
+		(candidate,) = self.find(data.row(), [data.sales_invoice()])
+		self.assertEqual(
+			codes(candidate),
+			["invoice_number_in_text", "amount_equals_outstanding", "party_iban", "within_payment_terms"],
+		)
+		self.assertEqual(
+			[item.as_dict()["params"] for item in candidate.reasons],
+			[
+				{"number": "RE-2027-0003"},
+				{"amount": "1190.00"},
+				{"party": "Example Customer (10001)"},
+				{"due_date": "2027-01-16"},
+			],
+		)
+		self.assertEqual(
+			(candidate.kind, candidate.doctype, candidate.name, candidate.amount, candidate.party),
+			("invoice", "Sales Invoice", "RE-2027-0003", Decimal(1190), "10001"),
+		)
+		self.assertEqual(candidate.key, (False, True, True, True, True))
+
+	def test_compares_the_unallocated_amount_of_a_partly_reconciled_row(self):
+		row = data.row(unallocated=595.0, description="")
+		(candidate,) = self.find(row, [data.sales_invoice(outstanding=595.0)])
+		self.assertIn("amount_equals_outstanding", codes(candidate))
+
+	def test_the_suppliers_number_in_the_text_of_a_withdrawal(self):
+		row = data.row(
+			deposit=0,
+			withdrawal=952.0,
+			unallocated=952.0,
+			description="RE 4711 RE 4712",
+			counterparty_iban=data.OTHER_IBAN,
+		)
+		found = self.find(row, [data.purchase_invoice(), data.sales_invoice(name="4711")])
+		self.assertEqual(
+			[(item.name, codes(item)) for item in found],
+			[("ACC-PINV-2027-00011", ["invoice_number_in_text", "within_payment_terms"])],
+		)
+
+	def test_the_party_is_identified_only_by_the_exact_iban(self):
+		row = data.row(
+			description="",
+			counterparty_name="Example Customer",
+			counterparty_iban=data.OTHER_IBAN,
+			party_type="Customer",
+			party="10001",
+		)
+		self.assertEqual(self.find(row, [data.sales_invoice(outstanding=10.0)]), ())
+		spaced = data.row(description="", counterparty_iban="de60 1234 5678 0000 0000 03")
+		(candidate,) = self.find(spaced, [data.sales_invoice(outstanding=10.0)])
+		self.assertEqual(codes(candidate), ["party_iban", "within_payment_terms"])
+
+	def test_a_due_date_alone_is_no_reason_and_the_date_after_the_due_date_is_none(self):
+		row = data.row(description="", counterparty_iban=UNKNOWN)
+		self.assertEqual(self.find(row, [data.sales_invoice(outstanding=10.0)]), ())
+		late = data.row(date=date(2027, 1, 17))
+		(candidate,) = self.find(late, [data.sales_invoice()])
+		self.assertNotIn("within_payment_terms", codes(candidate))
+		(candidate,) = self.find(data.row(), [data.sales_invoice(due_date=None)])
+		self.assertNotIn("within_payment_terms", codes(candidate))
+
+	def test_skips_invoices_of_the_other_direction_another_currency_or_nothing_outstanding(self):
+		invoices = [
+			data.purchase_invoice(bill_no="RE-2027-0003"),
+			data.sales_invoice(currency="USD"),
+			data.sales_invoice(outstanding=0.0),
+		]
+		self.assertEqual(self.find(data.row(), invoices), ())
+
+	def test_unknown_texts_and_iban_give_no_reason(self):
+		row = data.unknown_row(deposit=1190.0, withdrawal=0.0, unallocated=1190.0)
+		(candidate,) = self.find(row, [data.sales_invoice()])
+		self.assertEqual(codes(candidate), ["amount_equals_outstanding", "within_payment_terms"])
+
+
+class VoucherCandidatesTest(TestCase):
+	def find(self, row, vouchers):
+		return ranking.voucher_candidates(row, vouchers, data.PARTIES)
+
+	def test_a_voucher_that_names_the_row(self):
+		(candidate,) = self.find(data.row(), [data.payment(reference_no="ACC-BTN-2027-00001")])
+		self.assertEqual(codes(candidate), ["voucher_names_row", "amount_equals_document", "party_iban"])
+		self.assertEqual(candidate.reasons[0].as_dict()["params"], {"voucher": "ACC-PAY-2027-00005"})
+		self.assertEqual((candidate.kind, candidate.date), ("voucher", date(2027, 1, 13)))
+
+	def test_the_reference_of_the_row_is_the_reference_of_the_voucher(self):
+		row = data.row(reference_number=" R-77 ", counterparty_iban=UNKNOWN)
+		(candidate,) = self.find(row, [data.payment(reference_no="R-77", amount=1.0)])
+		self.assertEqual(codes(candidate), ["reference_matches"])
+		self.assertEqual(
+			candidate.reasons[0].as_dict()["params"], {"reference": "R-77", "voucher": "ACC-PAY-2027-00005"}
+		)
+
+	def test_an_empty_reference_matches_nothing(self):
+		row = data.row(reference_number="", counterparty_iban=UNKNOWN)
+		self.assertEqual(self.find(row, [data.payment(amount=1.0)]), ())
+
+	def test_a_journal_entry_without_a_party(self):
+		row = data.row(deposit=0, withdrawal=7.5, unallocated=7.5, counterparty_iban=UNKNOWN)
+		voucher = data.payment(doctype="Journal Entry", direction="out", amount=7.5, party_type="", party="")
+		(candidate,) = self.find(row, [voucher])
+		self.assertEqual(codes(candidate), ["amount_equals_document"])
+
+	def test_skips_vouchers_of_the_other_direction_or_currency(self):
+		vouchers = [data.payment(direction="out"), data.payment(currency="USD")]
+		self.assertEqual(self.find(data.row(), vouchers), ())
+
+
+class RankTest(TestCase):
+	def candidate(self, name, *codes_, posting_date=date(2027, 1, 1)):
+		params = {
+			ranking.VOUCHER_NAMES_ROW: {"voucher": name},
+			ranking.INVOICE_NUMBER_IN_TEXT: {"number": name},
+			ranking.AMOUNT_EQUALS_OUTSTANDING: {"amount": "1.00"},
+			ranking.PARTY_IBAN: {"party": "P"},
+			ranking.WITHIN_PAYMENT_TERMS: {"due_date": "2027-01-31"},
+		}
+		return Candidate(
+			kind="invoice",
+			doctype="Sales Invoice",
+			name=name,
+			date=posting_date,
+			amount=Decimal(1),
+			reasons=tuple(reason(code, **params[code]) for code in codes_),
+		)
+
+	def test_the_order_is_fixed_and_lexicographic(self):
+		candidates = [
+			self.candidate("E", ranking.WITHIN_PAYMENT_TERMS, ranking.PARTY_IBAN),
+			self.candidate("D", ranking.PARTY_IBAN),
+			self.candidate("C", ranking.AMOUNT_EQUALS_OUTSTANDING),
+			self.candidate("B", ranking.INVOICE_NUMBER_IN_TEXT),
+			self.candidate("A", ranking.VOUCHER_NAMES_ROW),
+			self.candidate("F", ranking.AMOUNT_EQUALS_OUTSTANDING, ranking.PARTY_IBAN),
+		]
+		ranked = ranking.rank(candidates)
+		self.assertEqual([item.candidate.name for item in ranked], ["A", "B", "F", "C", "E", "D"])
+		self.assertEqual([item.rank for item in ranked], [1, 2, 3, 4, 5, 6])
+		self.assertTrue(all(item.unique for item in ranked))
+
+	def test_equal_reasons_are_an_equal_rank_and_not_unique_ordered_by_date(self):
+		candidates = [
+			self.candidate("Z", ranking.PARTY_IBAN, posting_date=date(2027, 1, 3)),
+			self.candidate("Y", ranking.PARTY_IBAN, posting_date=date(2027, 1, 2)),
+			self.candidate("X", ranking.PARTY_IBAN, posting_date=date(2027, 1, 2)),
+			self.candidate("A", ranking.INVOICE_NUMBER_IN_TEXT),
+		]
+		ranked = ranking.rank(candidates)
+		self.assertEqual(
+			[(item.candidate.name, item.rank, item.unique) for item in ranked],
+			[("A", 1, True), ("X", 2, False), ("Y", 2, False), ("Z", 2, False)],
+		)
+
+	def test_a_candidate_without_a_reason_or_with_only_a_supporting_reason_does_not_appear(self):
+		candidates = [self.candidate("A"), self.candidate("B", ranking.WITHIN_PAYMENT_TERMS)]
+		self.assertEqual(ranking.rank(candidates), ())
+
+	def test_the_same_input_gives_the_same_order(self):
+		candidates = [self.candidate(name, ranking.PARTY_IBAN) for name in "QWERTY"]
+		self.assertEqual(ranking.rank(candidates), ranking.rank(list(reversed(candidates))))
+
+	def test_finds_and_ranks_invoices_and_vouchers_of_a_row(self):
+		row = data.row()
+		ranked = ranking.candidates(
+			row,
+			invoices=[data.sales_invoice(), data.sales_invoice(name="RE-2027-0001", outstanding=595.0)],
+			vouchers=[data.payment(reference_no=row.name)],
+			parties=data.PARTIES,
+			settings=Settings(),
+		)
+		self.assertEqual(
+			[(item.candidate.name, item.rank) for item in ranked],
+			[("ACC-PAY-2027-00005", 1), ("RE-2027-0003", 2), ("RE-2027-0001", 3)],
+		)
