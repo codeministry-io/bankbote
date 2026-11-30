@@ -19,8 +19,8 @@ from bankbote.reconciliation.facts import (
 	BankRow,
 	OwnBankAccount,
 	Settings,
+	group_iban,
 	has_value,
-	mask_iban,
 	normalise_iban,
 )
 from bankbote.reconciliation.ranking import (
@@ -97,7 +97,7 @@ def _counter_legs(
 			date=other.date,
 			amount=other.amount,
 			reasons=(
-				reason(OWN_ACCOUNT_IBAN, iban=mask_iban(iban), bank_account=other.bank_account),
+				reason(OWN_ACCOUNT_IBAN, iban=group_iban(iban), bank_account=other.bank_account),
 				reason(AMOUNT_EQUALS_DOCUMENT, document=other.name),
 				reason(
 					WITHIN_TRANSFER_WINDOW, days=str(abs((other.date - row.date).days)), window=str(window)

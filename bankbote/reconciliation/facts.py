@@ -74,39 +74,10 @@ def normalise_iban(iban: str) -> str:
 	return "".join(iban.split()).upper()
 
 
-def mask_iban(iban: str) -> str:
-	"""The first and the last four characters; a value too short to keep anything hidden is masked completely."""
+def group_iban(iban: str) -> str:
+	"""The IBAN in full, in upper case and in groups of four characters, as it is read and checked."""
 	normalised = normalise_iban(iban)
-	if len(normalised) <= 8:
-		return "…"
-	return f"{normalised[:4]}…{normalised[-4:]}"
-
-
-# A run of letters, digits and single spaces that begins like an IBAN; which part of it is one decides its check
-# digits.
-_IBAN_LIKE = re.compile(r"\b[A-Za-z]{2}[0-9]{2}(?: ?[A-Za-z0-9])+")
-
-
-def _valid_iban(iban: str) -> bool:
-	moved = iban[4:] + iban[:4]
-	return int("".join(str(int(char, 36)) for char in moved)) % 97 == 1
-
-
-def mask_ibans_in(text: str) -> str:
-	"""A text with every IBAN in it masked as mask_iban masks one, written compact or in groups: the longest run
-	of 15 to 34 characters from the start of an IBAN-like run whose check digits are right."""
-	pieces = []
-	end = 0
-	for match in _IBAN_LIKE.finditer(text):
-		found = match.group()
-		for length in range(len(found), 14, -1):
-			candidate = found[:length]
-			compact = "".join(candidate.split()).upper()
-			if 15 <= len(compact) <= 34 and not candidate.endswith(" ") and _valid_iban(compact):
-				pieces += [text[end : match.start()], mask_iban(compact)]
-				end = match.start() + length
-				break
-	return "".join(pieces) + text[end:]
+	return " ".join(normalised[start : start + 4] for start in range(0, len(normalised), 4))
 
 
 def _exact(instance: object, *names: str) -> None:

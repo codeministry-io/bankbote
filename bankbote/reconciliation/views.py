@@ -30,10 +30,9 @@ from bankbote.reconciliation.facts import (
 	OwnBankAccount,
 	PostedVoucher,
 	Settings,
+	group_iban,
 	has_value,
 	is_known,
-	mask_iban,
-	mask_ibans_in,
 )
 from bankbote.reconciliation.ranking import Ranked, Reason
 from bankbote.reconciliation.transfers import Leg
@@ -297,6 +296,7 @@ class CandidateView:
 	party_name: str
 	reasons: list[SentenceView]
 	weak: bool
+	closeness: int
 
 
 @dataclass(frozen=True)
@@ -561,10 +561,6 @@ def is_service_fee(row: BankRow, account: OwnBankAccount | None) -> bool:
 	)
 
 
-def _masked(text: Known[str]) -> Known[str]:
-	return mask_ibans_in(text) if is_known(text) else text
-
-
 ORIGINAL_AMOUNT = "bankbote_original_amount"
 ORIGINAL_CURRENCY = "bankbote_original_currency"
 _AMOUNTS = frozenset(
@@ -588,7 +584,7 @@ def _row(row: BankRow, account: OwnBankAccount | None, *, proposal: bool, duplic
 	state = row_state(row, proposal=proposal)
 	iban = row.counterparty_iban
 	if has_value(iban):
-		iban = mask_iban(iban)
+		iban = group_iban(iban)
 	elif is_known(iban):
 		iban = ""
 	return RowView(
@@ -602,8 +598,8 @@ def _row(row: BankRow, account: OwnBankAccount | None, *, proposal: bool, duplic
 		currency=row.currency,
 		counterparty=_fact(row.counterparty_name),
 		iban=_fact(iban),
-		description=_fact(_masked(row.description)),
-		reference=_fact(_masked(row.reference_number)),
+		description=_fact(row.description),
+		reference=_fact(row.reference_number),
 		transaction_id=_fact(row.transaction_id),
 		transaction_type=_fact(row.transaction_type),
 		suggested_party_type=_fact(row.party_type),
@@ -647,6 +643,7 @@ def _candidate(item: Ranked) -> CandidateView:
 		party_name=candidate.party_name,
 		reasons=[_reason(reason) for reason in candidate.reasons],
 		weak=item.weak,
+		closeness=candidate.closeness,
 	)
 
 

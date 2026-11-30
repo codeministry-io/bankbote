@@ -9,7 +9,7 @@ import re
 import string
 from collections import Counter
 from collections.abc import Iterable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date
 from decimal import Decimal
 
@@ -21,8 +21,8 @@ from bankbote.reconciliation.facts import (
 	PartyBankAccount,
 	PostedVoucher,
 	Settings,
+	group_iban,
 	has_value,
-	mask_iban,
 	normalise_iban,
 )
 
@@ -122,7 +122,11 @@ def reason(code: str, **params: str) -> Reason:
 
 @dataclass(frozen=True)
 class Candidate:
-	"""A document that may settle the row: an open invoice, a posted voucher, or another bank row (a transfer leg
+	"""``closeness`` is how many days the document lies from the bank row (see closeness), ``later`` that an
+	invoice is dated after the bank row, ``gap`` how far its amount is from the row's unallocated amount; they
+	order candidates of the same evidence and are no reason.
+
+	A document that may settle the row: an open invoice, a posted voucher, or another bank row (a transfer leg
 	or the row of a payment service). ``amount`` is the outstanding amount of an invoice and the amount of
 	anything else."""
 
@@ -135,6 +139,9 @@ class Candidate:
 	party_type: str = ""
 	party: str = ""
 	party_name: str = ""
+	closeness: int = 0
+	later: bool = False
+	gap: Decimal = Decimal(0)
 
 	@property
 	def key(self) -> tuple[bool, ...]:
@@ -218,7 +225,7 @@ def notes(row: BankRow, parties: Iterable[PartyBankAccount]) -> tuple[Reason, ..
 	return (
 		reason(
 			IBAN_OF_SEVERAL_PARTIES,
-			iban=mask_iban(normalise_iban(row.counterparty_iban)),
+			iban=group_iban(normalise_iban(row.counterparty_iban)),
 			parties=", ".join(named),
 		),
 	)
@@ -230,6 +237,26 @@ def _party_reasons(party_type: str, party: str, accounts: Sequence[PartyBankAcco
 		for account in accounts
 		if (account.party_type, account.party) == (party_type, party)
 	][:1]
+
+
+def invoice_closeness(invoice: OpenInvoice, bank_date: date) -> int:
+	"""Days between the bank date and the time an invoice is usually paid: 0 from its posting date to its due date
+	(its posting date alone without one), otherwise the days to the nearer of the two. Both together predict
+	better than either: a payment falls between the invoice and its due date, an early one near the invoice, a
+	late one past the due date."""
+	if bank_date < invoice.posting_date:
+		return (invoice.posting_date - bank_date).days
+	end = max(invoice.due_date or invoice.posting_date, invoice.posting_date)
+	return max((bank_date - end).days, 0)
+
+
+def _placed(candidate: Candidate, row: BankRow) -> Candidate:
+	"""A candidate of transfers.py or a voucher with its distance in days and in amount from the row."""
+	return replace(
+		candidate,
+		closeness=abs((candidate.date - row.date).days),
+		gap=abs(candidate.amount - row.unallocated),
+	)
 
 
 def invoice_candidates(
@@ -266,6 +293,9 @@ def invoice_candidates(
 				party_type=invoice.party_type,
 				party=invoice.party,
 				party_name=invoice.party_name,
+				closeness=invoice_closeness(invoice, row.date),
+				later=invoice.posting_date > row.date,
+				gap=abs(invoice.outstanding - row.unallocated),
 			)
 		)
 	return tuple(candidate for candidate in found if _qualifies(candidate))
@@ -311,13 +341,16 @@ def _qualifies(candidate: Candidate) -> bool:
 
 
 def rank(candidates: Iterable[Candidate]) -> tuple[Ranked, ...]:
-	"""The candidates with a reason in the fixed order: tier by tier, then the oldest date first. Candidates with
-	the same reasons share a rank and are not unique."""
+	"""The candidates with a reason in the fixed order: tier by tier; within the same reasons an invoice dated
+	after the bank row last, then the closest in time, the closest amount, and the document type and name.
+	Candidates with the same reasons share a rank and are not unique."""
 	qualified = sorted(
 		(candidate for candidate in candidates if _qualifies(candidate)),
 		key=lambda candidate: (
 			tuple(not has for has in candidate.key),
-			candidate.date,
+			candidate.later,
+			candidate.closeness,
+			candidate.gap,
 			candidate.doctype,
 			candidate.name,
 		),
@@ -343,7 +376,7 @@ def candidates(
 	return rank(
 		(
 			*invoice_candidates(row, invoices, parties, settings),
-			*voucher_candidates(row, vouchers, parties),
-			*others,
+			*(_placed(candidate, row) for candidate in voucher_candidates(row, vouchers, parties)),
+			*(_placed(candidate, row) for candidate in others),
 		)
 	)

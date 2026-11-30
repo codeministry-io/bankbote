@@ -41,7 +41,7 @@ def check_access(right: str, company: str | None = None) -> None:
 @frappe.whitelist(methods=["GET"])
 def context() -> dict:
 	"""The header of the page: each company with enabled settings that the user may work with, its company bank
-	accounts in use with the IBAN masked, and whether the user may set up a company."""
+	accounts in use with the IBAN in groups of four, and whether the user may set up a company."""
 	check_access("read")
 	companies = [
 		company
