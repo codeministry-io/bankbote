@@ -35,10 +35,32 @@
 				{{ __("No candidate fits this bank transaction. Choose a kind of voucher below.") }}
 			</p>
 			<template v-else>
-				<div class="bankbote-candidate-legend" aria-hidden="true">
+				<div class="bankbote-candidate-legend">
 					<span></span>
-					<span>{{ __("Evidence") }}</span>
-					<span>{{ __("Document and party") }}</span>
+					<span class="bankbote-legend-head">
+						<span>{{ __("Document and party") }}</span>
+						<span class="bankbote-legend-anchor">
+							<button
+								type="button"
+								class="btn btn-link btn-xs bankbote-legend-button"
+								:aria-expanded="legend_open ? 'true' : 'false'"
+								:title="__('What the marks mean')"
+								@click="legend_open = !legend_open"
+							>
+								{{ __("Evidence") }} ⓘ
+							</button>
+							<span v-if="legend_open" class="bankbote-legend" role="note">
+								<span v-for="mark in legend" :key="mark.code" class="bankbote-legend-line">
+									<span class="bankbote-evidence on">✓ {{ mark.short }}</span>
+									{{ mark.label }}
+								</span>
+								<span class="bankbote-legend-line">
+									<span class="bankbote-evidence">{{ legend[0].short }}</span>
+									{{ __("Pale and without a tick: this evidence is missing.") }}
+								</span>
+							</span>
+						</span>
+					</span>
 					<span class="number">{{ __("Amount") }}</span>
 				</div>
 				<ol class="bankbote-candidates">
@@ -66,21 +88,21 @@
 								/>
 								<kbd v-if="index < 9" class="bankbote-key">{{ index + 1 }}</kbd>
 							</span>
-							<span class="bankbote-marks" :title="__('Reasons: {0}', [reasons_text(candidate)])">
-								<span
-									v-for="mark in marks(candidate)"
-									:key="mark.code"
-									class="bankbote-evidence"
-									:class="{ on: mark.on }"
-									:aria-label="mark.on ? mark.label : __('{0}: no', [mark.label])"
-								>{{ mark.short }}</span>
-							</span>
 							<span class="bankbote-candidate-main">
 								<a :href="link(candidate)" target="_blank" rel="noopener" @click.stop>{{ candidate.name }}</a>
-								<span class="bankbote-party">{{ party_of(candidate) }}</span>
+								<span class="bankbote-party" :title="__('Party: {0}', [party_of(candidate)])">{{ party_of(candidate) }}</span>
 							</span>
 							<span class="number bankbote-amount">{{ money(candidate.amount, detail.row.currency) }}</span>
 							<span class="bankbote-candidate-meta">
+								<span class="bankbote-marks" :title="__('Reasons: {0}', [reasons_text(candidate)])">
+									<span
+										v-for="mark in marks(candidate)"
+										:key="mark.code"
+										class="bankbote-evidence"
+										:class="{ on: mark.on }"
+										:aria-label="mark.on ? mark.label : __('{0}: no', [mark.label])"
+									><span v-if="mark.on" aria-hidden="true">✓</span>{{ mark.short }}</span>
+								</span>
 								<span>{{ __(candidate.doctype) }}</span>
 								<span class="bankbote-date">{{ date_text(candidate.date) }}</span>
 								<span v-if="days_text(candidate.closeness)" :title="__('Days between the bank date and the date of the document')">
@@ -174,7 +196,7 @@ import { useStore } from "../store.js";
 import { KIND_KEYS } from "../keyboard.js";
 import { counter_account_df } from "../store.js";
 import { add_amounts, compare_amounts, date_text, money, sentence_text, subtract_amounts } from "../format.js";
-import { evidence_marks } from "../evidence.js";
+import { evidence_legend, evidence_marks } from "../evidence.js";
 import DeskControl from "./DeskControl.vue";
 import ProposalView from "./ProposalView.vue";
 import RowActions from "./RowActions.vue";
@@ -209,6 +231,9 @@ const difference = computed(() => subtract_amounts(chosen_sum.value, store.detai
 function is_strongest(candidate) {
 	return candidate.rank === 1 && !candidate.weak;
 }
+
+const legend_open = ref(false);
+const legend = computed(() => evidence_legend());
 
 function marks(candidate) {
 	return evidence_marks(candidate.reasons);
@@ -342,15 +367,19 @@ defineExpose({ focus_account: () => account_control.value?.focus() });
 .bankbote-candidate-legend,
 .bankbote-candidate-line {
 	display: grid;
-	grid-template-columns: 2.75rem 8.75rem minmax(0, 1fr) max-content;
+	grid-template-columns: 2.75rem minmax(0, 1fr) max-content;
 	gap: 0 var(--margin-sm);
 	align-items: baseline;
 }
 
-.bankbote-candidate-line .bankbote-pick,
-.bankbote-candidate-line .bankbote-marks {
+.bankbote-candidate-line .bankbote-pick {
 	grid-row: span 2;
 	align-self: center;
+}
+
+.bankbote-legend-head {
+	display: flex;
+	gap: var(--margin-md);
 }
 
 .bankbote-candidate-main a {
@@ -359,13 +388,22 @@ defineExpose({ focus_account: () => account_control.value?.focus() });
 
 .bankbote-candidate-main {
 	display: flex;
-	gap: var(--margin-sm);
+	flex-wrap: wrap;
+	gap: 0 var(--margin-sm);
 	min-width: 0;
 	align-items: baseline;
 }
 
+/* The party wraps instead of being cut: its name is one of the first things looked for. */
+.bankbote-candidate-main .bankbote-party {
+	overflow: visible;
+	white-space: normal;
+	overflow-wrap: anywhere;
+	font-weight: var(--weight-medium);
+}
+
 .bankbote-candidate-meta {
-	grid-column: 3 / span 2;
+	grid-column: 2 / span 2;
 	display: flex;
 	flex-wrap: wrap;
 	gap: 0 var(--margin-sm);
@@ -436,22 +474,64 @@ defineExpose({ focus_account: () => account_control.value?.focus() });
 	gap: 3px;
 }
 
+/* Lit and unlit differ in tick, weight and border, not in colour alone. */
 .bankbote-evidence {
-	min-width: 1.6rem;
+	display: inline-flex;
+	gap: 1px;
+	justify-content: center;
+	min-width: 1.75rem;
 	padding: 0 3px;
 	border: 1px dashed var(--border-color);
 	border-radius: var(--border-radius-tiny, 3px);
-	color: var(--text-light, var(--text-muted));
-	font-size: 0.65rem;
-	line-height: 1.4;
-	text-align: center;
+	color: var(--text-muted);
+	opacity: 0.7;
+	font-size: 0.68rem;
+	font-weight: var(--weight-regular);
+	line-height: 1.45;
+	white-space: nowrap;
 }
 
 .bankbote-evidence.on {
-	border: 1px solid transparent;
+	border: 1px solid var(--alert-text-success);
 	background: var(--alert-bg-success);
 	color: var(--alert-text-success);
-	font-weight: var(--weight-semibold);
+	opacity: 1;
+	font-weight: var(--weight-bold);
+}
+
+.bankbote-candidate-legend {
+	position: relative;
+}
+
+.bankbote-legend-button {
+	padding: 0;
+	font-size: inherit;
+	color: inherit;
+}
+
+.bankbote-legend {
+	position: absolute;
+	/* Across the candidate list, so it stays inside the pane at every width. */
+	top: 100%;
+	left: 2.75rem;
+	right: 0;
+	z-index: 5;
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+	padding: var(--padding-sm);
+	border: 1px solid var(--border-color);
+	border-radius: var(--border-radius);
+	background: var(--fg-color);
+	box-shadow: var(--shadow-base);
+	color: var(--text-color);
+	font-size: var(--text-xs);
+}
+
+.bankbote-legend-line {
+	display: flex;
+	gap: var(--margin-xs);
+	align-items: center;
 }
 
 .bankbote-doc-button {

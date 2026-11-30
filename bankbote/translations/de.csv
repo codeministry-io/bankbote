@@ -464,23 +464,19 @@ Booking or document,Buchung oder Dokument
 "Choose a candidate to see its document here, beside the booking.","Einen Kandidaten wählen, um sein Dokument hier neben der Buchung zu sehen."
 Chosen invoices,Gewählte Rechnungen
 Date,Datum
-Date fits,Datum passt
 Days,Tage
 Days between the bank date and the date of the document,Tage zwischen Bankdatum und Datum des Dokuments
 Difference,Unterschied
 Document,Dokument
 Document {0},Dokument {0}
 Evidence,Hinweise
-Exact amount,Genauer Betrag
 Files of the document,Dateien des Dokuments
-IBAN of the party,IBAN der Partei
 Money in,Eingang
 Money out,Ausgang
 More ({0}),Weitere ({0})
 Next file of the document,Nächste Datei des Dokuments
 No document is attached to {0}.,An {0} hängt kein Dokument.
 No.,Nr.
-Number in the text,Nummer im Text
 Open in a new tab,In neuem Tab öffnen
 Original,Original
 Party,Partei
@@ -496,3 +492,12 @@ This file cannot be shown here. Open it in a new tab.,Diese Datei lässt sich hi
 {0} d,{0} T
 {0}: no,{0}: nein
 Document and party,Dokument und Partei
+Term,Frist
+The invoice or reference number is in the bank text,Die Rechnungs- oder Referenznummer steht im Banktext
+The amount is exactly the open amount,Der Betrag ist genau der offene Betrag
+The IBAN is a bank account of the party,Die IBAN ist ein Bankkonto der Partei
+The bank date is within the payment terms or the transfer window,Das Bankdatum liegt im Zahlungsziel oder im Zeitfenster der Umbuchung
+What the marks mean,Was die Zeichen bedeuten
+Pale and without a tick: this evidence is missing.,Blass und ohne Haken: Dieser Hinweis fehlt.
+Counterparty: {0},Gegenseite: {0}
+Party: {0},Partei: {0}

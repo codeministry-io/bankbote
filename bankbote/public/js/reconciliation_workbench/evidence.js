@@ -5,28 +5,33 @@ const MARKS = [
 	{
 		code: "number",
 		short: () => __("No."),
-		label: () => __("Number in the text"),
+		label: () => __("The invoice or reference number is in the bank text"),
 		reasons: ["voucher_names_row", "invoice_number_in_text", "reference_matches", "service_reference_in_text"],
 	},
 	{
 		code: "amount",
 		short: () => __("Amt."),
-		label: () => __("Exact amount"),
+		label: () => __("The amount is exactly the open amount"),
 		reasons: ["amount_equals_outstanding", "amount_equals_document"],
 	},
 	{
 		code: "iban",
 		short: () => __("IBAN"),
-		label: () => __("IBAN of the party"),
+		label: () => __("The IBAN is a bank account of the party"),
 		reasons: ["party_iban", "own_account_iban"],
 	},
 	{
 		code: "date",
-		short: () => __("Date"),
-		label: () => __("Date fits"),
+		short: () => __("Term"),
+		label: () => __("The bank date is within the payment terms or the transfer window"),
 		reasons: ["within_payment_terms", "within_transfer_window"],
 	},
 ];
+
+// The four marks with their meaning, for the legend.
+export function evidence_legend() {
+	return MARKS.map((mark) => ({ code: mark.code, short: mark.short(), label: mark.label() }));
+}
 
 export function evidence_marks(reasons) {
 	const codes = new Set(reasons.map((sentence) => sentence.code));

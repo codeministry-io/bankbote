@@ -231,6 +231,12 @@ def samples() -> dict:
 				),
 				passed,
 			),
+			"pay_one_supplier_invoice": views.shown(
+				views.payment_preview(
+					supplier_row, allocation.allocate(supplier_row, INVOICES[2:3]), data.GIRO
+				),
+				passed,
+			),
 			"pay_invoice_with_credit": views.shown(
 				views.payment_preview(ROWS[0], allocation.allocate(ROWS[0], INVOICES[1:2]), data.GIRO), passed
 			),

@@ -164,7 +164,9 @@ function party_text(row) {
 }
 
 .bankbote-iban {
-	white-space: nowrap;
+	/* Breaks only between the blocks of four. */
+	white-space: normal;
+	word-spacing: 0.1em;
 	font-variant-numeric: tabular-nums;
 	letter-spacing: 0.02em;
 }
