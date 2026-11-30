@@ -247,12 +247,13 @@ class DifferenceData:
 @dataclass(frozen=True)
 class DocumentData:
 	"""The data of one document. ``source`` is one of SOURCES; ``label`` is the provider's name for where its data
-	comes from, ``confidence`` its note on how far to trust it; for an e-invoice ``file_name`` is the attached file
-	it was read from, ``syntax`` is "cii" or "ubl" and ``container`` "xml" or "pdf" (the XML embedded in a PDF)."""
+	comes from, ``confidence`` its note on how far to trust it; for an e-invoice ``file`` is the File (its name) and
+	``file_name`` the name of the attached file it was read from, ``syntax`` is "cii" or "ubl" and ``container`` "xml" or "pdf" (the XML embedded in a PDF)."""
 
 	source: str = field(default="", metadata={"kind": "derived"})
 	label: str = field(default="", metadata={"kind": "derived"})
 	confidence: str = field(default="", metadata={"kind": "derived"})
+	file: str = field(default="", metadata={"kind": "derived"})
 	file_name: str = field(default="", metadata={"kind": "derived"})
 	syntax: str = field(default="", metadata={"kind": "derived"})
 	container: str = field(default="", metadata={"kind": "derived"})
@@ -335,6 +336,14 @@ def finish(data: DocumentData) -> dict:
 
 # ---------------------------------------------------------------------------------------------------------------
 # The answer of a provider
+
+
+def described(description: object) -> bool:
+	"""Whether a provider's `describe()` names the app and the interface this Bankbote speaks."""
+	if not isinstance(description, Mapping):
+		return False
+	app, interface = description.get("app"), description.get("interface")
+	return isinstance(app, str) and bool(app.strip()) and type(interface) is int and interface == INTERFACE
 
 
 def _convert(hint: object, value: object, meta: Mapping, name: str) -> object:
@@ -480,8 +489,10 @@ def _number(doctype: str, values: Mapping) -> str:
 def posted(doctype: str, values: Mapping, items: Sequence[Mapping], taxes: Sequence[Mapping]) -> dict | None:
 	"""What ERPNext holds for a Sales Invoice or Purchase Invoice, as the data of a document: the party and the
 	company, the number (the supplier's own on a purchase invoice, ERPNext's on a sales invoice), the dates, the
-	items, the tax rows and the totals. None for any other document."""
+	items, the tax rows and the totals. None for any other document, and for one with more items than MAX_LINES."""
 	if doctype not in (SALES_INVOICE, PURCHASE_INVOICE):
+		return None
+	if len(items) > MAX_LINES:
 		return None
 	sales = doctype == SALES_INVOICE
 	company = PartyData(name=str(values.get("company") or ""))
