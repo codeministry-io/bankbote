@@ -2,6 +2,12 @@
 
 All notable changes to Bankbote are documented in this file. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/). Each release gets a section `## [X.Y.Z] - YYYY-MM-DD`; the Release workflow copies it into the release notes.
 
+## [Unreleased]
+
+### Fixed
+
+- **Reconciliation Workbench: findings of the first test on a site.** Enter posts after a group header or another button of the page was clicked, because a click gives the keys back to the list or the transaction; after "Take up again" or any other write the list keeps an open group and a selected row, and `↓`/`j` opens the first group with rows when none is open; after "Reload the bank transaction" a row that is no longer open gives way to the next one. The header wraps at every width beside the desk's sidebar, the transit balance and open legs are read again after every write, and the company, bank account and dates are remembered per person in the browser. The dropdown of the counter account lies over the page instead of being cut off by the pane; the bar of bulk confirm keeps its place. Settling a row as a duplicate asks first in the preview pane, names the row it duplicates and requires a reason. A proposal of a rule shows each reason with the state the provider gives it, or neutrally without one, shows a payment entry by its fields without an empty table, and says what confirming does when nothing is posted. The title and accessible name of the button that proposes discount accounts and the hints of the filtered account fields are translated.
+
 ## [0.8.0] - 2026-11-30
 
 ### Added

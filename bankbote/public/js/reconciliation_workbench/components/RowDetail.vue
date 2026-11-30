@@ -99,13 +99,7 @@
 				<div v-if="store.choice?.key === 'counter_account'" class="bankbote-counter">
 					<DeskControl
 						ref="account_control"
-						:df="{
-							fieldtype: 'Link',
-							options: 'Account',
-							label: __('Counter account'),
-							fieldname: 'counter_account',
-							get_query: account_query,
-						}"
+						:df="counter_df"
 						:model-value="store.choice.choice.account || ''"
 						@update:model-value="(account) => account && preview_account(account)"
 					/>
@@ -125,7 +119,7 @@
 import { computed, nextTick, ref, watch } from "vue";
 import { useStore } from "../store.js";
 import { KIND_KEYS } from "../keyboard.js";
-import { COUNTER_ACCOUNT_EXCLUDED } from "../store.js";
+import { counter_account_df } from "../store.js";
 import { add_amounts, compare_amounts, date_text, money, sentence_text } from "../format.js";
 import DeskControl from "./DeskControl.vue";
 import ProposalView from "./ProposalView.vue";
@@ -168,18 +162,7 @@ const sum_text = computed(
 		})[sum_state.value]
 );
 
-// Only accounts the server takes as a counter account: of the company, taking entries, and no tax, party,
-// bank, cash or stock account. The server checks the chosen account again.
-function account_query() {
-	return {
-		filters: {
-			company: store.company,
-			is_group: 0,
-			disabled: 0,
-			account_type: ["not in", COUNTER_ACCOUNT_EXCLUDED],
-		},
-	};
-}
+const counter_df = computed(() => counter_account_df(store.company, { fieldname: "counter_account" }));
 
 function choose(kind) {
 	if (kind.code === "draft") return store.open_draft();
@@ -198,9 +181,14 @@ watch(
 );
 
 watch(
-	() => store.focus,
-	(focus) => {
-		if (focus === "detail") nextTick(() => pane.value?.focus({ preventScroll: true }));
+	() => [store.focus, store.focus_request],
+	([focus]) => {
+		if (focus !== "detail") return;
+		nextTick(() => {
+			// A field the person is typing in, such as the counter account, keeps its focus.
+			if ($(document.activeElement).is("input:not([type=checkbox]):not([type=radio]), textarea")) return;
+			pane.value?.focus({ preventScroll: true });
+		});
 	}
 );
 

@@ -438,3 +438,17 @@ Net,Netto
 Tax,Steuer
 until {0},bis {0}
 More than {limit} open invoices match an amount less an early payment discount; the reason is given only for the first {limit}. Narrow the date range.,Mehr als {limit} offene Rechnungen passen zu einem Betrag abzüglich Skonto; der Grund wird nur für die ersten {limit} angegeben. Den Zeitraum eingrenzen.
+Accounts of {0} that take entries; no bank or cash accounts.,Bebuchbare Konten von {0}; keine Bank- oder Kassenkonten.
+"Accounts of {0} that take entries; no tax, receivable, payable, bank, cash or stock accounts.","Bebuchbare Konten von {0}; keine Steuer-, Forderungs-, Verbindlichkeits-, Bank-, Kassen- oder Lagerkonten."
+"Asset or liability accounts of {0} that take entries, such as tax accounts; no bank, cash, receivable or payable accounts.","Bebuchbare Aktiv- oder Passivkonten von {0}, etwa Steuerkonten; keine Bank-, Kassen-, Forderungs- oder Verbindlichkeitskonten."
+Cancel as a duplicate,Als Dublette stornieren
+Cancel the bank transaction,Banktransaktion stornieren
+Confirming records the decision of the rule; nothing is posted.,Bestätigen hält die Entscheidung der Regel fest; gebucht wird nichts.
+Expense accounts of {0} that take entries.,Bebuchbare Aufwandskonten von {0}.
+"Income or expense accounts of {0} that take entries, matching the side.","Bebuchbare Ertrags- oder Aufwandskonten von {0}, passend zur Seite."
+"Income or expense accounts of {0} that take entries; no tax, bank, cash, receivable or payable accounts.","Bebuchbare Ertrags- oder Aufwandskonten von {0}; keine Steuer-, Bank-, Kassen-, Forderungs- oder Verbindlichkeitskonten."
+Mark bank transactions with their checkbox or the space bar to confirm several at once.,"Banktransaktionen mit ihrem Kästchen oder der Leertaste markieren, um mehrere auf einmal zu bestätigen."
+This bank transaction will be cancelled as a duplicate of another bank transaction of this account with the same transaction ID. A cancelled bank transaction cannot be restored on this page.,Diese Banktransaktion wird als Dublette einer anderen Banktransaktion dieses Kontos mit derselben Transaktions-ID storniert. Eine stornierte Banktransaktion lässt sich auf dieser Seite nicht wiederherstellen.
+This bank transaction will be cancelled as a duplicate of {0}. A cancelled bank transaction cannot be restored on this page.,Diese Banktransaktion wird als Dublette von {0} storniert. Eine stornierte Banktransaktion lässt sich auf dieser Seite nicht wiederherstellen.
+This is a duplicate…,Das ist eine Dublette …
+the company,das Unternehmen

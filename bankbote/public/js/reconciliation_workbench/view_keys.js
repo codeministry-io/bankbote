@@ -103,4 +103,5 @@ export const PROVIDER_KEYS = {
 	totals: ["debit", "credit"],
 	proposal_checks: ["failed", "not_evaluated", "passed"],
 	proposal_check: ["title", "text"],
+	proposal_reason: ["text", "passed"],
 };
