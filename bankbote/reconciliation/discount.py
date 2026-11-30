@@ -57,7 +57,7 @@ NOT_REVERSE_CHARGE = "discount_not_reverse_charge"
 PARTIAL_PAYMENT = "discount_partial_payment"
 AMOUNT_MISMATCH = "discount_amount_mismatch"
 
-_MANUAL = "Book the discount with a manual voucher if it is to be granted."
+_MANUAL = "If a discount applies, book it with a manual voucher."
 TEMPLATES = {
 	CASH_ACCOUNTING: "No early payment discount is booked for a company taxed on payments received (cash "
 	"accounting). " + _MANUAL,
