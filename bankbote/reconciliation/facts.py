@@ -82,6 +82,33 @@ def mask_iban(iban: str) -> str:
 	return f"{normalised[:4]}…{normalised[-4:]}"
 
 
+# A run of letters, digits and single spaces that begins like an IBAN; which part of it is one decides its check
+# digits.
+_IBAN_LIKE = re.compile(r"\b[A-Za-z]{2}[0-9]{2}(?: ?[A-Za-z0-9])+")
+
+
+def _valid_iban(iban: str) -> bool:
+	moved = iban[4:] + iban[:4]
+	return int("".join(str(int(char, 36)) for char in moved)) % 97 == 1
+
+
+def mask_ibans_in(text: str) -> str:
+	"""A text with every IBAN in it masked as mask_iban masks one, written compact or in groups: the longest run
+	of 15 to 34 characters from the start of an IBAN-like run whose check digits are right."""
+	pieces = []
+	end = 0
+	for match in _IBAN_LIKE.finditer(text):
+		found = match.group()
+		for length in range(len(found), 14, -1):
+			candidate = found[:length]
+			compact = "".join(candidate.split()).upper()
+			if 15 <= len(compact) <= 34 and not candidate.endswith(" ") and _valid_iban(compact):
+				pieces += [text[end : match.start()], mask_iban(compact)]
+				end = match.start() + length
+				break
+	return "".join(pieces) + text[end:]
+
+
 def _exact(instance: object, *names: str) -> None:
 	for name in names:
 		object.__setattr__(instance, name, money.to_decimal(getattr(instance, name)))

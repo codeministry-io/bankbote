@@ -452,3 +452,4 @@ This bank transaction will be cancelled as a duplicate of another bank transacti
 This bank transaction will be cancelled as a duplicate of {0}. A cancelled bank transaction cannot be restored on this page.,Diese Banktransaktion wird als Dublette von {0} storniert. Eine stornierte Banktransaktion lässt sich auf dieser Seite nicht wiederherstellen.
 This is a duplicate…,Das ist eine Dublette …
 the company,das Unternehmen
+"The IBAN {iban} is recorded for several parties ({parties}), so it points to none of them.",Die IBAN {iban} ist bei mehreren Parteien hinterlegt ({parties}) und weist daher auf keine von ihnen.

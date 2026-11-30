@@ -33,6 +33,7 @@ from bankbote.reconciliation.facts import (
 	has_value,
 	is_known,
 	mask_iban,
+	mask_ibans_in,
 )
 from bankbote.reconciliation.ranking import Ranked, Reason
 from bankbote.reconciliation.transfers import Leg
@@ -229,8 +230,11 @@ class SentenceView:
 
 @dataclass(frozen=True)
 class FieldView:
+	"""``kind`` is "amount" for a plain decimal the page formats, "text" otherwise."""
+
 	fieldname: str
 	label: str
+	kind: str
 	value: FactView
 
 
@@ -292,6 +296,7 @@ class CandidateView:
 	party: str
 	party_name: str
 	reasons: list[SentenceView]
+	weak: bool
 
 
 @dataclass(frozen=True)
@@ -317,6 +322,8 @@ class VoucherView:
 class DetailView:
 	row: RowView
 	candidates: list[CandidateView]
+	shown_count: int
+	more_count: int
 	not_unique: bool
 	kinds: list[KindView]
 	notes: list[SentenceView]
@@ -554,6 +561,29 @@ def is_service_fee(row: BankRow, account: OwnBankAccount | None) -> bool:
 	)
 
 
+def _masked(text: Known[str]) -> Known[str]:
+	return mask_ibans_in(text) if is_known(text) else text
+
+
+ORIGINAL_AMOUNT = "bankbote_original_amount"
+ORIGINAL_CURRENCY = "bankbote_original_currency"
+_AMOUNTS = frozenset(
+	field["fieldname"] for field in bank_transaction_fields.FIELDS if field["fieldtype"] == "Currency"
+)
+
+
+def _fields(row: BankRow) -> list[FieldView]:
+	"""Every field of the app's bank data; an amount without its original currency was not given, because its
+	column holds 0 where nothing was delivered."""
+	found = []
+	for name, label in _FIELD_LABELS.items():
+		value = row.field(name)
+		if name == ORIGINAL_AMOUNT and is_known(value) and not has_value(row.field(ORIGINAL_CURRENCY)):
+			value = ""
+		found.append(FieldView(name, label, "amount" if name in _AMOUNTS else "text", _fact(value)))
+	return found
+
+
 def _row(row: BankRow, account: OwnBankAccount | None, *, proposal: bool, duplicate: bool) -> RowView:
 	state = row_state(row, proposal=proposal)
 	iban = row.counterparty_iban
@@ -572,13 +602,13 @@ def _row(row: BankRow, account: OwnBankAccount | None, *, proposal: bool, duplic
 		currency=row.currency,
 		counterparty=_fact(row.counterparty_name),
 		iban=_fact(iban),
-		description=_fact(row.description),
-		reference=_fact(row.reference_number),
+		description=_fact(_masked(row.description)),
+		reference=_fact(_masked(row.reference_number)),
 		transaction_id=_fact(row.transaction_id),
 		transaction_type=_fact(row.transaction_type),
 		suggested_party_type=_fact(row.party_type),
 		suggested_party=_fact(row.party),
-		fields=[FieldView(name, label, _fact(row.field(name))) for name, label in _FIELD_LABELS.items()],
+		fields=_fields(row),
 		state=state,
 		state_label=STATE_LABELS[state],
 		possible_duplicate=duplicate,
@@ -616,6 +646,7 @@ def _candidate(item: Ranked) -> CandidateView:
 		party=candidate.party,
 		party_name=candidate.party_name,
 		reasons=[_reason(reason) for reason in candidate.reasons],
+		weak=item.weak,
 	)
 
 
@@ -649,6 +680,18 @@ def _kinds(
 	return kinds
 
 
+# The detail shows its first SHOWN_CANDIDATES strong candidates at once (shown_count); the weak ones, which rank
+# after every strong one, and the strong beyond these wait behind more_count, at most MORE_CANDIDATES of them in
+# the answer.
+SHOWN_CANDIDATES = 10
+MORE_CANDIDATES = 50
+
+
+def has_strong(ranked: Iterable[Ranked]) -> bool:
+	"""Whether a row has a candidate with evidence of the document itself: what puts it in "Candidate found"."""
+	return any(not item.weak for item in ranked)
+
+
 def detail_view(
 	row: BankRow,
 	*,
@@ -665,11 +708,15 @@ def detail_view(
 	``row_version`` is the version of the row it was built from, which a posting must present again;
 	``vouchers`` are (doctype, name, allocated amount, created here) of the vouchers reconciled with the row."""
 	view = _row(row, account, proposal=proposal, duplicate=duplicate)
+	strong = [item for item in ranked if not item.weak]
+	shown = min(len(strong), SHOWN_CANDIDATES)
 	return _plain(
 		DetailView(
 			row=view,
-			candidates=[_candidate(item) for item in ranked],
-			not_unique=bool(ranked) and not ranked[0].unique,
+			candidates=[_candidate(item) for item in ranked[: shown + MORE_CANDIDATES]],
+			shown_count=shown,
+			more_count=len(ranked) - shown,
+			not_unique=bool(strong) and not strong[0].unique,
 			kinds=_kinds(row, account, settings, view.actions),
 			notes=[_reason(item) for item in notes],
 			vouchers=[

@@ -22,6 +22,7 @@ from bankbote.reconciliation.facts import (
 	PostedVoucher,
 	Settings,
 	has_value,
+	mask_iban,
 	normalise_iban,
 )
 
@@ -37,6 +38,7 @@ PARTY_IBAN = "party_iban"
 WITHIN_PAYMENT_TERMS = "within_payment_terms"
 WITHIN_TRANSFER_WINDOW = "within_transfer_window"
 COUNTERPART_MISSING = "counterpart_missing"
+IBAN_OF_SEVERAL_PARTIES = "iban_of_several_parties"
 
 # English sentence templates; the desk translates the template and then fills in the parameters.
 TEMPLATES = {
@@ -52,6 +54,7 @@ TEMPLATES = {
 	WITHIN_PAYMENT_TERMS: "The bank date is on or before the due date {due_date}.",
 	WITHIN_TRANSFER_WINDOW: "The two dates are {days} days apart, within the window of {window} days.",
 	COUNTERPART_MISSING: "The counterpart of this transfer is missing: no transaction with a matching bank reference was found.",
+	IBAN_OF_SEVERAL_PARTIES: "The IBAN {iban} is recorded for several parties ({parties}), so it points to none of them.",
 }
 TEXTS = tuple(TEMPLATES.values())
 
@@ -73,6 +76,12 @@ TIERS = {
 	WITHIN_TRANSFER_WINDOW: 5,
 }
 _SUPPORTING = 5
+# A reason of a tier up to this one is evidence of the document itself: the row names it, its number or reference
+# is in the text, or its amount is the row's. A candidate with only the party's IBAN and a date is weak.
+_STRONG = 3
+# An invoice dated after the bank row is a candidate only this many days after it: a payment made before the
+# invoice was written. A later invoice of the same amount is the next one of a recurring bill.
+LATER_INVOICE_DAYS = 31
 
 INVOICE = "invoice"
 VOUCHER = "voucher"
@@ -133,12 +142,21 @@ class Candidate:
 		tiers = {item.tier for item in self.reasons}
 		return tuple(tier in tiers for tier in range(1, _SUPPORTING + 1))
 
+	@property
+	def strong(self) -> bool:
+		"""Whether a reason is evidence of the document itself, not only of its party and its date."""
+		return any(item.tier is not None and item.tier <= _STRONG for item in self.reasons)
+
 
 @dataclass(frozen=True)
 class Ranked:
 	candidate: Candidate
 	rank: int
 	unique: bool
+
+	@property
+	def weak(self) -> bool:
+		return not self.candidate.strong
 
 
 def tokens(text: str) -> tuple[str, ...]:
@@ -173,12 +191,37 @@ def invoice_number(invoice: OpenInvoice, settings: Settings) -> str | None:
 	return number
 
 
-def parties_of_iban(row: BankRow, parties: Iterable[PartyBankAccount]) -> tuple[PartyBankAccount, ...]:
-	"""The bank accounts of parties whose IBAN is exactly the counterparty IBAN of the row."""
+def _accounts_of_iban(row: BankRow, parties: Iterable[PartyBankAccount]) -> tuple[PartyBankAccount, ...]:
 	if not has_value(row.counterparty_iban):
 		return ()
 	iban = normalise_iban(row.counterparty_iban)
 	return tuple(account for account in parties if normalise_iban(account.iban) == iban)
+
+
+def _several(accounts: Sequence[PartyBankAccount]) -> bool:
+	return len({(account.party_type, account.party) for account in accounts}) > 1
+
+
+def parties_of_iban(row: BankRow, parties: Iterable[PartyBankAccount]) -> tuple[PartyBankAccount, ...]:
+	"""The bank accounts of the one party whose IBAN is exactly the counterparty IBAN of the row; none when the IBAN
+	is recorded for several parties, because then it is evidence for none of them."""
+	accounts = _accounts_of_iban(row, parties)
+	return () if _several(accounts) else accounts
+
+
+def notes(row: BankRow, parties: Iterable[PartyBankAccount]) -> tuple[Reason, ...]:
+	"""A note when the counterparty IBAN of the row is recorded for several parties."""
+	accounts = _accounts_of_iban(row, parties)
+	if not _several(accounts):
+		return ()
+	named = dict.fromkeys(f"{account.party_name} ({account.party})" for account in accounts)
+	return (
+		reason(
+			IBAN_OF_SEVERAL_PARTIES,
+			iban=mask_iban(normalise_iban(row.counterparty_iban)),
+			parties=", ".join(named),
+		),
+	)
 
 
 def _party_reasons(party_type: str, party: str, accounts: Sequence[PartyBankAccount]) -> list[Reason]:
@@ -197,6 +240,8 @@ def invoice_candidates(
 	found = []
 	for invoice in invoices:
 		if invoice.direction != row.direction or invoice.currency != row.currency or invoice.outstanding <= 0:
+			continue
+		if (invoice.posting_date - row.date).days > LATER_INVOICE_DAYS:
 			continue
 		reasons = []
 		number = invoice_number(invoice, settings)
