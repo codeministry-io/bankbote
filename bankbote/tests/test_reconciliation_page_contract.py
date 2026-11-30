@@ -234,3 +234,42 @@ class EvidenceTest(TestCase):
 		facts = (BUNDLE / "components" / "RowFacts.vue").read_text(encoding="utf-8")
 		self.assertIn("candidate.name_words", facts)
 		self.assertIn("name_words", declared("VIEW_KEYS")["candidate"])
+
+
+class SelectionAndDatesTest(TestCase):
+	def test_the_list_is_asked_with_the_open_row_and_keeps_it_while_it_is_open(self):
+		store = (BUNDLE / "store.js").read_text(encoding="utf-8")
+		self.assertRegex(store, r"selected: this\.selected")
+		self.assertIn("list.selected", store)
+		self.assertIn("selected", declared("VIEW_KEYS")["list"])
+
+	def test_the_proposal_chip_and_the_group_come_from_the_row(self):
+		for key in ("group", "has_proposal"):
+			with self.subTest(key=key):
+				self.assertIn(key, declared("VIEW_KEYS")["row"])
+		self.assertIn("row.has_proposal", (BUNDLE / "components" / "RowList.vue").read_text(encoding="utf-8"))
+
+	def test_every_date_of_a_candidate_is_labelled(self):
+		self.assertEqual(
+			{"posting_date", "invoice_date", "due_date", "opening"} - set(declared("VIEW_KEYS")["candidate"]),
+			set(),
+		)
+		dates = (BUNDLE / "format.js").read_text(encoding="utf-8")
+		for text in ('__("invoice of {0}"', '__("due {0}"', '__("posted {0}"', '__("Opening item")'):
+			with self.subTest(text=text):
+				self.assertIn(text, dates)
+		self.assertIn(
+			"candidate_dates(candidate)",
+			(BUNDLE / "components" / "RowDetail.vue").read_text(encoding="utf-8"),
+		)
+
+	def test_a_date_after_the_payment_lights_no_mark(self):
+		marks = evidence_marks()
+		self.assertEqual(
+			[mark for mark, value in marks.items() if ranking.DATED_AFTER_PAYMENT in value["reasons"]], []
+		)
+
+	def test_the_kind_of_invoice_in_a_sentence_is_translated(self):
+		self.assertRegex(
+			(BUNDLE / "format.js").read_text(encoding="utf-8"), r"TRANSLATED_PARAMETERS = \[\s*\"kind\""
+		)
