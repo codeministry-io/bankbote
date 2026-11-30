@@ -8,7 +8,7 @@ import frappe
 from frappe import _
 from frappe.tests import IntegrationTestCase
 
-from bankbote.reconciliation import provider_api, providers
+from bankbote.reconciliation import provider_api, providers, reading
 from bankbote.reconciliation import provider_contract as contract
 from bankbote.tests import helpers
 from bankbote.tests import reconciliation_fake_provider as fake
@@ -94,10 +94,7 @@ class WithoutAProviderTest(ProviderTestCase):
 	def test_no_entry_is_manual_operation_without_a_notice(self):
 		with self.hook():
 			self.assertEqual(provider_api.status(), {"available": False, "interface": None, "message": None})
-			self.assertEqual(
-				providers.proposal_lookup([ROW]),
-				{"available": False, "interface": None, "message": None, "proposals": {}},
-			)
+			self.assertIs(providers.proposal_lookup(), reading.NO_PROPOSALS)
 
 	def test_the_methods_of_the_page_say_that_there_is_no_provider(self):
 		refused = {"ok": False, "reason": "provider_unavailable", "message": _(contract.NO_PROVIDER)}
@@ -133,10 +130,18 @@ class AProviderOfInterface1Test(ProviderTestCase):
 	def test_the_rows_with_an_open_proposal_and_their_readable_form(self):
 		fake.PROVIDER.with_proposal = {ROW}
 		with self.hook(fake.ENTRY):
-			self.assertEqual(
-				providers.proposal_lookup([ROW, OTHER, ROW]),
-				{"available": True, "interface": 1, "message": None, "proposals": {ROW: fake.proposal(ROW)}},
-			)
+			lookup = providers.proposal_lookup()
+			self.assertIsInstance(lookup, reading.Proposals)
+			self.assertTrue(lookup.available)
+			self.assertEqual(lookup.lookup([ROW, OTHER, ROW]), frozenset({ROW}))
+		self.assertEqual(fake.PROVIDER.calls[-1], ("proposals", [ROW, OTHER]))
+
+	def test_the_reading_of_the_site_takes_the_look_up(self):
+		fake.PROVIDER.with_proposal = {ROW}
+		with self.hook(fake.ENTRY):
+			rows = [frappe._dict(name=ROW), frappe._dict(name=OTHER)]
+			found = reading.states(helpers.NORTH, rows, providers.proposal_lookup())
+		self.assertEqual(found.proposals, frozenset({ROW}))
 		self.assertEqual(fake.PROVIDER.calls[-1], ("proposals", [ROW, OTHER]))
 
 	def test_the_page_gets_the_answer_of_proposals_as_interface_1_describes_it(self):
@@ -151,16 +156,16 @@ class AProviderOfInterface1Test(ProviderTestCase):
 		names = [f"ACC-BTN-2026-{number:05}" for number in range(1, 451)]
 		fake.PROVIDER.with_proposal = {names[0], names[449]}
 		with self.hook(fake.ENTRY):
-			lookup = providers.proposal_lookup(names)
+			found = providers.proposal_lookup().lookup(names)
 			answer = provider_api.proposals(json.dumps(names))
-		self.assertEqual(sorted(lookup["proposals"]), [names[0], names[449]])
+		self.assertEqual(sorted(found), [names[0], names[449]])
 		self.assertEqual(len(answer["rows"]), 450)
 		calls = [call[1] for call in fake.PROVIDER.calls if call[0] == "proposals"]
 		self.assertEqual([len(call) for call in calls], [200, 200, 50] * 2)
 
 	def test_no_rows_ask_the_provider_nothing(self):
 		with self.hook(fake.ENTRY):
-			self.assertEqual(providers.proposal_lookup([])["proposals"], {})
+			self.assertEqual(providers.proposal_lookup().lookup([]), frozenset())
 		self.assertNotIn("proposals", [call[0] for call in fake.PROVIDER.calls])
 
 	def test_confirm_reject_and_rule_draft_pass_the_answer_on(self):
@@ -227,10 +232,7 @@ class AProviderThatDoesNotFitTest(ProviderTestCase):
 		self.assertEqual(
 			provider_api.status(), {"available": False, "interface": interface, "message": message}
 		)
-		self.assertEqual(
-			providers.proposal_lookup([ROW]),
-			{"available": False, "interface": interface, "message": message, "proposals": {}},
-		)
+		self.assertIs(providers.proposal_lookup(), reading.NO_PROPOSALS)
 		self.assertEqual(
 			provider_api.confirm("DEC-0001", DIGEST),
 			{"ok": False, "reason": "provider_unavailable", "message": message},
@@ -293,10 +295,7 @@ class AProviderThatDoesNotFitTest(ProviderTestCase):
 			fake.PROVIDER.answers, fake.PROVIDER.raises = {}, {}
 			change()
 			with self.subTest(case=case), self.hook(fake.ENTRY):
-				self.assertEqual(
-					providers.proposal_lookup([ROW]),
-					{"available": False, "interface": 1, "message": _(contract.CALL_FAILED), "proposals": {}},
-				)
+				self.assertEqual(providers.proposal_lookup().lookup([ROW]), frozenset())
 				self.assertEqual(provider_api.proposals(json.dumps([ROW])), failed)
 				self.assertNoMessages()
 
@@ -305,7 +304,7 @@ class AProviderThatDoesNotFitTest(ProviderTestCase):
 			"proposals": {"ok": False, "reason": "too_many_rows", "message": "At most 200 rows."}
 		}
 		with self.hook(fake.ENTRY):
-			self.assertEqual(providers.proposal_lookup([ROW])["message"], _(contract.CALL_FAILED))
+			self.assertEqual(providers.proposal_lookup().lookup([ROW]), frozenset())
 
 	def test_a_failing_or_misfitting_write_is_rolled_back_to_before_the_call(self):
 		fake.PROVIDER.writes = True
