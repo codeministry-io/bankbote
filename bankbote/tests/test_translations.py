@@ -23,6 +23,7 @@ SOURCES_WITH_MESSAGES = (
 	APP / "dashboard.py",
 	APP / "reconciliation" / "api.py",
 	APP / "reconciliation" / "reading.py",
+	APP / "reconciliation" / "posting.py",
 )
 SCRIPTS = (APP / "public" / "js", RECONCILIATION)
 # A text the desk translates in a script: __("…") or __('…'), the way Frappe's own extraction finds it.
