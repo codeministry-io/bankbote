@@ -26,6 +26,9 @@ class ReconciliationSettings(Document):
 	# end: auto-generated types
 
 	def validate(self):
+		# Frappe puts the company back to the name after this method, so the rules must see that one.
+		if not self.is_new():
+			self.company = self.name
 		try:
 			self.transfer_window_days = settings.transfer_window_days(
 				_whole_number(self.transfer_window_days)
