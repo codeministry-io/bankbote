@@ -976,6 +976,34 @@ class AttachmentsInASiteTest(ReadingCase):
 		self.assertEqual((printed["kind"], printed["file_name"]), ("print", f"{payment}.pdf"))
 		query = urllib.parse.parse_qs(urllib.parse.urlsplit(printed["url"]).query)
 		self.assertEqual((query["format"], query["no_letterhead"]), (["Standard"], ["1"]))
+		facts = {fact["fieldname"]: fact["value"]["value"] for fact in printed["facts"]}
+		self.assertEqual(facts["reference_no"], "P")
+		self.assertEqual(facts["paid_amount"], "100.00")
+		self.assertEqual(original["facts"], [])
+
+	def test_the_print_of_a_purchase_invoice_names_the_supplier_s_number_and_dates(self):
+		invoice = s.purchase_invoice(238.0, bill_no="LF-2027-0815", bill_date=s.day(25))
+		documents = reading.printed_documents([("Purchase Invoice", invoice)], {})
+		(printed,) = views.attachments(
+			"Purchase Invoice", invoice, [], documents[("Purchase Invoice", invoice)]
+		)
+		facts = {fact["fieldname"]: fact["value"]["value"] for fact in printed["facts"]}
+		self.assertEqual(facts["supplier_name"], s.SUPPLIER)
+		self.assertEqual(facts["bill_no"], "LF-2027-0815")
+		self.assertEqual(facts["bill_date"], str(s.day(25)))
+		self.assertEqual(facts["posting_date"], str(s.day(20)))
+		self.assertEqual(facts["grand_total"], "238.00")
+		self.assertEqual(printed["currency"], s.CURRENCY)
+
+	def test_a_document_with_a_file_or_of_another_type_is_not_read(self):
+		invoice = s.sales_invoice(119.0)
+		self.assertEqual(
+			reading.printed_documents(
+				[("Sales Invoice", invoice), ("Bank Transaction", "x")],
+				{("Sales Invoice", invoice): [("f", "a.pdf", "/files/a.pdf", 1)]},
+			),
+			{},
+		)
 
 	def test_the_print_of_a_purchase_invoice_ignores_the_default_print_format(self):
 		"""A site may make a format for sending the default of Purchase Invoice, one that refuses an ordinary

@@ -225,6 +225,10 @@ class EvidenceTest(TestCase):
 		)
 		self.assertEqual(name["weaker"], {ranking.NAME_WITH_INITIAL})
 
+	def test_the_print_of_a_document_shows_its_facts_in_its_currency(self):
+		self.assertEqual(views.NESTED["attachment"], {"facts": "field"})
+		self.assertTrue({"facts", "currency"} <= set(declared("VIEW_KEYS")["attachment"]))
+
 	def test_the_marked_words_of_the_name_are_the_servers_name_words(self):
 		"""The page marks exactly the words the server says matched, never words it finds itself."""
 		facts = (BUNDLE / "components" / "RowFacts.vue").read_text(encoding="utf-8")
