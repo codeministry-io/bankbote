@@ -124,6 +124,15 @@ class DeclarationTest(TestCase):
 		self.assertEqual(sorted(set(declared("RESULT_KEYS")) & set(views.KEYS)), [])
 
 
+class ProviderTest(TestCase):
+	def test_a_reason_or_check_of_a_proposal_shows_the_state_the_provider_gives_it(self):
+		"""Interface 1 sends reasons as plain sentences; a reason that carries its own state is shown with it, and
+		one without a state neutrally, never with a tick of the page's own."""
+		self.assertEqual(declared("PROVIDER_KEYS")["proposal_reason"], ("text", "passed"))
+		view = (BUNDLE / "components" / "ProposalView.vue").read_text(encoding="utf-8")
+		self.assertNotRegex(view, r"✓ \{\{ reason \}\}")
+
+
 class ComponentTest(TestCase):
 	def test_every_key_a_component_reads_is_declared(self):
 		maps = everything_declared()
