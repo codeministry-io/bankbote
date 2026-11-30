@@ -4,7 +4,7 @@ The Frappe app `bankbote` brings a desk page on which a person works through the
 
 How the candidates are found and ranked, and what the page will render, is in [Reconciliation: candidates, reasons and view models](reconciliation-matching.md).
 
-**State of this version:** the page is a working shell. It shows the header with company, bank account, date range and search, and the empty three panes for the list, the candidates and the preview. The settings of a company and the permission check are complete, and the server reads everything the page needs: the list with its groups, a transaction with its candidates, the preview of every kind of voucher with its checks, and the transit account ([What the workbench reads](#what-the-workbench-reads)), and it books ([What the workbench books and how](#what-the-workbench-books-and-how)). The page uses these methods in a later version; until then the list says so instead of pretending that nothing is open.
+The page renders what the server sends and decides nothing itself: which group a transaction is in, its state, what may be done with it, the candidates and their order, and the voucher with its lines all come from the server's view models ([Reconciliation: candidates, reasons and view models](reconciliation-matching.md#view-models)). How a person works with it is in [Working with the page](#working-with-the-page).
 
 ## What it is not
 
@@ -29,6 +29,67 @@ The header offers:
 Below the header are the three panes: the bank transactions that are not reconciled, the selected transaction with its candidates, and the preview of the voucher. From a window width of 1,280 pixels they stand side by side; below that they are stacked.
 
 **No company set up yet:** the page says so instead of showing empty panes. An Accounts Manager gets a button that opens new [settings](#settings); everyone else is asked to turn to an Accounts Manager.
+
+## Working with the page
+
+The header holds the company, the bank account ("All bank accounts" or one), the first and last bank date and the search, all as fields of the desk; changing one loads the list again. On the right it shows the balance of the transit account per currency and the number of open transfer legs, and a notice when the provider of rule proposals cannot be used.
+
+**The list** on the left shows the bank transactions that are not reconciled, in groups, each with its count, also when it is 0. One group is open at a time; a click on another group opens it. A row shows the bank date, the amount with its direction (+ received, − paid), a symbol of its state, the counterparty and the start of the text; an unknown counterparty reads "Not known". The list shows 50 rows at a time, and "Show the next 50" or moving past the last row with the keyboard loads the next ones.
+
+| Group | What is in it |
+|---|---|
+| Proposal of a rule | rows for which the provider of rule proposals has an open proposal; only when one is installed |
+| Candidate found | open rows with at least one candidate |
+| Nothing found | open rows without a candidate |
+| Partly reconciled | rows of which a part is reconciled |
+| Reserved by draft | rows that a draft voucher names as its reference |
+| Put on hold | rows with an open assignment and its note |
+
+The symbols: ● proposal, ◐ partly reconciled, ✎ reserved, ⏸ on hold, ⚠ possible duplicate.
+
+**The middle** shows the whole transaction: bank date, amount, counterparty, state, description, reference, IBAN (masked), bank account, for a partly reconciled row what is reconciled and what is open, the party ERPNext's own matching suggested (shown, never a reason), the note of a row on hold, the draft that reserves it, and under "Bank data" the transaction ID, the transaction type and every field of the structured bank data. A fact the site does not have reads "Not known", a fact the site has without a value "Not given". Below come the notes of the server, such as a missing counterpart of a transfer, the actions the row allows, the proposal of a rule, and the candidates with their rank and their reasons as sentences; "Not unique" marks candidates that share their rank. Invoices of one party can be chosen together; the page shows the sum of the chosen invoices beside the amount, and the preview shows what each invoice receives and what is left. Below the candidates are the kinds of voucher that need no candidate: Bank fee, Transfer leg, Counter account (with a field for an account of the company and an optional remark) and Open as draft; a kind that the settings do not allow says why.
+
+**The preview** on the right shows the voucher the server would post: its type, posting date (always the bank date) and party, the lines with debit and credit and their totals, the allocations to invoices with what remains of each, what stays unallocated, the notes, the checks, the reference and the remark. **Post and reconcile** posts exactly this preview: the server builds it again and posts only when it is the same and the row has not changed since it was loaded. After posting, the list moves to the next row, and the bar "Posted last" above the preview offers to undo the voucher. A refusal of the server stays in the preview pane with its message and "Reload the bank transaction".
+
+| Action | Where | What happens |
+|---|---|---|
+| Post and reconcile | preview | posts the shown voucher and reconciles the row |
+| Put on hold | middle | asks for a note in the preview pane; the row moves to "Put on hold" |
+| Take up again | middle, row on hold | ends the hold |
+| Undo | middle, partly reconciled row, or "Posted last" | asks for the voucher when there are several, shows the date of the reversal, asks whether to cancel the voucher or only unlink it when both are possible, and for a reason; the row is open again |
+| Open as draft | middle, kinds without a candidate | creates a draft voucher with the row as its reference from the current choice and opens its form in a new tab; when the person returns, the row shows that the draft reserves it |
+| Open the draft | middle, reserved row | opens the reserving draft in a new tab |
+| This is a duplicate / Not a duplicate | middle, possible duplicate | settles the duplicate; until then nothing else is offered for the row |
+| Confirm / Reject | middle, proposal of a rule | confirms the proposal through its provider, or rejects it with a reason; without the provider's role the buttons are locked and show the provider's sentence |
+| Bulk confirm | bar above the panes, when rows are marked | see below |
+
+Hold, undo and reject ask for their note or reason in the preview pane, so the transaction and its candidates stay in view.
+
+**Bulk confirm:** mark rows with their checkbox or the space bar; the bar above the panes offers Bank fee, Transfer leg and Counter account (which first asks for the account). The dialog shows the lines of all vouchers summed per account, the rows that will be posted and those that cannot be posted this way with the reason, and posts them with one confirmation. Each row is checked and posted on its own; the result names every row as posted with its voucher, or as skipped with the reason. At most 100 rows at once.
+
+### Keys
+
+The keys work when no input field has the focus, only on this page, and leave the desk's own shortcuts (Ctrl+S, Ctrl+K, Ctrl+G, Shift+/, Shift+T, Shift+Ctrl+R) alone. `?` opens the desk's table of shortcuts, which lists these as the shortcuts of the page.
+
+| Key | What it does |
+|---|---|
+| `↓` or `j`, `↑` or `k` | next or previous bank transaction |
+| `→`, or `Enter` in the list | open the bank transaction |
+| `1` to `9` | choose the candidate with this number; for invoices, add or remove it |
+| `Space` | mark the bank transaction for bulk confirm |
+| `Enter` in the transaction | post the preview |
+| `a` | confirm the proposal of a rule |
+| `x` | reject the proposal (with a reason) |
+| `g`, `t`, `c`, `d` | bank fee, transfer leg, counter account, open as draft |
+| `z` | put on hold (with a note) |
+| `u` | undo (with a reason) |
+| `/` | search |
+| `?` | the table of shortcuts |
+| `Esc` | close the form in the preview pane, or go back from the transaction to the list |
+
+The counter account has `c`, not the `k` of the German *Gegenkonto*, because `k` moves up in the list.
+
+A form can open the page on one bank transaction with the route option `bank_transaction`, also on one that is already reconciled, so that its voucher can be undone.
 
 ## Settings
 
@@ -304,7 +365,7 @@ The candidates are compared in memory: every open row against every open invoice
 
 The workbench works completely on its own. Another app may add **rule proposals**: an app that keeps rules that propose a voucher for a bank transaction, such as [Automatisierungsbote](https://github.com/encircle360-oss/automatisierungsbote), and a person confirms or rejects such a proposal on the page. Bankbote imports nothing of such an app and decides only by a hook; it speaks to the provider through **interface 1**. The authoritative definition of interface 1, with every function, every key of its answers, the refusal codes, the transaction semantics and a fake provider for tests, is [Interface for the Bankbote reconciliation workbench](https://github.com/encircle360-oss/automatisierungsbote/blob/main/docs/en/bankbote-interface.md) in the Automatisierungsbote repository. This section describes what Bankbote does with it.
 
-**State of this version:** the server side is complete (`bankbote/reconciliation/providers.py`, `provider_api.py`, `provider_contract.py`) and wired into the methods of the page: the list, the detail and the preview show the state and the group "Proposal of a rule" when a usable provider is installed, a posting by hand is recorded with `record_manual`, and an undo with `record_undo`. Without a provider nothing changes.
+**State of this version:** the server side is complete (`bankbote/reconciliation/providers.py`, `provider_api.py`, `provider_contract.py`) and wired into the methods of the page: the list, the detail and the preview show the state and the group "Proposal of a rule" when a usable provider is installed, a posting by hand is recorded with `record_manual`, and an undo with `record_undo`. Without a provider nothing changes. The page shows the proposals with Confirm and Reject ([Working with the page](#working-with-the-page)).
 
 ### The hook
 
@@ -457,7 +518,7 @@ Steps 4 to 6 run in a savepoint: a refusal or an error rolls back the voucher an
 | Page `reconciliation-workbench` | `bankbote/bankbote_reconciliation/page/reconciliation_workbench/`; it loads the bundle with `frappe.require` |
 | Rule proposals | `provider_contract.py` without a Frappe import (which provider, the shapes of interface 1, `shown`), `providers.py` (the hook, the calls, `after_post`, `proposal_lookup`) and `provider_api.py` (the methods of the page), see [Rule proposals](#rule-proposals) |
 | Logic | the Python package `bankbote/reconciliation/`: `settings.py` (the rules, the discount accounts and their proposal), `discount.py` (the early payment discount) and `header.py` (the header, with the masking of `facts.py`) and the matching modules without a Frappe import and covered to 100% by the tests without a bench; `reading.py` reads the site, `posting.py` books; `api.py` with `check_access` and the methods of the page |
-| Vue components | `bankbote/public/js/reconciliation_workbench/`: `reconciliation_workbench.bundle.js` mounts `Workbench.vue`; the header, the list (`RowList.vue`), the detail (`RowDetail.vue`) and the preview (`VoucherPreview.vue`) are components of their own that read one store (`store.js`) |
+| Vue components | `bankbote/public/js/reconciliation_workbench/`: `reconciliation_workbench.bundle.js` mounts `Workbench.vue`; the header, the list (`RowList.vue`), the detail (`RowDetail.vue` with `RowFacts.vue`, `RowActions.vue` and `ProposalView.vue`) and the preview (`VoucherPreview.vue` with `ActionForm.vue`) are components of their own that read one store (`store.js`), which alone calls the server. `DeskControl.vue` puts the desk's own controls into a component, `keyboard.js` binds the keys as page shortcuts of the desk, `bulk.js` holds bulk confirm, `format.js` the formatting of sentences, amounts and dates, and `view_keys.js` every key the page reads from what the server sends |
 
 The components are Vue 3 single-file components that Frappe's own build compiles into an app bundle, as it does for its form and workflow builders: `bench build --app bankbote` writes `sites/assets/bankbote/dist/js/reconciliation_workbench.bundle.<hash>.js` with the styles of the components in front. Vue comes with Frappe; the app has no `package.json` and adds no dependency. After updating the app, `bench build --app bankbote` (which `bench update` runs) brings the new bundle; `bench migrate` alone does not.
 
@@ -484,5 +545,7 @@ The module adds no field to an ERPNext document, no hook on ERPNext documents, n
 | Rule proposals: which provider is used, the notices, every shape of interface 1, the limits of `shown`, calls of 200 names | `test_reconciliation_provider_contract.py` without a bench (`provider_contract.py`, covered to 100%) |
 | Rule proposals in a site: no provider, interface 1, an older and a newer interface, two providers, `describe` failing, a call failing or answering without its shape, refusals passed on, a failed write rolled back, `record_manual` rolling the booking back, `record_undo` with the reason, only when the provider offers it and rolling the undo back, several invoices paid sent as the list of their indexes, calls of 200 names, the service user refused | `test_reconciliation_providers.py` with a fake provider (`reconciliation_fake_provider.py`) registered under the hook through `patch_hooks` |
 | Every kind of voucher with date, reference, remark (also in German), lines and allocations; capping and unallocated credit; partial payment; no early payment discount; transfer legs on their own dates; a partly reconciled row; every refusal; two people on one row; ERPNext's own guard; a voucher other than the preview rolled back; the hook after posting; the rights of the voucher's DocType; `post_many`; undo by cancelling and unlinking, with an immutable ledger, in a closed period, with a link stored as "Matched"; the vouchers of a row; drafts, holds and duplicates | `test_reconciliation_posting.py` in a site |
+| Every key the page reads is a key of its view model in `views.KEYS`, is declared in `view_keys.js` and is read; the page calls only whitelisted methods | `test_reconciliation_page_contract.py` without a bench |
+| The keys of the page, and that they leave the desk's shortcuts free | `test_reconciliation_files.py` without a bench |
 
-What no test checks yet: how the page and the proposal of discount accounts look and behave in a browser; there is no browser test in the CI, and adding one would be a new dependency. Nor is the early payment discount checked against a posted Payment Entry in a site yet: that follows with the posting of payments.
+What no test checks yet: how the page and the proposal of discount accounts look and behave in a browser; there is no browser test in the CI, and adding one would be a new dependency. Nor is the early payment discount checked against a posted Payment Entry in a site yet: that follows with the posting of payments. `python -m bankbote.tests.workbench_samples` writes sample view models of every state, built by `views.py` from the invented test data, for looking at the built bundle without a bench.
