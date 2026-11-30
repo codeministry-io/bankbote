@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import com.encircle360.oss.bankbote.delivery.RunCoordinator;
 import com.encircle360.oss.bankbote.delivery.RunReport;
+import com.encircle360.oss.bankbote.delivery.TargetReport;
 import com.encircle360.oss.bankbote.testing.FakeErpNext;
 import com.encircle360.oss.bankbote.testing.FakeHibiscus;
 import java.io.IOException;
@@ -73,7 +74,7 @@ class BankboteServiceTest {
             .account("3", B1)
             .account("4", C1)
             .account("5", UNMAPPED)
-            .booked("1", "101", yesterday, "-1234.56")
+            .bookedWithSepaData("1", "101", yesterday, "-1234.56")
             .booked("1", "102", today, "1.0E7")
             .pending("1", "103", today, "-5.0")
             .booked("1", "104", old, "-9.99")
@@ -83,6 +84,7 @@ class BankboteServiceTest {
             .booked("5", "501", today, "-50.0");
     erpA =
         new FakeErpNext("key-a", "secret-a")
+            .withApp()
             .bankAccount("Main - A", A1, true)
             .bankAccount("Savings - A", A2, true);
     erpB = new FakeErpNext("key-b", "secret-b").bankAccount("Main - B", B1, true);
@@ -195,6 +197,24 @@ class BankboteServiceTest {
             .findFirst()
             .orElseThrow();
     assertThat(large.get("deposit").decimalValue()).isEqualByComparingTo("10000000.00");
+    JsonNode debit =
+        erpA.transactions().stream()
+            .filter(doc -> doc.get("description").asString().equals("SVWZ+Invoice 101"))
+            .findFirst()
+            .orElseThrow();
+    assertThat(debit.get("bankbote_end_to_end_id").asString()).isEqualTo("E2E-101");
+    assertThat(debit.get("bankbote_mandate_reference").asString()).isEqualTo("MANDATE-101");
+    assertThat(debit.get("bankbote_creditor_id").asString()).isEqualTo("DE00ZZZ00000000101");
+    assertThat(debit.get("bankbote_transaction_code").asString()).isEqualTo("105");
+    assertThat(erpB.transactions())
+        .allSatisfy(
+            doc -> assertThat(doc.propertyNames()).noneMatch(name -> name.startsWith("bankbote_")));
+    assertThat(report.targets())
+        .extracting(TargetReport::note)
+        .containsExactly(
+            null,
+            "structured bank data is not stored there: it has no Bankbote app",
+            "structured bank data is not stored there: it has no Bankbote app");
     assertThat(report.successful()).isTrue();
   }
 
@@ -225,8 +245,13 @@ class BankboteServiceTest {
             UNMAPPED,
             "Invoice",
             "Example Customer",
+            "E2E-",
+            "MANDATE-",
+            "ZZZ",
             "statements",
             "unmappedStatements");
+    assertThat(run.at("/targets/1/note").asString())
+        .isEqualTo("structured bank data is not stored there: it has no Bankbote app");
   }
 
   @Test
@@ -253,6 +278,9 @@ class BankboteServiceTest {
             UNMAPPED,
             "Invoice",
             "Example Customer",
+            "E2E-",
+            "MANDATE-",
+            "ZZZ",
             "; statements:",
             "statements directory");
     assertThat(erpA.requests()).noneMatch(r -> r.uri().getPath().contains("File"));

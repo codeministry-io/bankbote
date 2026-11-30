@@ -25,6 +25,7 @@ import java.time.LocalDate;
  * @param identity what identifies the transaction when the source identifies it itself, or null for
  *     the identifier from bank reference or content; the {@code id} of such a transaction may
  *     appear in logs and must not be the id of the record at the source
+ * @param structured what the source states in fields of their own, never part of the identifier
  */
 public record SourceTransaction(
     String id,
@@ -38,7 +39,42 @@ public record SourceTransaction(
     String type,
     String reference,
     String bankId,
-    SourceIdentity identity) {
+    SourceIdentity identity,
+    StructuredData structured) {
+
+  public SourceTransaction {
+    structured = structured == null ? StructuredData.NONE : structured;
+  }
+
+  /** A transaction without structured data. */
+  public SourceTransaction(
+      String id,
+      LocalDate bookingDate,
+      LocalDate valueDate,
+      BigDecimal amount,
+      boolean pending,
+      String purpose,
+      String counterpartyName,
+      String counterpartyAccount,
+      String type,
+      String reference,
+      String bankId,
+      SourceIdentity identity) {
+    this(
+        id,
+        bookingDate,
+        valueDate,
+        amount,
+        pending,
+        purpose,
+        counterpartyName,
+        counterpartyAccount,
+        type,
+        reference,
+        bankId,
+        identity,
+        StructuredData.NONE);
+  }
 
   /** A transaction whose identifier Bankbote derives from bank reference or content. */
   public SourceTransaction(

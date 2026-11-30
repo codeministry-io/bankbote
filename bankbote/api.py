@@ -7,7 +7,7 @@ import frappe
 from frappe import _
 from pypdf.errors import PyPdfError
 
-from bankbote import __version__, rules
+from bankbote import __version__, install, rules
 from bankbote.bankbote.doctype.bank_statement import bank_statement
 
 # Changes only with an incompatible change of the methods of this module.
@@ -23,7 +23,13 @@ MESSAGES = (NOT_ALLOWED, ACCOUNT_REQUIRED, ACCOUNT_NOT_READABLE, NOT_A_PDF)
 
 @frappe.whitelist(methods=["GET"])
 def ping() -> dict:
-	return {"app": "bankbote", "version": __version__, "api": API_VERSION}
+	"""The app, its version, the API of this module and the custom fields of Bank Transaction the site holds."""
+	return {
+		"app": "bankbote",
+		"version": __version__,
+		"api": API_VERSION,
+		"bank_transaction_fields": install.provided_fields(),
+	}
 
 
 @frappe.whitelist(methods=["POST"])

@@ -1,0 +1,585 @@
+"""The rules of the Reconciliation Settings of a company, without a bench."""
+
+from unittest import TestCase
+
+from bankbote.reconciliation import facts, settings
+from bankbote.reconciliation.settings import Account, ChartAccount, DiscountRow, Refused
+
+COMPANY = "Bankbote Nord GmbH"
+
+
+def account(**values) -> Account:
+	defaults = {
+		"name": "1360 Geldtransit - BBN",
+		"company": COMPANY,
+		"is_group": False,
+		"disabled": False,
+		"account_type": "",
+		"root_type": "Asset",
+	}
+	return Account(**(defaults | values))
+
+
+class AccountTest(TestCase):
+	def assert_refused(self, check, chosen: Account, message: str, *arguments: str):
+		with self.assertRaises(Refused) as refused:
+			check(chosen, COMPANY)
+		self.assertEqual((refused.exception.message, refused.exception.arguments), (message, arguments))
+
+	def test_a_transit_account_of_the_company_that_is_no_bank_or_cash_account_is_taken(self):
+		for account_type in ("", None, "Temporary", "Receivable"):
+			with self.subTest(account_type=account_type):
+				settings.check_transit_account(account(account_type=account_type), COMPANY)
+
+	def test_a_transit_account_of_type_bank_or_cash_is_refused(self):
+		for account_type in ("Bank", "Cash"):
+			with self.subTest(account_type=account_type):
+				chosen = account(account_type=account_type)
+				self.assert_refused(
+					settings.check_transit_account, chosen, settings.TRANSIT_IS_BANK_OR_CASH, chosen.name
+				)
+
+	def test_an_expense_account_of_the_company_is_taken_as_fee_account(self):
+		settings.check_fee_account(account(name="4970 Bankgebühren - BBN", root_type="Expense"), COMPANY)
+
+	def test_a_fee_account_that_is_no_expense_account_is_refused(self):
+		for root_type in ("Asset", "Liability", "Income", "Equity", None):
+			with self.subTest(root_type=root_type):
+				chosen = account(root_type=root_type)
+				self.assert_refused(
+					settings.check_fee_account, chosen, settings.FEE_NOT_AN_EXPENSE, chosen.name
+				)
+
+	def test_either_account_of_another_company_is_refused(self):
+		for check, root_type in (
+			(settings.check_transit_account, "Asset"),
+			(settings.check_fee_account, "Expense"),
+		):
+			with self.subTest(check=check.__name__):
+				chosen = account(company="Bankbote Süd GmbH", root_type=root_type)
+				self.assert_refused(check, chosen, settings.ACCOUNT_OF_ANOTHER_COMPANY, chosen.name, COMPANY)
+
+	def test_either_group_account_is_refused(self):
+		for check, root_type in (
+			(settings.check_transit_account, "Asset"),
+			(settings.check_fee_account, "Expense"),
+		):
+			with self.subTest(check=check.__name__):
+				chosen = account(is_group=True, root_type=root_type)
+				self.assert_refused(check, chosen, settings.ACCOUNT_IS_A_GROUP, chosen.name)
+
+	def test_either_disabled_account_is_refused(self):
+		for check, root_type in (
+			(settings.check_transit_account, "Asset"),
+			(settings.check_fee_account, "Expense"),
+		):
+			with self.subTest(check=check.__name__):
+				chosen = account(disabled=True, root_type=root_type)
+				self.assert_refused(check, chosen, settings.ACCOUNT_IS_DISABLED, chosen.name)
+
+	def test_the_company_is_checked_before_the_kind_of_account(self):
+		chosen = account(company="Bankbote Süd GmbH", is_group=True, account_type="Bank")
+		self.assert_refused(
+			settings.check_transit_account, chosen, settings.ACCOUNT_OF_ANOTHER_COMPANY, chosen.name, COMPANY
+		)
+
+
+class TransferWindowTest(TestCase):
+	def test_one_to_thirty_one_days_are_taken(self):
+		for days in (1, 5, 31):
+			with self.subTest(days=days):
+				self.assertEqual(settings.transfer_window_days(days), days)
+
+	def test_anything_else_is_refused(self):
+		for days in (0, -1, 32, 365, None, True, 5.0, "5"):
+			with self.subTest(days=days), self.assertRaises(Refused) as refused:
+				settings.transfer_window_days(days)
+			self.assertEqual(refused.exception.message, settings.WINDOW_INVALID)
+			self.assertEqual(refused.exception.arguments, ())
+
+	def test_the_default_lies_in_the_window(self):
+		self.assertEqual(settings.transfer_window_days(settings.DEFAULT_WINDOW_DAYS), 5)
+
+
+class PatternTest(TestCase):
+	def test_no_pattern_is_none(self):
+		for value in (None, "", "   "):
+			with self.subTest(value=value):
+				self.assertIsNone(settings.invoice_pattern(value, settings.SALES_PATTERN_INVALID))
+
+	def test_a_valid_pattern_is_kept_without_surrounding_blanks(self):
+		self.assertEqual(
+			settings.invoice_pattern(r" RE-\d{4}-\d{4} ", settings.SALES_PATTERN_INVALID), r"RE-\d{4}-\d{4}"
+		)
+		self.assertEqual(
+			settings.invoice_pattern(r"(?i)ER\s?\d+", settings.PURCHASE_PATTERN_INVALID), r"(?i)ER\s?\d+"
+		)
+
+	def test_an_invalid_pattern_is_refused_with_the_reason(self):
+		for message in (settings.SALES_PATTERN_INVALID, settings.PURCHASE_PATTERN_INVALID):
+			with self.subTest(message=message), self.assertRaises(Refused) as refused:
+				settings.invoice_pattern(r"RE-(\d{4}", message)
+			self.assertEqual(refused.exception.message, message)
+			(reason,) = refused.exception.arguments
+			self.assertIn("missing ), unterminated subpattern", reason)
+
+	def test_a_pattern_that_also_matches_an_empty_text_is_taken(self):
+		"""An invoice number must match the pattern completely before it is looked for in a text (facts.Settings),
+		and no invoice number is empty, so such a pattern does no harm."""
+		for pattern in (r"\d*", r"RE-?\d*"):
+			with self.subTest(pattern=pattern):
+				self.assertEqual(
+					settings.invoice_pattern(pattern, settings.PURCHASE_PATTERN_INVALID), pattern
+				)
+
+	def test_the_settings_of_the_rules_are_those_of_the_candidate_search(self):
+		"""What the rules accept, the frozen settings of the candidate search accept too."""
+		self.assertEqual(
+			facts.Settings(
+				transfer_window_days=settings.transfer_window_days(31),
+				sales_invoice_pattern=settings.invoice_pattern(
+					r"RE-\d{4}-\d{4}", settings.SALES_PATTERN_INVALID
+				),
+				purchase_invoice_pattern=settings.invoice_pattern(r"\d*", settings.PURCHASE_PATTERN_INVALID),
+			).transfer_window_days,
+			31,
+		)
+
+
+class MessagesTest(TestCase):
+	def test_every_message_is_listed_once(self):
+		named = {value for name, value in vars(settings).items() if name.isupper() and isinstance(value, str)}
+		self.assertEqual(sorted(named), sorted(settings.MESSAGES))
+		self.assertEqual(len(settings.MESSAGES), len(set(settings.MESSAGES)))
+
+	def test_a_refusal_reads_as_its_message(self):
+		refused = Refused(settings.ACCOUNT_IS_A_GROUP, "1360 Geldtransit - BBN")
+		self.assertEqual(str(refused), settings.ACCOUNT_IS_A_GROUP)
+
+
+def tax(number: str = "1776", **values) -> Account:
+	return account(
+		**{"name": f"{number} - Umsatzsteuer - BBN", "account_type": "Tax", "root_type": "Liability"} | values
+	)
+
+
+def income(number: str = "8125", **values) -> Account:
+	return account(**{"name": f"{number} - Erlöse - BBN", "account_type": "", "root_type": "Income"} | values)
+
+
+def expense(number: str = "3120", **values) -> Account:
+	return account(
+		**{"name": f"{number} - Aufwand - BBN", "account_type": "", "root_type": "Expense"} | values
+	)
+
+
+def skonto(number: str = "8736", **values) -> Account:
+	return account(
+		**{
+			"name": f"{number} - Gewährte Skonti - BBN",
+			"account_type": "",
+			"root_type": "Income",
+			"account_number": number,
+			"account_currency": "EUR",
+		}
+		| values
+	)
+
+
+def row(number: int = 1, **values) -> DiscountRow:
+	defaults = {
+		"side": facts.GRANTED,
+		"match_by": facts.BY_TAX_ACCOUNT,
+		"tax_account": tax(),
+		"discount_account": skonto(),
+	}
+	return DiscountRow(number=number, **(defaults | values))
+
+
+class DiscountAccountsTest(TestCase):
+	def checked(self, *rows: DiscountRow):
+		return settings.discount_accounts(rows, COMPANY, "EUR")
+
+	def assert_refused(self, rows, message: str, *arguments: str):
+		with self.assertRaises(Refused) as refused:
+			self.checked(*rows)
+		self.assertEqual((refused.exception.message, refused.exception.arguments), (message, arguments))
+
+	def test_rows_keyed_by_a_tax_account_or_an_account_without_tax(self):
+		found = self.checked(
+			row(),
+			row(
+				2,
+				match_by=facts.BY_ACCOUNT_WITHOUT_TAX,
+				tax_account=None,
+				item_account=income(),
+				discount_account=skonto("8743"),
+			),
+			row(
+				3,
+				side=facts.RECEIVED,
+				tax_account=tax("1576", root_type="Asset"),
+				discount_account=skonto("3736", root_type="Expense"),
+			),
+			row(
+				4, side=facts.RECEIVED, tax_account=tax("1787"), discount_account=None, use_item_account=True
+			),
+			row(
+				5,
+				side=facts.RECEIVED,
+				match_by=facts.BY_ACCOUNT_WITHOUT_TAX,
+				tax_account=None,
+				item_account=expense("3400"),
+				discount_account=skonto("3736", root_type="Expense"),
+			),
+		)
+		self.assertEqual(
+			found,
+			(
+				facts.DiscountAccount(
+					facts.GRANTED,
+					tax_account="1776 - Umsatzsteuer - BBN",
+					discount_account="8736 - Gewährte Skonti - BBN",
+				),
+				facts.DiscountAccount(
+					facts.GRANTED,
+					item_account="8125 - Erlöse - BBN",
+					discount_account="8743 - Gewährte Skonti - BBN",
+				),
+				facts.DiscountAccount(
+					facts.RECEIVED,
+					tax_account="1576 - Umsatzsteuer - BBN",
+					discount_account="3736 - Gewährte Skonti - BBN",
+				),
+				facts.DiscountAccount(
+					facts.RECEIVED, tax_account="1787 - Umsatzsteuer - BBN", use_item_account=True
+				),
+				facts.DiscountAccount(
+					facts.RECEIVED,
+					item_account="3400 - Aufwand - BBN",
+					discount_account="3736 - Gewährte Skonti - BBN",
+				),
+			),
+		)
+		self.assertEqual(self.checked(), ())
+
+	def test_a_tax_account_without_the_account_type_tax_is_taken(self):
+		"""ERPNext's SKR04 chart gives 3837 and 3808 no account type."""
+		self.assertEqual(len(self.checked(row(tax_account=tax("3837", account_type="")))), 1)
+
+	def test_a_row_needs_its_side_its_kind_its_key_and_its_discount_account(self):
+		for values, message in (
+			({"side": ""}, settings.DISCOUNT_ROW_SIDE),
+			({"side": "Sideways"}, settings.DISCOUNT_ROW_SIDE),
+			({"match_by": ""}, settings.DISCOUNT_ROW_MATCH),
+			({"tax_account": None}, settings.DISCOUNT_ROW_TAX_ACCOUNT),
+			({"match_by": facts.BY_ACCOUNT_WITHOUT_TAX}, settings.DISCOUNT_ROW_ITEM_ACCOUNT),
+			({"discount_account": None}, settings.DISCOUNT_ROW_ACCOUNT),
+		):
+			with self.subTest(message=message, values=values):
+				self.assert_refused([row(7, **values)], message, "7")
+
+	def test_booking_on_the_line_is_only_for_discounts_received_keyed_by_a_tax_account(self):
+		self.assert_refused(
+			[row(2, discount_account=None, use_item_account=True)], settings.LINE_ACCOUNT_ONLY_RECEIVED, "2"
+		)
+		self.assert_refused(
+			[
+				row(
+					3,
+					side=facts.RECEIVED,
+					match_by=facts.BY_ACCOUNT_WITHOUT_TAX,
+					item_account=expense(),
+					use_item_account=True,
+				)
+			],
+			settings.LINE_ACCOUNT_NEEDS_TAX_ACCOUNT,
+			"3",
+		)
+
+	def test_a_side_and_an_account_have_one_row(self):
+		self.assert_refused(
+			[row(1), row(2, side=facts.RECEIVED), row(3)],
+			settings.DISCOUNT_ROW_TWICE,
+			"1",
+			"3",
+			"1776 - Umsatzsteuer - BBN",
+		)
+
+	def test_every_account_belongs_to_the_company_is_no_group_and_is_in_use(self):
+		for field in ("tax_account", "discount_account"):
+			for values, message, extra in (
+				({"company": "Bankbote Süd GmbH"}, settings.ACCOUNT_OF_ANOTHER_COMPANY, (COMPANY,)),
+				({"is_group": True}, settings.ACCOUNT_IS_A_GROUP, ()),
+				({"disabled": True}, settings.ACCOUNT_IS_DISABLED, ()),
+			):
+				with self.subTest(field=field, message=message):
+					chosen = (tax if field == "tax_account" else skonto)(**values)
+					self.assert_refused([row(**{field: chosen})], message, chosen.name, *extra)
+		chosen = income(is_group=True)
+		self.assert_refused(
+			[row(match_by=facts.BY_ACCOUNT_WITHOUT_TAX, item_account=chosen)],
+			settings.ACCOUNT_IS_A_GROUP,
+			chosen.name,
+		)
+
+	def test_the_tax_account_is_a_balance_sheet_account_but_no_bank_cash_receivable_or_payable(self):
+		for values in (
+			{"root_type": "Income"},
+			{"root_type": "Expense"},
+			{"root_type": None},
+			{"account_type": "Bank", "root_type": "Asset"},
+			{"account_type": "Cash", "root_type": "Asset"},
+			{"account_type": "Receivable", "root_type": "Asset"},
+			{"account_type": "Payable", "root_type": "Liability"},
+		):
+			with self.subTest(values=values):
+				chosen = tax(**values)
+				self.assert_refused([row(tax_account=chosen)], settings.NOT_A_TAX_ACCOUNT, chosen.name)
+
+	def test_the_account_without_tax_is_income_for_granted_and_expense_for_received(self):
+		chosen = expense()
+		self.assert_refused(
+			[row(match_by=facts.BY_ACCOUNT_WITHOUT_TAX, item_account=chosen)],
+			settings.NOT_AN_INCOME_ACCOUNT,
+			chosen.name,
+		)
+		chosen = income()
+		self.assert_refused(
+			[row(side=facts.RECEIVED, match_by=facts.BY_ACCOUNT_WITHOUT_TAX, item_account=chosen)],
+			settings.NOT_AN_EXPENSE_ACCOUNT,
+			chosen.name,
+		)
+
+	def test_the_discount_account_is_income_or_expense_of_no_type_for_money_or_tax(self):
+		for values in (
+			{"root_type": "Asset"},
+			{"root_type": "Liability"},
+			{"account_type": "Tax"},
+			{"account_type": "Bank"},
+			{"account_type": "Cash"},
+			{"account_type": "Receivable"},
+			{"account_type": "Payable"},
+		):
+			with self.subTest(values=values):
+				chosen = skonto(**values)
+				self.assert_refused(
+					[row(discount_account=chosen)], settings.NOT_A_DISCOUNT_ACCOUNT, chosen.name
+				)
+		self.assertEqual(
+			len(
+				self.checked(
+					row(discount_account=skonto(account_type="Expense Account", root_type="Expense"))
+				)
+			),
+			1,
+		)
+
+	def test_the_discount_account_carries_its_number(self):
+		for number in ("", "  "):
+			with self.subTest(number=number):
+				chosen = skonto(account_number=number)
+				self.assert_refused(
+					[row(discount_account=chosen)], settings.DISCOUNT_ACCOUNT_WITHOUT_NUMBER, chosen.name
+				)
+
+	def test_the_discount_account_is_kept_in_the_company_currency(self):
+		chosen = skonto(account_currency="USD")
+		self.assert_refused(
+			[row(discount_account=chosen)], settings.DISCOUNT_ACCOUNT_CURRENCY, chosen.name, "USD", "EUR"
+		)
+		self.assertEqual(len(self.checked(row(discount_account=skonto(account_currency="")))), 1)
+
+	def test_warns_of_a_discount_account_whose_number_stands_for_no_single_rate(self):
+		rows = [
+			row(1, discount_account=skonto("8730")),
+			row(2, discount_account=skonto(" 3151 ")),
+			row(3),
+			row(
+				4, side=facts.RECEIVED, tax_account=tax("1787"), discount_account=None, use_item_account=True
+			),
+		]
+		self.assertEqual(
+			settings.discount_warnings(rows),
+			(
+				(settings.DISCOUNT_ACCOUNT_WITHOUT_RATE, ("8730 - Gewährte Skonti - BBN", "8730")),
+				(settings.DISCOUNT_ACCOUNT_WITHOUT_RATE, (" 3151  - Gewährte Skonti - BBN", "3151")),
+			),
+		)
+
+
+def chart_account(number: str, parent: str = "", **values) -> ChartAccount:
+	return ChartAccount(name=f"{number} - Konto - BBN", number=number, parent=parent, **values)
+
+
+# ERPNext's SKR03 chart with numbers has the tax accounts and revenue accounts, and no discount account.
+SKR03_ACCOUNTS = (
+	chart_account("1776", "Umsatzsteuer - BBN"),
+	chart_account("1771", "Umsatzsteuer - BBN"),
+	chart_account("1576", "Abziehbare Vorsteuer - BBN"),
+	chart_account("1571", "Abziehbare Vorsteuer - BBN"),
+	chart_account("1577", "Abziehbare Vorsteuer - BBN"),
+	chart_account("1787", "Umsatzsteuer - BBN"),
+	chart_account("8400", "Erlöskonten 8 - BBN"),
+	chart_account("3200", "Aufwendungen 2/4 - BBN"),
+)
+
+
+class ProposalTest(TestCase):
+	def test_t30_a_skr03_company_without_discount_accounts_gets_the_list_of_the_missing_ones(self):
+		proposal = settings.propose("SKR03 mit Kontonummern", SKR03_ACCOUNTS, ())
+		self.assertEqual(proposal.chart, "SKR03")
+		self.assertEqual(
+			proposal.rows,
+			(
+				settings.ProposedRow(
+					facts.RECEIVED,
+					facts.BY_TAX_ACCOUNT,
+					tax_account="1787 - Konto - BBN",
+					use_item_account=True,
+				),
+			),
+		)
+		self.assertEqual(
+			[(m.side, m.number, m.name, m.key, m.parent) for m in proposal.missing],
+			[
+				(facts.GRANTED, "8736", "Gew. Skonti 19 % USt", "1776 - Konto - BBN", "Erlöskonten 8 - BBN"),
+				(facts.GRANTED, "8731", "Gew. Skonti 7 % USt", "1771 - Konto - BBN", "Erlöskonten 8 - BBN"),
+				(
+					facts.RECEIVED,
+					"3736",
+					"Erh. Skonti 19 % Vorsteuer",
+					"1576 - Konto - BBN",
+					"Aufwendungen 2/4 - BBN",
+				),
+				(
+					facts.RECEIVED,
+					"3731",
+					"Erh. Skonti 7 % Vorsteuer",
+					"1571 - Konto - BBN",
+					"Aufwendungen 2/4 - BBN",
+				),
+			],
+		)
+
+	def test_proposes_a_row_whose_accounts_both_exist_and_puts_a_missing_one_next_to_its_siblings(self):
+		accounts = (
+			chart_account("3806", "Umsatzsteuer (Gruppe) - BBN"),
+			chart_account("3801", "Umsatzsteuer (Gruppe) - BBN"),
+			chart_account("4125", "Steuerfreie Umsätze - BBN"),
+			chart_account("4290", "Umsatzerlöse - BBN"),
+			chart_account("4736", "Gewährte Skonti (Gruppe) - BBN"),
+			chart_account("4743", "Gewährte Skonti (Gruppe) - BBN"),
+			chart_account("1406", "Abziehbare Vorsteuer (Gruppe) - BBN"),
+			chart_account("3837", "Umsatzsteuer (Gruppe) - BBN"),
+			chart_account("5400", "Wareneingang (Gruppe) - BBN"),
+			chart_account("5731", "Erhaltene Skonti (Gruppe) - BBN", disabled=True),
+			chart_account("1401", "Abziehbare Vorsteuer (Gruppe) - BBN"),
+		)
+		proposal = settings.propose("", accounts, ())
+		self.assertEqual(proposal.chart, "SKR04")
+		self.assertEqual(
+			[
+				(r.side, r.match_by, r.tax_account or r.item_account, r.discount_account, r.use_item_account)
+				for r in proposal.rows
+			],
+			[
+				(facts.GRANTED, facts.BY_TAX_ACCOUNT, "3806 - Konto - BBN", "4736 - Konto - BBN", False),
+				(
+					facts.GRANTED,
+					facts.BY_ACCOUNT_WITHOUT_TAX,
+					"4125 - Konto - BBN",
+					"4743 - Konto - BBN",
+					False,
+				),
+				(facts.RECEIVED, facts.BY_TAX_ACCOUNT, "3837 - Konto - BBN", "", True),
+			],
+		)
+		self.assertEqual(
+			[(m.number, m.parent, m.disabled) for m in proposal.missing],
+			[
+				("4731", "Gewährte Skonti (Gruppe) - BBN", ""),
+				("4734", "Gewährte Skonti (Gruppe) - BBN", ""),
+				("5736", "Erhaltene Skonti (Gruppe) - BBN", ""),
+				("5731", "Erhaltene Skonti (Gruppe) - BBN", "5731 - Konto - BBN"),
+			],
+		)
+
+	def test_never_replaces_a_row_the_person_made(self):
+		existing = ((facts.GRANTED, "1776 - Konto - BBN"), (facts.RECEIVED, "1787 - Konto - BBN"))
+		proposal = settings.propose("SKR03 mit Kontonummern", SKR03_ACCOUNTS, existing)
+		self.assertEqual(proposal.rows, ())
+		self.assertEqual([m.number for m in proposal.missing], ["8731", "3736", "3731"])
+
+	def test_a_group_or_a_disabled_account_is_no_key_and_a_missing_group_leaves_the_parent_open(self):
+		accounts = (
+			chart_account("1776", "Umsatzsteuer - BBN", is_group=True),
+			chart_account("1771", "Umsatzsteuer - BBN", disabled=True),
+			chart_account("1576", "Vorsteuer - BBN"),
+			chart_account("3731", "Erhaltene Skonti - BBN", is_group=True),
+		)
+		proposal = settings.propose("SKR03", accounts, ())
+		self.assertEqual([(m.number, m.parent) for m in proposal.missing], [("3736", "")])
+		accounts = (chart_account("1576", "Vorsteuer - BBN"), chart_account("3200", "Aufwendungen - BBN"))
+		self.assertEqual(
+			[m.parent for m in settings.propose("SKR03", accounts, ()).missing], ["Aufwendungen - BBN"]
+		)
+
+	def test_the_chart_is_the_one_the_company_was_set_up_with_or_else_the_one_of_its_tax_accounts(self):
+		self.assertEqual(settings.chart_of("SKR04 mit Kontonummern", SKR03_ACCOUNTS), "SKR04")
+		self.assertEqual(settings.chart_of("skr03", ()), "SKR03")
+		self.assertEqual(settings.chart_of(None, (chart_account(" 17 76"),)), "SKR03")
+		self.assertEqual(settings.chart_of("Standard", (chart_account("3806"),)), "SKR04")
+		self.assertIsNone(settings.chart_of("Standard", (chart_account("1776"), chart_account("3806"))))
+		self.assertIsNone(settings.chart_of("Standard", ()))
+		self.assertEqual(settings.propose("Standard", (), ()), settings.Proposal(None, (), ()))
+
+	def test_the_defaults_of_both_charts(self):
+		self.assertEqual(
+			{
+				chart: [(r.side, r.key, r.by_tax, r.discount) for r in rows]
+				for chart, rows in settings.DEFAULTS.items()
+			},
+			{
+				"SKR03": [
+					(facts.GRANTED, "1776", True, "8736"),
+					(facts.GRANTED, "1771", True, "8731"),
+					(facts.GRANTED, "1778", True, "8748"),
+					(facts.GRANTED, "1777", True, "8746"),
+					(facts.GRANTED, "8125", False, "8743"),
+					(facts.GRANTED, "8336", False, "8742"),
+					(facts.GRANTED, "8337", False, "8741"),
+					(facts.GRANTED, "8335", False, "8738"),
+					(facts.GRANTED, "8290", False, "8734"),
+					(facts.RECEIVED, "1576", True, "3736"),
+					(facts.RECEIVED, "1571", True, "3731"),
+					(facts.RECEIVED, "1774", True, "3748"),
+					(facts.RECEIVED, "1772", True, "3746"),
+					(facts.RECEIVED, "1787", True, ""),
+				],
+				"SKR04": [
+					(facts.GRANTED, "3806", True, "4736"),
+					(facts.GRANTED, "3801", True, "4731"),
+					(facts.GRANTED, "3808", True, "4748"),
+					(facts.GRANTED, "3807", True, "4746"),
+					(facts.GRANTED, "4125", False, "4743"),
+					(facts.GRANTED, "4336", False, "4742"),
+					(facts.GRANTED, "4337", False, "4741"),
+					(facts.GRANTED, "4335", False, "4738"),
+					(facts.GRANTED, "4290", False, "4734"),
+					(facts.RECEIVED, "1406", True, "5736"),
+					(facts.RECEIVED, "1401", True, "5731"),
+					(facts.RECEIVED, "3804", True, "5748"),
+					(facts.RECEIVED, "3802", True, "5746"),
+					(facts.RECEIVED, "3837", True, ""),
+				],
+			},
+		)
+
+	def test_every_name_fits_into_an_account_name_with_its_number_and_an_abbreviation(self):
+		"""ERPNext names an account "number - name - abbreviation", at most 140 characters."""
+		for rows in settings.DEFAULTS.values():
+			for default in rows:
+				with self.subTest(number=default.discount):
+					self.assertEqual(bool(default.name), bool(default.discount))
+					self.assertLessEqual(len(f"{default.discount} - {default.name} - ABCDEFGHIJ"), 140)

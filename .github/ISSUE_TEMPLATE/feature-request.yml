@@ -1,0 +1,29 @@
+name: Suggest a feature
+description: A source, a field, a trigger or a feature is missing.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Which problem should be solved?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposal
+      description: What could the solution look like? Which documentation of Hibiscus or ERPNext describes the behaviour?
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Hibiscus Server as a source
+        - Another source
+        - Mapping of the fields
+        - Mapping of accounts and targets
+        - Triggers and schedule
+        - Operation, container and health
+        - Security
+        - Documentation
+        - Other

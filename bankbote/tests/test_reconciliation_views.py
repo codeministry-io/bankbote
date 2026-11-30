@@ -1,0 +1,1201 @@
+"""The view models of the reconciliation page, without a bench: plain JSON data with exactly the documented keys."""
+
+import dataclasses
+import json
+from datetime import date, timedelta
+from unittest import TestCase
+
+from bankbote import bank_transaction_fields
+from bankbote.reconciliation import allocation, discount, ranking, transfers, views
+from bankbote.reconciliation.facts import UNKNOWN, Settings
+from bankbote.tests import discount_data as d
+from bankbote.tests import reconciliation_data as data
+
+SETTINGS = Settings(transit_account="1360 - Transit - EX", fee_account="4970 - Fees - EX")
+
+
+def keys_of(view: str, value: dict, test: TestCase) -> None:
+	"""The dict has exactly the keys of its view model, and so has every nested view model."""
+	test.assertEqual(tuple(value), views.KEYS[view], view)
+	for name, nested in views.NESTED[view].items():
+		items = value[name] if isinstance(value[name], list) else [value[name]]
+		for item in items:
+			if item is not None:
+				keys_of(nested, item, test)
+
+
+class KeysTest(TestCase):
+	def test_lists_the_keys_of_every_view_model(self):
+		self.assertEqual(
+			set(views.KEYS),
+			{
+				"list",
+				"group",
+				"row",
+				"fact",
+				"field",
+				"sentence",
+				"candidate",
+				"kind",
+				"detail",
+				"preview",
+				"line",
+				"allocation",
+				"check",
+				"transit",
+				"balance",
+				"leg",
+				"voucher",
+				"attachment",
+				"discount",
+				"discount_part",
+			},
+		)
+		self.assertEqual(views.KEYS["fact"], ("known", "value"))
+		self.assertEqual(views.KEYS["sentence"], ("code", "template", "params"))
+
+	def test_the_key_list_is_json(self):
+		self.assertEqual(json.loads(json.dumps(views.KEYS)), {k: list(v) for k, v in views.KEYS.items()})
+
+
+class FactTest(TestCase):
+	def test_unknown_is_not_known_and_empty_is_known(self):
+		self.assertEqual(views.fact(UNKNOWN), {"known": False, "value": None})
+		self.assertEqual(views.fact(""), {"known": True, "value": ""})
+		self.assertEqual(views.fact("x"), {"known": True, "value": "x"})
+
+
+class DuplicateTest(TestCase):
+	def test_the_same_transaction_id_on_the_same_account(self):
+		rows = [
+			data.row(name="A", transaction_id="t-1"),
+			data.row(name="B", transaction_id=" t-1 "),
+			data.row(name="C", transaction_id="t-1", bank_account=data.SAVINGS.name),
+			data.row(name="D", transaction_id="t-2"),
+			data.row(name="E", transaction_id=""),
+			data.row(name="F", transaction_id=""),
+			data.row(name="G", transaction_id=UNKNOWN),
+			data.row(name="H", transaction_id=UNKNOWN),
+		]
+		self.assertEqual(views.possible_duplicates(rows), frozenset({"A", "B"}))
+
+	def test_from_the_names_accounts_and_transaction_ids_alone(self):
+		entries = [
+			("A", "Giro", "t-1"),
+			("B", "Giro", "t-1 "),
+			("C", "Savings", "t-1"),
+			("D", "Giro", ""),
+			("E", "Giro", ""),
+			("F", "Giro", UNKNOWN),
+		]
+		self.assertEqual(views.duplicate_names(entries), frozenset({"A", "B"}))
+
+
+class StateTest(TestCase):
+	def test_states_in_their_order_of_precedence(self):
+		cases = (
+			(data.row(), False, "open"),
+			(data.row(), True, "proposal"),
+			(data.row(unallocated=100.0), False, "partly"),
+			(data.row(unallocated=100.0), True, "proposal"),
+			(data.row(reserved_by="ACC-PAY-2027-00009"), True, "reserved"),
+			(data.row(reserved_by="ACC-PAY-2027-00009", hold_note=""), True, "held"),
+			(data.row(unallocated=0, hold_note="ask"), True, "reconciled"),
+		)
+		for row, proposal, state in cases:
+			with self.subTest(state=state):
+				self.assertEqual(views.row_state(row, proposal=proposal), state)
+
+	def test_the_group_of_a_state(self):
+		self.assertEqual(views.row_group("open", has_candidates=True), "candidate_found")
+		self.assertEqual(views.row_group("open", has_candidates=False), "nothing_found")
+		for state in ("proposal", "partly", "reserved", "held"):
+			with self.subTest(state=state):
+				self.assertEqual(views.row_group(state, has_candidates=True), state)
+		self.assertIsNone(views.row_group("reconciled", has_candidates=False))
+
+	def test_the_actions_of_each_state_and_of_a_possible_duplicate(self):
+		self.assertEqual(views.actions("open", duplicate=False), ["post", "hold", "draft"])
+		self.assertEqual(views.actions("proposal", duplicate=False), ["confirm", "reject", "post"])
+		self.assertEqual(views.actions("partly", duplicate=False), ["post", "undo"])
+		self.assertEqual(views.actions("reserved", duplicate=False), ["open_draft"])
+		self.assertEqual(views.actions("held", duplicate=False), ["release"])
+		self.assertEqual(views.actions("reconciled", duplicate=False), ["undo"])
+		self.assertEqual(views.actions("open", duplicate=True), ["settle_duplicate"])
+		self.assertEqual(views.actions("reconciled", duplicate=True), ["undo"])
+
+
+class GroupsTest(TestCase):
+	def test_counts_every_group_in_a_fixed_order(self):
+		found = views.groups(
+			["nothing_found", "candidate_found", None, "held", "nothing_found"], with_proposals=False
+		)
+		self.assertEqual(
+			found,
+			[
+				{"code": "candidate_found", "label": "Candidate found", "count": 1},
+				{"code": "nothing_found", "label": "Nothing found", "count": 2},
+				{"code": "partly", "label": "Partly reconciled", "count": 0},
+				{"code": "reserved", "label": "Reserved by draft", "count": 0},
+				{"code": "held", "label": "Put on hold", "count": 1},
+			],
+		)
+
+	def test_the_group_of_proposals_comes_first_and_only_with_a_provider(self):
+		found = views.groups(["proposal"], with_proposals=True)
+		self.assertEqual(found[0], {"code": "proposal", "label": "Proposal of a rule", "count": 1})
+		with self.assertRaises(ValueError):
+			views.groups(["proposal"], with_proposals=False)
+
+	def test_the_list(self):
+		row = data.row()
+		value = views.list_view(
+			views.groups(["candidate_found"], with_proposals=False),
+			[views.row_view(row, account=data.GIRO, proposal=False, duplicate=False)],
+		)
+		keys_of("list", value, self)
+		json.dumps(value)
+		self.assertEqual(value["notes"], [])
+
+	def test_the_list_with_a_note(self):
+		value = views.list_view([], [], [views.note("too_many_rows", total="612", limit="500")])
+		keys_of("list", value, self)
+		self.assertEqual(
+			value["notes"],
+			[
+				{
+					"code": "too_many_rows",
+					"template": views.TEMPLATES["too_many_rows"],
+					"params": {"total": "612", "limit": "500"},
+				}
+			],
+		)
+
+	def test_a_note_has_the_parameters_of_its_template(self):
+		with self.assertRaises(ValueError):
+			views.note("too_many_rows")
+
+
+class RowViewTest(TestCase):
+	def test_a_row_with_everything_known(self):
+		row = data.row(
+			reference_number="R-1",
+			party_type="Customer",
+			party="10001",
+			fields=(("bankbote_end_to_end_id", "E2E-1"),),
+		)
+		value = views.row_view(row, account=data.GIRO, proposal=False, duplicate=False)
+		keys_of("row", value, self)
+		json.dumps(value)
+		self.assertEqual(
+			{key: value[key] for key in ("name", "bank_account", "date", "direction", "amount", "currency")},
+			{
+				"name": "ACC-BTN-2027-00001",
+				"bank_account": "Giro - Example",
+				"date": "2027-01-14",
+				"direction": "in",
+				"amount": "1190.00",
+				"currency": "EUR",
+			},
+		)
+		self.assertEqual((value["unallocated"], value["allocated"]), ("1190.00", "0.00"))
+		self.assertEqual(value["iban"], {"known": True, "value": "DE60 1234 5678 0000 0000 03"})
+		self.assertEqual(value["counterparty"], {"known": True, "value": "Example Customer"})
+		self.assertEqual(value["suggested_party"], {"known": True, "value": "10001"})
+		self.assertEqual(
+			(value["state"], value["state_label"], value["possible_duplicate"]),
+			("open", "Not reconciled", False),
+		)
+		self.assertEqual(value["actions"], ["post", "hold", "draft"])
+		self.assertEqual((value["held"], value["hold_note"], value["reserved_by"]), (False, "", ""))
+		self.assertEqual(value["reserved_doctype"], "")
+		self.assertEqual((value["payment_service"], value["service_fee"]), (False, False))
+		self.assertEqual(
+			[field["fieldname"] for field in value["fields"]], list(bank_transaction_fields.VALUE_FIELDS)
+		)
+		self.assertEqual(
+			value["fields"][0],
+			{
+				"fieldname": "bankbote_end_to_end_id",
+				"label": "End-to-End Reference",
+				"kind": "text",
+				"value": {"known": True, "value": "E2E-1"},
+			},
+		)
+		self.assertEqual(value["fields"][1]["value"], {"known": False, "value": None})
+
+	def test_unknown_is_not_known_never_empty(self):
+		value = views.row_view(data.unknown_row(), account=None, proposal=False, duplicate=False)
+		for name in (
+			"counterparty",
+			"iban",
+			"description",
+			"reference",
+			"transaction_id",
+			"transaction_type",
+			"suggested_party_type",
+			"suggested_party",
+		):
+			with self.subTest(name=name):
+				self.assertEqual(value[name], {"known": False, "value": None})
+		self.assertEqual(value["direction"], "out")
+
+	def test_an_empty_iban_stays_known_and_empty(self):
+		value = views.row_view(
+			data.row(counterparty_iban=" "), account=data.GIRO, proposal=False, duplicate=False
+		)
+		self.assertEqual(value["iban"], {"known": True, "value": ""})
+
+	def test_a_held_a_reserved_and_a_duplicate_row(self):
+		held = views.row_view(
+			data.row(hold_note="ask the customer"), account=data.GIRO, proposal=False, duplicate=False
+		)
+		self.assertEqual(
+			(held["state_label"], held["held"], held["hold_note"]), ("Put on hold", True, "ask the customer")
+		)
+		reserved = views.row_view(
+			data.row(reserved_by="ACC-PAY-2027-00009"), account=data.GIRO, proposal=False, duplicate=False
+		)
+		self.assertEqual((reserved["state"], reserved["reserved_by"]), ("reserved", "ACC-PAY-2027-00009"))
+		typed = views.row_view(
+			data.row(reserved_by="ACC-PAY-2027-00009", reserved_doctype="Payment Entry"),
+			account=data.GIRO,
+			proposal=False,
+			duplicate=False,
+		)
+		self.assertEqual(typed["reserved_doctype"], "Payment Entry")
+		duplicate = views.row_view(data.row(), account=data.GIRO, proposal=False, duplicate=True)
+		self.assertEqual(
+			(duplicate["possible_duplicate"], duplicate["actions"]), (True, ["settle_duplicate"])
+		)
+
+	def test_a_fee_row_of_a_payment_service(self):
+		row = data.row(
+			bank_account=data.SERVICE.name,
+			deposit=0,
+			withdrawal=3.79,
+			unallocated=3.79,
+			transaction_type="T0006-fee",
+		)
+		value = views.row_view(row, account=data.SERVICE, proposal=False, duplicate=False)
+		self.assertEqual((value["payment_service"], value["service_fee"]), (True, True))
+
+
+class DetailTest(TestCase):
+	def detail(
+		self, row, ranked=(), notes=(), proposal=False, duplicate=False, account=data.GIRO, settings=SETTINGS
+	):
+		return views.detail_view(
+			row,
+			account=account,
+			ranked=ranked,
+			notes=notes,
+			settings=settings,
+			proposal=proposal,
+			duplicate=duplicate,
+		)
+
+	def test_candidates_with_rank_and_reasons_and_the_kinds_without_a_candidate(self):
+		row = data.row()
+		ranked = ranking.candidates(
+			row,
+			invoices=[data.sales_invoice(), data.sales_invoice(name="RE-2027-0001", outstanding=595.0)],
+			vouchers=[],
+			parties=data.PARTIES,
+			settings=SETTINGS,
+		)
+		value = self.detail(row, ranked)
+		keys_of("detail", value, self)
+		json.dumps(value)
+		first = value["candidates"][0]
+		self.assertEqual(
+			{
+				key: first[key]
+				for key in ("rank", "unique", "kind", "doctype", "name", "date", "amount", "party")
+			},
+			{
+				"rank": 1,
+				"unique": True,
+				"kind": "invoice",
+				"doctype": "Sales Invoice",
+				"name": "RE-2027-0003",
+				"date": "2027-01-02",
+				"amount": "1190.00",
+				"party": "10001",
+			},
+		)
+		self.assertEqual(
+			first["reasons"][0],
+			{
+				"code": "invoice_number_in_text",
+				"template": "Invoice number {number} is in the description or reference.",
+				"params": {"number": "RE-2027-0003"},
+			},
+		)
+		self.assertFalse(value["not_unique"])
+		self.assertEqual(
+			[kind["code"] for kind in value["kinds"]], ["transfer_leg", "counter_account", "draft"]
+		)
+		self.assertEqual(value["notes"], [])
+
+	def test_says_not_unique_when_the_first_rank_is_shared(self):
+		row = data.row(description="")
+		ranked = ranking.candidates(
+			row,
+			invoices=[
+				data.sales_invoice(),
+				data.sales_invoice(name="RE-2027-0001"),
+			],
+			vouchers=[],
+			parties=data.PARTIES,
+			settings=SETTINGS,
+		)
+		self.assertTrue(self.detail(row, ranked)["not_unique"])
+		self.assertFalse(self.detail(row)["not_unique"])
+
+	def test_a_withdrawal_offers_a_bank_fee_suggested_on_a_fee_row_of_a_payment_service(self):
+		row = data.row(
+			bank_account=data.SERVICE.name,
+			deposit=0,
+			withdrawal=3.79,
+			unallocated=3.79,
+			transaction_type="T0006-fee",
+		)
+		kinds = self.detail(row, account=data.SERVICE)["kinds"]
+		self.assertEqual(
+			kinds[0],
+			{"code": "bank_fee", "label": "Bank fee", "available": True, "suggested": True, "reason": None},
+		)
+		self.assertFalse(
+			self.detail(data.row(deposit=0, withdrawal=7.5, unallocated=7.5))["kinds"][0]["suggested"]
+		)
+
+	def test_a_kind_without_its_account_in_the_settings_says_why(self):
+		row = data.row(deposit=0, withdrawal=7.5, unallocated=7.5)
+		value = self.detail(row, settings=Settings())
+		keys_of("detail", value, self)
+		self.assertEqual(
+			[
+				(kind["code"], kind["available"], kind["reason"] and kind["reason"]["code"])
+				for kind in value["kinds"]
+			],
+			[
+				("bank_fee", False, "no_fee_account"),
+				("transfer_leg", False, "no_transit_account"),
+				("counter_account", True, None),
+				("draft", True, None),
+			],
+		)
+
+	def test_no_kinds_where_nothing_may_be_posted_and_notes_of_the_row(self):
+		notes = transfers.find(
+			data.row(counterparty_iban=data.SERVICE_IBAN),
+			data.ACCOUNTS,
+			[],
+			Settings(payment_service_ibans=(data.SERVICE_IBAN,)),
+		).notes
+		value = self.detail(data.row(reserved_by="ACC-PAY-2027-00009"), notes=notes)
+		self.assertEqual(value["kinds"], [])
+		self.assertEqual([note["code"] for note in value["notes"]], ["counterpart_missing"])
+
+
+class RowVersionTest(TestCase):
+	def test_the_detail_carries_the_version_of_the_row_it_was_built_from(self):
+		value = views.detail_view(
+			data.row(),
+			account=data.GIRO,
+			ranked=(),
+			notes=(),
+			settings=SETTINGS,
+			proposal=False,
+			duplicate=False,
+			row_version="2027-01-14 10:00:00.000001",
+		)
+		keys_of("detail", value, self)
+		self.assertEqual(value["row_version"], "2027-01-14 10:00:00.000001")
+		self.assertEqual(value["vouchers"], [])
+
+	def test_the_detail_lists_the_vouchers_reconciled_with_the_row(self):
+		value = views.detail_view(
+			data.row(unallocated=0),
+			account=data.GIRO,
+			ranked=(),
+			notes=(),
+			settings=SETTINGS,
+			proposal=False,
+			duplicate=False,
+			vouchers=[
+				("Payment Entry", "ACC-PAY-2027-00005", 1000.0, False),
+				("Journal Entry", "ACC-JV-2027-00001", 190.0, True),
+			],
+		)
+		keys_of("detail", value, self)
+		json.dumps(value)
+		self.assertEqual(
+			[
+				{key: item[key] for key in ("doctype", "name", "amount", "created_here")}
+				for item in value["vouchers"]
+			],
+			[
+				{
+					"doctype": "Payment Entry",
+					"name": "ACC-PAY-2027-00005",
+					"amount": "1000.00",
+					"created_here": False,
+				},
+				{
+					"doctype": "Journal Entry",
+					"name": "ACC-JV-2027-00001",
+					"amount": "190.00",
+					"created_here": True,
+				},
+			],
+		)
+
+
+class PreviewTest(TestCase):
+	def test_a_payment_to_two_invoices_with_credit_left(self):
+		row = data.row(deposit=0, withdrawal=1000.0, unallocated=1000.0)
+		invoices = [
+			data.purchase_invoice(),
+			data.purchase_invoice(name="ACC-PINV-2027-00012", outstanding=357.0),
+		]
+		value = views.payment_preview(row, allocation.allocate(row, invoices), data.GIRO)
+		keys_of("preview", value, self)
+		json.dumps(value)
+		self.assertEqual(
+			{
+				key: value[key]
+				for key in ("kind", "doctype", "posting_date", "reference_no", "reference_date")
+			},
+			{
+				"kind": "payment",
+				"doctype": "Payment Entry",
+				"posting_date": "2027-01-14",
+				"reference_no": "ACC-BTN-2027-00001",
+				"reference_date": "2027-01-14",
+			},
+		)
+		self.assertEqual(
+			value["remark"],
+			{
+				"code": "remark",
+				"template": "Bank reconciliation, bank transaction {bank_transaction}",
+				"params": {"bank_transaction": "ACC-BTN-2027-00001"},
+			},
+		)
+		self.assertEqual(
+			value["lines"],
+			[
+				{
+					"account": "1600 - Creditors - EX",
+					"debit": "1000.00",
+					"credit": "0.00",
+					"party_type": "Supplier",
+					"party": "70002",
+				},
+				{
+					"account": "1220 - Giro - EX",
+					"debit": "0.00",
+					"credit": "1000.00",
+					"party_type": "",
+					"party": "",
+				},
+			],
+		)
+		self.assertEqual(
+			(value["total_debit"], value["total_credit"], value["balanced"]), ("1000.00", "1000.00", True)
+		)
+		self.assertEqual(
+			value["allocations"],
+			[
+				{
+					"doctype": "Purchase Invoice",
+					"invoice": "ACC-PINV-2027-00011",
+					"outstanding": "595.00",
+					"allocated": "595.00",
+					"remainder": "0.00",
+				},
+				{
+					"doctype": "Purchase Invoice",
+					"invoice": "ACC-PINV-2027-00012",
+					"outstanding": "357.00",
+					"allocated": "357.00",
+					"remainder": "0.00",
+				},
+			],
+		)
+		self.assertEqual(
+			(value["party_type"], value["party"], value["unallocated"]), ("Supplier", "70002", "48.00")
+		)
+		self.assertEqual(
+			value["notes"],
+			[
+				{
+					"code": "unallocated_credit",
+					"template": "{amount} stays with {party} as unallocated credit.",
+					"params": {"amount": "48.00", "party": "Example Supplier (70002)"},
+				}
+			],
+		)
+
+	def test_a_received_partial_payment_says_what_stays_outstanding(self):
+		row = data.row(unallocated=1000.0)
+		value = views.payment_preview(row, allocation.allocate(row, [data.sales_invoice()]), data.GIRO)
+		self.assertEqual(
+			[(line["account"], line["debit"], line["credit"]) for line in value["lines"]],
+			[("1220 - Giro - EX", "1000.00", "0.00"), ("1400 - Debtors - EX", "0.00", "1000.00")],
+		)
+		self.assertEqual(
+			[(note["code"], note["params"]) for note in value["notes"]],
+			[("invoice_stays_open", {"amount": "190.00", "invoice": "RE-2027-0003"})],
+		)
+
+	def test_an_exact_payment_says_that_the_invoices_add_up(self):
+		row = data.row()
+		value = views.payment_preview(row, allocation.allocate(row, [data.sales_invoice()]), data.GIRO)
+		self.assertEqual([note["code"] for note in value["notes"]], ["selection_equals_amount"])
+
+	def test_a_bank_entry_against_a_counter_account(self):
+		row = data.row(deposit=0, withdrawal=7.5, unallocated=7.5)
+		value = views.bank_entry_preview(row, data.GIRO, kind="bank_fee", counter_account="4970 - Fees - EX")
+		keys_of("preview", value, self)
+		self.assertEqual((value["kind"], value["doctype"]), ("bank_fee", "Journal Entry"))
+		self.assertEqual(
+			[(line["account"], line["debit"], line["credit"]) for line in value["lines"]],
+			[("4970 - Fees - EX", "7.50", "0.00"), ("1220 - Giro - EX", "0.00", "7.50")],
+		)
+		self.assertEqual((value["allocations"], value["notes"], value["unallocated"]), ([], [], "0.00"))
+		self.assertEqual((value["party_type"], value["party"]), ("", ""))
+
+	def test_a_deposit_on_the_transit_account_is_a_transfer_leg(self):
+		row = data.row(unallocated=500.0, deposit=500.0)
+		value = views.bank_entry_preview(
+			row, data.SAVINGS, kind="transfer_leg", counter_account="1360 - Transit - EX"
+		)
+		self.assertEqual(
+			[(line["account"], line["debit"], line["credit"]) for line in value["lines"]],
+			[("1230 - Savings - EX", "500.00", "0.00"), ("1360 - Transit - EX", "0.00", "500.00")],
+		)
+
+	def test_a_bank_entry_needs_a_counter_account_and_a_kind_of_its_own(self):
+		row = data.row()
+		with self.assertRaises(ValueError):
+			views.bank_entry_preview(row, data.GIRO, kind="bank_fee", counter_account="")
+		with self.assertRaises(ValueError):
+			views.bank_entry_preview(row, data.GIRO, kind="payment", counter_account="4970 - Fees - EX")
+
+	def test_the_totals_are_exact(self):
+		row = data.row(deposit=0.3, unallocated=0.3)
+		invoices = [
+			data.sales_invoice(outstanding=0.1),
+			data.sales_invoice(name="RE-2027-0004", outstanding=0.2),
+		]
+		value = views.payment_preview(row, allocation.allocate(row, invoices), data.GIRO)
+		self.assertEqual(
+			(value["total_debit"], value["total_credit"], value["balanced"]), ("0.30", "0.30", True)
+		)
+
+	def test_a_bank_entry_with_the_persons_remark(self):
+		row = data.row(deposit=0, withdrawal=20.0, unallocated=20.0)
+		value = views.bank_entry_preview(
+			row, data.GIRO, kind="counter_account", counter_account="4980 - Other - EX", user_remark=" Rent "
+		)
+		self.assertEqual(value["user_remark"], "Rent")
+		self.assertEqual(value["voucher_name"], "")
+
+	def test_a_transfer_leg_names_the_other_leg(self):
+		row = data.row(deposit=0, withdrawal=500.0, unallocated=500.0)
+		value = views.bank_entry_preview(
+			row,
+			data.GIRO,
+			kind="transfer_leg",
+			counter_account="1360 - Transit - EX",
+			counter_row="ACC-BTN-2027-00011",
+		)
+		self.assertEqual(
+			[(note["code"], note["params"]) for note in value["notes"]],
+			[("counter_leg", {"bank_transaction": "ACC-BTN-2027-00011"})],
+		)
+
+
+class AssignmentPreviewTest(TestCase):
+	def test_a_voucher_that_settles_the_row(self):
+		value = views.assignment_preview(data.row(), data.payment(), 1190.0)
+		keys_of("preview", value, self)
+		json.dumps(value)
+		self.assertEqual(
+			{
+				key: value[key]
+				for key in ("kind", "doctype", "voucher_name", "posting_date", "party_type", "party")
+			},
+			{
+				"kind": "assign_voucher",
+				"doctype": "Payment Entry",
+				"voucher_name": "ACC-PAY-2027-00005",
+				"posting_date": "2027-01-13",
+				"party_type": "Customer",
+				"party": "10001",
+			},
+		)
+		self.assertEqual(value["lines"], [])
+		self.assertEqual(
+			value["allocations"],
+			[
+				{
+					"doctype": "Payment Entry",
+					"invoice": "ACC-PAY-2027-00005",
+					"outstanding": "1190.00",
+					"allocated": "1190.00",
+					"remainder": "0.00",
+				}
+			],
+		)
+		self.assertEqual((value["unallocated"], value["notes"]), ("0.00", []))
+
+	def test_a_voucher_larger_than_the_row_keeps_the_rest(self):
+		value = views.assignment_preview(data.row(unallocated=1000.0), data.payment(), 1190.0)
+		self.assertEqual(value["allocations"][0]["allocated"], "1000.00")
+		self.assertEqual(
+			[(note["code"], note["params"]) for note in value["notes"]],
+			[("voucher_stays_open", {"amount": "190.00", "voucher": "ACC-PAY-2027-00005"})],
+		)
+
+	def test_a_voucher_smaller_than_the_row_leaves_the_row_open(self):
+		value = views.assignment_preview(data.row(), data.payment(), 1000.0)
+		self.assertEqual(value["unallocated"], "190.00")
+		self.assertEqual(
+			[(note["code"], note["params"]) for note in value["notes"]],
+			[("row_stays_open", {"amount": "190.00"})],
+		)
+
+	def test_a_voucher_without_anything_left_to_allocate_is_refused(self):
+		with self.assertRaises(ValueError):
+			views.assignment_preview(data.row(), data.payment(), 0)
+
+
+class ChecksTest(TestCase):
+	def test_a_passed_and_a_failed_check(self):
+		passed = views.check("period", "period_open", date="2027-01-14")
+		failed = views.check("row", "row_held")
+		keys_of("check", passed, self)
+		self.assertEqual(
+			passed,
+			{
+				"code": "period",
+				"passed": True,
+				"sentence": {
+					"code": "period_open",
+					"template": "The bank date {date} is in an open period.",
+					"params": {"date": "2027-01-14"},
+				},
+			},
+		)
+		self.assertFalse(failed["passed"])
+
+	def test_every_outcome_belongs_to_its_check(self):
+		for name, codes in views.CHECKS.items():
+			for code in codes:
+				with self.subTest(code=code):
+					params = dict.fromkeys(views.placeholders(views.TEMPLATES[code]), "x")
+					self.assertEqual(views.check(name, code, **params)["code"], name)
+		with self.assertRaises(ValueError):
+			views.check("row", "period_open", date="2027-01-14")
+		with self.assertRaises(ValueError):
+			views.check("row", "row_reserved")
+
+	def test_the_shown_preview_carries_checks_and_a_digest_of_the_voucher(self):
+		row = data.row(deposit=0, withdrawal=7.5, unallocated=7.5)
+		preview = views.bank_entry_preview(
+			row, data.GIRO, kind="bank_fee", counter_account="4970 - Fees - EX"
+		)
+		checks = [views.check("row", "row_free"), views.check("row", "row_held")]
+		value = views.shown(preview, checks)
+		keys_of("preview", value, self)
+		self.assertEqual(value["checks"], checks)
+		self.assertEqual(len(value["preview_digest"]), 64)
+		self.assertEqual(value["preview_digest"], views.digest(preview))
+		self.assertEqual(value["preview_digest"], views.digest(value))
+		self.assertEqual(views.digest(views.shown(preview, [])), value["preview_digest"])
+		other = views.bank_entry_preview(row, data.GIRO, kind="bank_fee", counter_account="4980 - Other - EX")
+		self.assertNotEqual(views.digest(other), value["preview_digest"])
+		self.assertEqual(views.failed(value), [checks[1]])
+		self.assertEqual(views.failed(views.shown(preview, checks[:1])), [])
+
+
+class TransitViewTest(TestCase):
+	def test_the_balance_per_currency_and_the_open_legs(self):
+		legs = (
+			transfers.Leg(
+				voucher="ACC-JV-2027-00003",
+				bank_transaction="ACC-BTN-2027-00010",
+				bank_account=data.GIRO.name,
+				date=date(2027, 1, 14),
+				direction="in",
+				amount=500.0,
+				currency="EUR",
+			),
+		)
+		value = views.transit_view(
+			"1360 - Transit - EX",
+			{"USD": -0.1, "EUR": 500.0},
+			legs,
+			[views.note("too_many_legs", limit="500")],
+		)
+		keys_of("transit", value, self)
+		json.dumps(value)
+		self.assertEqual(value["account"], "1360 - Transit - EX")
+		self.assertEqual(
+			value["balances"],
+			[{"currency": "EUR", "balance": "500.00"}, {"currency": "USD", "balance": "-0.10"}],
+		)
+		self.assertEqual(
+			value["open_legs"],
+			[
+				{
+					"voucher": "ACC-JV-2027-00003",
+					"bank_transaction": "ACC-BTN-2027-00010",
+					"bank_account": data.GIRO.name,
+					"date": "2027-01-14",
+					"direction": "in",
+					"amount": "500.00",
+					"currency": "EUR",
+				}
+			],
+		)
+		self.assertEqual([note["code"] for note in value["notes"]], ["too_many_legs"])
+
+	def test_without_a_transit_account(self):
+		value = views.transit_view("", {}, (), [views.note("no_transit_account")])
+		self.assertEqual((value["account"], value["balances"], value["open_legs"]), ("", [], []))
+
+
+class DeterminismTest(TestCase):
+	def test_the_same_input_gives_the_same_view(self):
+		row = data.row()
+		ranked = ranking.candidates(
+			row, invoices=[data.sales_invoice()], vouchers=[], parties=data.PARTIES, settings=SETTINGS
+		)
+
+		def build() -> str:
+			return json.dumps(
+				views.detail_view(
+					row,
+					account=data.GIRO,
+					ranked=ranked,
+					notes=(),
+					settings=SETTINGS,
+					proposal=False,
+					duplicate=False,
+				)
+			)
+
+		self.assertEqual(build(), build())
+
+
+class TextsTest(TestCase):
+	def test_lists_every_label_and_template(self):
+		for text in (
+			"Not known",
+			"Not unique",
+			"Possible duplicate",
+			"Outstanding amount",
+			"Not reconciled",
+			"Fully reconciled",
+			"Bank fee",
+			"No transit account is set in the Reconciliation Settings.",
+			"Bank reconciliation, bank transaction {bank_transaction}",
+		):
+			with self.subTest(text=text):
+				self.assertIn(text, views.TEXTS)
+		self.assertEqual(len(views.TEXTS), len(set(views.TEXTS)))
+
+	def test_the_view_models_are_frozen_dataclasses(self):
+		self.assertTrue(all(dataclasses.is_dataclass(model) for model in views.MODELS.values()))
+		self.assertEqual(set(views.MODELS), set(views.KEYS))
+
+
+def discounted_preview(row, invoices, settings=d.SKR03) -> dict:
+	settlement = discount.settle(row, invoices, settings)
+	return views.payment_preview(
+		row,
+		settlement.allocation,
+		data.GIRO,
+		discounts=settlement.discounts,
+		refusals=settlement.refusals,
+	)
+
+
+def booked(value: dict) -> list[tuple[str, str, str]]:
+	return [(line["account"], line["debit"], line["credit"]) for line in value["lines"]]
+
+
+class DiscountPreviewTest(TestCase):
+	def test_example_1_shows_the_deduction_lines_and_the_month_of_the_tax_correction(self):
+		value = discounted_preview(d.deposit(1166.20), [d.sale_19()])
+		keys_of("preview", value, self)
+		json.dumps(value)
+		self.assertEqual(
+			booked(value),
+			[
+				("1220 - Giro - EX", "1166.20", "0.00"),
+				(d.GRANTED_19, "20.00", "0.00"),
+				(d.OUTPUT_19, "3.80", "0.00"),
+				("1400 - Debtors - EX", "0.00", "1190.00"),
+			],
+		)
+		self.assertEqual([line["party"] for line in value["lines"]], ["", "", "", "10001"])
+		self.assertEqual(
+			(value["total_debit"], value["total_credit"], value["balanced"]), ("1190.00", "1190.00", True)
+		)
+		self.assertEqual(
+			value["allocations"],
+			[
+				{
+					"doctype": "Sales Invoice",
+					"invoice": "RE-2027-0003",
+					"outstanding": "1190.00",
+					"allocated": "1166.20",
+					"remainder": "0.00",
+				}
+			],
+		)
+		self.assertEqual(
+			value["discounts"],
+			[
+				{
+					"invoice": "RE-2027-0003",
+					"amount": "23.80",
+					"until": "2027-01-12",
+					"parts": [
+						{
+							"account": d.GRANTED_19,
+							"tax_accounts": [d.OUTPUT_19],
+							"rate": "19.00",
+							"amount": "23.80",
+							"net": "20.00",
+							"tax": "3.80",
+						}
+					],
+				}
+			],
+		)
+		self.assertEqual(
+			value["notes"],
+			[
+				{
+					"code": "discount_settles",
+					"template": "The amount settles the selected invoices with the early payment discount.",
+					"params": {},
+				},
+				{
+					"code": "discount_tax_month",
+					"template": "The tax on the early payment discount is corrected in {month} "
+					"(§ 17 (1) sentence 8 UStG).",
+					"params": {"month": "01/2027"},
+				},
+			],
+		)
+
+	def test_example_4_a_payment_made_lists_the_debit_lines_first(self):
+		value = discounted_preview(d.withdrawal(980.0), [d.reverse_charge()])
+		self.assertEqual(
+			booked(value),
+			[
+				("1600 - Creditors - EX", "1000.00", "0.00"),
+				(d.OUTPUT_13B, "3.80", "0.00"),
+				("1220 - Giro - EX", "0.00", "980.00"),
+				(d.CONSTRUCTION, "0.00", "20.00"),
+				(d.INPUT_13B, "0.00", "3.80"),
+			],
+		)
+		self.assertTrue(value["balanced"])
+		(part,) = value["discounts"][0]["parts"]
+		self.assertEqual(
+			(part["account"], part["tax_accounts"], part["net"], part["tax"]),
+			(d.CONSTRUCTION, [d.INPUT_13B, d.OUTPUT_13B], "20.00", "3.80"),
+		)
+
+	def test_example_3_shows_each_rate_as_a_part(self):
+		value = discounted_preview(d.deposit(897.68), [d.sale_19_and_7()])
+		self.assertEqual(
+			[
+				(p["account"], p["rate"], p["amount"], p["net"], p["tax"])
+				for p in value["discounts"][0]["parts"]
+			],
+			[
+				(d.GRANTED_19, "19.00", "11.90", "10.00", "1.90"),
+				(d.GRANTED_7, "7.00", "6.42", "6.00", "0.42"),
+			],
+		)
+
+	def test_t13_after_the_period_the_preview_says_why_there_is_no_discount(self):
+		row = d.deposit(1166.20, date=d.UNTIL + timedelta(days=1))
+		value = discounted_preview(row, [d.sale_19()])
+		self.assertEqual(value["discounts"], [])
+		self.assertEqual(
+			booked(value),
+			[("1220 - Giro - EX", "1166.20", "0.00"), ("1400 - Debtors - EX", "0.00", "1166.20")],
+		)
+		self.assertEqual(
+			[(note["code"], note["params"]) for note in value["notes"]],
+			[
+				("invoice_stays_open", {"amount": "23.80", "invoice": "RE-2027-0003"}),
+				("discount_period_ended", {"invoice": "RE-2027-0003", "date": "2027-01-12"}),
+			],
+		)
+		self.assertEqual(value["notes"][1]["template"], discount.TEMPLATES["discount_period_ended"])
+
+	def test_a_preview_without_discounts_has_an_empty_list(self):
+		row = data.row()
+		value = views.payment_preview(row, allocation.allocate(row, [data.sales_invoice()]), data.GIRO)
+		self.assertEqual(value["discounts"], [])
+
+	def test_every_new_text_is_a_text_to_translate(self):
+		for code in (views.DISCOUNT_SETTLES, views.DISCOUNT_TAX_MONTH):
+			with self.subTest(code=code):
+				self.assertIn(views.TEMPLATES[code], views.TEXTS)
+
+
+class DiscountNoteTest(TestCase):
+	def test_too_many_invoices_for_the_reason_of_an_early_payment_discount_is_a_note_of_the_list(self):
+		self.assertEqual(
+			views.note(views.TOO_MANY_DISCOUNTS, limit="100"),
+			{
+				"code": "too_many_discounts",
+				"template": "More than {limit} open invoices match an amount less an early payment discount; "
+				"the reason is given only for the first {limit}. Narrow the date range.",
+				"params": {"limit": "100"},
+			},
+		)
+
+
+class FieldKindTest(TestCase):
+	def fields(self, **values) -> dict:
+		value = views.row_view(data.row(**values), account=data.GIRO, proposal=False, duplicate=False)
+		return {field["fieldname"]: field for field in value["fields"]}
+
+	def test_an_amount_is_a_plain_value_of_the_kind_amount(self):
+		fields = self.fields(
+			fields=(("bankbote_original_currency", "USD"), ("bankbote_original_amount", "1234.50"))
+		)
+		self.assertEqual(fields["bankbote_original_amount"]["kind"], "amount")
+		self.assertEqual(fields["bankbote_original_amount"]["value"], {"known": True, "value": "1234.50"})
+		self.assertEqual(fields["bankbote_original_currency"]["kind"], "text")
+
+	def test_an_original_amount_without_its_currency_is_not_given(self):
+		"""The column of an amount holds 0 where nothing was delivered; only the currency tells the two apart."""
+		for currency in ("", UNKNOWN):
+			with self.subTest(currency=currency):
+				values = (("bankbote_original_amount", "0.00"),)
+				if currency == "":
+					values += (("bankbote_original_currency", ""),)
+				fields = self.fields(fields=values)
+				self.assertEqual(fields["bankbote_original_amount"]["value"], {"known": True, "value": ""})
+
+
+class FullTextTest(TestCase):
+	def test_the_description_and_the_reference_are_shown_as_the_bank_gave_them(self):
+		value = views.row_view(
+			data.row(description=f"Transfer from {data.CUSTOMER_IBAN} thanks", reference_number="RENT"),
+			account=data.GIRO,
+			proposal=False,
+			duplicate=False,
+		)
+		self.assertEqual(value["description"]["value"], f"Transfer from {data.CUSTOMER_IBAN} thanks")
+		self.assertEqual(value["reference"]["value"], "RENT")
+
+	def test_a_candidate_says_how_close_it_is(self):
+		ranked = ranking.candidates(
+			data.row(), invoices=[data.sales_invoice()], vouchers=[], parties=data.PARTIES, settings=SETTINGS
+		)
+		(candidate,) = views.detail_view(
+			data.row(),
+			account=data.GIRO,
+			ranked=ranked,
+			notes=(),
+			settings=SETTINGS,
+			proposal=False,
+			duplicate=False,
+		)["candidates"]
+		self.assertEqual(candidate["closeness"], 0)
+
+
+class CandidateSplitTest(TestCase):
+	"""The detail shows the strong candidates; the weak ones, whose only evidence is the party's IBAN and a date,
+	and the strong ones beyond the first ten wait behind a count."""
+
+	def detail(self, ranked):
+		return views.detail_view(
+			data.row(),
+			account=data.GIRO,
+			ranked=ranked,
+			notes=(),
+			settings=SETTINGS,
+			proposal=False,
+			duplicate=False,
+		)
+
+	def ranked(self, strong: int, weak: int):
+		invoices = [data.sales_invoice(name=f"S-{index:02}", outstanding=1190.0) for index in range(strong)]
+		invoices += [
+			data.sales_invoice(name=f"W-{index:02}", outstanding=11.9 * (index + 2)) for index in range(weak)
+		]
+		return ranking.candidates(
+			data.row(description="Payment"),
+			invoices=invoices,
+			vouchers=[],
+			parties=data.PARTIES,
+			settings=SETTINGS,
+		)
+
+	def test_the_strong_first_at_most_ten_and_the_rest_behind_a_count(self):
+		value = self.detail(self.ranked(12, 60))
+		keys_of("detail", value, self)
+		self.assertEqual((value["shown_count"], value["more_count"]), (10, 62))
+		self.assertEqual(len(value["candidates"]), 60)
+		self.assertEqual([item["weak"] for item in value["candidates"][9:13]], [False, False, False, True])
+		self.assertTrue(value["not_unique"])
+
+	def test_only_weak_candidates_are_not_shown_as_an_equal_first_rank(self):
+		value = self.detail(self.ranked(0, 60))
+		self.assertEqual((value["shown_count"], value["more_count"], value["not_unique"]), (0, 60, False))
+		self.assertEqual(len(value["candidates"]), 50)
+		self.assertTrue(all(item["weak"] for item in value["candidates"]))
+
+	def test_one_strong_candidate_is_unique_whatever_the_weak_ones(self):
+		value = self.detail(self.ranked(1, 5))
+		self.assertEqual((value["shown_count"], value["not_unique"], value["more_count"]), (1, False, 5))
+
+	def test_the_first_rank_shared_by_weak_candidates_only_is_no_question(self):
+		row = data.row(description="")
+		weak = ranking.candidates(
+			row,
+			invoices=[
+				data.sales_invoice(outstanding=5.0),
+				data.sales_invoice(name="RE-2027-0001", outstanding=6.0),
+			],
+			vouchers=[],
+			parties=data.PARTIES,
+			settings=SETTINGS,
+		)
+		self.assertFalse(self.detail(weak)["not_unique"])
+
+	def test_strong_candidates(self):
+		self.assertTrue(views.has_strong(self.ranked(1, 5)))
+		self.assertFalse(views.has_strong(self.ranked(0, 5)))
+
+
+class GroupOfTheDetailTest(TestCase):
+	def detail(self, row, ranked=()):
+		return views.detail_view(
+			row,
+			account=data.GIRO,
+			ranked=ranked,
+			notes=(),
+			settings=SETTINGS,
+			proposal=False,
+			duplicate=False,
+		)
+
+	def test_the_detail_names_the_group_the_list_has_the_row_in(self):
+		strong = ranking.candidates(
+			data.row(), invoices=[data.sales_invoice()], vouchers=[], parties=data.PARTIES, settings=SETTINGS
+		)
+		self.assertEqual(self.detail(data.row(), strong)["group"], "candidate_found")
+		self.assertEqual(self.detail(data.row())["group"], "nothing_found")
+		self.assertEqual(self.detail(data.row(hold_note="x"))["group"], "held")
+		self.assertIsNone(self.detail(data.row(unallocated=0))["group"])
+
+
+class ListTotalTest(TestCase):
+	def test_the_list_says_how_many_rows_the_range_has(self):
+		value = views.list_view(views.groups([], with_proposals=False), [], total=7)
+		keys_of("list", value, self)
+		self.assertEqual(value["total"], 7)
+		self.assertEqual(views.list_view([], [])["total"], 0)
+
+
+class AttachmentsTest(TestCase):
+	"""The files of a candidate or a reconciled voucher the page shows next to the row: the newest first, at most
+	five; without one, the document's own print, flagged as a print and not the original."""
+
+	FILE = ("a1b2c3", "RE-2027-0003.pdf", "/private/files/RE-2027-0003.pdf", 48213)
+
+	def test_the_files_of_a_document(self):
+		files = [self.FILE, ("d4e5f6", "scan.JPG", "/files/scan.JPG", None)]
+		self.assertEqual(
+			views.attachments("Sales Invoice", "RE-2027-0003", files),
+			[
+				{
+					"name": "a1b2c3",
+					"file_name": "RE-2027-0003.pdf",
+					"url": "/private/files/RE-2027-0003.pdf",
+					"mime_type": "application/pdf",
+					"size": 48213,
+					"kind": "original",
+				},
+				{
+					"name": "d4e5f6",
+					"file_name": "scan.JPG",
+					"url": "/files/scan.JPG",
+					"mime_type": "image/jpeg",
+					"size": None,
+					"kind": "original",
+				},
+			],
+		)
+		self.assertEqual(tuple(views.attachments("Sales Invoice", "x", files)[0]), views.KEYS["attachment"])
+
+	def test_at_most_five(self):
+		files = [(f"f{n}", f"{n}.bin", f"/files/{n}.bin", 1) for n in range(7)]
+		found = views.attachments("Journal Entry", "ACC-JV-1", files)
+		self.assertEqual([item["name"] for item in found], ["f0", "f1", "f2", "f3", "f4"])
+		self.assertEqual(found[0]["mime_type"], "application/octet-stream")
+
+	def test_without_a_file_the_print_of_the_document(self):
+		self.assertEqual(
+			views.attachments("Purchase Invoice", "ACC-PINV-2027/1", []),
+			[
+				{
+					"name": "",
+					"file_name": "ACC-PINV-2027/1.pdf",
+					"url": "/api/method/frappe.utils.print_format.download_pdf?doctype=Purchase%20Invoice&name=ACC-PINV-2027%2F1",
+					"mime_type": "application/pdf",
+					"size": None,
+					"kind": "print",
+				}
+			],
+		)
+
+	def test_a_bank_transaction_has_none_here(self):
+		self.assertEqual(views.attachments("Bank Transaction", "ACC-BTN-1", [self.FILE]), [])
+
+	def test_the_candidates_and_vouchers_of_a_detail_carry_them(self):
+		ranked = ranking.candidates(
+			data.row(), invoices=[data.sales_invoice()], vouchers=[], parties=data.PARTIES, settings=SETTINGS
+		)
+		files = {("Sales Invoice", "RE-2027-0003"): [self.FILE]}
+		value = views.detail_view(
+			data.row(unallocated=100.0),
+			account=data.GIRO,
+			ranked=ranked,
+			notes=(),
+			settings=SETTINGS,
+			proposal=False,
+			duplicate=False,
+			vouchers=[("Payment Entry", "ACC-PAY-1", 1090.0, False)],
+			files=files,
+		)
+		self.assertEqual(value["candidates"][0]["attachments"][0]["name"], "a1b2c3")
+		self.assertEqual(value["vouchers"][0]["attachments"][0]["kind"], "print")
+		without = views.detail_view(
+			data.row(),
+			account=data.GIRO,
+			ranked=ranked,
+			notes=(),
+			settings=SETTINGS,
+			proposal=False,
+			duplicate=False,
+		)
+		self.assertEqual(without["candidates"][0]["attachments"][0]["kind"], "print")

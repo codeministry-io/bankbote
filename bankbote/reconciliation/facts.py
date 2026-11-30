@@ -1,0 +1,380 @@
+"""The facts the reconciliation works on, without Frappe: a bank row, an open invoice with the details its early
+payment discount needs, a posted voucher, an own bank account, a bank account of a party and the settings with
+their discount accounts. A module with Frappe fills them from the site; everything
+after that is pure.
+
+A fact the site does not have, because the field does not exist or the value was never delivered, is UNKNOWN; a
+fact the site has without a value is the empty text "". The two are never the same: a view shows the first as
+"Not known", and no reason is ever built on either. Amounts may be given as the floats Frappe delivers; they are
+kept as exact decimals (money.py)."""
+
+import re
+from dataclasses import dataclass, field
+from datetime import date
+from decimal import Decimal
+from enum import Enum
+
+from bankbote.reconciliation import money
+
+
+class Unknown(Enum):
+	UNKNOWN = "unknown"
+
+	def __repr__(self) -> str:
+		return "UNKNOWN"
+
+
+UNKNOWN = Unknown.UNKNOWN
+
+type Known[T] = T | Unknown
+
+IN = "in"
+OUT = "out"
+DIRECTIONS = (IN, OUT)
+
+SALES_INVOICE = "Sales Invoice"
+PURCHASE_INVOICE = "Purchase Invoice"
+PAYMENT_ENTRY = "Payment Entry"
+JOURNAL_ENTRY = "Journal Entry"
+BANK_TRANSACTION = "Bank Transaction"
+INVOICE_DIRECTIONS = {SALES_INVOICE: IN, PURCHASE_INVOICE: OUT}
+
+# The side of an early payment discount: granted to a customer on a Sales Invoice, received from a supplier on a
+# Purchase Invoice. The values are those of the Select field of a Reconciliation Discount Account.
+GRANTED = "Granted to customers"
+RECEIVED = "Received from suppliers"
+DISCOUNT_SIDES = {SALES_INVOICE: GRANTED, PURCHASE_INVOICE: RECEIVED}
+# What a row of the discount accounts is looked up by: the tax account of a tax row of the invoice, or, for an
+# invoice line without tax, the line's own income or expense account.
+BY_TAX_ACCOUNT = "Tax Account"
+BY_ACCOUNT_WITHOUT_TAX = "Account Without Tax"
+
+# The values ERPNext gives the fields of a payment term and a tax row (payment_schedule.json,
+# purchase_taxes_and_charges.json at v16.61.0).
+PERCENTAGE = "Percentage"
+AMOUNT = "Amount"
+DISCOUNT_TYPES = (PERCENTAGE, AMOUNT)
+ON_NET_TOTAL = "On Net Total"
+TOTAL = "Total"
+
+# The connector gives an account of a payment service this account number (docs/architecture.md, PayPal source).
+PAYMENT_SERVICE_PREFIX = "PAYPAL:"
+
+
+def is_known(value: object) -> bool:
+	return value is not UNKNOWN
+
+
+def has_value(value: Known[str]) -> bool:
+	"""A known text with content; neither unknown nor empty can carry a reason."""
+	return is_known(value) and bool(value.strip())
+
+
+def normalise_iban(iban: str) -> str:
+	return "".join(iban.split()).upper()
+
+
+def group_iban(iban: str) -> str:
+	"""The IBAN in full, in upper case and in groups of four characters, as it is read and checked."""
+	normalised = normalise_iban(iban)
+	return " ".join(normalised[start : start + 4] for start in range(0, len(normalised), 4))
+
+
+def _exact(instance: object, *names: str) -> None:
+	for name in names:
+		object.__setattr__(instance, name, money.to_decimal(getattr(instance, name)))
+
+
+@dataclass(frozen=True)
+class BankRow:
+	"""A submitted Bank Transaction. ``unallocated`` is ERPNext's unallocated amount; ``fields`` holds the app's
+	structured bank data (bank_transaction_fields.py) the site has, by field name. ``reserved_by`` names a draft
+	voucher that carries the row as its reference and ``reserved_doctype`` its DocType ("" when it is not known); ``hold_note`` is the note of an open assignment, None if the
+	row is not on hold."""
+
+	name: str
+	bank_account: str
+	date: date
+	deposit: Decimal
+	withdrawal: Decimal
+	unallocated: Decimal
+	currency: str
+	description: Known[str] = UNKNOWN
+	reference_number: Known[str] = UNKNOWN
+	counterparty_name: Known[str] = UNKNOWN
+	counterparty_iban: Known[str] = UNKNOWN
+	transaction_id: Known[str] = UNKNOWN
+	transaction_type: Known[str] = UNKNOWN
+	party_type: Known[str] = UNKNOWN
+	party: Known[str] = UNKNOWN
+	fields: tuple[tuple[str, str], ...] = ()
+	reserved_by: str = ""
+	reserved_doctype: str = ""
+	hold_note: str | None = None
+
+	def __post_init__(self):
+		_exact(self, "deposit", "withdrawal", "unallocated")
+		if self.deposit < 0 or self.withdrawal < 0 or (self.deposit > 0) == (self.withdrawal > 0):
+			raise ValueError("a bank row is either a deposit or a withdrawal")
+		if not 0 <= self.unallocated <= self.amount:
+			raise ValueError("the unallocated amount of a bank row lies between 0 and its amount")
+
+	@property
+	def direction(self) -> str:
+		return IN if self.deposit > 0 else OUT
+
+	@property
+	def amount(self) -> Decimal:
+		return self.deposit if self.deposit > 0 else self.withdrawal
+
+	@property
+	def allocated(self) -> Decimal:
+		return self.amount - self.unallocated
+
+	def field(self, fieldname: str) -> Known[str]:
+		return dict(self.fields).get(fieldname, UNKNOWN)
+
+	@property
+	def texts(self) -> tuple[str, ...]:
+		"""The texts searched for numbers and references, each on its own so that nothing spans two of them."""
+		return tuple(text for text in (self.description, self.reference_number) if is_known(text))
+
+
+@dataclass(frozen=True)
+class PaymentTerm:
+	"""A row of the payment schedule of an invoice, in the invoice's currency. ``discount`` is a percentage or an
+	amount according to ``discount_type``, 0 without an early payment discount; ``discount_date`` is its last day;
+	``discounted_amount`` the discount ERPNext already counts as taken on the term."""
+
+	outstanding: Decimal
+	discount_type: str = PERCENTAGE
+	discount: Decimal = Decimal(0)
+	discount_date: date | None = None
+	discounted_amount: Decimal = Decimal(0)
+
+	def __post_init__(self):
+		_exact(self, "outstanding", "discount", "discounted_amount")
+		if self.discount_type not in DISCOUNT_TYPES:
+			raise ValueError("the discount of a payment term is a percentage or an amount")
+		if self.discount < 0:
+			raise ValueError("the discount of a payment term is not negative")
+
+
+@dataclass(frozen=True)
+class InvoiceTax:
+	"""A row of the tax table of an invoice. ``deduct`` is a row of a Purchase Invoice whose add_deduct_tax is
+	"Deduct"; ``category`` is that of a Purchase Invoice, "Total" for a Sales Invoice, which has none."""
+
+	account: str
+	rate: Decimal
+	deduct: bool = False
+	charge_type: str = ON_NET_TOTAL
+	category: str = TOTAL
+
+	def __post_init__(self):
+		_exact(self, "rate")
+
+
+@dataclass(frozen=True)
+class ItemTax:
+	"""What one tax row charges on one invoice line, from the invoice's item-wise tax details: ``tax`` is the
+	position of the row in the invoice's taxes, ``amount`` the tax as the row computes it, positive also on a row
+	that deducts."""
+
+	tax: int
+	rate: Decimal
+	amount: Decimal
+
+	def __post_init__(self):
+		_exact(self, "rate", "amount")
+
+
+@dataclass(frozen=True)
+class InvoiceItem:
+	"""An invoice line: its income or expense account and that account's number ("" without one), its net amount
+	in the company currency after any discount on the whole invoice (base_net_amount), and the taxes on it."""
+
+	account: str
+	account_number: str
+	net: Decimal
+	taxes: tuple[ItemTax, ...] = ()
+
+	def __post_init__(self):
+		_exact(self, "net")
+
+
+@dataclass(frozen=True)
+class InvoiceDetails:
+	"""What an early payment discount on an invoice depends on. ``credited`` is the total of the credit notes
+	against the invoice; ``cash_discount`` is a discount on the whole invoice marked as cash or non-trade discount;
+	``withholding_tax`` a tax withheld on the invoice; ``cost_center`` the invoice's own; ``invoice_currency`` the
+	currency the invoice is written in, which may differ from that of its party account ("" when not read)."""
+
+	grand_total: Decimal
+	company_currency: str
+	terms: tuple[PaymentTerm, ...]
+	taxes: tuple[InvoiceTax, ...] = ()
+	items: tuple[InvoiceItem, ...] = ()
+	credited: Decimal = Decimal(0)
+	rounding_adjustment: Decimal = Decimal(0)
+	cash_discount: bool = False
+	withholding_tax: bool = False
+	cost_center: str = ""
+	invoice_currency: str = ""
+
+	def __post_init__(self):
+		_exact(self, "grand_total", "credited", "rounding_adjustment")
+		for item in self.items:
+			if any(not 0 <= tax.tax < len(self.taxes) for tax in item.taxes):
+				raise ValueError("the taxes of an invoice line are rows of the invoice's taxes")
+
+
+@dataclass(frozen=True)
+class OpenInvoice:
+	"""A submitted Sales or Purchase Invoice with an outstanding amount. ``bill_no`` is the supplier's invoice
+	number of a Purchase Invoice and UNKNOWN for a Sales Invoice; ``due_date`` is None when there is none.
+	``details`` holds what an early payment discount needs; None when the site did not read them, and then no
+	discount is offered."""
+
+	doctype: str
+	name: str
+	party_type: str
+	party: str
+	party_name: str
+	party_account: str
+	posting_date: date
+	due_date: date | None
+	currency: str
+	outstanding: Decimal
+	bill_no: Known[str] = UNKNOWN
+	details: InvoiceDetails | None = None
+
+	def __post_init__(self):
+		if self.doctype not in INVOICE_DIRECTIONS:
+			raise ValueError("an open invoice is a Sales Invoice or a Purchase Invoice")
+		_exact(self, "outstanding")
+
+	@property
+	def direction(self) -> str:
+		return INVOICE_DIRECTIONS[self.doctype]
+
+	@property
+	def discount_side(self) -> str:
+		return DISCOUNT_SIDES[self.doctype]
+
+
+@dataclass(frozen=True)
+class PostedVoucher:
+	"""A submitted Payment Entry or Journal Entry on the ledger account of the bank account, not yet cleared.
+	``direction`` is that of its line on the bank's ledger account; ``reference_no`` is the reference number of a
+	Payment Entry or the ``cheque_no`` of a Journal Entry."""
+
+	doctype: str
+	name: str
+	posting_date: date
+	direction: str
+	amount: Decimal
+	currency: str
+	reference_no: str = ""
+	party_type: str = ""
+	party: str = ""
+	party_name: str = ""
+
+	def __post_init__(self):
+		if self.direction not in DIRECTIONS:
+			raise ValueError("the direction of a voucher is in or out")
+		_exact(self, "amount")
+
+
+@dataclass(frozen=True)
+class OwnBankAccount:
+	"""A Bank Account of the company; ``account_number`` is its Bank Account No."""
+
+	name: str
+	gl_account: str
+	iban: Known[str] = UNKNOWN
+	account_number: Known[str] = UNKNOWN
+
+	@property
+	def is_payment_service(self) -> bool:
+		return is_known(self.account_number) and "".join(self.account_number.split()).upper().startswith(
+			PAYMENT_SERVICE_PREFIX
+		)
+
+
+@dataclass(frozen=True)
+class PartyBankAccount:
+	"""A Bank Account of an enabled customer or supplier of the company."""
+
+	party_type: str
+	party: str
+	party_name: str
+	iban: str
+
+
+@dataclass(frozen=True)
+class DiscountAccount:
+	"""A row of the discount accounts of the Reconciliation Settings: for the ``side``, invoices whose tax row
+	books on ``tax_account``, or invoice lines without tax on ``item_account``, have the net part of their early
+	payment discount booked on ``discount_account``. With ``use_item_account``, which is only for discounts received
+	and keyed by a tax account, the net part goes to the account of the invoice line instead."""
+
+	side: str
+	tax_account: str = ""
+	item_account: str = ""
+	discount_account: str = ""
+	use_item_account: bool = False
+
+	def __post_init__(self):
+		if self.side not in (GRANTED, RECEIVED):
+			raise ValueError("a discount account is for discounts granted or received")
+		if bool(self.tax_account) == bool(self.item_account):
+			raise ValueError("a discount account is keyed by a tax account or by an account without tax")
+		if bool(self.discount_account) == self.use_item_account:
+			raise ValueError("a discount account books on its own account or on the account of the line")
+		if self.use_item_account and (self.side != RECEIVED or not self.tax_account):
+			raise ValueError(
+				"only a discount received, keyed by a tax account, books on the account of the line"
+			)
+
+	@property
+	def key(self) -> str:
+		return self.tax_account or self.item_account
+
+
+@dataclass(frozen=True)
+class Settings:
+	"""The Reconciliation Settings of a company. A pattern, when set, is a regular expression an invoice number
+	must match completely before it is looked for in a text. ``payment_service_ibans`` are the IBANs a payment
+	service uses on the bank statement for transfers to and from its balance. ``discount_accounts`` are the rows of
+	the table of discount accounts; ``cash_accounting`` marks a company taxed on payments received, for which no
+	early payment discount is booked."""
+
+	transfer_window_days: int = 5
+	transit_account: str = ""
+	fee_account: str = ""
+	sales_invoice_pattern: str = ""
+	purchase_invoice_pattern: str = ""
+	payment_service_ibans: frozenset[str] = field(default_factory=frozenset)
+	discount_accounts: tuple[DiscountAccount, ...] = ()
+	cash_accounting: bool = False
+
+	def __post_init__(self):
+		if self.transfer_window_days < 0:
+			raise ValueError("the transfer window is zero days or more")
+		for pattern in (self.sales_invoice_pattern, self.purchase_invoice_pattern):
+			try:
+				re.compile(pattern)
+			except re.error:
+				raise ValueError("an invoice pattern must be a regular expression") from None
+		object.__setattr__(
+			self,
+			"payment_service_ibans",
+			frozenset(normalise_iban(iban) for iban in self.payment_service_ibans),
+		)
+		keys = [(row.side, row.key) for row in self.discount_accounts]
+		if len(keys) != len(set(keys)):
+			raise ValueError("a side and an account have one discount account")
+
+	def discount_account(self, side: str, key: str) -> DiscountAccount | None:
+		return next((row for row in self.discount_accounts if (row.side, row.key) == (side, key)), None)

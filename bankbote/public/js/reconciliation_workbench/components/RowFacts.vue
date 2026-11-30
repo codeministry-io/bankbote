@@ -1,0 +1,229 @@
+<template>
+	<div class="bankbote-facts">
+		<div class="bankbote-facts-head">
+			<span class="bankbote-direction" :class="row.direction">
+				{{ row.direction === "in" ? __("Money in") : __("Money out") }}
+			</span>
+			<strong class="bankbote-amount bankbote-big" :class="row.direction">
+				{{ signed_money(row.amount, row.currency, row.direction) }}
+			</strong>
+			<span class="bankbote-date">{{ date_text(row.date) }}</span>
+			<strong v-if="is_known(row.counterparty)">
+				<component :is="piece.hit ? 'mark' : 'span'" v-for="(piece, index) in name_pieces(row.counterparty.value)" :key="index">{{ piece.text }}</component>
+			</strong>
+			<strong v-else>{{ fact_text(row.counterparty) }}</strong>
+			<span class="bankbote-chip">{{ __(row.state_label) }}</span>
+			<span v-if="row.possible_duplicate" class="bankbote-chip danger">{{ __("Possible duplicate") }}</span>
+			<span v-if="row.payment_service" class="bankbote-chip">{{ __("Payment service") }}</span>
+			<a class="bankbote-open" :href="link" target="_blank" rel="noopener">{{ row.name }}</a>
+		</div>
+		<dl class="bankbote-fact-list">
+			<dt>{{ __("Description") }}</dt>
+			<dd :class="{ unknown: !is_known(row.description) }">
+				<template v-if="is_known(row.description)">
+					<component :is="piece.hit ? 'mark' : 'span'" v-for="(piece, index) in pieces(row.description.value)" :key="index">{{ piece.text }}</component>
+				</template>
+				<template v-else>{{ fact_text(row.description) }}</template>
+			</dd>
+			<dt>{{ __("Reference") }}</dt>
+			<dd :class="{ unknown: !is_known(row.reference) }">
+				<template v-if="is_known(row.reference)">
+					<component :is="piece.hit ? 'mark' : 'span'" v-for="(piece, index) in pieces(row.reference.value)" :key="index">{{ piece.text }}</component>
+				</template>
+				<template v-else>{{ fact_text(row.reference) }}</template>
+			</dd>
+			<dt>{{ __("IBAN") }}</dt>
+			<dd class="bankbote-iban" :class="{ unknown: !is_known(row.iban) }">
+				<mark v-if="iban_found && is_known(row.iban)">{{ row.iban.value }}</mark>
+				<template v-else>{{ fact_text(row.iban) }}</template>
+			</dd>
+			<dt>{{ __("Bank Account") }}</dt>
+			<dd>{{ row.bank_account }}</dd>
+			<template v-if="row.state === 'partly'">
+				<dt>{{ __("Reconciled so far") }}</dt>
+				<dd>{{ money(row.allocated, row.currency) }}</dd>
+				<dt>{{ __("Not reconciled") }}</dt>
+				<dd>{{ money(row.unallocated, row.currency) }}</dd>
+			</template>
+			<dt>{{ __("Party suggested by ERPNext") }}</dt>
+			<dd :class="{ unknown: !is_known(row.suggested_party) }">
+				{{ suggested_party }}
+				<span v-if="is_known(row.suggested_party)" class="bankbote-muted">
+					{{ __("(shown only, never a reason)") }}
+				</span>
+			</dd>
+			<template v-if="row.hold_note">
+				<dt>{{ __("Note") }}</dt>
+				<dd>{{ row.hold_note }}</dd>
+			</template>
+			<template v-if="row.reserved_by">
+				<dt>{{ __("Reserved by draft") }}</dt>
+				<dd>{{ row.reserved_doctype ? `${__(row.reserved_doctype)} ${row.reserved_by}` : row.reserved_by }}</dd>
+			</template>
+			<template v-if="detail.vouchers.length">
+				<dt>{{ __("Vouchers") }}</dt>
+				<dd>
+					<div v-for="voucher in detail.vouchers" :key="voucher.doctype + voucher.name">
+						<a :href="frappe.utils.get_form_link(voucher.doctype, voucher.name)" target="_blank" rel="noopener">
+							{{ __(voucher.doctype) }} {{ voucher.name }}
+						</a>
+						{{ money(voucher.amount, row.currency) }}
+						<span v-if="voucher.created_here" class="bankbote-muted">{{ __("created here") }}</span>
+						<button
+							v-if="voucher.attachments.length"
+							type="button"
+							class="btn btn-link btn-xs"
+							@click="show_document(voucher)"
+						>
+							{{ __("Show the document") }}
+						</button>
+					</div>
+				</dd>
+			</template>
+		</dl>
+		<details class="bankbote-bank-data">
+			<summary>{{ __("Bank data") }}</summary>
+			<dl class="bankbote-fact-list">
+				<dt>{{ __("Transaction ID") }}</dt>
+				<dd :class="{ unknown: !is_known(row.transaction_id) }">{{ fact_text(row.transaction_id) }}</dd>
+				<dt>{{ __("Transaction type") }}</dt>
+				<dd :class="{ unknown: !is_known(row.transaction_type) }">{{ fact_text(row.transaction_type) }}</dd>
+				<template v-for="field in row.fields" :key="field.fieldname">
+					<dt>{{ __(field.label) }}</dt>
+					<dd :class="{ unknown: !is_known(field.value) }">
+						{{ field.kind === "amount" && is_known(field.value) ? money(field.value.value, row.currency) : fact_text(field.value) }}
+					</dd>
+				</template>
+			</dl>
+		</details>
+	</div>
+</template>
+
+<script setup>
+import { computed } from "vue";
+import { useStore } from "../store.js";
+import { found_name_words, found_texts, marked_pieces, names_iban } from "../evidence.js";
+import { date_text, fact_text, is_known, money, signed_money } from "../format.js";
+
+const props = defineProps({ detail: { type: Object, required: true } });
+
+const row = computed(() => props.detail.row);
+
+// The bank text marks what the candidate in view was found by: the one chosen or pointed at, otherwise those of
+// the first rank.
+const store = useStore();
+const in_view = computed(() => {
+	const candidates = props.detail.candidates;
+	const pointed = candidates.filter((candidate) => candidate.name === store.focused_candidate);
+	return pointed.length ? pointed : candidates.filter((candidate) => candidate.rank === 1);
+});
+const needles = computed(() => in_view.value.flatMap((candidate) => found_texts(candidate.reasons)));
+const iban_found = computed(() => in_view.value.some((candidate) => names_iban(candidate.reasons)));
+
+function show_document(voucher) {
+	store.point_at(voucher);
+	store.show_document = true;
+}
+
+// Words of a name match in any order, each on its own.
+const name_words = computed(() => in_view.value.flatMap((candidate) => found_name_words(candidate.reasons)));
+
+function name_pieces(text) {
+	return marked_pieces(text, name_words.value);
+}
+
+function pieces(text) {
+	return marked_pieces(text, needles.value);
+}
+const link = computed(() => frappe.utils.get_form_link("Bank Transaction", props.detail.row.name));
+const suggested_party = computed(() => party_text(props.detail.row));
+
+function party_text(row) {
+	if (!is_known(row.suggested_party)) return fact_text(row.suggested_party);
+	const type = is_known(row.suggested_party_type) ? `${__(row.suggested_party_type.value)} ` : "";
+	return `${type}${row.suggested_party.value}`;
+}
+</script>
+
+<style>
+.bankbote-facts-head {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 2px var(--margin-sm);
+	align-items: baseline;
+	color: var(--heading-color);
+}
+
+.bankbote-big {
+	font-size: var(--text-xl, 1.25rem);
+	font-variant-numeric: tabular-nums;
+}
+
+.bankbote-direction {
+	padding: 0 6px;
+	border-radius: var(--border-radius-full);
+	font-size: var(--text-xs);
+	font-weight: var(--weight-medium);
+	background: var(--subtle-fg);
+	color: var(--text-color);
+}
+
+.bankbote-direction.in {
+	background: var(--alert-bg-success);
+	color: var(--alert-text-success);
+}
+
+.bankbote-iban {
+	/* Breaks only between the blocks of four. */
+	white-space: normal;
+	word-spacing: 0.1em;
+	font-variant-numeric: tabular-nums;
+	letter-spacing: 0.02em;
+}
+
+.bankbote-facts mark {
+	padding: 0 2px;
+	border-radius: 3px;
+	background: var(--alert-bg-warning);
+	color: var(--alert-text-warning);
+}
+
+.bankbote-open {
+	margin-left: auto;
+	font-size: var(--text-sm);
+}
+
+.bankbote-fact-list {
+	display: grid;
+	grid-template-columns: minmax(7rem, max-content) minmax(0, 1fr);
+	gap: 2px var(--margin-md);
+	margin: var(--margin-sm) 0 0;
+	font-size: var(--text-sm);
+}
+
+.bankbote-fact-list dt {
+	color: var(--text-muted);
+	font-weight: var(--weight-regular);
+}
+
+.bankbote-fact-list dd {
+	margin: 0;
+	color: var(--text-color);
+	overflow-wrap: anywhere;
+}
+
+.bankbote-fact-list dd.unknown {
+	color: var(--text-muted);
+	font-style: italic;
+}
+
+.bankbote-bank-data {
+	margin-top: var(--margin-xs);
+	font-size: var(--text-sm);
+}
+
+.bankbote-bank-data summary {
+	color: var(--text-muted);
+	cursor: pointer;
+}
+</style>

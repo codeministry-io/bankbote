@@ -56,7 +56,7 @@ class TransactionIdsTest {
     return TransactionIds.assign(A1, booked).transactionIds();
   }
 
-  /** The vectors of the table in docs/architektur.md; both must stay identical. */
+  /** The vectors of the table in docs/architecture.md; both must stay identical. */
   @Test
   void derivesTheDocumentedVectors() {
     assertThat(TransactionIds.transactionId(A1, invoice("1", ""), 1))
@@ -354,8 +354,8 @@ class TransactionIdsTest {
   }
 
   /**
-   * The vectors of the kind p in docs/architektur.md, each computed a second way from its canonical
-   * form, for example {@code printf '%s'
+   * The vectors of the kind p in docs/architecture.md, each computed a second way from its
+   * canonical form, for example {@code printf '%s'
    * 'b1|p|WALLET:ABCDEFGHJKLMN:EUR|2026-11-20|-119|7XY12345AB678901C|m' | sha256sum | cut -c1-32}.
    */
   @Test
@@ -385,9 +385,9 @@ class TransactionIdsTest {
   }
 
   /**
-   * The vectors with a PayPal key in docs/architektur.md, computed a second way, for example {@code
-   * printf '%s' 'b1|p|PAYPAL:AB2CDEFGH3JMN:EUR|2026-11-20|119|1AB34567CD890123E|m' | sha256sum |
-   * cut -c1-32}.
+   * The vectors with a PayPal key in docs/architecture.md, computed a second way, for example
+   * {@code printf '%s' 'b1|p|PAYPAL:AB2CDEFGH3JMN:EUR|2026-11-20|119|1AB34567CD890123E|m' |
+   * sha256sum | cut -c1-32}.
    */
   @Test
   void derivesTheDocumentedVectorsOfAPayPalAccount() {
@@ -549,7 +549,7 @@ class TransactionIdsTest {
   }
 
   /**
-   * The vectors of the table in docs/architektur.md for an account known by its number; both must
+   * The vectors of the table in docs/architecture.md for an account known by its number; both must
    * stay identical. Each hash is also derived independently of this code, as {@code printf '%s'
    * 'b1|c|9999123456780001|2026-11-21|2026-11-23|-42.9||BEISPIELMARKTMUSTERSTADT' | sha256sum | cut
    * -c1-32}.

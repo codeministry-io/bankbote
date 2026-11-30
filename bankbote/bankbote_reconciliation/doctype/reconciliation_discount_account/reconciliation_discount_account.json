@@ -1,0 +1,114 @@
+{
+ "actions": [],
+ "creation": "2026-11-30 12:00:00.000000",
+ "doctype": "DocType",
+ "editable_grid": 1,
+ "engine": "InnoDB",
+ "description": "Which account the net part of an early payment discount is booked on, for the tax account of an invoice or for its lines without tax.",
+ "field_order": [
+  "side",
+  "match_by",
+  "tax_account",
+  "rate",
+  "item_account",
+  "column_break_accounts",
+  "use_item_account",
+  "discount_account",
+  "note"
+ ],
+ "fields": [
+  {
+   "fieldname": "side",
+   "fieldtype": "Select",
+   "options": "Granted to customers\nReceived from suppliers",
+   "label": "Side",
+   "reqd": 1,
+   "in_list_view": 1,
+   "columns": 1,
+   "description": "Granted to customers: the discount customers take when they pay a sales invoice early. Received from suppliers: the discount the company takes when it pays a purchase invoice early."
+  },
+  {
+   "fieldname": "match_by",
+   "fieldtype": "Select",
+   "options": "Tax Account\nAccount Without Tax",
+   "label": "Applies to",
+   "reqd": 1,
+   "default": "Tax Account",
+   "in_list_view": 1,
+   "columns": 2,
+   "description": "Tax Account: invoices whose tax rows book on the tax account of this row. Account Without Tax: invoice lines that carry no tax, by their income or expense account."
+  },
+  {
+   "fieldname": "tax_account",
+   "fieldtype": "Link",
+   "options": "Account",
+   "label": "Tax account",
+   "in_list_view": 1,
+   "columns": 2,
+   "depends_on": "eval:doc.match_by=='Tax Account'",
+   "mandatory_depends_on": "eval:doc.match_by=='Tax Account'",
+   "description": "The tax account the tax rows of the invoices book on, such as output tax 19 % for sales or input tax 19 % for purchases. For reverse charge and intra-community acquisitions, the tax the company owes as recipient: the row that deducts."
+  },
+  {
+   "fieldname": "rate",
+   "fieldtype": "Percent",
+   "label": "Rate of the tax account",
+   "read_only": 1,
+   "fetch_from": "tax_account.tax_rate",
+   "depends_on": "eval:doc.match_by=='Tax Account'",
+   "description": "The rate stored on the tax account, shown to check the row. Some tax accounts of the German charts carry none."
+  },
+  {
+   "fieldname": "item_account",
+   "fieldtype": "Link",
+   "options": "Account",
+   "label": "Account without tax",
+   "in_list_view": 1,
+   "columns": 2,
+   "depends_on": "eval:doc.match_by=='Account Without Tax'",
+   "mandatory_depends_on": "eval:doc.match_by=='Account Without Tax'",
+   "description": "The income account (granted) or expense account (received) of invoice lines that carry no tax, such as tax-free intra-community supplies."
+  },
+  {
+   "fieldname": "column_break_accounts",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "use_item_account",
+   "fieldtype": "Check",
+   "label": "Book on the account of the invoice line",
+   "depends_on": "eval:doc.side=='Received from suppliers' && doc.match_by=='Tax Account'",
+   "description": "Only for purchases whose tax the company owes as recipient (reverse charge): the net part of the discount goes back to the expense account of the invoice line, which must be one of the accounts for such services. Leave the discount account empty then."
+  },
+  {
+   "fieldname": "discount_account",
+   "fieldtype": "Link",
+   "options": "Account",
+   "label": "Discount account",
+   "in_list_view": 1,
+   "columns": 2,
+   "depends_on": "eval:!doc.use_item_account",
+   "mandatory_depends_on": "eval:!doc.use_item_account",
+   "description": "The account the net part of the discount is booked on, such as discounts granted at 19 %. It needs its account number from the chart of accounts. The tax part is booked on the tax account of the invoice."
+  },
+  {
+   "fieldname": "note",
+   "fieldtype": "Data",
+   "label": "Note",
+   "description": "A note for the bookkeeping, for example why the row is set up this way."
+  }
+ ],
+ "index_web_pages_for_search": 0,
+ "istable": 1,
+ "links": [],
+ "modified": "2026-11-30 18:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Bankbote Reconciliation",
+ "name": "Reconciliation Discount Account",
+ "owner": "Administrator",
+ "permissions": [],
+ "row_format": "Dynamic",
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "states": []
+}

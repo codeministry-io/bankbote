@@ -30,7 +30,9 @@ import tools.jackson.databind.node.ObjectNode;
  * and attach a file, kept in memory. With {@link #withApp()} it has the Bankbote app too: its
  * methods {@code bankbote.api.ping} and {@code bankbote.api.deliver_statement} and the resource
  * Bank Statement, as the real app answers in the suite erpnextTest; without the app, Frappe answers
- * a method of the app with HTTP 417 and the resource with HTTP 403.
+ * a method of the app with HTTP 417 and the resource with HTTP 403. Like ERPNext, it keeps of a new
+ * Bank Transaction only the fields the DocType has: the custom fields of structured bank data only
+ * with an app that names them, and drops every other field without a word.
  */
 public final class FakeErpNext implements AutoCloseable {
 
@@ -54,6 +56,37 @@ public final class FakeErpNext implements AutoCloseable {
       return new String(content, StandardCharsets.UTF_8);
     }
   }
+
+  /** The custom fields of structured bank data the app of this release names in its ping. */
+  public static final List<String> APP_FIELDS =
+      List.of(
+          "bankbote_end_to_end_id",
+          "bankbote_mandate_reference",
+          "bankbote_creditor_id",
+          "bankbote_transaction_code",
+          "bankbote_transaction_code_addition",
+          "bankbote_purpose_code",
+          "bankbote_paypal_bank_reference_id",
+          "bankbote_paypal_reference_id",
+          "bankbote_original_currency",
+          "bankbote_original_amount");
+
+  /** The fields of Bank Transaction that Bankbote sends and ERPNext 16 has, besides its name. */
+  private static final Set<String> STOCK_FIELDS =
+      Set.of(
+          "docstatus",
+          "date",
+          "bank_account",
+          "currency",
+          "description",
+          "reference_number",
+          "transaction_id",
+          "deposit",
+          "withdrawal",
+          "transaction_type",
+          "bank_party_name",
+          "bank_party_iban",
+          "bank_party_account_number");
 
   /**
    * The message Frappe 16 gives for a method of an app that is not installed: {@code get_attr}
@@ -88,6 +121,7 @@ public final class FakeErpNext implements AutoCloseable {
   private volatile boolean refusesFolders;
   private volatile UnaryOperator<ObjectNode> keepFileAs = UnaryOperator.identity();
   private volatile Integer appApi;
+  private volatile List<String> appFields;
   private volatile long maxRequestSize = 25L * 1024 * 1024;
   private final List<ObjectNode> bankStatements = new CopyOnWriteArrayList<>();
   private final Map<String, byte[]> statementContents = new ConcurrentHashMap<>();
@@ -175,9 +209,18 @@ public final class FakeErpNext implements AutoCloseable {
     return withApp(1);
   }
 
-  /** Installs the Bankbote app with the given version of its API. */
+  /** Installs the Bankbote app with the given version of its API and the fields of this release. */
   public FakeErpNext withApp(int api) {
+    return withApp(api, APP_FIELDS);
+  }
+
+  /**
+   * Installs the Bankbote app with the given version of its API and the fields it names, or with
+   * null an app older than the fields, whose ping names none.
+   */
+  public FakeErpNext withApp(int api, List<String> fields) {
     this.appApi = api;
+    this.appFields = fields;
     return this;
   }
 
@@ -241,6 +284,17 @@ public final class FakeErpNext implements AutoCloseable {
     return this;
   }
 
+  /**
+   * Adds a bank transaction as it would stand in the database, with further fields such as the
+   * {@code description} an earlier version of Bankbote wrote.
+   */
+  public FakeErpNext existing(
+      String transactionId, String bankAccount, int docstatus, Map<String, String> fields) {
+    existing(transactionId, bankAccount, docstatus);
+    fields.forEach(transactions.getLast()::put);
+    return this;
+  }
+
   /** Adds a bank transaction as it would stand in the database. */
   public FakeErpNext existing(String transactionId, String bankAccount, int docstatus) {
     ObjectNode doc = JSON.createObjectNode();
@@ -298,6 +352,12 @@ public final class FakeErpNext implements AutoCloseable {
       if (!submitsOnInsert) {
         doc.put("docstatus", 0);
       }
+      List<String> custom = appApi == null || appFields == null ? List.of() : appFields;
+      doc.retain(
+          doc.propertyNames().stream()
+              .filter(field ->
+                  field.equals("name") || STOCK_FIELDS.contains(field) || custom.contains(field))
+              .toList());
       transactions.add(doc);
       return Response.json(200, JSON.writeValueAsString(Map.of("data", doc)));
     }
@@ -308,11 +368,14 @@ public final class FakeErpNext implements AutoCloseable {
       if (!request.method().equals("GET")) {
         return Response.json(403, "{\"exc_type\":\"PermissionError\"}");
       }
-      return Response.json(
-          200,
-          JSON.writeValueAsString(
-              Map.of(
-                  "message", Map.of("app", "bankbote", "version", "0.4.0.dev0", "api", appApi))));
+      Map<String, Object> message = new LinkedHashMap<>();
+      message.put("app", "bankbote");
+      message.put("version", "0.6.0.dev0");
+      message.put("api", appApi);
+      if (appFields != null) {
+        message.put("bank_transaction_fields", appFields);
+      }
+      return Response.json(200, JSON.writeValueAsString(Map.of("message", message)));
     }
     if (request.method().equals("GET") && path.equals("/api/resource/Bank%20Statement")) {
       if (appApi == null) {

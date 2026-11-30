@@ -1,0 +1,825 @@
+import { reactive } from "vue";
+
+const API = "bankbote.reconciliation.api.";
+const PROVIDER = "bankbote.reconciliation.provider_api.";
+export const PAGE_SIZE = 50;
+export const BULK_LIMIT = 100;
+// The account types the server refuses for a booking on a counter account (docs/reconciliation.md).
+export const COUNTER_ACCOUNT_EXCLUDED = ["Tax", "Receivable", "Payable", "Bank", "Cash", "Stock"];
+
+// The field of a counter account: the desk would list its filters with their English values, so it gets a
+// sentence of its own.
+export function counter_account_df(company, extra = {}) {
+	return {
+		fieldtype: "Link",
+		options: "Account",
+		label: __("Counter account"),
+		filter_description: __(
+			"Accounts of {0} that take entries; no tax, receivable, payable, bank, cash or stock accounts.",
+			[company]
+		),
+		get_query: () => ({
+			filters: {
+				company,
+				is_group: 0,
+				disabled: 0,
+				account_type: ["not in", COUNTER_ACCOUNT_EXCLUDED],
+			},
+		}),
+		...extra,
+	};
+}
+
+// The kind of voucher the server previews for each kind of candidate.
+const CANDIDATE_KINDS = {
+	invoice: "pay_invoices",
+	voucher: "assign_voucher",
+	transfer_leg: "transfer_leg",
+	service_pair: "transfer_leg",
+};
+
+function call(method, args, type) {
+	return new Promise((resolve, reject) => {
+		frappe.call({
+			method,
+			args,
+			type,
+			callback: (response) => resolve(response.message),
+			error: (response) => reject(response || {}),
+		});
+	});
+}
+
+function read(method, args = {}) {
+	return call(API + method, args, "GET");
+}
+
+function write(method, args) {
+	return call(API + method, args, "POST");
+}
+
+// The sentence of an exception of the server, such as a missing permission, as the desk received it.
+function server_sentence(response) {
+	try {
+		return JSON.parse(response._server_messages || "[]")
+			.map((text) => $("<div>").html(JSON.parse(text).message).text())
+			.join(" ");
+	} catch (error) {
+		return "";
+	}
+}
+
+// From the first day of the last month to today, so the rows of a month close are in view at its start.
+function default_period() {
+	return {
+		from_date: moment().subtract(1, "months").startOf("month").format("YYYY-MM-DD"),
+		to_date: frappe.datetime.get_today(),
+	};
+}
+
+function choice_of(candidate) {
+	if (candidate.kind === "invoice") return { invoices: [{ doctype: candidate.doctype, name: candidate.name }] };
+	if (candidate.kind === "voucher") return { doctype: candidate.doctype, name: candidate.name };
+	return { counter_row: candidate.name };
+}
+
+// The company, bank account and dates a person chose last, per person, in this browser. The page works the same
+// when the browser keeps nothing.
+function storage_key() {
+	return `bankbote.reconciliation_workbench.${frappe.session.user}`;
+}
+
+function remembered() {
+	try {
+		return JSON.parse(window.localStorage.getItem(storage_key())) || {};
+	} catch (error) {
+		return {};
+	}
+}
+
+function remember(values) {
+	try {
+		window.localStorage.setItem(storage_key(), JSON.stringify(values));
+	} catch (error) {
+		return false;
+	}
+	return true;
+}
+
+// The one state of the page. The header writes the selection; the list, the detail and the preview read it.
+// Everything that decides (groups, states, the actions a row allows, candidates, the voucher) comes from the
+// server; the store only remembers what the person chose and asks the server again.
+const store = reactive({
+	loading: true,
+	failed: false,
+	companies: [],
+	can_set_up: false,
+	company: null,
+	bank_account: "",
+	...default_period(),
+	search: "",
+
+	provider: { available: false, interface: null, message: null },
+	provider_notice: null,
+	proposal_state: "idle",
+	transit: null,
+
+	list: null,
+	list_state: "idle",
+	group: null,
+	collapsed: false,
+	focus_request: 0,
+	start: 0,
+	marked: [],
+
+	selected: null,
+	detail: null,
+	detail_state: "idle",
+	proposal: null,
+	focus: "list",
+
+	choice: null,
+	invoices: [],
+	preview: null,
+	preview_state: "idle",
+	refusal: null,
+	form: null,
+	last_posted: null,
+	requested: null,
+
+	show_more: false,
+	focused_candidate: null,
+	show_document: false,
+	document_index: 0,
+
+	get bank_accounts() {
+		const company = this.companies.find((company) => company.name === this.company);
+		return company ? company.bank_accounts : [];
+	},
+
+	get page_size() {
+		return PAGE_SIZE;
+	},
+
+	get rows() {
+		return this.list ? this.list.rows : [];
+	},
+
+	get groups() {
+		return this.list ? this.list.groups : [];
+	},
+
+	get current_group() {
+		return this.groups.find((group) => group.code === this.group) || null;
+	},
+
+	get has_more() {
+		const group = this.current_group;
+		return Boolean(group) && this.start + PAGE_SIZE < group.count;
+	},
+
+	get allows() {
+		return this.detail ? this.detail.row.actions : [];
+	},
+
+	// The candidates on screen: as many as the server shows at once, the rest after "More".
+	get visible_candidates() {
+		if (!this.detail) return [];
+		const candidates = this.detail.candidates;
+		return this.show_more ? candidates : candidates.slice(0, this.detail.shown_count);
+	},
+
+	// Whose document the document pane shows: the candidate the person chose or pointed at last, otherwise the
+	// first voucher already reconciled with the row, otherwise the first candidate.
+	get document_owner() {
+		if (!this.detail) return null;
+		const candidate = this.detail.candidates.find((candidate) => candidate.name === this.focused_candidate);
+		if (candidate) return candidate;
+		const voucher = this.detail.vouchers.find((voucher) => voucher.name === this.focused_candidate);
+		if (voucher) return voucher;
+		if (this.detail.vouchers.length) return this.detail.vouchers[0];
+		return this.detail.candidates[0] || null;
+	},
+
+	get documents() {
+		return this.document_owner ? this.document_owner.attachments : [];
+	},
+
+	async load() {
+		this.loading = true;
+		this.failed = false;
+		try {
+			const context = await read("context");
+			this.companies = context.companies;
+			this.can_set_up = context.can_set_up;
+			this.restore(remembered());
+		} catch (error) {
+			this.failed = true;
+		} finally {
+			this.loading = false;
+		}
+		if (!this.failed && this.company) {
+			this.load_provider();
+			this.reload();
+		}
+	},
+
+	restore(saved) {
+		this.company = this.preferred_company(saved.company);
+		if (saved.company === this.company) {
+			const accounts = this.bank_accounts.map((account) => account.name);
+			if (accounts.includes(saved.bank_account)) this.bank_account = saved.bank_account;
+			if (saved.from_date && saved.to_date) {
+				this.from_date = saved.from_date;
+				this.to_date = saved.to_date;
+			}
+		}
+	},
+
+	// The company chosen last comes first while it is still offered, then the person's default company.
+	preferred_company(saved) {
+		const names = this.companies.map((company) => company.name);
+		const usual = frappe.defaults.get_user_default("Company");
+		if (names.includes(this.company)) return this.company;
+		if (names.includes(saved)) return saved;
+		if (names.includes(usual)) return usual;
+		return names.length ? names[0] : null;
+	},
+
+	remember_filters() {
+		remember({
+			company: this.company,
+			bank_account: this.bank_account,
+			from_date: this.from_date,
+			to_date: this.to_date,
+		});
+	},
+
+	async load_provider() {
+		try {
+			this.provider = await call(PROVIDER + "status", {}, "GET");
+		} catch (error) {
+			this.provider = { available: false, interface: null, message: null };
+		}
+	},
+
+	select_company(name) {
+		if (name === this.company) return;
+		this.company = name;
+		this.bank_account = "";
+		this.remember_filters();
+		this.reload();
+	},
+
+	set_filter(key, value) {
+		if (this[key] === value) return;
+		this[key] = value;
+		this.remember_filters();
+		this.reload();
+	},
+
+	// A new filter starts the list again at the first group that has rows, as the server chooses it.
+	reload() {
+		this.group = null;
+		this.collapsed = false;
+		this.marked = [];
+		this.load_transit();
+		return this.load_rows({ start: 0 });
+	},
+
+	filters() {
+		return {
+			company: this.company,
+			bank_account: this.bank_account || null,
+			from_date: this.from_date,
+			to_date: this.to_date,
+			search: this.search || null,
+		};
+	},
+
+	async load_transit() {
+		try {
+			this.transit = await read("transit", { company: this.company });
+		} catch (error) {
+			this.transit = null;
+		}
+	},
+
+	// keep: the row to select again; with force also when it is no longer in this group, such as a row taken up
+	// again. fallback: the row to select when keep is gone, such as the next row after a stale one.
+	async load_rows({ start = 0, append = false, keep = null, force = false, fallback = null } = {}) {
+		this.list_state = "loading";
+		const args = { ...this.filters(), group: this.group, start };
+		try {
+			const list = await read("rows", args);
+			if (append && this.list) {
+				this.list = { groups: list.groups, rows: [...this.list.rows, ...list.rows] };
+			} else {
+				this.list = list;
+				this.start = start;
+			}
+			if (append) this.start = start;
+			const first = this.first_group_with_rows();
+			if (!append && this.group && first && first !== this.group && !this.current_group?.count) {
+				// The group emptied by a write gives way to the first one that still has rows.
+				this.group = first;
+				return this.load_rows({ start: 0, keep, force, fallback });
+			}
+			this.group = this.group || first;
+			this.list_state = "ready";
+			this.keep_selection(keep, { force, fallback });
+		} catch (error) {
+			this.list_state = "failed";
+		}
+	},
+
+	first_group_with_rows() {
+		const group = this.groups.find((group) => group.count > 0);
+		return group ? group.code : null;
+	},
+
+	keep_selection(keep, { force = false, fallback = null } = {}) {
+		if (this.requested) {
+			const requested = this.requested;
+			this.requested = null;
+			return this.open(requested, { focus: "detail" });
+		}
+		const names = this.rows.map((row) => row.name);
+		if (keep && (force || names.includes(keep))) return this.open(keep, { focus: this.focus });
+		if (fallback && names.includes(fallback)) return this.open(fallback, { focus: this.focus });
+		if (!keep && this.selected && names.includes(this.selected)) return;
+		if (names.length) return this.open(names[0], { focus: this.focus });
+		this.clear_detail();
+	},
+
+	// A row that is no longer in the group on screen, such as one reconciled meanwhile, leaves the list.
+	drop_if_moved(name, group) {
+		if (!this.list || group === undefined || group === this.group) return;
+		this.list.rows = this.list.rows.filter((row) => row.name !== name);
+	},
+
+	point_at(candidate) {
+		this.focused_candidate = candidate.name;
+		this.document_index = 0;
+	},
+
+	next_document() {
+		if (!this.documents.length) return false;
+		this.document_index = (this.document_index + 1) % this.documents.length;
+	},
+
+	// After a click on a button of the page the keys belong to the list or the row again.
+	focus_pane() {
+		this.focus_request += 1;
+	},
+
+	// A bank transaction named in the address, such as from its form, is opened once the list is there, also
+	// when it is reconciled and so not in the list.
+	open_requested(name) {
+		this.requested = name;
+		if (this.list_state === "ready") this.keep_selection(null);
+	},
+
+	open_group(code) {
+		this.collapsed = false;
+		if (code === this.group) return;
+		this.group = code;
+		this.marked = [];
+		this.load_rows({ start: 0 });
+	},
+
+	load_more() {
+		if (this.has_more) return this.load_rows({ start: this.start + PAGE_SIZE, append: true });
+	},
+
+	clear_detail() {
+		this.selected = null;
+		this.detail = null;
+		this.detail_state = "idle";
+		this.proposal = null;
+		this.clear_choice();
+	},
+
+	clear_choice() {
+		this.choice = null;
+		this.invoices = [];
+		this.preview = null;
+		this.preview_state = "idle";
+		this.refusal = null;
+		this.form = null;
+	},
+
+	async open(name, { focus = "list" } = {}) {
+		this.selected = name;
+		this.focus = focus;
+		this.clear_choice();
+		this.proposal = null;
+		this.show_more = false;
+		this.focused_candidate = null;
+		this.document_index = 0;
+		this.detail_state = "loading";
+		try {
+			const detail = await read("row", { bank_transaction: name });
+			if (this.selected !== name) return;
+			this.detail = detail;
+			this.detail_state = "ready";
+			this.drop_if_moved(name, detail.group);
+			if (detail.row.state === "proposal" && this.provider.available) this.load_proposal(name);
+			this.preview_suggestion();
+		} catch (error) {
+			if (this.selected === name) this.detail_state = "failed";
+		}
+	},
+
+	reopen() {
+		if (this.selected) return this.open(this.selected, { focus: this.focus });
+	},
+
+	// After a refusal because the row changed: the list again, with the row when it is still open, otherwise
+	// the row after it.
+	reload_selected() {
+		const name = this.selected;
+		const names = this.rows.map((row) => row.name);
+		const index = names.indexOf(name);
+		const next = names[index + 1] || names[index - 1] || null;
+		this.load_transit();
+		return this.load_rows({ start: 0, keep: name, fallback: next });
+	},
+
+	// A suggested kind (a fee row of a payment service) is previewed at once, so one key posts it.
+	preview_suggestion() {
+		const suggested = this.detail.kinds.find((kind) => kind.suggested && kind.available);
+		if (suggested) this.choose_kind(suggested.code);
+	},
+
+	async load_proposal(name) {
+		this.proposal_state = "loading";
+		try {
+			const proposals = await call(PROVIDER + "proposals", { bank_transactions: [name] }, "GET");
+			if (this.selected !== name) return;
+			this.proposal = proposals.ok ? proposals.rows[name] || null : null;
+			this.provider_notice = proposals.ok ? null : proposals.message;
+			this.proposal_state = proposals.ok ? "ready" : "failed";
+		} catch (error) {
+			this.proposal = null;
+			this.proposal_state = "failed";
+		}
+	},
+
+	step(offset) {
+		// With no group open the keys open the first group that has rows, so they never run into nothing.
+		if (this.collapsed || !this.rows.length) {
+			this.collapsed = false;
+			const first = this.first_group_with_rows();
+			if (!first) return false;
+			if (first !== this.group || !this.rows.length) {
+				this.group = first;
+				this.load_rows({ start: 0 });
+				return true;
+			}
+			if (!this.rows.some((row) => row.name === this.selected)) this.open(this.rows[0].name);
+			return true;
+		}
+		const names = this.rows.map((row) => row.name);
+		const index = names.indexOf(this.selected);
+		const next = index + offset;
+		if (next >= names.length && this.has_more) {
+			return this.load_more().then(() => this.step(offset));
+		}
+		if (next < 0 || next >= names.length) return false;
+		this.open(names[next], { focus: "list" });
+		return true;
+	},
+
+	// After a row is done the list moves on to the row that followed it.
+	after_done(name) {
+		const names = this.rows.map((row) => row.name);
+		const index = names.indexOf(name);
+		const next = names[index + 1] || names[index - 1] || null;
+		return this.load_rows({ start: 0, keep: next });
+	},
+
+	toggle_mark(name) {
+		const index = this.marked.indexOf(name);
+		if (index === -1) this.marked.push(name);
+		else this.marked.splice(index, 1);
+	},
+
+	choose_candidate(candidate) {
+		this.point_at(candidate);
+		if (!this.allows.includes("post")) return;
+		if (candidate.kind === "invoice") return this.toggle_invoice(candidate);
+		this.invoices = [];
+		this.ask_preview(CANDIDATE_KINDS[candidate.kind], choice_of(candidate), candidate.name);
+	},
+
+	// Invoices are paid in the order they are chosen; choosing one again takes it out.
+	toggle_invoice(candidate) {
+		const index = this.invoices.findIndex((invoice) => invoice.name === candidate.name);
+		if (index === -1) this.invoices.push({ doctype: candidate.doctype, name: candidate.name, amount: candidate.amount });
+		else this.invoices.splice(index, 1);
+		if (!this.invoices.length) return this.clear_choice();
+		const invoices = this.invoices.map(({ doctype, name }) => ({ doctype, name }));
+		this.ask_preview("pay_invoices", { invoices }, "invoices");
+	},
+
+	choose_kind(code, extra = {}) {
+		if (!this.allows.includes("post")) return;
+		this.invoices = [];
+		if (code === "bank_fee") return this.ask_preview("bank_fee", {}, code);
+		if (code === "transfer_leg") return this.ask_preview("transfer_leg", {}, code);
+		if (code === "counter_account") {
+			if (!extra.account) {
+				this.clear_choice();
+				this.choice = { kind: "bank_entry", choice: {}, key: code };
+				return;
+			}
+			return this.ask_preview("bank_entry", extra, code);
+		}
+	},
+
+	async ask_preview(kind, choice, key) {
+		this.choice = { kind, choice, key };
+		this.preview = null;
+		this.refusal = null;
+		this.form = null;
+		this.preview_state = "loading";
+		const name = this.selected;
+		try {
+			const result = await read("preview", { bank_transaction: name, kind, choice });
+			if (this.selected !== name || this.choice?.key !== key) return;
+			if (result.ok === false) {
+				this.refusal = result;
+				this.preview_state = "refused";
+				return;
+			}
+			this.preview = result;
+			this.preview_state = "ready";
+		} catch (error) {
+			if (this.selected === name) this.preview_state = "failed";
+		}
+	},
+
+	async post() {
+		if (!this.preview || !this.allows.includes("post") || this.preview_state === "posting") return;
+		const name = this.selected;
+		this.preview_state = "posting";
+		const result = await this.call_write("post", {
+			bank_transaction: name,
+			kind: this.choice.kind,
+			choice: this.choice.choice,
+			preview_digest: this.preview.preview_digest,
+			row_version: this.detail.row_version,
+		});
+		if (!result) return (this.preview_state = "ready");
+		this.last_posted = { bank_transaction: name, voucher: result.voucher };
+		frappe.show_alert({ message: __("Posted {0}.", [result.voucher.name]), indicator: "green" });
+		this.after_done(name);
+	},
+
+	// A write that the server refuses keeps the row as it is and shows the refusal where the person looks.
+	call_write(method, args) {
+		return this.attempt(write(method, args));
+	},
+
+	call_provider(method, args) {
+		return this.attempt(call(PROVIDER + method, args, "POST"));
+	},
+
+	async attempt(request) {
+		this.refusal = null;
+		try {
+			const result = await request;
+			if (result.ok) {
+				// What a write changed on the transit account shows at once; an answer without the flag is read
+				// as a change.
+				if (result.transit_changed !== false) this.load_transit();
+				return result;
+			}
+			this.refusal = result;
+		} catch (error) {
+			this.refusal = {
+				ok: false,
+				reason: "failed",
+				message:
+					server_sentence(error) ||
+					__("The server did not finish the request. Reload the row and try again."),
+			};
+		}
+		return null;
+	},
+
+	// Hold, undo and reject ask for a note or a reason in the preview pane, so row and candidates stay in view.
+	start_form(type) {
+		this.refusal = null;
+		if (type === "duplicate") return this.start_duplicate_form();
+		if (type !== "undo") {
+			this.form = { type };
+			return;
+		}
+		const vouchers = this.undo_targets();
+		if (!vouchers.length) {
+			this.refusal = {
+				ok: false,
+				reason: "no_voucher",
+				message: __("No voucher of this bank transaction is known here. Reload the row and try again."),
+			};
+			return;
+		}
+		this.form = { type, vouchers, voucher: null, options: null, failed: false, refused: null };
+		this.choose_undo_voucher(vouchers[0]);
+	},
+
+	// The question before a row is cancelled as a duplicate: the server's sentences and the rows it duplicates,
+	// or the page's own sentence when the server cannot answer.
+	async start_duplicate_form() {
+		this.form = { type: "duplicate", twins: [], text: null, other: null, reason_required: true };
+		const form = this.form;
+		try {
+			const duplicate = await read("duplicate_options", { bank_transaction: this.selected });
+			if (this.form !== form) return;
+			if (!duplicate.ok) {
+				form.refused = duplicate.message;
+				return;
+			}
+			form.twins = duplicate.twins;
+			form.text = duplicate.is_duplicate;
+			form.other = duplicate.not_a_duplicate;
+			form.reason_required = duplicate.reason_required;
+		} catch (error) {
+			form.twins = [];
+		}
+	},
+
+	undo_targets() {
+		const vouchers = this.detail.vouchers.slice();
+		const last = this.last_posted;
+		if (last && last.bank_transaction === this.selected) {
+			if (!vouchers.some((voucher) => voucher.name === last.voucher.name)) vouchers.push(last.voucher);
+		}
+		return vouchers;
+	},
+
+	async choose_undo_voucher(voucher) {
+		const form = this.form;
+		form.voucher = voucher;
+		form.options = null;
+		form.failed = false;
+		form.refused = null;
+		try {
+			const options = await this.undo_options(voucher);
+			if (this.form !== form || form.voucher !== voucher) return;
+			if (options.ok === false) form.refused = options.message;
+			else form.options = options;
+		} catch (error) {
+			if (this.form === form) form.failed = true;
+		}
+	},
+
+	// The row that was posted last can be undone from the bar above the preview, also after the list moved on.
+	async undo_last_posted() {
+		const last = this.last_posted;
+		if (!last) return;
+		await this.open(last.bank_transaction, { focus: "detail" });
+		this.start_form("undo");
+	},
+
+	close_form() {
+		this.form = null;
+	},
+
+	async hold(note) {
+		const name = this.selected;
+		if (await this.call_write("hold", { bank_transaction: name, note })) {
+			frappe.show_alert({ message: __("Put on hold."), indicator: "blue" });
+			this.after_done(name);
+		}
+	},
+
+	async release() {
+		const name = this.selected;
+		const result = await this.call_write("release", { bank_transaction: name });
+		if (result) this.updated(name, result.row);
+	},
+
+	// "is_duplicate" cancels the row and needs the reason; "not_a_duplicate" only marks it.
+	async settle_duplicate(decision, reason = null) {
+		const name = this.selected;
+		const result = await this.call_write("settle_duplicate", {
+			bank_transaction: name,
+			decision,
+			...(reason ? { reason } : {}),
+		});
+		if (!result) return false;
+		// A row settled as a duplicate is cancelled and has no detail any more; the list moves on.
+		if (result.row) this.updated(name, result.row);
+		else this.after_done(name);
+		return true;
+	},
+
+	// A row that stays open stays selected, also when it moved to another group, and the list is usable again.
+	updated(name, detail = null) {
+		// The row's group in the answer, where the server gives it, is opened with the row in it.
+		if (detail && detail.group) {
+			this.group = detail.group;
+			this.collapsed = false;
+		}
+		this.load_rows({ start: 0, keep: name, force: true });
+	},
+
+	undo_options(voucher) {
+		return read("undo_options", {
+			bank_transaction: this.selected,
+			voucher_doctype: voucher.doctype,
+			voucher_name: voucher.name,
+		});
+	},
+
+	async undo(voucher, mode, reason, name = this.selected) {
+		const result = await this.call_write("undo", {
+			bank_transaction: name,
+			voucher_doctype: voucher.doctype,
+			voucher_name: voucher.name,
+			mode,
+			reason,
+		});
+		if (!result) return null;
+		frappe.show_alert({ message: __("Undone. The bank transaction is open again."), indicator: "blue" });
+		if (this.last_posted && this.last_posted.voucher.name === voucher.name) this.last_posted = null;
+		this.load_rows({ start: 0, keep: name });
+		return result;
+	},
+
+	// A draft opens in a tab of its own; when the person comes back, the row shows that the draft reserves it.
+	async open_draft() {
+		const name = this.selected;
+		const choice = this.choice || { kind: "bank_entry", choice: {} };
+		const result = await this.call_write("draft", { bank_transaction: name, kind: choice.kind, choice: choice.choice });
+		if (!result) return;
+		this.watch_return(name);
+		window.open(frappe.utils.get_form_link(result.doctype, result.name), "_blank");
+	},
+
+	// A reservation through a field another app may add names no DocType; that app opens its draft.
+	open_reserving_draft() {
+		const row = this.detail.row;
+		if (!row.reserved_by || !row.reserved_doctype) return;
+		this.watch_return(this.selected);
+		window.open(frappe.utils.get_form_link(row.reserved_doctype, row.reserved_by), "_blank");
+	},
+
+	watch_return(name) {
+		const back = () => {
+			if (document.visibilityState !== "visible") return;
+			document.removeEventListener("visibilitychange", back);
+			this.load_rows({ start: 0, keep: name });
+		};
+		document.addEventListener("visibilitychange", back);
+	},
+
+	async confirm_proposal() {
+		const proposal = this.proposal;
+		if (!proposal || !proposal.actions.confirm.allowed) return;
+		const name = this.selected;
+		const result = await this.call_provider("confirm", {
+			decision: proposal.decision,
+			preview_digest: proposal.preview_digest,
+		});
+		if (!result) return;
+		frappe.show_alert({ message: __("Posted {0}.", [result.voucher.name]), indicator: "green" });
+		this.after_done(name);
+	},
+
+	async reject_proposal(reason) {
+		const proposal = this.proposal;
+		if (!proposal || !proposal.actions.reject.allowed) return;
+		const name = this.selected;
+		if (await this.call_provider("reject", { decision: proposal.decision, reason })) {
+			frappe.show_alert({ message: __("The proposal is rejected."), indicator: "blue" });
+			this.load_rows({ start: 0, keep: name });
+		}
+	},
+
+	bulk_previews(kind, choice) {
+		return Promise.all(
+			this.marked.map((name) =>
+				Promise.all([
+					read("row", { bank_transaction: name }),
+					read("preview", { bank_transaction: name, kind, choice }),
+				]).then(([detail, preview]) => ({ name, detail, preview }))
+			)
+		);
+	},
+
+	async post_many(items) {
+		const result = await write("post_many", { items });
+		this.load_transit();
+		this.marked = [];
+		this.load_rows({ start: 0 });
+		return result;
+	},
+});
+
+export function useStore() {
+	return store;
+}

@@ -53,7 +53,7 @@ class StartupFailureTest {
         .contains("bankbote.targets: the name company-a is used 2 times")
         .contains("bankbote.accounts[0] (DE17…0001) is mapped to the unknown target company-x")
         .contains("bankbote.accounts: the account DE17…0001 is mapped 2 times")
-        .contains("docs/konfiguration.md")
+        .contains("docs/configuration.md")
         .doesNotContain("very-secret-value")
         .doesNotContain("DE17123456780000000001");
   }
@@ -68,6 +68,6 @@ class StartupFailureTest {
 
     assertThat(analysis.getDescription())
         .isEqualTo("The configuration of Bankbote has 1 problem(s):\n  - one");
-    assertThat(analysis.getAction()).contains("docs/konfiguration.md");
+    assertThat(analysis.getAction()).contains("docs/configuration.md");
   }
 }

@@ -42,7 +42,8 @@ import tools.jackson.databind.JsonNode;
  * A PayPal business account through the stand-in PayPal into a real ERPNext 16: company Bank
  * Accounts without IBAN found by {@code bank_account_no}, gross and fee rows submitted in two
  * currencies, a ledger account of the wrong currency refused, and a second run that delivers
- * nothing; with the service user whose role has exactly the permissions of {@code docs/betrieb.md}.
+ * nothing; with the service user whose role has exactly the permissions of {@code
+ * docs/operation.md}.
  */
 @Tag("erpnext")
 class ErpNextPayPalIT {
@@ -96,7 +97,11 @@ class ErpNextPayPalIT {
             .balance("GBP", "0.00", "0.00", "0.00");
     paypal
         .transaction("1AB34567CD890123E", NOW.minus(Duration.ofDays(3)).toString(), "119.00", "EUR")
-        .fee("-3.79");
+        .fee("-3.79")
+        .items(
+            List.of(
+                Map.of("item_name", "Example mug", "item_quantity", "2"),
+                Map.of("item_name", "Example tea", "item_description", "Green, 100 g")));
     paypal
         .transaction("2AB34567CD890123E", NOW.minus(Duration.ofDays(2)).toString(), "-50.00", "EUR")
         .event("T1107")
@@ -106,6 +111,12 @@ class ErpNextPayPalIT {
         .fee("-1.10");
     paypal.transaction(
         "4AB34567CD890123E", NOW.minus(Duration.ofDays(1)).toString(), "5.00", "GBP");
+    FakePayPal.Row hold =
+        paypal.hold("5AB34567CD890123E", NOW.minus(Duration.ofDays(3)).toString(), "-8.00", "USD");
+    paypal.release("6AB34567CD890123E", NOW.minus(Duration.ofDays(2)).toString(), hold);
+    paypal
+        .transaction("7AB34567CD890123E", NOW.minus(Duration.ofDays(2)).toString(), "-8.00", "USD")
+        .event("T0500");
   }
 
   @AfterAll
@@ -212,13 +223,15 @@ class ErpNextPayPalIT {
     RunReport second = delivery().run(from);
 
     assertThat(account(first, "EUR").delivered()).isEqualTo(4);
-    assertThat(account(first, "USD").delivered()).isEqualTo(2);
+    assertThat(account(first, "USD").delivered()).isEqualTo(3);
+    assertThat(account(first, "USD").details().holds()).isEqualTo(1);
+    assertThat(account(first, "USD").details().releases()).isEqualTo(1);
     assertThat(account(first, "GBP").delivered()).isZero();
     assertThat(account(first, "GBP").failed()).isEqualTo(1);
     assertThat(account(first, "GBP").error())
         .startsWith("ERPNext company-a rejected the request (HTTP 417");
     assertThat(account(second, "EUR").existing()).isEqualTo(4);
-    assertThat(account(second, "USD").existing()).isEqualTo(2);
+    assertThat(account(second, "USD").existing()).isEqualTo(3);
     assertThat(account(second, "EUR").delivered()).isZero();
 
     List<JsonNode> inEur = transactions(eur);
@@ -239,17 +252,32 @@ class ErpNextPayPalIT {
     assertThat(gross.path("withdrawal").decimalValue()).isZero();
     assertThat(gross.path("date").asString())
         .isEqualTo(LocalDate.ofInstant(NOW.minus(Duration.ofDays(3)), BERLIN).toString());
-    assertThat(gross.path("reference_number").asString()).isEqualTo("INV-1AB34567CD890123E");
+    assertThat(gross.path("reference_number").asString()).isEqualTo("1AB34567CD890123E");
     assertThat(gross.path("bank_party_name").asString())
         .isEqualTo("Erika Example-1AB34567CD890123E");
     assertThat(gross.path("bank_party_account_number").asString()).isEqualTo("PAYERD890123E");
     assertThat(gross.path("description").asString())
-        .contains("\n")
-        .endsWith("PayPal 1AB34567CD890123E");
+        .isEqualTo(
+            String.join(
+                "\n",
+                "Express Checkout payment",
+                "Example order 1AB34567CD890123E",
+                "Example note 1AB34567CD890123E",
+                "Item: 2 x Example mug",
+                "Item: Example tea - Green, 100 g",
+                "E-mail: buyer-1ab34567cd890123e@example.com",
+                "Invoice: INV-1AB34567CD890123E",
+                "Custom: custom-1AB34567CD890123E",
+                "PayPal reference TXN REF1AB34567CD890123E",
+                "PayPal 1AB34567CD890123E"));
     assertThat(gross.path("transaction_id").asString()).matches("b1-p-[0-9a-f]{32}-1");
     assertThat(fee.path("transaction_type").asString()).isEqualTo("T0006-fee");
     assertThat(fee.path("withdrawal").decimalValue()).isEqualByComparingTo("3.79");
-    assertThat(fee.path("description").asString()).isEqualTo("PayPal fee 1AB34567CD890123E");
+    assertThat(fee.path("description").asString())
+        .isEqualTo(
+            "Express Checkout payment\nPayPal reference TXN REF1AB34567CD890123E\n"
+                + "PayPal fee 1AB34567CD890123E");
+    assertThat(fee.path("reference_number").asString()).isEqualTo("1AB34567CD890123E");
     assertThat(fee.path("bank_party_account_number").asString("")).isEmpty();
     assertThat(refund.path("transaction_type").asString()).isEqualTo("T1107");
     assertThat(refund.path("withdrawal").decimalValue()).isEqualByComparingTo("50.00");
@@ -257,7 +285,7 @@ class ErpNextPayPalIT {
     assertThat(refundedFee.path("deposit").decimalValue()).isEqualByComparingTo("1.45");
 
     List<JsonNode> inUsd = transactions(usd);
-    assertThat(inUsd).hasSize(2);
+    assertThat(inUsd).hasSize(3);
     assertThat(inUsd)
         .allSatisfy(row -> {
           assertThat(row.path("docstatus").asInt()).isEqualTo(1);
@@ -265,6 +293,8 @@ class ErpNextPayPalIT {
         });
     assertThat(inUsd.get(0).path("deposit").decimalValue()).isEqualByComparingTo("20.00");
     assertThat(inUsd.get(1).path("withdrawal").decimalValue()).isEqualByComparingTo("1.10");
+    assertThat(inUsd.get(2).path("transaction_type").asString()).isEqualTo("T0500");
+    assertThat(inUsd.get(2).path("withdrawal").decimalValue()).isEqualByComparingTo("8.00");
     assertThat(transactions(gbp)).isEmpty();
   }
 }

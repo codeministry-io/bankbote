@@ -30,7 +30,7 @@ GERMAN_LINKS = [
 	("Quelltext", REPOSITORY),
 	("Dokumentation", f"{REPOSITORY}/blob/main/docs/app.md"),
 	("Fehler melden", f"{REPOSITORY}/issues"),
-	("Haftungsausschluss", f"{REPOSITORY}#haftungsausschluss"),
+	("Haftungsausschluss", f"{REPOSITORY}#disclaimer"),
 	("encircle360.com", "https://encircle360.com/?ref=bankbote"),
 ]
 
@@ -126,7 +126,7 @@ class AboutBlockTest(TestCase):
 			if path[0] in {"blob", "tree"}:
 				with self.subTest(link=text):
 					self.assertTrue((REPOSITORY_ROOT / path[2]).exists())
-		self.assertIn("## Haftungsausschluss", (REPOSITORY_ROOT / "README.md").read_text(encoding="utf-8"))
+		self.assertIn("## Disclaimer", (REPOSITORY_ROOT / "README.md").read_text(encoding="utf-8"))
 
 	def test_every_link_opens_in_a_new_tab_without_telling_where_it_came_from(self):
 		for text, attributes in self.parsed.links:

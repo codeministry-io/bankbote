@@ -1,0 +1,145 @@
+import dataclasses
+import json
+
+import frappe
+from frappe import _
+from frappe.model.document import Document
+
+from bankbote.reconciliation import facts, settings
+
+DOCTYPE = "Reconciliation Settings"
+ACCOUNT_VALUES = (
+	"company",
+	"is_group",
+	"disabled",
+	"account_type",
+	"root_type",
+	"account_number",
+	"account_currency",
+)
+
+
+class ReconciliationSettings(Document):
+	# begin: auto-generated types
+	# This code is auto-generated. Do not modify anything in this block.
+
+	from typing import TYPE_CHECKING
+
+	if TYPE_CHECKING:
+		from frappe.types import DF
+
+		from bankbote.bankbote_reconciliation.doctype.reconciliation_discount_account.reconciliation_discount_account import (
+			ReconciliationDiscountAccount,
+		)
+
+		cash_accounting: DF.Check
+		company: DF.Link
+		discount_accounts: DF.Table[ReconciliationDiscountAccount]
+		enabled: DF.Check
+		fee_account: DF.Link | None
+		purchase_invoice_pattern: DF.Data | None
+		sales_invoice_pattern: DF.Data | None
+		transfer_window_days: DF.Int
+		transit_account: DF.Link | None
+	# end: auto-generated types
+
+	def validate(self):
+		# Frappe puts the company back to the name after this method, so the rules must see that one.
+		if not self.is_new():
+			self.company = self.name
+		try:
+			self.transfer_window_days = settings.transfer_window_days(
+				_whole_number(self.transfer_window_days)
+			)
+			if self.transit_account:
+				settings.check_transit_account(_account(self.transit_account), self.company)
+			if self.fee_account:
+				settings.check_fee_account(_account(self.fee_account), self.company)
+			self.sales_invoice_pattern = settings.invoice_pattern(
+				self.sales_invoice_pattern, settings.SALES_PATTERN_INVALID
+			)
+			self.purchase_invoice_pattern = settings.invoice_pattern(
+				self.purchase_invoice_pattern, settings.PURCHASE_PATTERN_INVALID
+			)
+			rows = self._discount_rows()
+			currency = frappe.get_cached_value("Company", self.company, "default_currency")
+			settings.discount_accounts(rows, self.company, currency)
+		except settings.Refused as refused:
+			frappe.throw(_(refused.message).format(*refused.arguments))
+		for message, arguments in settings.discount_warnings(rows):
+			frappe.msgprint(_(message).format(*arguments), indicator="orange", alert=True)
+
+	def _discount_rows(self) -> list[settings.DiscountRow]:
+		"""The rows of the table for the rules, without the accounts a row does not use: the form hides them, so a
+		value left in one must not count."""
+		rows = []
+		for row in self.discount_accounts:
+			if row.match_by == facts.BY_TAX_ACCOUNT:
+				row.item_account = None
+			elif row.match_by == facts.BY_ACCOUNT_WITHOUT_TAX:
+				row.tax_account = None
+			if row.use_item_account:
+				row.discount_account = None
+			rows.append(
+				settings.DiscountRow(
+					number=row.idx,
+					side=row.side or "",
+					match_by=row.match_by or "",
+					tax_account=_account(row.tax_account) if row.tax_account else None,
+					item_account=_account(row.item_account) if row.item_account else None,
+					discount_account=_account(row.discount_account) if row.discount_account else None,
+					use_item_account=bool(row.use_item_account),
+				)
+			)
+		return rows
+
+
+@frappe.whitelist(methods=["POST"])
+def propose_discount_accounts(company: str, existing: str = "[]") -> dict:
+	"""The rows "Propose discount accounts" would add to the table of the company, which already holds the
+	(side, account) pairs in ``existing``, and the discount accounts its chart lacks. Nothing is written."""
+	frappe.has_permission(DOCTYPE, "write", throw=True)
+	frappe.has_permission("Company", "read", doc=company, throw=True)
+	pairs = [(str(side), str(account)) for side, account in json.loads(existing or "[]")]
+	accounts = [
+		settings.ChartAccount(
+			name=account.name,
+			number=account.account_number or "",
+			parent=account.parent_account or "",
+			is_group=bool(account.is_group),
+			disabled=bool(account.disabled),
+		)
+		for account in frappe.get_all(
+			"Account",
+			filters={"company": company},
+			fields=["name", "account_number", "parent_account", "is_group", "disabled"],
+		)
+	]
+	chart = frappe.db.get_value("Company", company, "chart_of_accounts") or ""
+	proposal = settings.propose(chart, accounts, pairs)
+	return {
+		"chart": proposal.chart,
+		"rows": [dataclasses.asdict(row) for row in proposal.rows],
+		"missing": [dataclasses.asdict(item) for item in proposal.missing],
+	}
+
+
+def _whole_number(value: object) -> object:
+	"""A request through the REST API may send the window as text; the form sends a number."""
+	if isinstance(value, str) and value.strip().isdecimal():
+		return int(value)
+	return value
+
+
+def _account(name: str) -> settings.Account:
+	values = frappe.db.get_value("Account", name, ACCOUNT_VALUES, as_dict=True)
+	return settings.Account(
+		name=name,
+		company=values.company,
+		is_group=bool(values.is_group),
+		disabled=bool(values.disabled),
+		account_type=values.account_type,
+		root_type=values.root_type,
+		account_number=values.account_number or "",
+		account_currency=values.account_currency or "",
+	)
