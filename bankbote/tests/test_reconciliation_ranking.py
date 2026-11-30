@@ -6,7 +6,7 @@ from datetime import date, timedelta
 from decimal import Decimal
 from unittest import TestCase
 
-from bankbote.reconciliation import ranking
+from bankbote.reconciliation import facts, ranking
 from bankbote.reconciliation.facts import UNKNOWN, Settings
 from bankbote.reconciliation.ranking import Candidate, reason
 from bankbote.tests import discount_data as d
@@ -82,7 +82,7 @@ class ReasonTest(TestCase):
 				names = {name for _, name, _, _ in string.Formatter().parse(template) if name}
 				self.assertTrue(all(name.isidentifier() for name in names))
 		self.assertLessEqual(set(ranking.TIERS), set(ranking.TEMPLATES))
-		self.assertEqual(set(ranking.TIERS.values()), {1, 2, 3, 4, 5})
+		self.assertEqual(set(ranking.TIERS.values()), {1, 2, 3, 4, 5, 6, 7})
 		self.assertEqual(ranking.TEXTS, tuple(ranking.TEMPLATES.values()))
 
 
@@ -109,7 +109,7 @@ class InvoiceCandidatesTest(TestCase):
 			(candidate.kind, candidate.doctype, candidate.name, candidate.amount, candidate.party),
 			("invoice", "Sales Invoice", "RE-2027-0003", Decimal(1190), "10001"),
 		)
-		self.assertEqual(candidate.key, (False, True, True, True, True))
+		self.assertEqual(candidate.key, (False, True, True, True, False, False, True))
 
 	def test_compares_the_unallocated_amount_of_a_partly_reconciled_row(self):
 		row = data.row(unallocated=595.0, description="")
@@ -288,7 +288,7 @@ class DiscountReasonTest(TestCase):
 				"The amount equals the outstanding amount less the early payment discount until {date}.",
 			),
 		)
-		self.assertEqual(candidate.key, (False, True, True, True, True))
+		self.assertEqual(candidate.key, (False, True, True, True, False, False, True))
 
 	def test_ranks_like_the_exact_amount(self):
 		full = data.sales_invoice(name="RE-2027-0009", outstanding=1166.20)
@@ -526,3 +526,198 @@ class StrongOnlyTest(TestCase):
 		self.assertEqual(
 			[item.candidate for item in strong], [item.candidate for item in full if not item.weak]
 		)
+
+
+def names(*entries) -> ranking.NameIndex:
+	"""Parties as (party_type, party, party_name, aliases...)."""
+	return ranking.NameIndex(
+		[facts.PartyNames(entry[0], entry[1], entry[2], tuple(entry[3:])) for entry in entries]
+	)
+
+
+CUSTOMER = ("Customer", "10001", "Example Customer")
+PERSON = ("Customer", "10005", "Jana Beispielfrau")
+
+
+class NameWordsTest(TestCase):
+	def test_case_umlauts_diacritics_punctuation_and_order_do_not_count(self):
+		self.assertEqual(
+			ranking.name_words("Müller-Lüdenscheidt, Jürgen"),
+			ranking.name_words("JUERGEN MUELLER LUEDENSCHEIDT"),
+		)
+		self.assertEqual(ranking.name_words("Strauß"), ranking.name_words("STRAUSS"))
+		self.assertEqual(ranking.name_words("Café Élan"), ranking.name_words("cafe elan"))
+
+	def test_legal_forms_titles_and_filler_words_are_dropped(self):
+		for text in (
+			"Beispiel Bau GmbH & Co. KG",
+			"Beispiel Bau UG (haftungsbeschränkt)",
+			"Beispiel Bau e.K.",
+			"Firma Beispiel und Bau Ltd.",
+			"Herr Dr. Beispiel Bau",
+		):
+			with self.subTest(text=text):
+				self.assertEqual(ranking.name_words(text), frozenset({"beispiel", "bau"}))
+		self.assertEqual(ranking.name_words("GmbH"), frozenset())
+
+	def test_the_words_as_written_for_the_page_to_mark(self):
+		self.assertEqual(
+			ranking.written_words("Beispielfrau, Jana", {"jana", "beispielfrau"}), ["Beispielfrau", "Jana"]
+		)
+
+
+class NameMatchTest(TestCase):
+	def match(self, counterparty, *party_names):
+		return ranking.match_name(counterparty, party_names)
+
+	def test_the_same_words_in_any_order(self):
+		found = self.match("BEISPIELFRAU, JANA", "Jana Beispielfrau")
+		self.assertEqual((found.code, found.words), ("name_matches", ("BEISPIELFRAU", "JANA")))
+
+	def test_every_word_of_the_party_in_the_counterparty(self):
+		self.assertEqual(
+			self.match("Jana Beispielfrau Lohn 11/2027", "Jana Beispielfrau").code,
+			"party_name_in_counterparty",
+		)
+
+	def test_every_word_of_the_counterparty_in_the_party(self):
+		self.assertEqual(
+			self.match("Beispiel Bau", "Beispiel Bau und Sanierung GmbH").code, "counterparty_name_in_party"
+		)
+
+	def test_a_company_with_and_without_its_legal_form(self):
+		self.assertEqual(self.match("BEISPIEL BAU GMBH", "Beispiel Bau").code, "name_matches")
+
+	def test_an_umlaut_spelled_out(self):
+		self.assertEqual(self.match("MUELLER JUERGEN", "Jürgen Müller").code, "name_matches")
+
+	def test_an_initial_is_weaker(self):
+		found = self.match("J. Beispielfrau", "Jana Beispielfrau")
+		self.assertEqual((found.code, found.words), ("name_with_initial", ("J", "Beispielfrau")))
+		self.assertIsNone(self.match("K. Beispielfrau", "Jana Beispielfrau"))
+
+	def test_the_best_of_several_names_counts(self):
+		self.assertEqual(
+			self.match("Jana Beispielfrau", "Jana Beispielfrau", "J. Beispielfrau").code, "name_matches"
+		)
+		self.assertEqual(
+			self.match("Jana Beispielfrau", "J. Beispielfrau", "Jana Beispielfrau").code, "name_matches"
+		)
+
+	def test_an_alias_counts_like_the_name(self):
+		self.assertEqual(
+			self.match("BEISPIEL ONLINE", "Example Customer", "Beispiel Online").code, "name_matches"
+		)
+
+	def test_no_partial_words_no_similarity_and_no_short_word_alone(self):
+		for counterparty, party in (
+			("Beispielfrauen", "Jana Beispielfrau"),
+			("Beispielfra Jana", "Jana Beispielfrau"),
+			("AB", "AB Handel"),
+			("", "Jana Beispielfrau"),
+			("GmbH", "Beispiel GmbH"),
+		):
+			with self.subTest(counterparty=counterparty):
+				self.assertIsNone(self.match(counterparty, party))
+
+
+class NameReasonTest(TestCase):
+	def ranked(self, row, invoices, index):
+		return ranking.candidates(
+			row, invoices=invoices, vouchers=[], parties=(), settings=Settings(), names=index
+		)
+
+	def test_a_name_alone_is_a_weak_candidate_below_the_iban_and_above_the_date(self):
+		self.assertLess(ranking.TIERS["party_iban"], ranking.TIERS["name_matches"])
+		self.assertLess(ranking.TIERS["name_matches"], ranking.TIERS["name_with_initial"])
+		self.assertLess(ranking.TIERS["name_with_initial"], ranking.TIERS["within_payment_terms"])
+		row = data.row(
+			description="Payment",
+			counterparty_name="Customer, Example",
+			counterparty_iban=UNKNOWN,
+			unallocated=7.0,
+		)
+		(item,) = self.ranked(row, [data.sales_invoice()], names(CUSTOMER))
+		self.assertEqual(codes(item.candidate), ["name_matches", "within_payment_terms"])
+		self.assertTrue(item.weak)
+		self.assertEqual(item.candidate.name_words, ("Customer", "Example"))
+
+	def test_a_name_and_the_amount_lead_over_the_amount_alone(self):
+		row = data.row(description="Payment", counterparty_name="EXAMPLE CUSTOMER", counterparty_iban=UNKNOWN)
+		other = data.sales_invoice(name="RE-2027-0009", party="10009", party_name="Other Party")
+		ranked = self.ranked(
+			row, [other, data.sales_invoice()], names(CUSTOMER, ("Customer", "10009", "Other Party"))
+		)
+		self.assertEqual(
+			[(item.candidate.name, item.rank, item.unique) for item in ranked],
+			[("RE-2027-0003", 1, True), ("RE-2027-0009", 2, True)],
+		)
+		self.assertEqual(codes(ranked[0].candidate)[:2], ["amount_equals_outstanding", "name_matches"])
+
+	def test_a_name_of_several_parties_is_no_evidence_but_a_note(self):
+		index = names(CUSTOMER, ("Supplier", "70009", "Example Customer"))
+		row = data.row(
+			description="Payment",
+			counterparty_name="Example Customer",
+			counterparty_iban=UNKNOWN,
+			unallocated=7.0,
+		)
+		self.assertEqual(self.ranked(row, [data.sales_invoice()], index), ())
+		(note,) = ranking.notes(row, (), index)
+		self.assertEqual(note.code, "name_of_several_parties")
+		self.assertEqual(
+			dict(note.params),
+			{"name": "Example Customer", "parties": "Example Customer (10001), Example Customer (70009)"},
+		)
+		self.assertEqual(ranking.notes(row, (), names(CUSTOMER)), ())
+
+	def test_the_party_that_fits_best_wins_over_one_that_fits_less(self):
+		index = names(("Customer", "1", "Example"), ("Customer", "2", "Example Services"))
+		row = data.row(counterparty_name="Example Services GmbH", counterparty_iban=UNKNOWN)
+		self.assertEqual(set(index.fits(row)), {("Customer", "2")})
+		self.assertEqual(ranking.notes(row, (), index), ())
+
+	def test_a_party_that_shares_a_word_but_does_not_fit_is_left_out(self):
+		index = names(("Customer", "3", "Example Trading"))
+		self.assertEqual(index.fits(data.row(counterparty_name="Example Services")), {})
+
+	def test_without_a_name_on_the_row_nothing(self):
+		for name in (UNKNOWN, ""):
+			with self.subTest(name=name):
+				self.assertEqual(names(CUSTOMER).fits(data.row(counterparty_name=name)), {})
+
+	def test_vouchers_get_the_name_reason_too(self):
+		row = data.row(description="x", counterparty_name="Example Customer", counterparty_iban=UNKNOWN)
+		ranked = ranking.candidates(
+			row,
+			invoices=[],
+			vouchers=[data.payment(amount=5.0)],
+			parties=(),
+			settings=Settings(),
+			names=names(CUSTOMER),
+		)
+		self.assertEqual(codes(ranked[0].candidate), ["name_matches"])
+
+	def test_the_index_pool_brings_the_invoices_of_the_party_the_name_fits(self):
+		row = data.row(
+			description="x", counterparty_name="Example Customer", counterparty_iban=UNKNOWN, unallocated=7.0
+		)
+		invoices = [
+			data.sales_invoice(),
+			data.sales_invoice(name="RE-2027-0100", party="10100", party_name="Nobody"),
+		]
+		index = ranking.InvoiceIndex(invoices, Settings())
+		ranked = ranking.candidates(
+			row, invoices=index, vouchers=[], parties=(), settings=Settings(), names=names(CUSTOMER)
+		)
+		self.assertEqual([item.candidate.name for item in ranked], ["RE-2027-0003"])
+		strong = ranking.candidates(
+			row,
+			invoices=index,
+			vouchers=[],
+			parties=(),
+			settings=Settings(),
+			names=names(CUSTOMER),
+			strong_only=True,
+		)
+		self.assertEqual(strong, ())

@@ -987,3 +987,25 @@ class AttachmentsInASiteTest(ReadingCase):
 		for _ in range(5):
 			s.sales_invoice(1190.0)
 		self.assertEqual(queries(one), few)
+
+
+class NamesInASiteTest(ReadingCase):
+	def test_the_name_and_the_alias_of_a_party_are_evidence(self):
+		invoice = s.sales_invoice(300.0)
+		name = s.bank_row(self.site.giro, 120.0, description="Payment", name="TESTKUNDE, BANKBOTE")
+		detail = self.detail(name)
+		self.assertEqual(candidates(detail), [(invoice, ["name_matches", "within_payment_terms"])])
+		self.assertEqual(detail["candidates"][0]["name_words"], ["TESTKUNDE", "BANKBOTE"])
+		self.assertTrue(detail["candidates"][0]["weak"])
+		frappe.db.set_value("Customer", s.CUSTOMER, "alias", "Beispiel Online")
+		other = s.bank_row(self.site.giro, 120.0, description="Payment", name="BEISPIEL ONLINE GMBH")
+		self.assertEqual(candidates(self.detail(other))[0][1][0], "name_matches")
+
+	def test_a_name_with_the_amount_puts_the_row_into_candidate_found(self):
+		invoice = s.sales_invoice(300.0)
+		s.sales_invoice(300.0, customer=s.OTHER_CUSTOMER)
+		name = s.bank_row(self.site.giro, 300.0, description="Payment", name="Bankbote Testkunde")
+		first = self.detail(name)["candidates"][0]
+		self.assertEqual((first["name"], first["unique"]), (invoice, True))
+		(row,) = self.rows(group="candidate_found")["rows"]
+		self.assertEqual(row["name"], name)

@@ -313,6 +313,17 @@ class PartyBankAccount:
 
 
 @dataclass(frozen=True)
+class PartyNames:
+	"""The names a customer or supplier goes by: its name and the aliases ERPNext keeps for it (the field Alias
+	of Customer and Supplier)."""
+
+	party_type: str
+	party: str
+	party_name: str
+	aliases: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
 class DiscountAccount:
 	"""A row of the discount accounts of the Reconciliation Settings: for the ``side``, invoices whose tax row
 	books on ``tax_account``, or invoice lines without tax on ``item_account``, have the net part of their early
