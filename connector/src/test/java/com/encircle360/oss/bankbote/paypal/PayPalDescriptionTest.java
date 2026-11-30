@@ -184,7 +184,7 @@ class PayPalDescriptionTest {
         .isEqualTo(
             String.join(
                 "\n",
-                "Express Checkout payment",
+                "Express Checkout payment (credit, money in)",
                 "Example order 42",
                 "Please ship fast",
                 "Item: 2 x Example mug (MUG-1) - Large blue mug",
@@ -217,14 +217,38 @@ class PayPalDescriptionTest {
 
   @Test
   void aRecordWithNothingButItsCodeSaysWhatItIsAndWhichRecordItIs() {
-    assertThat(detail("T0801").gross()).isEqualTo("Debit card cash back bonus\nPayPal " + ID);
+    assertThat(detail("T0801").gross())
+        .isEqualTo("Debit card cash back bonus (credit, money in)\nPayPal " + ID);
+  }
+
+  @Test
+  void theFirstLineSaysWhetherMoneyCameInOrWentOutAsPayPalReportsIt() {
+    Detail credit = detail("T0500").info("transaction_amount", money("EUR", "12.00"));
+    Detail debit = detail("T0500").info("transaction_amount", money("EUR", "-12.00"));
+    Detail zero = detail("T0500").info("transaction_amount", money("EUR", "0.00"));
+    Detail unknown = detail("T1199").info("transaction_amount", money("EUR", "-12.00"));
+    Detail debitWithFee =
+        detail("T0500")
+            .info("transaction_amount", money("EUR", "-12.00"))
+            .info("fee_amount", money("EUR", "-0.30"));
+
+    assertThat(credit.gross())
+        .isEqualTo("General PayPal debit card transaction (credit, money in)\nPayPal " + ID);
+    assertThat(debit.gross())
+        .isEqualTo("General PayPal debit card transaction (debit, money out)\nPayPal " + ID);
+    assertThat(zero.gross()).isEqualTo("General PayPal debit card transaction\nPayPal " + ID);
+    assertThat(unknown.gross()).isEqualTo("PayPal " + ID);
+    assertThat(PayPalDescription.fee(debitWithFee.record()))
+        .isEqualTo("General PayPal debit card transaction\nPayPal fee " + ID);
+    assertThat(PayPalEventCodes.name("T0500")).contains("General PayPal debit card transaction");
   }
 
   @Test
   void aCodeThatPayPalsPageDoesNotListHasNoNameLine() {
     assertThat(detail("T1199").info("transaction_subject", "Example").gross())
         .isEqualTo("Example\nPayPal " + ID);
-    assertThat(detail("t0006").gross()).isEqualTo("Express Checkout payment\nPayPal " + ID);
+    assertThat(detail("t0006").gross())
+        .isEqualTo("Express Checkout payment (credit, money in)\nPayPal " + ID);
   }
 
   @Test
@@ -240,14 +264,16 @@ class PayPalDescriptionTest {
                 .info("shipping_tax_amount", "2.00")
                 .gross())
         .isEqualTo(
-            "Express Checkout payment\nDiscount: 300 JPY\nInsurance: 1.50 EUR\nPayPal " + ID);
+            "Express Checkout payment (credit, money in)\nDiscount: 300 JPY\nInsurance: 1.50 EUR\nPayPal "
+                + ID);
     assertThat(
             detail("T0006")
                 .info("tip_amount", money("EUR", "2.00"))
                 .info("other_amount", money("EUR", "-0.50"))
                 .gross())
         .isEqualTo(
-            "Express Checkout payment\nTip: 2.00 EUR\nOther amount: -0.50 EUR\nPayPal " + ID);
+            "Express Checkout payment (credit, money in)\nTip: 2.00 EUR\nOther amount: -0.50 EUR\nPayPal "
+                + ID);
   }
 
   @Test
@@ -276,17 +302,17 @@ class PayPalDescriptionTest {
 
     assertThat(description.split("\n"))
         .containsExactly(
-            "Express Checkout payment",
+            "Express Checkout payment (credit, money in)",
             "Item: Kaffeebecher groß",
             "Item: " + "a".repeat(193) + "…",
             "Item: Example spoon (<b>) - " + "d".repeat(171) + "…",
             "PayPal " + ID);
     assertThat(payment().part("cart_info", Map.of("item_details", "none")).gross())
-        .isEqualTo("Express Checkout payment\nPayPal " + ID);
+        .isEqualTo("Express Checkout payment (credit, money in)\nPayPal " + ID);
     assertThat(payment().part("cart_info", "none").gross())
-        .isEqualTo("Express Checkout payment\nPayPal " + ID);
+        .isEqualTo("Express Checkout payment (credit, money in)\nPayPal " + ID);
     assertThat(payment().part("cart_info", Map.of()).gross())
-        .isEqualTo("Express Checkout payment\nPayPal " + ID);
+        .isEqualTo("Express Checkout payment (credit, money in)\nPayPal " + ID);
   }
 
   @Test
@@ -302,7 +328,7 @@ class PayPalDescriptionTest {
 
     assertThat(record.gross().split("\n"))
         .containsExactly(
-            "Express Checkout payment",
+            "Express Checkout payment (credit, money in)",
             "Item: 3 x Item a",
             "Item: Item b",
             "Item: 2.5 x Item c",
@@ -337,7 +363,7 @@ class PayPalDescriptionTest {
 
     assertThat(six.gross().split("\n"))
         .containsExactly(
-            "Express Checkout payment",
+            "Express Checkout payment (credit, money in)",
             "Item: Item one",
             "Item: Item two",
             "Item: Item three",
@@ -397,7 +423,7 @@ class PayPalDescriptionTest {
 
     assertThat(description)
         .isEqualTo(
-            "General PayPal debit card transaction\nExample Shop GmbH\nInvoice: INV-1\n"
+            "General PayPal debit card transaction (credit, money in)\nExample Shop GmbH\nInvoice: INV-1\n"
                 + "Address: Examplestreet 1, Example City\nPayPal "
                 + ID);
   }
@@ -438,7 +464,7 @@ class PayPalDescriptionTest {
                 .part("payer_info", Map.of("country_code", "C2"))
                 .part("shipping_info", Map.of("method", "Express"))
                 .gross())
-        .isEqualTo("Express Checkout payment\nAddress: C2\nPayPal " + ID);
+        .isEqualTo("Express Checkout payment (credit, money in)\nAddress: C2\nPayPal " + ID);
   }
 
   @Test
@@ -495,7 +521,7 @@ class PayPalDescriptionTest {
 
     assertThat(description.split("\n"))
         .containsExactly(
-            "Express Checkout payment",
+            "Express Checkout payment (credit, money in)",
             "Bestellung (Größe L) *Eilt*",
             "Item: Tasse [groß] (rot) (T/1*) - Ø 8 cm / 300 ml, invoice RE/2026/0042-1",
             "E-mail: no address",
@@ -516,7 +542,7 @@ class PayPalDescriptionTest {
                 .part("auction_info", Map.of("auction_buyer_id", "buyer-1"))
                 .gross())
         .isEqualTo(
-            "Express Checkout payment\nInstrument: Debit Card\nStore: terminal T-1\n"
+            "Express Checkout payment (credit, money in)\nInstrument: Debit Card\nStore: terminal T-1\n"
                 + "Auction: buyer buyer-1\nPayPal "
                 + ID);
   }
@@ -530,7 +556,7 @@ class PayPalDescriptionTest {
                 .info("paypal_reference_id_type", "TXN")
                 .gross())
         .isEqualTo(
-            "Reversal of general account hold\nPayPal reference TXN 2CD34567EF890123G\nPayPal "
+            "Reversal of general account hold (credit, money in)\nPayPal reference TXN 2CD34567EF890123G\nPayPal "
                 + ID);
     assertThat(detail("T0003").info("paypal_reference_id", "I-EXAMPLE12345678901").gross())
         .contains("\nPayPal reference I-EXAMPLE12345678901\n");
@@ -541,9 +567,11 @@ class PayPalDescriptionTest {
                 .gross())
         .contains("\nPayPal reference B-EXAMPLE1\n");
     assertThat(detail("T0006").info("paypal_reference_id", ID).gross())
-        .isEqualTo("Express Checkout payment\nPayPal " + ID);
+        .isEqualTo("Express Checkout payment (credit, money in)\nPayPal " + ID);
     assertThat(detail("T0006").info("paypal_reference_id", "two words").gross())
-        .isEqualTo("Express Checkout payment\nPayPal reference two words\nPayPal " + ID);
+        .isEqualTo(
+            "Express Checkout payment (credit, money in)\nPayPal reference two words\nPayPal "
+                + ID);
   }
 
   @Test
@@ -568,13 +596,13 @@ class PayPalDescriptionTest {
 
     assertThat(PayPalDescription.gross(deposit, related))
         .isEqualTo(
-            "Bank deposit to PayPal account\nBank reference: 1234567890123\n"
+            "Bank deposit to PayPal account (credit, money in)\nBank reference: 1234567890123\n"
                 + "PayPal reference TXN 2CD34567EF890123G: Preapproved payment from a user for a"
                 + " recurring bill\nPayPal "
                 + ID);
     assertThat(PayPalDescription.gross(toUnnamed, related))
         .isEqualTo(
-            "General currency conversion\nPayPal reference 3CD34567EF890123G\n"
+            "General currency conversion (credit, money in)\nPayPal reference 3CD34567EF890123G\n"
                 + "PayPal 4CD34567EF890123G");
     assertThat(PayPalDescription.fee(deposit))
         .isEqualTo(
@@ -614,7 +642,7 @@ class PayPalDescriptionTest {
 
     assertThat(PayPalDescription.gross(deposit, related))
         .isEqualTo(
-            "Bank deposit to PayPal account\n"
+            "Bank deposit to PayPal account (credit, money in)\n"
                 + "PayPal reference TXN 2CD34567EF890123G: Express Checkout payment\nPayPal "
                 + ID);
     assertThat(PayPalDescription.gross(blankName, related))
@@ -651,7 +679,7 @@ class PayPalDescriptionTest {
         .isEqualTo(
             String.join(
                 "\n",
-                "Bank deposit to PayPal account",
+                "Bank deposit to PayPal account (credit, money in)",
                 "Example subject",
                 "Example note",
                 "Invoice: INV-7",
@@ -696,7 +724,7 @@ class PayPalDescriptionTest {
 
     assertThat(description.split("\n"))
         .containsExactly(
-            "Express Checkout payment",
+            "Express Checkout payment (credit, money in)",
             "Paid PayPal 9ZZ99999ZZ999999Z",
             "one two three four five six",
             "Address: Examplestreet 1, Example City",

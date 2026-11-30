@@ -260,7 +260,7 @@ class ErpNextPayPalIT {
         .isEqualTo(
             String.join(
                 "\n",
-                "Express Checkout payment",
+                "Express Checkout payment (credit, money in)",
                 "Example order 1AB34567CD890123E",
                 "Example note 1AB34567CD890123E",
                 "Item: 2 x Example mug",
