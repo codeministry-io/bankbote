@@ -6,6 +6,9 @@
 		</div>
 		<p v-else-if="!store.list" class="bankbote-empty">{{ __("Loading the bank transactions…") }}</p>
 		<template v-else>
+			<p v-if="store.list.total" class="bankbote-muted bankbote-total">
+				{{ __("{0} bank transactions in this date range", [store.list.total]) }}
+			</p>
 			<p v-for="sentence in store.list.notes" :key="sentence.code" class="bankbote-notice" role="note">
 				{{ sentence_text(sentence) }}
 			</p>
@@ -51,7 +54,9 @@
 						<span class="bankbote-symbol" :title="symbol(row).label" :aria-label="symbol(row).label">
 							{{ symbol(row).sign }}
 						</span>
-						<span class="bankbote-counterparty">{{ fact_text(row.counterparty) }}</span>
+						<span class="bankbote-counterparty" :title="__('Counterparty: {0}', [fact_text(row.counterparty)])">
+							{{ fact_text(row.counterparty) }}
+						</span>
 						<span class="bankbote-text">{{ shortened(text_of(row), 70) }}</span>
 					</li>
 				</ul>
@@ -188,10 +193,12 @@ function is_typing() {
 
 .bankbote-row {
 	display: grid;
-	grid-template-columns: auto 4.75rem 7.5rem 1.25rem minmax(0, 1fr);
+	/* The name has a line of its own under date and amount, so it is never cut to a few letters. */
+	grid-template-columns: auto 5rem minmax(0, 1fr) 1.25rem;
 	grid-template-areas:
-		"mark date amount symbol counterparty"
-		". . text text text";
+		"mark date amount symbol"
+		". name name name"
+		". text text text";
 	gap: 0 var(--margin-xs);
 	align-items: baseline;
 	padding: 3px var(--padding-sm);
@@ -246,11 +253,14 @@ function is_typing() {
 }
 
 .bankbote-counterparty {
-	grid-area: counterparty;
+	grid-area: name;
+	display: -webkit-box;
+	-webkit-line-clamp: 2;
+	-webkit-box-orient: vertical;
 	overflow: hidden;
-	white-space: nowrap;
-	text-overflow: ellipsis;
+	overflow-wrap: anywhere;
 	color: var(--text-color);
+	font-weight: var(--weight-medium);
 }
 
 .bankbote-text {
