@@ -1,13 +1,14 @@
 """Candidates, their reasons and their fixed ranking, without a bench."""
 
 import string
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 from unittest import TestCase
 
 from bankbote.reconciliation import ranking
 from bankbote.reconciliation.facts import UNKNOWN, Settings
 from bankbote.reconciliation.ranking import Candidate, reason
+from bankbote.tests import discount_data as d
 from bankbote.tests import reconciliation_data as data
 
 
@@ -263,3 +264,55 @@ class RankTest(TestCase):
 			[(item.candidate.name, item.rank) for item in ranked],
 			[("ACC-PAY-2027-00005", 1), ("RE-2027-0003", 2), ("RE-2027-0001", 3)],
 		)
+
+
+class DiscountReasonTest(TestCase):
+	"""Worked example 1: 1,190.00 with 2 % until 12 January, paid with 1,166.20."""
+
+	def find(self, row, invoice=None, settings=d.SKR03):
+		return ranking.invoice_candidates(row, [invoice or d.sale_19()], data.PARTIES, settings)
+
+	def test_the_amount_less_the_discount_within_its_period_is_a_reason_of_the_amount_tier(self):
+		(candidate,) = self.find(d.deposit(1166.20))
+		self.assertEqual(
+			codes(candidate),
+			["invoice_number_in_text", "amount_equals_discounted", "party_iban", "within_payment_terms"],
+		)
+		found = candidate.reasons[1]
+		self.assertEqual(
+			(found.tier, found.as_dict()["params"], found.template),
+			(
+				3,
+				{"date": "2027-01-12"},
+				"The amount equals the outstanding amount less the early payment discount until {date}.",
+			),
+		)
+		self.assertEqual(candidate.key, (False, True, True, True, True))
+
+	def test_ranks_like_the_exact_amount(self):
+		full = data.sales_invoice(name="RE-2027-0009", outstanding=1166.20)
+		found = ranking.rank(
+			ranking.invoice_candidates(
+				d.deposit(1166.20, description="thanks"), [d.sale_19(), full], data.PARTIES, d.SKR03
+			)
+		)
+		self.assertEqual(
+			[(item.candidate.name, item.rank) for item in found], [("RE-2027-0003", 1), ("RE-2027-0009", 1)]
+		)
+		self.assertFalse(found[0].unique)
+
+	def test_no_reason_after_the_period_without_a_discount_account_or_for_another_amount(self):
+		cases = (
+			(d.deposit(1166.20, date=d.UNTIL + timedelta(days=1)), d.SKR03),
+			(d.deposit(1166.20), Settings()),
+			(d.deposit(1166.21), d.SKR03),
+			(d.deposit(1190.0), d.SKR03),
+		)
+		for row, settings in cases:
+			with self.subTest(amount=row.unallocated, date=row.date):
+				(candidate,) = self.find(row, settings=settings)
+				self.assertNotIn("amount_equals_discounted", codes(candidate))
+
+	def test_an_invoice_without_a_discount_term_has_none(self):
+		(candidate,) = self.find(d.deposit(1166.20), data.sales_invoice())
+		self.assertEqual(codes(candidate), ["invoice_number_in_text", "party_iban", "within_payment_terms"])

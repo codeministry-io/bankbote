@@ -11,7 +11,7 @@ from pathlib import Path
 from unittest import TestCase
 
 from bankbote import about, bank_transaction_fields, rules
-from bankbote.reconciliation import allocation, provider_contract, ranking, settings, views
+from bankbote.reconciliation import allocation, discount, provider_contract, ranking, settings, views
 
 APP = Path(__file__).resolve().parents[1]
 TRANSLATIONS = APP / "translations" / "de.csv"
@@ -114,7 +114,7 @@ class TranslationsTest(TestCase):
 		self.assertEqual(sorted(texts - self.german.keys()), [])
 
 	def test_every_label_and_sentence_template_of_the_reconciliation(self):
-		texts = set(ranking.TEXTS) | set(allocation.TEXTS) | set(views.TEXTS)
+		texts = set(ranking.TEXTS) | set(allocation.TEXTS) | set(discount.TEXTS) | set(views.TEXTS)
 		self.assertEqual(sorted(texts - self.german.keys()), [])
 
 	def test_the_connections_group_of_the_bank_account(self):
