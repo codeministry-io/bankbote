@@ -146,3 +146,18 @@ class TranslationsTest(TestCase):
 		"""A label left in English reads as untranslated; only words German uses as they are stay."""
 		same = {english for english, german in self.german.items() if english == german}
 		self.assertLessEqual(same, {"IBAN", "Name", "Original", "{0} KB", "{0} MB"})
+
+
+class WordsOfBookkeepingTest(TestCase):
+	"""German words a bookkeeper uses, not literal translations."""
+
+	def test_a_transfer_between_own_accounts_is_an_umbuchung(self):
+		german = translations()
+		self.assertEqual(german["Transfer leg"], "Umbuchung")
+		self.assertEqual(german["Open legs"], "Offene Umbuchungen")
+		self.assertEqual(
+			[english for english, text in german.items() if "Umbuchungsbein" in text or "Beine" in text], []
+		)
+
+	def test_the_print_of_an_own_sales_invoice(self):
+		self.assertEqual(translations()["Print of the sales invoice"], "Druck der Ausgangsrechnung")
