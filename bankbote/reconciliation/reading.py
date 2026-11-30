@@ -22,7 +22,7 @@ from frappe.query_builder.functions import Sum
 from frappe.utils import getdate, strip_html
 
 from bankbote import bank_transaction_fields
-from bankbote.reconciliation import allocation, discount, money, ranking, transfers, views
+from bankbote.reconciliation import allocation, discount, facts, money, ranking, transfers, views
 from bankbote.reconciliation.facts import (
 	BANK_TRANSACTION,
 	BY_TAX_ACCOUNT,
@@ -168,6 +168,7 @@ class Site:
 	_index: ranking.InvoiceIndex | None = None
 	_by_amount: dict | None = None
 	_service_rows: list = field(default_factory=list)
+	names: ranking.NameIndex | None = None
 
 	def index(self) -> ranking.InvoiceIndex:
 		if self._index is None:
@@ -962,7 +963,40 @@ def read_site(company: str, start: date, end: date, *, with_candidates: bool = T
 	)
 	if more:
 		site.notes.append(views.note(views.TOO_MANY_VOUCHERS, limit=str(MAX_VOUCHERS)))
+	site.names = ranking.NameIndex(party_names(site))
 	return site
+
+
+NAME_FIELDS = {"Customer": "customer_name", "Supplier": "supplier_name"}
+
+
+def party_names(site: Site) -> list[facts.PartyNames]:
+	"""The names of the parties of the open invoices and posted vouchers: each one's name and its Alias. One query
+	per kind of party, as the person may read them; a site without the field Alias gives the names alone."""
+	wanted: dict[str, set[str]] = {party_type: set() for party_type in NAME_FIELDS}
+	for invoice in site.invoices:
+		wanted.setdefault(invoice.party_type, set()).add(invoice.party)
+	for found in site.vouchers.values():
+		for voucher in found:
+			if voucher.party_type in NAME_FIELDS and voucher.party:
+				wanted[voucher.party_type].add(voucher.party)
+	found = []
+	for party_type, field_name in NAME_FIELDS.items():
+		names = sorted(wanted[party_type])
+		if not names:
+			continue
+		alias = ["alias"] if frappe.get_meta(party_type).has_field("alias") else []
+		for values in frappe.get_list(
+			party_type,
+			filters={"name": ["in", names]},
+			fields=["name", field_name, *alias],
+			limit_page_length=0,
+		):
+			aliases = tuple(text for text in (values.get("alias") or "",) if text.strip())
+			found.append(
+				facts.PartyNames(party_type, values.name, values[field_name] or values.name, aliases)
+			)
+	return found
 
 
 # ---------------------------------------------------------------------------------------------------------------
@@ -1072,8 +1106,9 @@ def _assess(
 		settings=site.settings,
 		others=findings.candidates,
 		strong_only=strong_only,
+		names=site.names,
 	)
-	return ranked, (*ranking.notes(row, site.parties), *findings.notes)
+	return ranked, (*ranking.notes(row, site.parties, site.names), *findings.notes)
 
 
 def list_rows(
