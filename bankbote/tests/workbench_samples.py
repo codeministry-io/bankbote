@@ -11,7 +11,7 @@ from datetime import date
 from decimal import Decimal
 
 from bankbote.reconciliation import allocation, discount, ranking, transfers, views
-from bankbote.reconciliation.facts import Settings
+from bankbote.reconciliation.facts import PartyNames, Settings
 from bankbote.reconciliation.transfers import Leg
 from bankbote.tests import discount_data
 from bankbote.tests import reconciliation_data as data
@@ -28,6 +28,42 @@ INVOICES = (
 	data.purchase_invoice(),
 	data.purchase_invoice(name="ACC-PINV-2027-00012", bill_no="4712", outstanding=357.0),
 	data.purchase_invoice(name="ACC-PINV-2027-00009", bill_no="4698", outstanding=120.0),
+)
+
+# Parties known by their names only: a name written the other way round, one with an initial, and one name that
+# two parties share.
+NAMES = ranking.NameIndex(
+	(
+		PartyNames("Customer", "10001", "Example Customer"),
+		PartyNames("Supplier", "70002", "Example Supplier"),
+		PartyNames("Customer", "10003", "Jana Beispielfrau"),
+		PartyNames("Customer", "10004", "Jonas Musterberg"),
+		PartyNames("Customer", "10005", "Lena Probe"),
+		PartyNames("Customer", "10006", "Lena Probe"),
+	)
+)
+NAME_INVOICES = (
+	data.sales_invoice(
+		name="RE-2027-0010",
+		party="10003",
+		party_name="Jana Beispielfrau",
+		outstanding=240.0,
+		due_date=date(2027, 1, 30),
+	),
+	data.sales_invoice(
+		name="RE-2027-0011",
+		party="10004",
+		party_name="Jonas Musterberg",
+		outstanding=120.0,
+		due_date=date(2027, 1, 30),
+	),
+	data.sales_invoice(
+		name="RE-2027-0012",
+		party="10005",
+		party_name="Lena Probe",
+		outstanding=80.0,
+		due_date=date(2027, 1, 30),
+	),
 )
 
 ROWS = (
@@ -147,6 +183,46 @@ ROWS = (
 		transaction_id="p-0012",
 		transaction_type="T0006-fee",
 	),
+	data.row(
+		name="ACC-BTN-2027-00013",
+		date=date(2027, 1, 23),
+		deposit=240.0,
+		unallocated=240.0,
+		description="Payment January",
+		counterparty_name="Beispielfrau, Jana",
+		counterparty_iban=data.OTHER_IBAN,
+		transaction_id="b1-r-0013",
+	),
+	data.row(
+		name="ACC-BTN-2027-00014",
+		date=date(2027, 1, 24),
+		deposit=120.0,
+		unallocated=120.0,
+		description="Membership 2027",
+		counterparty_name="J. Musterberg",
+		counterparty_iban=data.OTHER_IBAN,
+		transaction_id="b1-r-0014",
+	),
+	data.row(
+		name="ACC-BTN-2027-00015",
+		date=date(2027, 1, 25),
+		deposit=80.0,
+		unallocated=80.0,
+		description="Course fee",
+		counterparty_name="Lena Probe",
+		counterparty_iban=data.OTHER_IBAN,
+		transaction_id="b1-r-0015",
+	),
+	data.row(
+		name="ACC-BTN-2027-00016",
+		date=date(2027, 1, 26),
+		deposit=99.0,
+		unallocated=99.0,
+		description="Advance",
+		counterparty_name="Jana Beispielfrau",
+		counterparty_iban=data.OTHER_IBAN,
+		transaction_id="b1-r-0016",
+	),
 )
 PROPOSALS = frozenset({"ACC-BTN-2027-00011"})
 ROW_VERSION = "2027-01-31 10:00:00.000000"
@@ -180,13 +256,15 @@ def _ranked(row):
 	found = transfers.find(row, data.ACCOUNTS, ROWS, SETTINGS)
 	ranked = ranking.candidates(
 		row,
-		invoices=INVOICES,
+		invoices=INVOICES + NAME_INVOICES,
 		vouchers=[],
 		parties=data.PARTIES,
 		settings=SETTINGS,
 		others=found.candidates,
+		names=NAMES,
 	)
-	return ranked, found.notes
+	several = NAMES.note(row)
+	return ranked, (*found.notes, *((several,) if several else ()))
 
 
 def _discounted() -> dict:
@@ -255,6 +333,12 @@ def samples() -> dict:
 				views.payment_preview(ROWS[0], allocation.allocate(ROWS[0], INVOICES[1:2]), data.GIRO), passed
 			),
 			"pay_invoice_with_discount": views.shown(_discounted(), passed),
+			**{
+				f"pay:{row.name}": views.shown(
+					views.payment_preview(row, allocation.allocate(row, [invoice]), data.GIRO), passed
+				)
+				for row, invoice in zip(ROWS[-4:], (*NAME_INVOICES, NAME_INVOICES[0]), strict=True)
+			},
 			"bank_fee": views.shown(
 				views.bank_entry_preview(
 					ROWS[-2], data.GIRO, kind="bank_fee", counter_account=SETTINGS.fee_account
