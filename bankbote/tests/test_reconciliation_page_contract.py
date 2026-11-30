@@ -9,7 +9,7 @@ import re
 from pathlib import Path
 from unittest import TestCase
 
-from bankbote.reconciliation import views
+from bankbote.reconciliation import ranking, views
 
 APP = Path(__file__).resolve().parents[1]
 BUNDLE = APP / "public" / "js" / "reconciliation_workbench"
@@ -185,3 +185,48 @@ class MethodTest(TestCase):
 		called = self.called(r'(?:PROVIDER \+ |call_provider\()"(\w+)"')
 		self.assertEqual(sorted(called), ["confirm", "proposals", "reject", "status"])
 		self.assertEqual(sorted(called - whitelisted(PROVIDER_API)), [])
+
+
+def evidence_marks() -> dict[str, dict[str, set[str]]]:
+	"""The table of evidence marks in evidence.js: for each mark, its reason codes and the weaker ones."""
+	source = (BUNDLE / "evidence.js").read_text(encoding="utf-8")
+	table = source[source.index("const MARKS = [") : source.index("];", source.index("const MARKS = ["))]
+	marks = {}
+	for block in re.split(r"\n\t\{", table)[1:]:
+		code = re.search(r'code: "(\w+)"', block)[1]
+		lists = {
+			key: set(re.findall(r'"(\w+)"', value))
+			for key, value in re.findall(r"(\w+): \[([^\]]*)\]", block)
+		}
+		marks[code] = {"reasons": lists.get("reasons", set()), "weaker": lists.get("weaker", set())}
+	return marks
+
+
+class EvidenceTest(TestCase):
+	def test_every_reason_of_a_candidate_lights_exactly_one_mark(self):
+		marks = evidence_marks()
+		for code in ranking.TIERS:
+			with self.subTest(reason=code):
+				self.assertEqual(
+					[mark for mark, value in marks.items() if code in value["reasons"]].__len__(), 1
+				)
+		self.assertEqual(set().union(*(value["reasons"] for value in marks.values())), set(ranking.TIERS))
+
+	def test_the_name_lights_on_every_name_reason_and_an_initial_only_weaker(self):
+		name = evidence_marks()["name"]
+		self.assertEqual(
+			name["reasons"],
+			{
+				ranking.NAME_MATCHES,
+				ranking.PARTY_NAME_IN_COUNTERPARTY,
+				ranking.COUNTERPARTY_NAME_IN_PARTY,
+				ranking.NAME_WITH_INITIAL,
+			},
+		)
+		self.assertEqual(name["weaker"], {ranking.NAME_WITH_INITIAL})
+
+	def test_the_marked_words_of_the_name_are_the_servers_name_words(self):
+		"""The page marks exactly the words the server says matched, never words it finds itself."""
+		facts = (BUNDLE / "components" / "RowFacts.vue").read_text(encoding="utf-8")
+		self.assertIn("candidate.name_words", facts)
+		self.assertIn("name_words", declared("VIEW_KEYS")["candidate"])
