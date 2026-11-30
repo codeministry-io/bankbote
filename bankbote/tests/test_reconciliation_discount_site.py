@@ -249,6 +249,20 @@ class DiscountCase(PostingCase):
 	def outstanding(self, doctype: str, name: str) -> float:
 		return frappe.db.get_value(doctype, name, "outstanding_amount")
 
+	def assert_term_settled(self, doctype: str, name: str, amount: float, *, discounted: float):
+		"""The one term of the invoice is settled: nothing outstanding, paid and discounted adding up to it."""
+		((term, paid, taken, outstanding),) = [
+			(row.payment_term, row.paid_amount, row.discounted_amount, row.outstanding)
+			for row in frappe.get_all(
+				"Payment Schedule",
+				filters={"parent": name, "parenttype": doctype},
+				fields=["payment_term", "paid_amount", "discounted_amount", "outstanding"],
+			)
+		]
+		self.assertTrue(term)
+		self.assertEqual((taken, outstanding), (discounted, 0.0))
+		self.assertAlmostEqual(paid + taken, amount, places=9)
+
 
 class WorkedExamplesTest(DiscountCase):
 	def test_example_1_a_sale_is_paid_less_2_percent_and_the_ledger_shows_discount_and_tax_correction(self):
@@ -296,19 +310,15 @@ class WorkedExamplesTest(DiscountCase):
 		self.assertEqual(frappe.db.get_value("Sales Invoice", invoice, "status"), "Paid")
 		self.assertEqual(self.unallocated(row), 0)
 
-	def test_example_1_leaves_erpnexts_payment_schedule_as_it_was(self):
-		"""ERPNext updates the payment schedule only for references that name a payment term, and the workbench's
-		references name none; with one, it would count only the tax part as discount (docs/reconciliation.md,
-		"What ERPNext shows afterwards")."""
+	def test_example_1_settles_the_term_of_erpnexts_payment_schedule(self):
+		"""The reference names the term, so ERPNext settles it: outstanding 0, paid and discounted adding up to the
+		term. ERPNext counts as discounted only the deduction lines on the invoice's tax accounts, its round-off
+		account and the company's default discount account, so the net part of the discount on the discount
+		account of the rate shows as paid (docs/reconciliation.md, "What ERPNext shows afterwards")."""
 		invoice = self.sale()
 		row = s.bank_row(self.site.giro, 1166.20, iban=data.CUSTOMER_IBAN)
 		self.assert_posted(self.post(row, "pay_invoices", self.pay(row, ("Sales Invoice", invoice))))
-		term = frappe.get_all(
-			"Payment Schedule",
-			filters={"parent": invoice, "parenttype": "Sales Invoice"},
-			fields=["discounted_amount", "paid_amount", "outstanding"],
-		)[0]
-		self.assertEqual((term.discounted_amount, term.paid_amount, term.outstanding), (0, 0, 1190.0))
+		self.assert_term_settled("Sales Invoice", invoice, 1190.0, discounted=3.8)
 		self.assertEqual(self.outstanding("Sales Invoice", invoice), 0)
 
 	def test_example_2_a_purchase_is_paid_less_3_percent(self):
@@ -345,6 +355,7 @@ class WorkedExamplesTest(DiscountCase):
 			),
 		)
 		self.assertEqual(self.outstanding("Purchase Invoice", invoice), 0)
+		self.assert_term_settled("Purchase Invoice", invoice, 1190.0, discounted=5.7)
 
 	def test_example_3_a_sale_with_19_and_7_percent_is_split_by_rate(self):
 		invoice = self.two_rates(500.0, 300.0)
@@ -366,6 +377,7 @@ class WorkedExamplesTest(DiscountCase):
 				]
 			),
 		)
+		self.assert_term_settled("Sales Invoice", invoice, 916.0, discounted=2.32)
 
 	def test_example_4_reverse_charge_corrects_both_tax_rows_and_books_the_net_part_on_the_line(self):
 		"""ERPNext's own split ignores that the row of the tax owed as recipient deducts and books both tax
@@ -388,6 +400,7 @@ class WorkedExamplesTest(DiscountCase):
 			),
 		)
 		self.assertEqual(self.outstanding("Purchase Invoice", invoice), 0)
+		self.assert_term_settled("Purchase Invoice", invoice, 1000.0, discounted=3.8)
 
 	def reverse_charge(self, expense_account: str) -> str:
 		a = self.accounts
@@ -443,6 +456,7 @@ class WorkedExamplesTest(DiscountCase):
 			),
 		)
 		self.assertEqual([self.outstanding("Sales Invoice", name) for name in (first, second)], [0, 0])
+		self.assert_term_settled("Sales Invoice", first, 1190.0, discounted=3.8)
 
 	def test_example_6_the_cent_left_over_goes_to_the_larger_remainder(self):
 		invoice = self.two_rates(8.60, 9.57)
@@ -464,6 +478,7 @@ class WorkedExamplesTest(DiscountCase):
 				]
 			),
 		)
+		self.assert_term_settled("Sales Invoice", invoice, 20.47, discounted=0.04)
 
 
 class TestCasesInASiteTest(DiscountCase):
@@ -582,6 +597,14 @@ class TestCasesInASiteTest(DiscountCase):
 			0,
 		)
 		self.assertEqual(self.unallocated(row), 1166.2)
+		self.assertEqual(
+			frappe.db.get_value(
+				"Payment Schedule",
+				{"parent": invoice, "parenttype": "Sales Invoice"},
+				["paid_amount", "discounted_amount", "outstanding"],
+			),
+			(0.0, 0.0, 1190.0),
+		)
 
 	def test_a_discount_as_an_amount_and_an_invoice_line_without_tax(self):
 		invoice = s.sales_invoice(
