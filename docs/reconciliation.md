@@ -11,7 +11,7 @@ How the candidates are found and ranked, and what the page will render, is in [R
 - **No automation.** No rules, no background job, no scheduled run. It posts only when a person confirms.
 - **No import.** The bank transactions come from the Bankbote Connector or from ERPNext's own import.
 - **No replacement for ERPNext's Payment Reconciliation**, which matches payments and invoices without a bank transaction.
-- **No tax logic.** An expense with input tax is entered in ERPNext as a paid purchase invoice and reconciled afterwards as an existing voucher.
+- **No tax logic, apart from the tax correction of an [early payment discount](#early-payment-discount).** An expense with input tax is entered in ERPNext as a paid purchase invoice and reconciled afterwards as an existing voucher.
 
 ## Opening it
 
@@ -43,6 +43,8 @@ Each company that is reconciled on the page needs one document **Reconciliation 
 | `transfer_window_days` Transfer window in days | Int, 5 | yes | how many days apart the two sides of a transfer between own accounts may be booked and still be shown as a pair |
 | `sales_invoice_pattern` Pattern for sales invoice numbers | Data | no | in the collapsed section "Advanced: invoice numbers": a regular expression (Python syntax) that the number of a sales invoice must match completely before it is looked for in a text, such as `RE-\d{4}-\d{4}` |
 | `purchase_invoice_pattern` Pattern for purchase invoice numbers | Data | no | the same for the supplier invoice number of a purchase invoice, such as `\d{5,}` |
+| `discount_accounts` Discount accounts | Table of Reconciliation Discount Account (*Skonto-Konto*) | no | in the section "Early payment discount", with the button "Propose discount accounts": the account of the net part of a discount per side and tax account, see [Early payment discount](#setting-up-the-discount-accounts) |
+| `cash_accounting` Taxed on payments received (cash accounting) | Check | | no discount is offered for the company |
 
 Without a pattern, the page looks for the number of every open invoice in the text of a bank transaction (the name of a sales invoice, the supplier invoice number of a purchase invoice). A pattern narrows this to numbers of one form: an invoice whose number does not match it is not looked for by its number. How numbers are found in a text is in [Reconciliation: candidates, reasons and view models](reconciliation-matching.md).
 
@@ -57,6 +59,137 @@ The server checks every rule when the settings are saved, also when they come th
 | A pattern, if given, is a valid regular expression | the candidate search compiles it |
 
 The form offers in its account fields only accounts that pass these rules: accounts of the company that are no groups and not disabled; for the transit account none of type Bank or Cash, for the fee account only expense accounts. Changing the company of new settings empties both account fields. Every change is kept in the history of the document (`track_changes`).
+
+## Early payment discount
+
+When a customer pays a sales invoice early and deducts the discount of its payment terms, or the company does so with a purchase invoice, the workbench settles the invoice with the payment and the discount together. It books the net part of the discount on the **discount account of the tax rate** from the settings, not on the one Default Payment Discount Account of the company, and the tax part on the tax account of the invoice. An invoice with 19 % and 7 % has its discount split between the two rates.
+
+**State of this version:** the calculation, the reason of a candidate and the preview with the deduction lines are complete and tested; the settings hold the discount accounts. Posting the Payment Entry with these deduction lines follows with the posting of payments.
+
+**Legal basis.** A discount taken reduces the taxable amount, and supplier and recipient correct the output tax or the input tax for the period in which the reduction occurs (§ 17 (1) sentences 1, 2 and 8 UStG). The administrative guidance requires no corrective document for this (UStAE 17.1 (3) and (3a)), splits the deduction into net amount and tax (UStAE 10.3 (1)) and records the reductions separately by tax rate (§ 22 (2) no. 1 UStG, UStAE 22.2 (2)).
+
+This page describes what the workbench does; it is no tax advice. Whether its treatment fits a company is for the company and its tax adviser to decide, and the cases below that it refuses are refused because their treatment is not settled.
+
+### When a discount is offered
+
+A discount is offered for an invoice only in the plain case, and only when **the amount of the bank transaction is exactly the outstanding amounts of the selected invoices less their discounts**, to the cent. Otherwise the payment is allocated without any discount, and an invoice that stays partly open says why it got none.
+
+- The payment schedule of the invoice has exactly one term with a discount, and no discount was taken on it yet.
+- The **bank date** is on or before the last day of the discount (`discount_date` of the term, which ERPNext computes from the invoice date and the validity of the payment term). The bank date is the date the money left or reached the company's account.
+- Nothing of the invoice is paid, credited or settled yet: its outstanding amount is its total and the outstanding amount of the term.
+- The invoice is in the company currency, its total is not rounded, it carries no cash or non-trade discount and no tax withheld, and each of its tax rows is calculated on the net total and does not count towards the valuation.
+- The settings have a discount account for every tax account (or account without tax) of the invoice, and the company is not marked as taxed on payments received.
+
+### How the discount is computed
+
+1. **Discount *D* of an invoice:** a percentage of the grand total, rounded half up to the cent, or the amount of the term.
+2. **Groups:** the lines of the invoice that carry the same tax rows form a group, keyed by the tax account of their tax row. Lines with two tax rows that cancel each other out (reverse charge, intra-community acquisition: one row adds, the other deducts or has a negative rate) are keyed by the row that deducts. Lines without tax are keyed by their own income or expense account. The gross amount of a group is the net amount of its lines (after any discount on the whole invoice) plus their taxes; the groups add up to the grand total, or the invoice gets no discount.
+3. ***D* is spread over the groups** in proportion to their gross amounts: each part rounded down to the cent, the cents left over to the parts with the largest remainders, on equal remainders to the higher rate and then to the smaller account.
+4. **The parts of all invoices of the payment are added per group**, and only then split: net part *N* = *D* / (1 + rate), rounded to the cent, tax *T* = *D* − *N*. For two rows that cancel out, *N* = *D* and *T* = *N* × rate on each of the two rows. Adding first keeps the tax of the voucher within one cent of its net part times the rate, however many invoices it pays, which is what a VAT return checks per voucher.
+5. **Deduction lines:** the net part on the discount account of the group (or, for reverse charge, on the account of the invoice line), the tax on the tax account of the invoice, the tax of a row that deducts the other way round. One line per account; positive (debit) for a payment received, negative (credit) for a payment made. `discount.deduction_lines` builds them with the company's cost centre for the module that posts the payment.
+
+The workbench builds these lines itself and does not use ERPNext's own split (Accounts Settings "Book tax loss on early payment discount"), which books the net part of every rate on one account, takes the net amount before a discount on the whole invoice (`base_total`), ignores whether a tax row deducts, and takes the original grand total also after a credit note (`erpnext/accounts/doctype/payment_entry/payment_entry.py:3754`, `:3766`, `:3665` and `:1094` at v16.61.0). It works the same whether that setting is ticked or not, and does not change it.
+
+### What it refuses
+
+The preview names the invoice and says why; each sentence ends with what to do, usually to book the discount with a manual voucher.
+
+| Code | When |
+|---|---|
+| `discount_cash_accounting` | the company is marked as taxed on payments received (cash accounting) |
+| `discount_foreign_currency` | the invoice is in another currency than the company |
+| `discount_several_terms` | the payment schedule has more than one term with a discount, such as a staggered discount |
+| `discount_already_taken` | a discount was already taken on the term |
+| `discount_without_date` | the discount term has no last day |
+| `discount_period_ended` | the bank date is after the last day of the discount; the payment is then a partial payment and the rest stays open |
+| `discount_after_credit_note` | a credit note was issued against the invoice |
+| `discount_after_payment` | part of the invoice is already paid or settled, such as by an advance or an earlier partial payment |
+| `discount_instalments` | the invoice is payable in instalments |
+| `discount_rounded_total` | the total of the invoice is rounded |
+| `discount_on_cash_discount` | the invoice carries a discount marked as cash or non-trade discount |
+| `discount_withholding_tax` | tax is withheld on the invoice |
+| `discount_tax_row_kind` | a tax row is not calculated on the net total, or counts towards the valuation |
+| `discount_mixed_taxes` | a line carries tax rows that cannot be split: more than two, two that do not cancel out, one that only deducts, or two rates on one tax account |
+| `discount_lines_do_not_add_up` | the lines and taxes do not add up to the grand total |
+| `discount_too_high` | the discount of the term is not less than the outstanding amount |
+| `discount_no_account` | the settings have no discount account for a tax account (or account without tax) of the invoice |
+| `discount_not_reverse_charge` | a reverse charge discount is to be booked on the account of the invoice line, but that account is none of the accounts for services whose tax the recipient owes (SKR03 3110–3146, SKR04 5910–5946) |
+| `discount_partial_payment` | the amount is less than the outstanding amounts less the discounts |
+| `discount_amount_mismatch` | the amount is more than that but less than the outstanding amounts, or more than them |
+
+Not settled, and therefore refused or not offered: a discount after the period, on a partial payment, after a credit note, and under cash accounting. Whether a payment order on the last day keeps the period when the money arrives a day later is not settled either; the workbench compares the bank date with the last day, without a tolerance. A payment by a third party (a central settlement office) is not handled yet.
+
+### Setting up the discount accounts
+
+The settings have a section **Early payment discount** (*Skonto*) with the table **Discount accounts** (*Skonto-Konten*). Each row says, for one side, which account the net part of the discount goes to:
+
+| Field | What for |
+|---|---|
+| Side | *Granted to customers* (sales invoices) or *Received from suppliers* (purchase invoices) |
+| Applies to | *Tax Account*: invoices whose tax rows book on the tax account of the row; *Account Without Tax*: invoice lines without tax, by their income or expense account |
+| Tax account | the tax account of the invoices, such as output tax 19 %; for reverse charge and intra-community acquisitions the tax the company owes as recipient (the row that deducts) |
+| Rate of the tax account | the rate stored on the tax account, shown to check the row |
+| Account without tax | the income account (granted) or expense account (received) of lines without tax |
+| Book on the account of the invoice line | only for discounts received keyed by the tax owed as recipient: the net part goes back to the expense account of the invoice line |
+| Discount account | the account of the net part; it needs its account number |
+| Note | a note for the bookkeeping |
+
+**Propose discount accounts** fills the table from the company's chart of accounts. It recognises SKR03 and SKR04 by the chart the company was set up with, or else by its tax account 1776 (SKR03) or 3806 (SKR04). It shows the rows it would add before adding them and adds nothing the person has not confirmed; it never changes or replaces a row already in the table. A row is proposed only when both its key account and its discount account exist in the company. The discount accounts the chart lacks are listed with number, name and the group they belong in (next to the discount accounts the chart already has, or else in the group of the revenue or purchase accounts), each with a button that opens a new Account form filled in with them; the workbench creates no account itself. ERPNext's own SKR03 chart has no discount account at all, its SKR04 chart all but 4734 and 5744.
+
+| Side | SKR03: key → discount account | SKR04: key → discount account |
+|---|---|---|
+| Granted | tax 1776 → 8736; 1771 → 8731 | 3806 → 4736; 3801 → 4731 |
+| Granted | tax 1778 → 8748; 1777 → 8746 (taxable EU supplies) | 3808 → 4748; 3807 → 4746 |
+| Granted | without tax 8125 → 8743 (intra-community supply) | 4125 → 4743 |
+| Granted | without tax 8336 → 8742 (service taxable in another EU country) | 4336 → 4742 |
+| Granted | without tax 8337 → 8741; 8335 → 8738 (recipient owes the tax) | 4337 → 4741; 4335 → 4738 |
+| Granted | without tax 8290 → 8734 (0 %) | 4290 → 4734 |
+| Received | tax 1576 → 3736; 1571 → 3731 | 1406 → 5736; 1401 → 5731 |
+| Received | tax 1774 → 3748; 1772 → 3746 (intra-community acquisition) | 3804 → 5748; 3802 → 5746 |
+| Received | tax 1787 → the account of the invoice line (reverse charge) | 3837 → the account of the invoice line |
+
+A company that keeps discounts on raw materials apart from those on goods changes the discount account of the row rather than adding a second one: the table tells discounts apart by tax account only. In other charts, the table is filled in by hand.
+
+The server checks the table when the settings are saved and says what is wrong and what to do:
+
+| Rule | Why |
+|---|---|
+| Every account belongs to the company, is no group and is not disabled | as for the other accounts of the settings |
+| A tax account is a balance sheet account (Asset or Liability) and no bank, cash, receivable or payable account | it is the account a tax row of an invoice books on; ERPNext's SKR04 chart gives some of them (3802, 3807, 3808, 3837, 1407) no account type Tax |
+| An account without tax is an income account for discounts granted and an expense account for discounts received | |
+| A discount account is an income or expense account and no tax, bank, cash, receivable or payable account | |
+| A discount account carries its account number | a VAT return that assigns accounts to its boxes by number cannot see an account without one |
+| A discount account is kept in the company currency | a Payment Entry books its deductions only in the company currency (`payment_entry.py:1908`) |
+| Booking on the account of the invoice line is only for discounts received, keyed by a tax account | it serves reverse charge purchases only |
+| One row per side and account | |
+
+A discount account whose number stands for no single tax rate (8730, 4730, 8745, 4745, 3744, 3745, 3151, 3154, 5951, 5954) is saved with a warning: a VAT return that assigns accounts by number may hold the return until the amount is on an account for one rate.
+
+**Taxed on payments received (cash accounting):** tick it for a company that pays VAT on the payments it receives. The workbench then offers no discount, since its treatment under cash accounting is not settled.
+
+### Worked examples
+
+SKR03, the discount accounts as proposed, the bank date within the period. Bank 1200, receivables 1400, payables 1600.
+
+| Example | Invoice | Bank | Deduction lines |
+|---|---|---|---|
+| 1 | sales, 1,000.00 + 19 % = 1,190.00, 2 % | 1,166.20 received | 8736 debit 20.00, 1776 debit 3.80 |
+| 2 | purchase, 1,190.00 at 19 %, 3 % | 1,154.30 paid | 3736 credit 30.00, 1576 credit 5.70 |
+| 3 | sales, 595.00 at 19 % and 321.00 at 7 % = 916.00, 2 % (*D* 18.32: 11.90 and 6.42) | 897.68 received | 8736 debit 10.00, 1776 debit 1.90, 8731 debit 6.00, 1771 debit 0.42 |
+| 4 | purchase of construction work, reverse charge, line on 3120, 1,000.00, rows 1577 adds and 1787 deducts 190.00, 2 % | 980.00 paid | 3120 credit 20.00, 1577 credit 3.80, 1787 debit 3.80 |
+| 5 | two sales invoices, 1,190.00 with 2 % and 595.00 without a discount | 1,761.20 received | 8736 debit 20.00, 1776 debit 3.80 |
+| 6 | sales, 10.23 at 19 % and 10.24 at 7 % = 20.47, 2 % (*D* 0.41: 0.20 and 0.21, the cent to the larger remainder) | 20.06 received | 8736 debit 0.17, 1776 debit 0.03, 8731 debit 0.20, 1771 debit 0.01 |
+
+In each, the party's account is credited (received) or debited (paid) with the full outstanding amount, the invoice is fully paid, and the tax of each rate is within a cent of its net part times the rate. Paid after the period, example 1 is a partial payment of 1,166.20 with 23.80 left open; paid with 583.10, it is a partial payment without discount; with a credit note of 119.00 against the invoice and 1,047.20 paid, it gets no discount.
+
+### What ERPNext shows afterwards
+
+When the Payment Entry is submitted, ERPNext works out for the payment schedule of the invoice how much of it was discount. It counts as discount only deduction lines on the company's Default Payment Discount Account, its round-off account and the tax accounts of the invoice (`payment_entry.py:1107-1108`). The net part on a discount account per rate is not counted. So, in example 1:
+
+- the **payment schedule** of the invoice shows a *Discounted Amount* of 3.80 instead of 23.80, and a *Paid Amount* of 1,186.20 instead of 1,166.20;
+- the report **Accounts Receivable** (or Payable) shows the same split between paid and discounted.
+
+The outstanding amount (0), the general ledger and the tax are right; only this split is off. When the discount account of the most common rate is also the company's Default Payment Discount Account, the invoices of that rate show the split correctly.
 
 ## Permissions
 
@@ -318,10 +451,11 @@ Steps 4 to 6 run in a savepoint: a refusal or an error rolls back the voucher an
 | Part | Where |
 |---|---|
 | Frappe module "Bankbote Reconciliation" (*Abgleich*) | `bankbote/bankbote_reconciliation/`: only the DocType and the page |
-| DocType Reconciliation Settings | `bankbote/bankbote_reconciliation/doctype/reconciliation_settings/`, with the form script that filters the account fields |
+| DocType Reconciliation Settings | `bankbote/bankbote_reconciliation/doctype/reconciliation_settings/`, with the form script that filters the account fields and shows the proposal of discount accounts, and the method `propose_discount_accounts` (POST, write on the settings) |
+| Child DocType Reconciliation Discount Account | `bankbote/bankbote_reconciliation/doctype/reconciliation_discount_account/`: the rows of the discount accounts |
 | Page `reconciliation-workbench` | `bankbote/bankbote_reconciliation/page/reconciliation_workbench/`; it loads the bundle with `frappe.require` |
 | Rule proposals | `provider_contract.py` without a Frappe import (which provider, the shapes of interface 1, `shown`), `providers.py` (the hook, the calls, `after_post`, `proposal_lookup`) and `provider_api.py` (the methods of the page), see [Rule proposals](#rule-proposals) |
-| Logic | the Python package `bankbote/reconciliation/`: `settings.py` (the rules) and `header.py` (the header, with the masking of `facts.py`) and the matching modules without a Frappe import and covered to 100% by the tests without a bench; `reading.py` reads the site, `posting.py` books; `api.py` with `check_access` and the methods of the page |
+| Logic | the Python package `bankbote/reconciliation/`: `settings.py` (the rules, the discount accounts and their proposal), `discount.py` (the early payment discount) and `header.py` (the header, with the masking of `facts.py`) and the matching modules without a Frappe import and covered to 100% by the tests without a bench; `reading.py` reads the site, `posting.py` books; `api.py` with `check_access` and the methods of the page |
 | Vue components | `bankbote/public/js/reconciliation_workbench/`: `reconciliation_workbench.bundle.js` mounts `Workbench.vue`; the header, the list (`RowList.vue`), the detail (`RowDetail.vue`) and the preview (`VoucherPreview.vue`) are components of their own that read one store (`store.js`) |
 
 The components are Vue 3 single-file components that Frappe's own build compiles into an app bundle, as it does for its form and workflow builders: `bench build --app bankbote` writes `sites/assets/bankbote/dist/js/reconciliation_workbench.bundle.<hash>.js` with the styles of the components in front. Vue comes with Frappe; the app has no `package.json` and adds no dependency. After updating the app, `bench build --app bankbote` (which `bench update` runs) brings the new bundle; `bench migrate` alone does not.
@@ -330,13 +464,15 @@ The module adds no field to an ERPNext document, no hook on ERPNext documents, n
 
 ## Removal
 
-`bench --site <site> uninstall-app bankbote` removes the module "Bankbote Reconciliation" with the DocType Reconciliation Settings, its table with the settings of every company, and the page; the entries in the sidebar and on the workspace go with them. Vouchers and reconciliations made on the page belong to ERPNext and stay. The CI checks this after removing the app (`bankbote/tests/ci.py`, `check_the_site_without_the_app`).
+`bench --site <site> uninstall-app bankbote` removes the module "Bankbote Reconciliation" with the DocTypes Reconciliation Settings and Reconciliation Discount Account, their tables with the settings of every company, and the page; the entries in the sidebar and on the workspace go with them. Vouchers and reconciliations made on the page belong to ERPNext and stay. The CI checks this after removing the app (`bankbote/tests/ci.py`, `check_the_site_without_the_app`).
 
 ## What is tested
 
 | Statement | Evidence |
 |---|---|
 | Rules of the settings with their messages | `test_reconciliation_settings_rules.py` without a bench; `test_reconciliation_settings.py` in a site, also with the German message |
+| Discount accounts: rules, warning, proposal per chart, permission of the proposal | `test_reconciliation_settings_rules.py` without a bench; `test_reconciliation_settings.py` in a site |
+| Early payment discount: the six worked examples, the cases of each refusal, rounding, one cent per voucher, deduction lines | `test_reconciliation_discount.py` without a bench; reason and preview in `test_reconciliation_ranking.py` and `test_reconciliation_views.py` |
 | One settings per company, named by it; the company cannot change; changes tracked | `test_reconciliation_settings.py` |
 | Fields, descriptions, collapsed section, permissions, filters of the account fields | `test_reconciliation_files.py` without a bench |
 | Accounts Manager, Accounts User, User Permission on Company, service user | `test_reconciliation_settings.py`, `test_reconciliation_api.py` over HTTP, `test_role.py` |
@@ -348,4 +484,4 @@ The module adds no field to an ERPNext document, no hook on ERPNext documents, n
 | Rule proposals in a site: no provider, interface 1, an older and a newer interface, two providers, `describe` failing, a call failing or answering without its shape, refusals passed on, a failed write rolled back, `record_manual` rolling the booking back, `record_undo` with the reason, only when the provider offers it and rolling the undo back, several invoices paid sent as the list of their indexes, calls of 200 names, the service user refused | `test_reconciliation_providers.py` with a fake provider (`reconciliation_fake_provider.py`) registered under the hook through `patch_hooks` |
 | Every kind of voucher with date, reference, remark (also in German), lines and allocations; capping and unallocated credit; partial payment; no early payment discount; transfer legs on their own dates; a partly reconciled row; every refusal; two people on one row; ERPNext's own guard; a voucher other than the preview rolled back; the hook after posting; the rights of the voucher's DocType; `post_many`; undo by cancelling and unlinking, with an immutable ledger, in a closed period, with a link stored as "Matched"; the vouchers of a row; drafts, holds and duplicates | `test_reconciliation_posting.py` in a site |
 
-What no test checks yet: how the page looks and behaves in a browser. There is no browser test in the CI; adding one would be a new dependency.
+What no test checks yet: how the page and the proposal of discount accounts look and behave in a browser; there is no browser test in the CI, and adding one would be a new dependency. Nor is the early payment discount checked against a posted Payment Entry in a site yet: that follows with the posting of payments.
