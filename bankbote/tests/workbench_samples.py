@@ -150,6 +150,19 @@ ROWS = (
 )
 PROPOSALS = frozenset({"ACC-BTN-2027-00011"})
 ROW_VERSION = "2027-01-31 10:00:00.000000"
+# The files of the documents, (name, file name, URL, size), newest first; a document without one gets its print.
+FILES = {
+	("Purchase Invoice", "ACC-PINV-2027-00011"): (
+		("f-0001", "invoice-4711.pdf", "files/invoice-4711.pdf", 30817),
+		("f-0002", "receipt-4712.png", "files/receipt-4712.png", 35459),
+	),
+	("Purchase Invoice", "ACC-PINV-2027-00012"): (
+		("f-0003", "receipt-4712.png", "files/receipt-4712.png", 35459),
+	),
+	("Payment Entry", "ACC-PAY-2027-00005"): (
+		("f-0004", "invoice-4711.pdf", "files/invoice-4711.pdf", 30817),
+	),
+}
 # The vouchers already reconciled with a row: (doctype, name, allocated amount, created here).
 VOUCHERS = {
 	"ACC-BTN-2027-00008": (
@@ -208,6 +221,7 @@ def samples() -> dict:
 			duplicate=duplicate,
 			row_version=ROW_VERSION,
 			vouchers=VOUCHERS.get(row.name, ()),
+			files=FILES,
 		)
 	supplier_row = ROWS[1]
 	passed = [
@@ -222,12 +236,18 @@ def samples() -> dict:
 	return {
 		"groups": views.groups(codes, with_proposals=True),
 		"rows": rows,
-		"notes": [views.note(views.TOO_MANY_ROWS, limit="500")],
+		"notes": [views.note(views.TOO_MANY_ROWS, total="612", limit="500")],
 		"details": details,
 		"previews": {
 			"pay_invoices": views.shown(
 				views.payment_preview(
 					supplier_row, allocation.allocate(supplier_row, INVOICES[2:4]), data.GIRO
+				),
+				passed,
+			),
+			"pay_one_supplier_invoice": views.shown(
+				views.payment_preview(
+					supplier_row, allocation.allocate(supplier_row, INVOICES[2:3]), data.GIRO
 				),
 				passed,
 			),

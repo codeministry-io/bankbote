@@ -6,7 +6,7 @@ from datetime import date, timedelta
 from unittest import TestCase
 
 from bankbote import bank_transaction_fields
-from bankbote.reconciliation import allocation, discount, ranking, transfers, views
+from bankbote.reconciliation import allocation, discount, facts, ranking, transfers, views
 from bankbote.reconciliation.facts import UNKNOWN, Settings
 from bankbote.tests import discount_data as d
 from bankbote.tests import reconciliation_data as data
@@ -46,6 +46,7 @@ class KeysTest(TestCase):
 				"balance",
 				"leg",
 				"voucher",
+				"attachment",
 				"discount",
 				"discount_part",
 			},
@@ -157,7 +158,7 @@ class GroupsTest(TestCase):
 		self.assertEqual(value["notes"], [])
 
 	def test_the_list_with_a_note(self):
-		value = views.list_view([], [], [views.note("too_many_rows", limit="500")])
+		value = views.list_view([], [], [views.note("too_many_rows", total="612", limit="500")])
 		keys_of("list", value, self)
 		self.assertEqual(
 			value["notes"],
@@ -165,7 +166,7 @@ class GroupsTest(TestCase):
 				{
 					"code": "too_many_rows",
 					"template": views.TEMPLATES["too_many_rows"],
-					"params": {"limit": "500"},
+					"params": {"total": "612", "limit": "500"},
 				}
 			],
 		)
@@ -198,7 +199,7 @@ class RowViewTest(TestCase):
 			},
 		)
 		self.assertEqual((value["unallocated"], value["allocated"]), ("1190.00", "0.00"))
-		self.assertEqual(value["iban"], {"known": True, "value": "DE60…0003"})
+		self.assertEqual(value["iban"], {"known": True, "value": "DE60 1234 5678 0000 0000 03"})
 		self.assertEqual(value["counterparty"], {"known": True, "value": "Example Customer"})
 		self.assertEqual(value["suggested_party"], {"known": True, "value": "10001"})
 		self.assertEqual(
@@ -217,6 +218,7 @@ class RowViewTest(TestCase):
 			{
 				"fieldname": "bankbote_end_to_end_id",
 				"label": "End-to-End Reference",
+				"kind": "text",
 				"value": {"known": True, "value": "E2E-1"},
 			},
 		)
@@ -341,8 +343,8 @@ class DetailTest(TestCase):
 		ranked = ranking.candidates(
 			row,
 			invoices=[
-				data.sales_invoice(outstanding=5.0),
-				data.sales_invoice(name="RE-2027-0001", outstanding=6.0),
+				data.sales_invoice(),
+				data.sales_invoice(name="RE-2027-0001"),
 			],
 			vouchers=[],
 			parties=data.PARTIES,
@@ -430,7 +432,10 @@ class RowVersionTest(TestCase):
 		keys_of("detail", value, self)
 		json.dumps(value)
 		self.assertEqual(
-			value["vouchers"],
+			[
+				{key: item[key] for key in ("doctype", "name", "amount", "created_here")}
+				for item in value["vouchers"]
+			],
 			[
 				{
 					"doctype": "Payment Entry",
@@ -963,3 +968,254 @@ class DiscountNoteTest(TestCase):
 				"params": {"limit": "100"},
 			},
 		)
+
+
+class FieldKindTest(TestCase):
+	def fields(self, **values) -> dict:
+		value = views.row_view(data.row(**values), account=data.GIRO, proposal=False, duplicate=False)
+		return {field["fieldname"]: field for field in value["fields"]}
+
+	def test_an_amount_is_a_plain_value_of_the_kind_amount(self):
+		fields = self.fields(
+			fields=(("bankbote_original_currency", "USD"), ("bankbote_original_amount", "1234.50"))
+		)
+		self.assertEqual(fields["bankbote_original_amount"]["kind"], "amount")
+		self.assertEqual(fields["bankbote_original_amount"]["value"], {"known": True, "value": "1234.50"})
+		self.assertEqual(fields["bankbote_original_currency"]["kind"], "text")
+
+	def test_an_original_amount_without_its_currency_is_not_given(self):
+		"""The column of an amount holds 0 where nothing was delivered; only the currency tells the two apart."""
+		for currency in ("", UNKNOWN):
+			with self.subTest(currency=currency):
+				values = (("bankbote_original_amount", "0.00"),)
+				if currency == "":
+					values += (("bankbote_original_currency", ""),)
+				fields = self.fields(fields=values)
+				self.assertEqual(fields["bankbote_original_amount"]["value"], {"known": True, "value": ""})
+
+
+class FullTextTest(TestCase):
+	def test_the_description_and_the_reference_are_shown_as_the_bank_gave_them(self):
+		value = views.row_view(
+			data.row(description=f"Transfer from {data.CUSTOMER_IBAN} thanks", reference_number="RENT"),
+			account=data.GIRO,
+			proposal=False,
+			duplicate=False,
+		)
+		self.assertEqual(value["description"]["value"], f"Transfer from {data.CUSTOMER_IBAN} thanks")
+		self.assertEqual(value["reference"]["value"], "RENT")
+
+	def test_a_candidate_says_how_close_it_is(self):
+		ranked = ranking.candidates(
+			data.row(), invoices=[data.sales_invoice()], vouchers=[], parties=data.PARTIES, settings=SETTINGS
+		)
+		(candidate,) = views.detail_view(
+			data.row(),
+			account=data.GIRO,
+			ranked=ranked,
+			notes=(),
+			settings=SETTINGS,
+			proposal=False,
+			duplicate=False,
+		)["candidates"]
+		self.assertEqual(candidate["closeness"], 0)
+
+
+class CandidateSplitTest(TestCase):
+	"""The detail shows the strong candidates; the weak ones, whose only evidence is the party's IBAN and a date,
+	and the strong ones beyond the first ten wait behind a count."""
+
+	def detail(self, ranked):
+		return views.detail_view(
+			data.row(),
+			account=data.GIRO,
+			ranked=ranked,
+			notes=(),
+			settings=SETTINGS,
+			proposal=False,
+			duplicate=False,
+		)
+
+	def ranked(self, strong: int, weak: int):
+		invoices = [data.sales_invoice(name=f"S-{index:02}", outstanding=1190.0) for index in range(strong)]
+		invoices += [
+			data.sales_invoice(name=f"W-{index:02}", outstanding=11.9 * (index + 2)) for index in range(weak)
+		]
+		return ranking.candidates(
+			data.row(description="Payment"),
+			invoices=invoices,
+			vouchers=[],
+			parties=data.PARTIES,
+			settings=SETTINGS,
+		)
+
+	def test_the_strong_first_at_most_ten_and_the_rest_behind_a_count(self):
+		value = self.detail(self.ranked(12, 60))
+		keys_of("detail", value, self)
+		self.assertEqual((value["shown_count"], value["more_count"]), (10, 62))
+		self.assertEqual(len(value["candidates"]), 60)
+		self.assertEqual([item["weak"] for item in value["candidates"][9:13]], [False, False, False, True])
+		self.assertTrue(value["not_unique"])
+
+	def test_only_weak_candidates_are_not_shown_as_an_equal_first_rank(self):
+		value = self.detail(self.ranked(0, 60))
+		self.assertEqual((value["shown_count"], value["more_count"], value["not_unique"]), (0, 60, False))
+		self.assertEqual(len(value["candidates"]), 50)
+		self.assertTrue(all(item["weak"] for item in value["candidates"]))
+
+	def test_one_strong_candidate_is_unique_whatever_the_weak_ones(self):
+		value = self.detail(self.ranked(1, 5))
+		self.assertEqual((value["shown_count"], value["not_unique"], value["more_count"]), (1, False, 5))
+
+	def test_the_first_rank_shared_by_weak_candidates_only_is_no_question(self):
+		row = data.row(description="")
+		weak = ranking.candidates(
+			row,
+			invoices=[
+				data.sales_invoice(outstanding=5.0),
+				data.sales_invoice(name="RE-2027-0001", outstanding=6.0),
+			],
+			vouchers=[],
+			parties=data.PARTIES,
+			settings=SETTINGS,
+		)
+		self.assertFalse(self.detail(weak)["not_unique"])
+
+	def test_strong_candidates(self):
+		self.assertTrue(views.has_strong(self.ranked(1, 5)))
+		self.assertFalse(views.has_strong(self.ranked(0, 5)))
+
+
+class GroupOfTheDetailTest(TestCase):
+	def detail(self, row, ranked=()):
+		return views.detail_view(
+			row,
+			account=data.GIRO,
+			ranked=ranked,
+			notes=(),
+			settings=SETTINGS,
+			proposal=False,
+			duplicate=False,
+		)
+
+	def test_the_detail_names_the_group_the_list_has_the_row_in(self):
+		strong = ranking.candidates(
+			data.row(), invoices=[data.sales_invoice()], vouchers=[], parties=data.PARTIES, settings=SETTINGS
+		)
+		self.assertEqual(self.detail(data.row(), strong)["group"], "candidate_found")
+		self.assertEqual(self.detail(data.row())["group"], "nothing_found")
+		self.assertEqual(self.detail(data.row(hold_note="x"))["group"], "held")
+		self.assertIsNone(self.detail(data.row(unallocated=0))["group"])
+
+
+class ListTotalTest(TestCase):
+	def test_the_list_says_how_many_rows_the_range_has(self):
+		value = views.list_view(views.groups([], with_proposals=False), [], total=7)
+		keys_of("list", value, self)
+		self.assertEqual(value["total"], 7)
+		self.assertEqual(views.list_view([], [])["total"], 0)
+
+
+class AttachmentsTest(TestCase):
+	"""The files of a candidate or a reconciled voucher the page shows next to the row: the newest first, at most
+	five; without one, the document's own print, flagged as a print and not the original."""
+
+	FILE = ("a1b2c3", "RE-2027-0003.pdf", "/private/files/RE-2027-0003.pdf", 48213)
+
+	def test_the_files_of_a_document(self):
+		files = [self.FILE, ("d4e5f6", "scan.JPG", "/files/scan.JPG", None)]
+		self.assertEqual(
+			views.attachments("Sales Invoice", "RE-2027-0003", files),
+			[
+				{
+					"name": "a1b2c3",
+					"file_name": "RE-2027-0003.pdf",
+					"url": "/private/files/RE-2027-0003.pdf",
+					"mime_type": "application/pdf",
+					"size": 48213,
+					"kind": "original",
+				},
+				{
+					"name": "d4e5f6",
+					"file_name": "scan.JPG",
+					"url": "/files/scan.JPG",
+					"mime_type": "image/jpeg",
+					"size": None,
+					"kind": "original",
+				},
+			],
+		)
+		self.assertEqual(tuple(views.attachments("Sales Invoice", "x", files)[0]), views.KEYS["attachment"])
+
+	def test_at_most_five(self):
+		files = [(f"f{n}", f"{n}.bin", f"/files/{n}.bin", 1) for n in range(7)]
+		found = views.attachments("Journal Entry", "ACC-JV-1", files)
+		self.assertEqual([item["name"] for item in found], ["f0", "f1", "f2", "f3", "f4"])
+		self.assertEqual(found[0]["mime_type"], "application/octet-stream")
+
+	def test_without_a_file_the_print_of_the_document(self):
+		self.assertEqual(
+			views.attachments("Purchase Invoice", "ACC-PINV-2027/1", []),
+			[
+				{
+					"name": "",
+					"file_name": "ACC-PINV-2027/1.pdf",
+					"url": "/api/method/frappe.utils.print_format.download_pdf?doctype=Purchase%20Invoice&name=ACC-PINV-2027%2F1",
+					"mime_type": "application/pdf",
+					"size": None,
+					"kind": "print",
+				}
+			],
+		)
+
+	def test_a_bank_transaction_has_none_here(self):
+		self.assertEqual(views.attachments("Bank Transaction", "ACC-BTN-1", [self.FILE]), [])
+
+	def test_the_candidates_and_vouchers_of_a_detail_carry_them(self):
+		ranked = ranking.candidates(
+			data.row(), invoices=[data.sales_invoice()], vouchers=[], parties=data.PARTIES, settings=SETTINGS
+		)
+		files = {("Sales Invoice", "RE-2027-0003"): [self.FILE]}
+		value = views.detail_view(
+			data.row(unallocated=100.0),
+			account=data.GIRO,
+			ranked=ranked,
+			notes=(),
+			settings=SETTINGS,
+			proposal=False,
+			duplicate=False,
+			vouchers=[("Payment Entry", "ACC-PAY-1", 1090.0, False)],
+			files=files,
+		)
+		self.assertEqual(value["candidates"][0]["attachments"][0]["name"], "a1b2c3")
+		self.assertEqual(value["vouchers"][0]["attachments"][0]["kind"], "print")
+		without = views.detail_view(
+			data.row(),
+			account=data.GIRO,
+			ranked=ranked,
+			notes=(),
+			settings=SETTINGS,
+			proposal=False,
+			duplicate=False,
+		)
+		self.assertEqual(without["candidates"][0]["attachments"][0]["kind"], "print")
+
+
+class NameWordsViewTest(TestCase):
+	def test_a_candidate_names_the_words_of_the_row_its_name_reason_matched(self):
+		index = ranking.NameIndex([facts.PartyNames("Customer", "10001", "Example Customer", ())])
+		row = data.row(counterparty_name="CUSTOMER, EXAMPLE", counterparty_iban=UNKNOWN)
+		ranked = ranking.candidates(
+			row, invoices=[data.sales_invoice()], vouchers=[], parties=(), settings=SETTINGS, names=index
+		)
+		value = views.detail_view(
+			row,
+			account=data.GIRO,
+			ranked=ranked,
+			notes=(),
+			settings=SETTINGS,
+			proposal=False,
+			duplicate=False,
+		)
+		self.assertEqual(value["candidates"][0]["name_words"], ["CUSTOMER", "EXAMPLE"])
+		self.assertIn("name_words", views.KEYS["candidate"])

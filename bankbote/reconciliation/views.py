@@ -9,9 +9,11 @@ amounts plain decimal texts (money.text); a fact the site does not have is {"kno
 import dataclasses
 import hashlib
 import json
+import mimetypes
 import string
 import types
 import typing
+import urllib.parse
 from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
@@ -25,14 +27,16 @@ from bankbote.reconciliation.facts import (
 	JOURNAL_ENTRY,
 	OUT,
 	PAYMENT_ENTRY,
+	PURCHASE_INVOICE,
+	SALES_INVOICE,
 	BankRow,
 	Known,
 	OwnBankAccount,
 	PostedVoucher,
 	Settings,
+	group_iban,
 	has_value,
 	is_known,
-	mask_iban,
 )
 from bankbote.reconciliation.ranking import Ranked, Reason
 from bankbote.reconciliation.transfers import Leg
@@ -143,8 +147,8 @@ TEMPLATES = {
 	VOUCHER_STAYS_OPEN: "{amount} of {voucher} stays open for other bank transactions.",
 	COUNTER_LEG: "The other leg of this transfer is bank transaction {bank_transaction}.",
 	TOO_MANY_ROWS: (
-		"More than {limit} bank transactions are open in this date range; only the first {limit} are shown. "
-		"Narrow the date range."
+		"{total} bank transactions are open in this date range; the list counts and shows the first {limit} by "
+		"bank date. Narrow the date range to reach the others."
 	),
 	TOO_MANY_DISCOUNTS: (
 		"More than {limit} open invoices match an amount less an early payment discount; the reason is given only "
@@ -229,8 +233,11 @@ class SentenceView:
 
 @dataclass(frozen=True)
 class FieldView:
+	"""``kind`` is "amount" for a plain decimal the page formats, "text" otherwise."""
+
 	fieldname: str
 	label: str
+	kind: str
 	value: FactView
 
 
@@ -277,6 +284,7 @@ class ListView:
 	groups: list[GroupView]
 	rows: list[RowView]
 	notes: list[SentenceView]
+	total: int
 
 
 @dataclass(frozen=True)
@@ -292,6 +300,10 @@ class CandidateView:
 	party: str
 	party_name: str
 	reasons: list[SentenceView]
+	weak: bool
+	closeness: int
+	name_words: list[str]
+	attachments: list[dict]
 
 
 @dataclass(frozen=True)
@@ -304,24 +316,44 @@ class KindView:
 
 
 @dataclass(frozen=True)
+class AttachmentView:
+	"""A file of a document the page shows next to the row: ``kind`` "original" for a file attached to the
+	document, "print" for its standard print as PDF, offered when it has none; ``size`` in bytes, None for a
+	print."""
+
+	name: str
+	file_name: str
+	url: str
+	mime_type: str
+	size: int | None
+	kind: str
+
+
+@dataclass(frozen=True)
 class VoucherView:
-	"""A voucher reconciled with the row: what it gives the row, and whether the workbench created it."""
+	"""A voucher reconciled with the row: what it gives the row, and whether the workbench created it.
+	``attachments`` are attachment view models, plain dicts so that a page that does not show them yet keeps
+	working."""
 
 	doctype: str
 	name: str
 	amount: str
 	created_here: bool
+	attachments: list[dict]
 
 
 @dataclass(frozen=True)
 class DetailView:
 	row: RowView
 	candidates: list[CandidateView]
+	shown_count: int
+	more_count: int
 	not_unique: bool
 	kinds: list[KindView]
 	notes: list[SentenceView]
 	vouchers: list[VoucherView]
 	row_version: str
+	group: str | None
 
 
 @dataclass(frozen=True)
@@ -441,6 +473,7 @@ MODELS = {
 	"voucher": VoucherView,
 	"discount": DiscountView,
 	"discount_part": DiscountPartView,
+	"attachment": AttachmentView,
 }
 # The keys of each view model, in order: the contract between this module and the page.
 KEYS = {name: tuple(field.name for field in dataclasses.fields(model)) for name, model in MODELS.items()}
@@ -554,11 +587,30 @@ def is_service_fee(row: BankRow, account: OwnBankAccount | None) -> bool:
 	)
 
 
+ORIGINAL_AMOUNT = "bankbote_original_amount"
+ORIGINAL_CURRENCY = "bankbote_original_currency"
+_AMOUNTS = frozenset(
+	field["fieldname"] for field in bank_transaction_fields.FIELDS if field["fieldtype"] == "Currency"
+)
+
+
+def _fields(row: BankRow) -> list[FieldView]:
+	"""Every field of the app's bank data; an amount without its original currency was not given, because its
+	column holds 0 where nothing was delivered."""
+	found = []
+	for name, label in _FIELD_LABELS.items():
+		value = row.field(name)
+		if name == ORIGINAL_AMOUNT and is_known(value) and not has_value(row.field(ORIGINAL_CURRENCY)):
+			value = ""
+		found.append(FieldView(name, label, "amount" if name in _AMOUNTS else "text", _fact(value)))
+	return found
+
+
 def _row(row: BankRow, account: OwnBankAccount | None, *, proposal: bool, duplicate: bool) -> RowView:
 	state = row_state(row, proposal=proposal)
 	iban = row.counterparty_iban
 	if has_value(iban):
-		iban = mask_iban(iban)
+		iban = group_iban(iban)
 	elif is_known(iban):
 		iban = ""
 	return RowView(
@@ -578,7 +630,7 @@ def _row(row: BankRow, account: OwnBankAccount | None, *, proposal: bool, duplic
 		transaction_type=_fact(row.transaction_type),
 		suggested_party_type=_fact(row.party_type),
 		suggested_party=_fact(row.party),
-		fields=[FieldView(name, label, _fact(row.field(name))) for name, label in _FIELD_LABELS.items()],
+		fields=_fields(row),
 		state=state,
 		state_label=STATE_LABELS[state],
 		possible_duplicate=duplicate,
@@ -598,11 +650,46 @@ def row_view(row: BankRow, *, account: OwnBankAccount | None, proposal: bool, du
 	return _plain(_row(row, account, proposal=proposal, duplicate=duplicate))
 
 
-def list_view(groups: list[dict], rows: list[dict], notes: Sequence[dict] = ()) -> dict:
-	return {"groups": groups, "rows": rows, "notes": list(notes)}
+def list_view(groups: list[dict], rows: list[dict], notes: Sequence[dict] = (), total: int = 0) -> dict:
+	"""``total`` is the number of open rows in the chosen range, also beyond what the list counted."""
+	return {"groups": groups, "rows": rows, "notes": list(notes), "total": total}
 
 
-def _candidate(item: Ranked) -> CandidateView:
+# The documents whose files the page shows, and how many of the files of one.
+DOCUMENTS = frozenset({SALES_INVOICE, PURCHASE_INVOICE, PAYMENT_ENTRY, JOURNAL_ENTRY})
+MAX_ATTACHMENTS = 5
+PRINT_URL = "/api/method/frappe.utils.print_format.download_pdf"
+
+
+def attachments(doctype: str, name: str, files: Sequence[tuple[str, str, str, int | None]]) -> list[dict]:
+	"""The attachments of a document from its files (name, file name, URL, size), newest first as given, at most
+	MAX_ATTACHMENTS; without a file, the document's standard print as PDF through Frappe's download, which is not
+	the original. None for a document of another type."""
+	if doctype not in DOCUMENTS:
+		return []
+	if not files:
+		query = urllib.parse.urlencode({"doctype": doctype, "name": name}, quote_via=urllib.parse.quote)
+		return [
+			_plain(
+				AttachmentView("", f"{name}.pdf", f"{PRINT_URL}?{query}", "application/pdf", None, "print")
+			)
+		]
+	return [
+		_plain(
+			AttachmentView(
+				file,
+				file_name,
+				url,
+				mimetypes.guess_type(file_name.lower())[0] or "application/octet-stream",
+				size,
+				"original",
+			)
+		)
+		for file, file_name, url, size in files[:MAX_ATTACHMENTS]
+	]
+
+
+def _candidate(item: Ranked, files: Mapping | None = None) -> CandidateView:
 	candidate = item.candidate
 	return CandidateView(
 		rank=item.rank,
@@ -616,6 +703,12 @@ def _candidate(item: Ranked) -> CandidateView:
 		party=candidate.party,
 		party_name=candidate.party_name,
 		reasons=[_reason(reason) for reason in candidate.reasons],
+		weak=item.weak,
+		closeness=candidate.closeness,
+		name_words=list(candidate.name_words),
+		attachments=attachments(
+			candidate.doctype, candidate.name, (files or {}).get((candidate.doctype, candidate.name), [])
+		),
 	)
 
 
@@ -649,6 +742,18 @@ def _kinds(
 	return kinds
 
 
+# The detail shows its first SHOWN_CANDIDATES strong candidates at once (shown_count); the weak ones, which rank
+# after every strong one, and the strong beyond these wait behind more_count, at most MORE_CANDIDATES of them in
+# the answer.
+SHOWN_CANDIDATES = 10
+MORE_CANDIDATES = 50
+
+
+def has_strong(ranked: Iterable[Ranked]) -> bool:
+	"""Whether a row has a candidate with evidence of the document itself: what puts it in "Candidate found"."""
+	return any(not item.weak for item in ranked)
+
+
 def detail_view(
 	row: BankRow,
 	*,
@@ -660,23 +765,36 @@ def detail_view(
 	duplicate: bool,
 	row_version: str = "",
 	vouchers: Iterable[tuple[str, str, object, bool]] = (),
+	files: Mapping[tuple[str, str], Sequence[tuple[str, str, str, int | None]]] | None = None,
 ) -> dict:
 	"""A row with its ranked candidates, the kinds of voucher that need no candidate, and its notes.
 	``row_version`` is the version of the row it was built from, which a posting must present again;
-	``vouchers`` are (doctype, name, allocated amount, created here) of the vouchers reconciled with the row."""
+	``vouchers`` are (doctype, name, allocated amount, created here) of the vouchers reconciled with the row;
+	``files`` the files of the documents by (doctype, name), newest first."""
 	view = _row(row, account, proposal=proposal, duplicate=duplicate)
+	strong = [item for item in ranked if not item.weak]
+	shown = min(len(strong), SHOWN_CANDIDATES)
 	return _plain(
 		DetailView(
 			row=view,
-			candidates=[_candidate(item) for item in ranked],
-			not_unique=bool(ranked) and not ranked[0].unique,
+			candidates=[_candidate(item, files) for item in ranked[: shown + MORE_CANDIDATES]],
+			shown_count=shown,
+			more_count=len(ranked) - shown,
+			not_unique=bool(strong) and not strong[0].unique,
 			kinds=_kinds(row, account, settings, view.actions),
 			notes=[_reason(item) for item in notes],
 			vouchers=[
-				VoucherView(doctype, name, money.text(amount), created_here)
+				VoucherView(
+					doctype,
+					name,
+					money.text(amount),
+					created_here,
+					attachments(doctype, name, (files or {}).get((doctype, name), [])),
+				)
 				for doctype, name, amount, created_here in vouchers
 			],
 			row_version=row_version,
+			group=row_group(view.state, has_candidates=bool(strong)),
 		)
 	)
 

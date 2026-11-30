@@ -3,6 +3,30 @@ const PROPOSE =
 	"bankbote.bankbote_reconciliation.doctype.reconciliation_settings.reconciliation_settings.propose_discount_accounts";
 const TAX_ACCOUNT = "Tax Account";
 const RECEIVED = "Received from suppliers";
+// The kinds of account the server refuses as transit account (NOT_A_TRANSIT_ACCOUNT in settings.py).
+const NOT_A_TRANSIT = [
+	"Bank",
+	"Cash",
+	"Receivable",
+	"Payable",
+	"Tax",
+	"Stock",
+	"Fixed Asset",
+	"Accumulated Depreciation",
+	"Capital Work in Progress",
+	"Depreciation",
+	"Asset Received But Not Billed",
+	"Service Received But Not Billed",
+	"Stock Received But Not Billed",
+	"Stock Adjustment",
+	"Cost of Goods Sold",
+	"Expenses Included In Asset Valuation",
+	"Expenses Included In Valuation",
+	"Temporary",
+	"Equity",
+	"Round Off",
+	"Chargeable",
+];
 
 frappe.ui.form.on("Reconciliation Settings", {
 	setup(frm) {
@@ -11,7 +35,8 @@ frappe.ui.form.on("Reconciliation Settings", {
 				company: frm.doc.company,
 				is_group: 0,
 				disabled: 0,
-				account_type: ["not in", ["Bank", "Cash"]],
+				account_type: ["not in", NOT_A_TRANSIT],
+				root_type: "Asset",
 			},
 		}));
 		frm.set_query("fee_account", () => ({
@@ -53,12 +78,22 @@ frappe.ui.form.on("Reconciliation Settings", {
 		}));
 	},
 
+	// The desk puts a button's label into its title untranslated and lists a field's filters with their English
+	// values; both get the person's language here.
+	refresh(frm) {
+		const button = frm.fields_dict.propose_discount_accounts?.$input;
+		button?.attr("title", __("Propose discount accounts"));
+		button?.attr("aria-label", __("Propose discount accounts"));
+		describe_filters(frm);
+	},
+
 	company(frm) {
 		// An account of the company chosen before no longer fits.
 		frm.set_value("transit_account", null);
 		frm.set_value("fee_account", null);
 		frm.clear_table("discount_accounts");
 		frm.refresh_field("discount_accounts");
+		describe_filters(frm);
 	},
 
 	propose_discount_accounts(frm) {
@@ -91,6 +126,43 @@ frappe.ui.form.on("Reconciliation Discount Account", {
 		}
 	},
 });
+
+function describe_filters(frm) {
+	const company = frm.doc.company || __("the company");
+	frm.set_df_property(
+		"transit_account",
+		"filter_description",
+		__("Accounts of {0} that take entries; no bank or cash accounts.", [company])
+	);
+	frm.set_df_property(
+		"fee_account",
+		"filter_description",
+		__("Expense accounts of {0} that take entries.", [company])
+	);
+	const grid = frm.fields_dict.discount_accounts?.grid;
+	if (!grid) return;
+	grid.update_docfield_property(
+		"tax_account",
+		"filter_description",
+		__(
+			"Asset or liability accounts of {0} that take entries, such as tax accounts; no bank, cash, receivable or payable accounts.",
+			[company]
+		)
+	);
+	grid.update_docfield_property(
+		"item_account",
+		"filter_description",
+		__("Income or expense accounts of {0} that take entries, matching the side.", [company])
+	);
+	grid.update_docfield_property(
+		"discount_account",
+		"filter_description",
+		__(
+			"Income or expense accounts of {0} that take entries; no tax, bank, cash, receivable or payable accounts.",
+			[company]
+		)
+	);
+}
 
 function propose_discount_accounts(frm) {
 	const company = frm.doc.company;

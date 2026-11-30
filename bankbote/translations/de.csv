@@ -56,7 +56,7 @@ Business Transaction Code,Geschäftsvorfallcode
 "The three-digit business transaction code of the bank (GVC), or the event code (T-code) of a PayPal record.","Der dreistellige Geschäftsvorfallcode der Bank (GVC) oder der Ereigniscode (T-Code) eines PayPal-Umsatzes."
 Transaction Code Addition,Textschlüsselergänzung
 What the bank adds to the business transaction code (Textschlüsselergänzung).,Was die Bank zum Geschäftsvorfallcode ergänzt (Textschlüsselergänzung).
-Purpose Code,Purpose Code
+Purpose Code,SEPA-Zweckcode
 The ISO 20022 purpose code of the payment.,Der Purpose Code der Zahlung nach ISO 20022.
 PayPal Bank Reference,Bankreferenz von PayPal
 "The reference of the bank for a deposit to or withdrawal from the PayPal balance, as on the bank account.","Die Referenz der Bank für eine Einzahlung auf das oder Auszahlung vom PayPal-Guthaben, wie am Bankkonto."
@@ -161,7 +161,7 @@ Choose a candidate to see the voucher with its debit and credit lines before it 
 {amount} of the bank transaction stays open.,{amount} der Banktransaktion bleiben offen.
 {amount} of {voucher} stays open for other bank transactions.,{amount} von {voucher} bleiben für andere Banktransaktionen offen.
 The other leg of this transfer is bank transaction {bank_transaction}.,Das andere Bein dieser Umbuchung ist die Banktransaktion {bank_transaction}.
-More than {limit} bank transactions are open in this date range; only the first {limit} are shown. Narrow the date range.,In diesem Zeitraum sind mehr als {limit} Banktransaktionen offen; nur die ersten {limit} werden gezeigt. Den Zeitraum verkleinern.
+{total} bank transactions are open in this date range; the list counts and shows the first {limit} by bank date. Narrow the date range to reach the others.,"In diesem Zeitraum sind {total} Banktransaktionen offen; die Liste zählt und zeigt die ersten {limit} nach Bankdatum. Den Zeitraum verkleinern, um die übrigen zu erreichen."
 "There are more than {limit} open invoices, so invoices may be missing among the candidates. Set an invoice pattern in the Reconciliation Settings or settle old invoices first.","Es gibt mehr als {limit} offene Rechnungen, daher können Rechnungen unter den Kandidaten fehlen. Ein Rechnungsmuster in den Abgleich-Einstellungen setzen oder zuerst alte Rechnungen erledigen."
 "There are more than {limit} uncleared payments and journal entries around this date, so some may be missing among the candidates. Reconcile the older ones first.","Um dieses Datum gibt es mehr als {limit} nicht abgeglichene Zahlungen und Buchungssätze, daher können einige unter den Kandidaten fehlen. Zuerst die älteren abgleichen."
 Only the latest {limit} entries on the transit account are checked for open legs.,Nur die letzten {limit} Buchungen auf dem Transitkonto werden auf offene Beine geprüft.
@@ -224,7 +224,7 @@ Decide whether the bank transaction is a duplicate or not.,"Entscheiden, ob die 
 "An existing voucher is assigned, not drafted. Choose another kind.","Ein vorhandener Beleg wird zugeordnet, nicht als Entwurf angelegt. Eine andere Belegart wählen."
 Cancelled in the Reconciliation Workbench for bank transaction {0}. Reason: {1},Im Bankabgleich für die Banktransaktion {0} storniert. Grund: {1}
 Unlinked from bank transaction {0} in the Reconciliation Workbench. Reason: {1},Im Bankabgleich von der Banktransaktion {0} gelöst. Grund: {1}
-Cancelled in the Reconciliation Workbench as a duplicate of {0}.,Im Bankabgleich als Dublette von {0} storniert.
+Cancelled in the Reconciliation Workbench as a duplicate of {0}. Reason: {1},Im Bankabgleich als Dublette von {0} storniert. Grund: {1}
 Settled in the Reconciliation Workbench as not a duplicate of {0}.,Im Bankabgleich als keine Dublette von {0} erledigt.
 "No early payment discount is booked for a company taxed on payments received (cash accounting). If a discount applies, book it with a manual voucher.","Für ein Unternehmen mit Ist-Versteuerung wird kein Skonto gebucht. Steht ein Skonto zu, diesen mit einem manuellen Beleg buchen."
 "Invoice {invoice} is in another currency than the company; an early payment discount is booked only in the company currency. If a discount applies, book it with a manual voucher.","Rechnung {invoice} lautet auf eine andere Währung als die des Unternehmens; Skonto wird nur in der Unternehmenswährung gebucht. Steht ein Skonto zu, diesen mit einem manuellen Beleg buchen."
@@ -438,3 +438,75 @@ Net,Netto
 Tax,Steuer
 until {0},bis {0}
 More than {limit} open invoices match an amount less an early payment discount; the reason is given only for the first {limit}. Narrow the date range.,Mehr als {limit} offene Rechnungen passen zu einem Betrag abzüglich Skonto; der Grund wird nur für die ersten {limit} angegeben. Den Zeitraum eingrenzen.
+Accounts of {0} that take entries; no bank or cash accounts.,Bebuchbare Konten von {0}; keine Bank- oder Kassenkonten.
+"Accounts of {0} that take entries; no tax, receivable, payable, bank, cash or stock accounts.","Bebuchbare Konten von {0}; keine Steuer-, Forderungs-, Verbindlichkeits-, Bank-, Kassen- oder Lagerkonten."
+"Asset or liability accounts of {0} that take entries, such as tax accounts; no bank, cash, receivable or payable accounts.","Bebuchbare Aktiv- oder Passivkonten von {0}, etwa Steuerkonten; keine Bank-, Kassen-, Forderungs- oder Verbindlichkeitskonten."
+Cancel as a duplicate,Als Dublette stornieren
+Cancel the bank transaction,Banktransaktion stornieren
+Confirming records the decision of the rule; nothing is posted.,Bestätigen hält die Entscheidung der Regel fest; gebucht wird nichts.
+Expense accounts of {0} that take entries.,Bebuchbare Aufwandskonten von {0}.
+"Income or expense accounts of {0} that take entries, matching the side.","Bebuchbare Ertrags- oder Aufwandskonten von {0}, passend zur Seite."
+"Income or expense accounts of {0} that take entries; no tax, bank, cash, receivable or payable accounts.","Bebuchbare Ertrags- oder Aufwandskonten von {0}; keine Steuer-, Bank-, Kassen-, Forderungs- oder Verbindlichkeitskonten."
+Mark bank transactions with their checkbox or the space bar to confirm several at once.,"Banktransaktionen mit ihrem Kästchen oder der Leertaste markieren, um mehrere auf einmal zu bestätigen."
+This bank transaction will be cancelled as a duplicate of another bank transaction of this account with the same transaction ID. A cancelled bank transaction cannot be restored on this page.,Diese Banktransaktion wird als Dublette einer anderen Banktransaktion dieses Kontos mit derselben Transaktions-ID storniert. Eine stornierte Banktransaktion lässt sich auf dieser Seite nicht wiederherstellen.
+This bank transaction will be cancelled as a duplicate of {0}. A cancelled bank transaction cannot be restored on this page.,Diese Banktransaktion wird als Dublette von {0} storniert. Eine stornierte Banktransaktion lässt sich auf dieser Seite nicht wiederherstellen.
+This is a duplicate…,Das ist eine Dublette …
+the company,das Unternehmen
+"The IBAN {iban} is recorded for several parties ({parties}), so it points to none of them.",Die IBAN {iban} ist bei mehreren Parteien hinterlegt ({parties}) und weist daher auf keine von ihnen.
+Give a reason why the bank transaction is a duplicate. It is kept as a comment on the cancelled bank transaction.,"Einen Grund angeben, warum die Banktransaktion eine Dublette ist. Er bleibt als Kommentar an der stornierten Banktransaktion."
+Bank transaction {0} will be cancelled as a duplicate of {1}. It disappears from every list and cannot be restored from the workbench; {1} stays.,Die Banktransaktion {0} wird als Dublette von {1} storniert. Sie verschwindet aus jeder Liste und lässt sich im Bankabgleich nicht wiederherstellen; {1} bleibt.
+"Bank transaction {0} will be marked as not a duplicate of {1}. Both stay, and neither is flagged again because of the other.","Die Banktransaktion {0} wird als keine Dublette von {1} markiert. Beide bleiben, und keine wird wegen der anderen erneut markiert."
+Amount,Betrag
+Amt.,Betr.
+Bank transaction,Banktransaktion
+Booking,Buchung
+Booking or document,Buchung oder Dokument
+"Choose a candidate to see its document here, beside the booking.","Einen Kandidaten wählen, um sein Dokument hier neben der Buchung zu sehen."
+Chosen invoices,Gewählte Rechnungen
+Date,Datum
+Days,Tage
+Days between the bank date and the date of the document,Tage zwischen Bankdatum und Datum des Dokuments
+Difference,Unterschied
+Document,Dokument
+Document {0},Dokument {0}
+Evidence,Hinweise
+Files of the document,Dateien des Dokuments
+Money in,Eingang
+Money out,Ausgang
+More ({0}),Weitere ({0})
+Next file of the document,Nächste Datei des Dokuments
+No document is attached to {0}.,An {0} hängt kein Dokument.
+No.,Nr.
+Open in a new tab,In neuem Tab öffnen
+Original,Original
+Party,Partei
+Print copy,Druckansicht
+"Print of the document, not the original","Druckansicht des Dokuments, nicht das Original"
+Reasons: {0},Gründe: {0}
+Show the document,Dokument zeigen
+"Show the document, or the booking again",Dokument zeigen oder wieder die Buchung
+This file cannot be shown here. Open it in a new tab.,Diese Datei lässt sich hier nicht zeigen. In neuem Tab öffnen.
+{0} KB,{0} KB
+{0} MB,{0} MB
+{0} bank transactions in this date range,{0} Banktransaktionen in diesem Zeitraum
+{0} d,{0} T
+{0}: no,{0}: nein
+Document and party,Dokument und Partei
+Term,Frist
+The invoice or reference number is in the bank text,Die Rechnungs- oder Referenznummer steht im Banktext
+The amount is exactly the open amount,Der Betrag ist genau der offene Betrag
+The IBAN is a bank account of the party,Die IBAN ist ein Bankkonto der Partei
+The bank date is within the payment terms or the transfer window,Das Bankdatum liegt im Zahlungsziel oder im Zeitfenster der Umbuchung
+What the marks mean,Was die Zeichen bedeuten
+Pale and without a tick: this evidence is missing.,Blass und ohne Haken: Dieser Hinweis fehlt.
+Counterparty: {0},Gegenseite: {0}
+Party: {0},Partei: {0}
+Name,Name
+The counterparty's name is the party's name,Der Name der Gegenseite ist der Name der Partei
+The transit account {0} is an account of the kind {1}. Choose an asset account for money in transit.,Das Transitkonto {0} ist ein Konto der Art {1}. Ein Aktivkonto für Geldtransit wählen.
+The transit account {0} is not an asset account. Choose an asset account for money in transit.,Das Transitkonto {0} ist kein Aktivkonto. Ein Aktivkonto für Geldtransit wählen.
+The counterparty's name {name} has the same words as the name of {party}: {words}.,Der Name der Gegenseite {name} hat dieselben Wörter wie der Name von {party}: {words}.
+The counterparty's name {name} contains every word of the name of {party}: {words}.,Der Name der Gegenseite {name} enthält jedes Wort des Namens von {party}: {words}.
+Every word of the counterparty's name {name} is in the name of {party}: {words}.,Jedes Wort des Namens der Gegenseite {name} steht im Namen von {party}: {words}.
+The counterparty's name {name} matches the name of {party} but for an initial: {words}.,Der Name der Gegenseite {name} stimmt bis auf eine Initiale mit dem Namen von {party} überein: {words}.
+"The name {name} fits several parties ({parties}), so it points to none of them.",Der Name {name} passt zu mehreren Parteien ({parties}) und weist daher auf keine von ihnen.

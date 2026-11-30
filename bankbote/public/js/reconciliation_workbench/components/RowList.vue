@@ -1,11 +1,14 @@
 <template>
-	<section class="bankbote-pane bankbote-list" :aria-label="__('Not reconciled')">
+	<section ref="pane" class="bankbote-pane bankbote-list" tabindex="-1" :aria-label="__('Not reconciled')">
 		<div v-if="store.list_state === 'failed'" class="bankbote-empty" role="alert">
 			<p>{{ __("The bank transactions could not be loaded.") }}</p>
 			<button class="btn btn-default btn-xs" @click="store.load_rows({ start: 0 })">{{ __("Try again") }}</button>
 		</div>
 		<p v-else-if="!store.list" class="bankbote-empty">{{ __("Loading the bank transactions…") }}</p>
 		<template v-else>
+			<p v-if="store.list.total" class="bankbote-muted bankbote-total">
+				{{ __("{0} bank transactions in this date range", [store.list.total]) }}
+			</p>
 			<p v-for="sentence in store.list.notes" :key="sentence.code" class="bankbote-notice" role="note">
 				{{ sentence_text(sentence) }}
 			</p>
@@ -51,7 +54,9 @@
 						<span class="bankbote-symbol" :title="symbol(row).label" :aria-label="symbol(row).label">
 							{{ symbol(row).sign }}
 						</span>
-						<span class="bankbote-counterparty">{{ fact_text(row.counterparty) }}</span>
+						<span class="bankbote-counterparty" :title="__('Counterparty: {0}', [fact_text(row.counterparty)])">
+							{{ fact_text(row.counterparty) }}
+						</span>
 						<span class="bankbote-text">{{ shortened(text_of(row), 70) }}</span>
 					</li>
 				</ul>
@@ -72,21 +77,20 @@ import { useStore } from "../store.js";
 import { date_text, fact_text, is_known, sentence_text, shortened, signed_money } from "../format.js";
 
 const store = useStore();
-const collapsed = ref(false);
+const pane = ref(null);
 const elements = {};
 
 const waiting = computed(() => store.groups.some((group) => group.count > 0));
 
 function is_open(group) {
-	return group.code === store.group && !collapsed.value && group.count > 0;
+	return group.code === store.group && !store.collapsed && group.count > 0;
 }
 
 function toggle(group) {
 	if (group.code === store.group) {
-		collapsed.value = !collapsed.value;
+		store.collapsed = !store.collapsed;
 		return;
 	}
-	collapsed.value = false;
 	store.open_group(group.code);
 }
 
@@ -109,26 +113,32 @@ function symbol(row) {
 
 // The selected row keeps the keyboard focus while the person moves through the list.
 watch(
-	() => [store.selected, store.focus],
+	() => [store.selected, store.focus, store.focus_request],
 	async () => {
 		await nextTick();
+		if (store.focus !== "list" || is_typing()) return;
 		const element = elements[store.selected];
-		if (!element) return;
-		element.scrollIntoView({ block: "nearest" });
-		if (store.focus === "list" && document.activeElement?.closest?.(".bankbote-workbench, body") && !is_typing()) {
-			element.focus({ preventScroll: true });
+		if (!element) {
+			// With the group closed the list itself holds the keys, never the header clicked last.
+			pane.value?.focus({ preventScroll: true });
+			return;
 		}
+		element.scrollIntoView({ block: "nearest" });
+		element.focus({ preventScroll: true });
 	}
 );
 
 function is_typing() {
-	return $(document.activeElement).is("input, select, textarea, [contenteditable=true]");
+	return $(document.activeElement).is(
+		"input:not([type=checkbox]):not([type=radio]), select, textarea, [contenteditable=true]"
+	);
 }
 </script>
 
 <style>
 .bankbote-list {
 	padding: var(--padding-sm);
+	outline: none;
 }
 
 .bankbote-group + .bankbote-group {
@@ -183,10 +193,12 @@ function is_typing() {
 
 .bankbote-row {
 	display: grid;
-	grid-template-columns: auto 4.75rem 7.5rem 1.25rem minmax(0, 1fr);
+	/* The name has a line of its own under date and amount, so it is never cut to a few letters. */
+	grid-template-columns: auto 5rem minmax(0, 1fr) 1.25rem;
 	grid-template-areas:
-		"mark date amount symbol counterparty"
-		". . text text text";
+		"mark date amount symbol"
+		". name name name"
+		". text text text";
 	gap: 0 var(--margin-xs);
 	align-items: baseline;
 	padding: 3px var(--padding-sm);
@@ -241,11 +253,14 @@ function is_typing() {
 }
 
 .bankbote-counterparty {
-	grid-area: counterparty;
+	grid-area: name;
+	display: -webkit-box;
+	-webkit-line-clamp: 2;
+	-webkit-box-orient: vertical;
 	overflow: hidden;
-	white-space: nowrap;
-	text-overflow: ellipsis;
+	overflow-wrap: anywhere;
 	color: var(--text-color);
+	font-weight: var(--weight-medium);
 }
 
 .bankbote-text {

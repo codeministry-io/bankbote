@@ -37,11 +37,10 @@ class IbanTest(TestCase):
 	def test_normalises_spaces_and_case(self):
 		self.assertEqual(facts.normalise_iban(" de17 1234 5678 0000 0000 01 "), data.GIRO_IBAN)
 
-	def test_masks_all_but_the_first_and_last_four_characters(self):
-		self.assertEqual(facts.mask_iban("DE17 1234 5678 0000 0000 01"), "DE17…0001")
-
-	def test_masks_a_short_value_completely(self):
-		self.assertEqual(facts.mask_iban("DE171234"), "…")
+	def test_shows_an_iban_in_full_in_groups_of_four(self):
+		self.assertEqual(facts.group_iban(" de17123456780000000001"), "DE17 1234 5678 0000 0000 01")
+		self.assertEqual(facts.group_iban("DE17 1234 5678 0000 0000 01"), "DE17 1234 5678 0000 0000 01")
+		self.assertEqual(facts.group_iban("DE1712"), "DE17 12")
 
 
 class BankRowTest(TestCase):

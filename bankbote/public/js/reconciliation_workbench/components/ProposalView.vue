@@ -20,7 +20,7 @@
 						<dd>{{ proposal_field.value }}</dd>
 					</template>
 				</dl>
-				<table class="bankbote-table">
+				<table v-if="proposal_voucher.lines.length" class="bankbote-table">
 					<thead>
 						<tr>
 							<th>{{ __("Account") }}</th>
@@ -50,8 +50,10 @@
 			</template>
 			<p v-else class="bankbote-muted">{{ proposal.no_voucher }}</p>
 
-			<ul v-if="proposal.reasons.length" class="bankbote-reasons bankbote-proposal-list">
-				<li v-for="reason in proposal.reasons" :key="reason">✓ {{ reason }}</li>
+			<ul v-if="proposal.reasons.length" class="bankbote-reasons bankbote-proposal-list bankbote-checks">
+				<li v-for="(entry, index) in reasons" :key="index" :class="entry.state">
+					<span aria-hidden="true">{{ MARKS[entry.state] }}</span> {{ entry.text }}
+				</li>
 			</ul>
 			<ul class="bankbote-sentences bankbote-checks">
 				<li v-for="proposal_check in proposal_checks.failed" :key="proposal_check.title" class="failed">
@@ -75,6 +77,9 @@
 				</button>
 			</div>
 			<p v-if="!confirm.allowed && confirm.message" class="bankbote-muted">{{ confirm.message }}</p>
+			<p v-else-if="confirm.allowed && !proposal.voucher" class="bankbote-muted">
+				{{ confirm.message || __("Confirming records the decision of the rule; nothing is posted.") }}
+			</p>
 			<p v-if="!reject.allowed && reject.message && reject.message !== confirm.message" class="bankbote-muted">
 				{{ reject.message }}
 			</p>
@@ -93,6 +98,17 @@ const proposal_voucher = computed(() => store.proposal.voucher);
 const totals = computed(() => store.proposal.voucher.totals);
 const proposal_checks = computed(() => store.proposal.checks);
 const confirm = computed(() => store.proposal.actions.confirm);
+
+// Interface 1 sends a reason as a plain sentence, shown without a mark of the page's own; a reason that carries
+// its own state is shown with it.
+const MARKS = { passed: "✓", failed: "✗", neutral: "•" };
+const reasons = computed(() => store.proposal.reasons.map(reason_view));
+
+function reason_view(proposal_reason) {
+	if (typeof proposal_reason === "string") return { text: proposal_reason, state: "neutral" };
+	const states = { true: "passed", false: "failed" };
+	return { text: proposal_reason.text, state: states[proposal_reason.passed] || "neutral" };
+}
 const reject = computed(() => store.proposal.actions.reject);
 </script>
 

@@ -4,8 +4,8 @@
 			<span class="bankbote-muted">
 				{{ __("Another bank transaction of this account has the same transaction ID. Settle it before reconciling.") }}
 			</span>
-			<button class="btn btn-default btn-xs" @click="store.settle_duplicate('is_duplicate')">
-				{{ __("This is a duplicate") }}
+			<button class="btn btn-default btn-xs" @click="store.start_form('duplicate')">
+				{{ __("This is a duplicate…") }}
 			</button>
 			<button class="btn btn-default btn-xs" @click="store.settle_duplicate('not_a_duplicate')">
 				{{ __("Not a duplicate") }}

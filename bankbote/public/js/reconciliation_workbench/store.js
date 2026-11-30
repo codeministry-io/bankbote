@@ -7,6 +7,29 @@ export const BULK_LIMIT = 100;
 // The account types the server refuses for a booking on a counter account (docs/reconciliation.md).
 export const COUNTER_ACCOUNT_EXCLUDED = ["Tax", "Receivable", "Payable", "Bank", "Cash", "Stock"];
 
+// The field of a counter account: the desk would list its filters with their English values, so it gets a
+// sentence of its own.
+export function counter_account_df(company, extra = {}) {
+	return {
+		fieldtype: "Link",
+		options: "Account",
+		label: __("Counter account"),
+		filter_description: __(
+			"Accounts of {0} that take entries; no tax, receivable, payable, bank, cash or stock accounts.",
+			[company]
+		),
+		get_query: () => ({
+			filters: {
+				company,
+				is_group: 0,
+				disabled: 0,
+				account_type: ["not in", COUNTER_ACCOUNT_EXCLUDED],
+			},
+		}),
+		...extra,
+	};
+}
+
 // The kind of voucher the server previews for each kind of candidate.
 const CANDIDATE_KINDS = {
 	invoice: "pay_invoices",
@@ -60,6 +83,29 @@ function choice_of(candidate) {
 	return { counter_row: candidate.name };
 }
 
+// The company, bank account and dates a person chose last, per person, in this browser. The page works the same
+// when the browser keeps nothing.
+function storage_key() {
+	return `bankbote.reconciliation_workbench.${frappe.session.user}`;
+}
+
+function remembered() {
+	try {
+		return JSON.parse(window.localStorage.getItem(storage_key())) || {};
+	} catch (error) {
+		return {};
+	}
+}
+
+function remember(values) {
+	try {
+		window.localStorage.setItem(storage_key(), JSON.stringify(values));
+	} catch (error) {
+		return false;
+	}
+	return true;
+}
+
 // The one state of the page. The header writes the selection; the list, the detail and the preview read it.
 // Everything that decides (groups, states, the actions a row allows, candidates, the voucher) comes from the
 // server; the store only remembers what the person chose and asks the server again.
@@ -81,6 +127,8 @@ const store = reactive({
 	list: null,
 	list_state: "idle",
 	group: null,
+	collapsed: false,
+	focus_request: 0,
 	start: 0,
 	marked: [],
 
@@ -98,6 +146,11 @@ const store = reactive({
 	form: null,
 	last_posted: null,
 	requested: null,
+
+	show_more: false,
+	focused_candidate: null,
+	show_document: false,
+	document_index: 0,
 
 	get bank_accounts() {
 		const company = this.companies.find((company) => company.name === this.company);
@@ -129,6 +182,29 @@ const store = reactive({
 		return this.detail ? this.detail.row.actions : [];
 	},
 
+	// The candidates on screen: as many as the server shows at once, the rest after "More".
+	get visible_candidates() {
+		if (!this.detail) return [];
+		const candidates = this.detail.candidates;
+		return this.show_more ? candidates : candidates.slice(0, this.detail.shown_count);
+	},
+
+	// Whose document the document pane shows: the candidate the person chose or pointed at last, otherwise the
+	// first voucher already reconciled with the row, otherwise the first candidate.
+	get document_owner() {
+		if (!this.detail) return null;
+		const candidate = this.detail.candidates.find((candidate) => candidate.name === this.focused_candidate);
+		if (candidate) return candidate;
+		const voucher = this.detail.vouchers.find((voucher) => voucher.name === this.focused_candidate);
+		if (voucher) return voucher;
+		if (this.detail.vouchers.length) return this.detail.vouchers[0];
+		return this.detail.candidates[0] || null;
+	},
+
+	get documents() {
+		return this.document_owner ? this.document_owner.attachments : [];
+	},
+
 	async load() {
 		this.loading = true;
 		this.failed = false;
@@ -136,7 +212,7 @@ const store = reactive({
 			const context = await read("context");
 			this.companies = context.companies;
 			this.can_set_up = context.can_set_up;
-			this.company = this.preferred_company();
+			this.restore(remembered());
 		} catch (error) {
 			this.failed = true;
 		} finally {
@@ -148,12 +224,35 @@ const store = reactive({
 		}
 	},
 
-	preferred_company() {
+	restore(saved) {
+		this.company = this.preferred_company(saved.company);
+		if (saved.company === this.company) {
+			const accounts = this.bank_accounts.map((account) => account.name);
+			if (accounts.includes(saved.bank_account)) this.bank_account = saved.bank_account;
+			if (saved.from_date && saved.to_date) {
+				this.from_date = saved.from_date;
+				this.to_date = saved.to_date;
+			}
+		}
+	},
+
+	// The company chosen last comes first while it is still offered, then the person's default company.
+	preferred_company(saved) {
 		const names = this.companies.map((company) => company.name);
 		const usual = frappe.defaults.get_user_default("Company");
 		if (names.includes(this.company)) return this.company;
+		if (names.includes(saved)) return saved;
 		if (names.includes(usual)) return usual;
 		return names.length ? names[0] : null;
+	},
+
+	remember_filters() {
+		remember({
+			company: this.company,
+			bank_account: this.bank_account,
+			from_date: this.from_date,
+			to_date: this.to_date,
+		});
 	},
 
 	async load_provider() {
@@ -168,18 +267,21 @@ const store = reactive({
 		if (name === this.company) return;
 		this.company = name;
 		this.bank_account = "";
+		this.remember_filters();
 		this.reload();
 	},
 
 	set_filter(key, value) {
 		if (this[key] === value) return;
 		this[key] = value;
+		this.remember_filters();
 		this.reload();
 	},
 
 	// A new filter starts the list again at the first group that has rows, as the server chooses it.
 	reload() {
 		this.group = null;
+		this.collapsed = false;
 		this.marked = [];
 		this.load_transit();
 		return this.load_rows({ start: 0 });
@@ -203,7 +305,9 @@ const store = reactive({
 		}
 	},
 
-	async load_rows({ start = 0, append = false, keep = null } = {}) {
+	// keep: the row to select again; with force also when it is no longer in this group, such as a row taken up
+	// again. fallback: the row to select when keep is gone, such as the next row after a stale one.
+	async load_rows({ start = 0, append = false, keep = null, force = false, fallback = null } = {}) {
 		this.list_state = "loading";
 		const args = { ...this.filters(), group: this.group, start };
 		try {
@@ -215,9 +319,15 @@ const store = reactive({
 				this.start = start;
 			}
 			if (append) this.start = start;
-			this.group = this.group || this.first_group_with_rows();
+			const first = this.first_group_with_rows();
+			if (!append && this.group && first && first !== this.group && !this.current_group?.count) {
+				// The group emptied by a write gives way to the first one that still has rows.
+				this.group = first;
+				return this.load_rows({ start: 0, keep, force, fallback });
+			}
+			this.group = this.group || first;
 			this.list_state = "ready";
-			this.keep_selection(keep);
+			this.keep_selection(keep, { force, fallback });
 		} catch (error) {
 			this.list_state = "failed";
 		}
@@ -228,17 +338,39 @@ const store = reactive({
 		return group ? group.code : null;
 	},
 
-	keep_selection(keep) {
+	keep_selection(keep, { force = false, fallback = null } = {}) {
 		if (this.requested) {
 			const requested = this.requested;
 			this.requested = null;
 			return this.open(requested, { focus: "detail" });
 		}
 		const names = this.rows.map((row) => row.name);
-		if (keep && names.includes(keep)) return this.open(keep, { focus: this.focus });
-		if (this.selected && names.includes(this.selected)) return;
+		if (keep && (force || names.includes(keep))) return this.open(keep, { focus: this.focus });
+		if (fallback && names.includes(fallback)) return this.open(fallback, { focus: this.focus });
+		if (!keep && this.selected && names.includes(this.selected)) return;
 		if (names.length) return this.open(names[0], { focus: this.focus });
 		this.clear_detail();
+	},
+
+	// A row that is no longer in the group on screen, such as one reconciled meanwhile, leaves the list.
+	drop_if_moved(name, group) {
+		if (!this.list || group === undefined || group === this.group) return;
+		this.list.rows = this.list.rows.filter((row) => row.name !== name);
+	},
+
+	point_at(candidate) {
+		this.focused_candidate = candidate.name;
+		this.document_index = 0;
+	},
+
+	next_document() {
+		if (!this.documents.length) return false;
+		this.document_index = (this.document_index + 1) % this.documents.length;
+	},
+
+	// After a click on a button of the page the keys belong to the list or the row again.
+	focus_pane() {
+		this.focus_request += 1;
 	},
 
 	// A bank transaction named in the address, such as from its form, is opened once the list is there, also
@@ -249,6 +381,7 @@ const store = reactive({
 	},
 
 	open_group(code) {
+		this.collapsed = false;
 		if (code === this.group) return;
 		this.group = code;
 		this.marked = [];
@@ -281,12 +414,16 @@ const store = reactive({
 		this.focus = focus;
 		this.clear_choice();
 		this.proposal = null;
+		this.show_more = false;
+		this.focused_candidate = null;
+		this.document_index = 0;
 		this.detail_state = "loading";
 		try {
 			const detail = await read("row", { bank_transaction: name });
 			if (this.selected !== name) return;
 			this.detail = detail;
 			this.detail_state = "ready";
+			this.drop_if_moved(name, detail.group);
 			if (detail.row.state === "proposal" && this.provider.available) this.load_proposal(name);
 			this.preview_suggestion();
 		} catch (error) {
@@ -296,6 +433,17 @@ const store = reactive({
 
 	reopen() {
 		if (this.selected) return this.open(this.selected, { focus: this.focus });
+	},
+
+	// After a refusal because the row changed: the list again, with the row when it is still open, otherwise
+	// the row after it.
+	reload_selected() {
+		const name = this.selected;
+		const names = this.rows.map((row) => row.name);
+		const index = names.indexOf(name);
+		const next = names[index + 1] || names[index - 1] || null;
+		this.load_transit();
+		return this.load_rows({ start: 0, keep: name, fallback: next });
 	},
 
 	// A suggested kind (a fee row of a payment service) is previewed at once, so one key posts it.
@@ -319,6 +467,19 @@ const store = reactive({
 	},
 
 	step(offset) {
+		// With no group open the keys open the first group that has rows, so they never run into nothing.
+		if (this.collapsed || !this.rows.length) {
+			this.collapsed = false;
+			const first = this.first_group_with_rows();
+			if (!first) return false;
+			if (first !== this.group || !this.rows.length) {
+				this.group = first;
+				this.load_rows({ start: 0 });
+				return true;
+			}
+			if (!this.rows.some((row) => row.name === this.selected)) this.open(this.rows[0].name);
+			return true;
+		}
 		const names = this.rows.map((row) => row.name);
 		const index = names.indexOf(this.selected);
 		const next = index + offset;
@@ -345,6 +506,7 @@ const store = reactive({
 	},
 
 	choose_candidate(candidate) {
+		this.point_at(candidate);
 		if (!this.allows.includes("post")) return;
 		if (candidate.kind === "invoice") return this.toggle_invoice(candidate);
 		this.invoices = [];
@@ -428,7 +590,12 @@ const store = reactive({
 		this.refusal = null;
 		try {
 			const result = await request;
-			if (result.ok) return result;
+			if (result.ok) {
+				// What a write changed on the transit account shows at once; an answer without the flag is read
+				// as a change.
+				if (result.transit_changed !== false) this.load_transit();
+				return result;
+			}
 			this.refusal = result;
 		} catch (error) {
 			this.refusal = {
@@ -445,6 +612,7 @@ const store = reactive({
 	// Hold, undo and reject ask for a note or a reason in the preview pane, so row and candidates stay in view.
 	start_form(type) {
 		this.refusal = null;
+		if (type === "duplicate") return this.start_duplicate_form();
 		if (type !== "undo") {
 			this.form = { type };
 			return;
@@ -460,6 +628,27 @@ const store = reactive({
 		}
 		this.form = { type, vouchers, voucher: null, options: null, failed: false, refused: null };
 		this.choose_undo_voucher(vouchers[0]);
+	},
+
+	// The question before a row is cancelled as a duplicate: the server's sentences and the rows it duplicates,
+	// or the page's own sentence when the server cannot answer.
+	async start_duplicate_form() {
+		this.form = { type: "duplicate", twins: [], text: null, other: null, reason_required: true };
+		const form = this.form;
+		try {
+			const duplicate = await read("duplicate_options", { bank_transaction: this.selected });
+			if (this.form !== form) return;
+			if (!duplicate.ok) {
+				form.refused = duplicate.message;
+				return;
+			}
+			form.twins = duplicate.twins;
+			form.text = duplicate.is_duplicate;
+			form.other = duplicate.not_a_duplicate;
+			form.reason_required = duplicate.reason_required;
+		} catch (error) {
+			form.twins = [];
+		}
 	},
 
 	undo_targets() {
@@ -510,21 +699,32 @@ const store = reactive({
 	async release() {
 		const name = this.selected;
 		const result = await this.call_write("release", { bank_transaction: name });
-		if (result) this.updated(result.row);
+		if (result) this.updated(name, result.row);
 	},
 
-	async settle_duplicate(decision) {
+	// "is_duplicate" cancels the row and needs the reason; "not_a_duplicate" only marks it.
+	async settle_duplicate(decision, reason = null) {
 		const name = this.selected;
-		const result = await this.call_write("settle_duplicate", { bank_transaction: name, decision });
-		if (!result) return;
+		const result = await this.call_write("settle_duplicate", {
+			bank_transaction: name,
+			decision,
+			...(reason ? { reason } : {}),
+		});
+		if (!result) return false;
 		// A row settled as a duplicate is cancelled and has no detail any more; the list moves on.
-		if (result.row) this.updated(result.row);
+		if (result.row) this.updated(name, result.row);
 		else this.after_done(name);
+		return true;
 	},
 
-	// The row's new view replaces it in the list until the list is loaded again.
-	updated(row) {
-		this.load_rows({ start: 0, keep: row.name });
+	// A row that stays open stays selected, also when it moved to another group, and the list is usable again.
+	updated(name, detail = null) {
+		// The row's group in the answer, where the server gives it, is opened with the row in it.
+		if (detail && detail.group) {
+			this.group = detail.group;
+			this.collapsed = false;
+		}
+		this.load_rows({ start: 0, keep: name, force: true });
 	},
 
 	undo_options(voucher) {
@@ -613,6 +813,7 @@ const store = reactive({
 
 	async post_many(items) {
 		const result = await write("post_many", { items });
+		this.load_transit();
 		this.marked = [];
 		this.load_rows({ start: 0 });
 		return result;

@@ -33,6 +33,17 @@
 			</template>
 		</template>
 
+		<template v-if="form.type === 'duplicate'">
+			<p v-if="form.refused" class="bankbote-refusal">{{ form.refused }}</p>
+			<p class="bankbote-warning">{{ duplicate_text }}</p>
+			<p v-if="form.other" class="bankbote-muted">
+				{{ form.other }}
+				<button type="button" class="btn btn-link btn-xs" @click="store.settle_duplicate('not_a_duplicate')">
+					{{ __("Not a duplicate") }}
+				</button>
+			</p>
+		</template>
+
 		<DeskControl
 			ref="text"
 			:df="{ fieldtype: 'Data', label: text_label, fieldname: 'text', reqd: 1 }"
@@ -83,6 +94,7 @@ const title = computed(
 			hold: __("Put on hold…"),
 			undo: __("Undo"),
 			reject: __("Reject the proposal"),
+			duplicate: __("Cancel as a duplicate"),
 		})[store.form.type]
 );
 const text_label = computed(() => (store.form.type === "hold" ? __("Note") : __("Reason")));
@@ -92,8 +104,23 @@ const submit_label = computed(
 			hold: __("Hold the bank transaction"),
 			undo: { cancel: __("Cancel voucher"), unlink: __("Unlink only") }[mode.value] || __("Undo"),
 			reject: __("Reject"),
+			duplicate: __("Cancel the bank transaction"),
 		})[store.form.type]
 );
+// Cancelling cannot be undone on this page, so the question says what happens and to which rows.
+const duplicate_text = computed(() =>
+	store.form.text
+		? store.form.text
+		: store.form.twins && store.form.twins.length
+		? __(
+				"This bank transaction will be cancelled as a duplicate of {0}. A cancelled bank transaction cannot be restored on this page.",
+				[store.form.twins.map((twin) => (typeof twin === "string" ? twin : twin.name)).join(", ")]
+		  )
+		: __(
+				"This bank transaction will be cancelled as a duplicate of another bank transaction of this account with the same transaction ID. A cancelled bank transaction cannot be restored on this page."
+		  )
+);
+
 const ready = computed(() => store.form.type !== "undo" || Boolean(store.form.options && mode.value));
 
 // With one way to undo there is nothing to choose; with two the person chooses, and nothing is preselected.
@@ -113,7 +140,7 @@ function submit() {
 async function submit_with(entered) {
 	const reason = (entered || "").trim();
 	missing.value = "";
-	if (!reason) {
+	if (!reason && !(store.form.type === "duplicate" && store.form.reason_required === false)) {
 		missing.value = store.form.type === "hold" ? __("Write a note for the others.") : __("Give a reason.");
 		return;
 	}
@@ -126,6 +153,7 @@ async function submit_with(entered) {
 		if (store.form.type === "hold") await store.hold(reason);
 		if (store.form.type === "reject") await store.reject_proposal(reason);
 		if (store.form.type === "undo") await store.undo(store.form.voucher, mode.value, reason);
+		if (store.form.type === "duplicate") await store.settle_duplicate("is_duplicate", reason);
 	} finally {
 		busy.value = false;
 	}
@@ -162,6 +190,14 @@ async function submit_with(entered) {
 	align-items: center;
 	margin: 0;
 	font-weight: var(--weight-regular);
+}
+
+.bankbote-warning {
+	margin: 0;
+	padding: var(--padding-xs) var(--padding-sm);
+	border-radius: var(--border-radius-sm);
+	background: var(--alert-bg-warning);
+	color: var(--alert-text-warning);
 }
 
 .bankbote-form-buttons {

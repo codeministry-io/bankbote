@@ -22,7 +22,7 @@ from frappe.query_builder.functions import Sum
 from frappe.utils import getdate, strip_html
 
 from bankbote import bank_transaction_fields
-from bankbote.reconciliation import allocation, discount, money, ranking, transfers, views
+from bankbote.reconciliation import allocation, discount, facts, money, ranking, transfers, views
 from bankbote.reconciliation.facts import (
 	BANK_TRANSACTION,
 	BY_TAX_ACCOUNT,
@@ -53,7 +53,9 @@ from bankbote.reconciliation.facts import (
 SETTINGS = "Reconciliation Settings"
 DISCOUNT_ACCOUNT = "Reconciliation Discount Account"
 PAGE_SIZE = 50
-MAX_ROWS = 500
+# The open rows one list reads, counts and ranks; with the index of invoices a row costs little, so this is far
+# above any month of a company and stays a bound for a range of years.
+MAX_ROWS = 5000
 MAX_INVOICES = 2000
 MAX_VOUCHERS = 200
 VOUCHER_DAYS = 60
@@ -62,6 +64,8 @@ SERVICE_DAYS = 400
 MAX_SERVICE_ROWS = 2000
 MAX_LEGS = 500
 MAX_PARTY_ACCOUNTS = 5000
+# The files read for the attachments of one detail, at most.
+MAX_FILES = 1000
 # At most this many invoices have their details read for the reason of an early payment discount in one request.
 MAX_DISCOUNT_DETAILS = 100
 # A field another app may add to Bank Transaction to reserve a row for a voucher; read only where it exists.
@@ -160,6 +164,31 @@ class Site:
 	rows: list[BankRow] = field(default_factory=list)
 	raw: dict[str, dict] = field(default_factory=dict)
 	notes: list[dict] = field(default_factory=list)
+	capped: bool = False
+	_index: ranking.InvoiceIndex | None = None
+	_by_amount: dict | None = None
+	_service_rows: list = field(default_factory=list)
+	names: ranking.NameIndex | None = None
+
+	def index(self) -> ranking.InvoiceIndex:
+		if self._index is None:
+			self._index = ranking.InvoiceIndex(self.invoices, self.settings)
+		return self._index
+
+	def others(self, row: BankRow) -> list[BankRow]:
+		"""The rows that can be the other side of a transfer of the row: those of the same amount (a counter leg),
+		and those at a payment service (a pair, whose amounts may differ); for a row at a payment service, all."""
+		account = self.account(row.bank_account)
+		if account is not None and account.is_payment_service:
+			return self.rows
+		if self._by_amount is None:
+			service = {item.name for item in self.accounts if item.is_payment_service}
+			self._by_amount = {}
+			self._service_rows = [item for item in self.rows if item.bank_account in service]
+			for item in self.rows:
+				self._by_amount.setdefault(item.amount, []).append(item)
+		found = {item.name: item for item in (*self._by_amount.get(row.amount, ()), *self._service_rows)}
+		return list(found.values())
 
 	def account(self, name: str) -> OwnBankAccount | None:
 		return next((account for account in self.accounts if account.name == name), None)
@@ -356,6 +385,20 @@ def _open_rows(company: str, accounts: Sequence[str], start: date, end: date) ->
 		],
 		MAX_ROWS + 1,
 	)
+
+
+def _count_open(company: str, bank_account: str | None, start: date, end: date) -> int:
+	"""How many open rows the range has, beyond what one list reads. The company is the person's (check_access);
+	the count names no row."""
+	filters = {
+		"company": company,
+		"docstatus": 1,
+		"unallocated_amount": [">", 0],
+		"date": ["between", [start, end]],
+	}
+	if bank_account:
+		filters["bank_account"] = bank_account
+	return frappe.db.count(BANK_TRANSACTION, filters)
 
 
 def _service_ibans(company: str, accounts: Sequence[OwnBankAccount], end: date) -> frozenset[str]:
@@ -894,8 +937,7 @@ def read_site(company: str, start: date, end: date, *, with_candidates: bool = T
 		rows=[row for row in (_bank_row(values, meta) for values in found[:MAX_ROWS]) if row is not None],
 		raw={values.name: values for values in found[:MAX_ROWS]},
 	)
-	if len(found) > MAX_ROWS:
-		site.notes.append(views.note(views.TOO_MANY_ROWS, limit=str(MAX_ROWS)))
+	site.capped = len(found) > MAX_ROWS
 	if not with_candidates:
 		return site
 	site.parties = _parties(company, site.rows)
@@ -921,7 +963,40 @@ def read_site(company: str, start: date, end: date, *, with_candidates: bool = T
 	)
 	if more:
 		site.notes.append(views.note(views.TOO_MANY_VOUCHERS, limit=str(MAX_VOUCHERS)))
+	site.names = ranking.NameIndex(party_names(site))
 	return site
+
+
+NAME_FIELDS = {"Customer": "customer_name", "Supplier": "supplier_name"}
+
+
+def party_names(site: Site) -> list[facts.PartyNames]:
+	"""The names of the parties of the open invoices and posted vouchers: each one's name and its Alias. One query
+	per kind of party, as the person may read them; a site without the field Alias gives the names alone."""
+	wanted: dict[str, set[str]] = {party_type: set() for party_type in NAME_FIELDS}
+	for invoice in site.invoices:
+		wanted.setdefault(invoice.party_type, set()).add(invoice.party)
+	for found in site.vouchers.values():
+		for voucher in found:
+			if voucher.party_type in NAME_FIELDS and voucher.party:
+				wanted[voucher.party_type].add(voucher.party)
+	found = []
+	for party_type, field_name in NAME_FIELDS.items():
+		names = sorted(wanted[party_type])
+		if not names:
+			continue
+		alias = ["alias"] if frappe.get_meta(party_type).has_field("alias") else []
+		for values in frappe.get_list(
+			party_type,
+			filters={"name": ["in", names]},
+			fields=["name", field_name, *alias],
+			limit_page_length=0,
+		):
+			aliases = tuple(text for text in (values.get("alias") or "",) if text.strip())
+			found.append(
+				facts.PartyNames(party_type, values.name, values[field_name] or values.name, aliases)
+			)
+	return found
 
 
 # ---------------------------------------------------------------------------------------------------------------
@@ -1018,18 +1093,22 @@ def _matches(row: BankRow, search: str) -> bool:
 	)
 
 
-def _assess(row: BankRow, site: Site) -> tuple[tuple[ranking.Ranked, ...], tuple[ranking.Reason, ...]]:
+def _assess(
+	row: BankRow, site: Site, *, strong_only: bool = False
+) -> tuple[tuple[ranking.Ranked, ...], tuple[ranking.Reason, ...]]:
 	account = site.account(row.bank_account)
-	findings = transfers.find(row, site.accounts, site.rows, site.settings)
+	findings = transfers.find(row, site.accounts, site.others(row), site.settings)
 	ranked = ranking.candidates(
 		row,
-		invoices=site.invoices,
+		invoices=site.index(),
 		vouchers=site.vouchers.get(account.gl_account, []) if account else [],
 		parties=site.parties,
 		settings=site.settings,
 		others=findings.candidates,
+		strong_only=strong_only,
+		names=site.names,
 	)
-	return ranked, findings.notes
+	return ranked, (*ranking.notes(row, site.parties, site.names), *findings.notes)
 
 
 def list_rows(
@@ -1046,6 +1125,16 @@ def list_rows(
 	"""The list view: every group with its count and one page of the rows of ``group``, by default of the first
 	group that has rows."""
 	site = read_site(company, from_date, to_date)
+	in_range = [
+		row
+		for row in site.rows
+		if from_date <= row.date <= to_date and (not bank_account or row.bank_account == bank_account)
+	]
+	total = len(in_range)
+	notes = list(site.notes)
+	if site.capped:
+		total = _count_open(company, bank_account, from_date, to_date)
+		notes.insert(0, views.note(views.TOO_MANY_ROWS, total=str(total), limit=str(MAX_ROWS)))
 	shown = [
 		row
 		for row in site.rows
@@ -1058,7 +1147,7 @@ def list_rows(
 	for row in shown:
 		row = with_state(row, found)
 		state = views.row_state(row, proposal=row.name in found.proposals)
-		has_candidates = state == views.OPEN and bool(_assess(row, site)[0])
+		has_candidates = state == views.OPEN and views.has_strong(_assess(row, site, strong_only=True)[0])
 		placed.append((row, views.row_group(state, has_candidates=has_candidates)))
 	counts = views.groups((code for _row, code in placed), with_proposals=proposals.available)
 	if group is None:
@@ -1075,7 +1164,8 @@ def list_rows(
 			)
 			for row in page
 		],
-		site.notes,
+		notes,
+		total,
 	)
 
 
@@ -1091,6 +1181,16 @@ def detail_of(values: dict, proposals: Proposals = NO_PROPOSALS) -> dict:
 	found = states(values.company, [values], proposals)
 	row = with_state(row, found)
 	ranked, notes = _assess(row, site)
+	vouchers = reconciled(row.name)
+	documents = [
+		(item.candidate.doctype, item.candidate.name)
+		for item in ranked[: views.SHOWN_CANDIDATES + views.MORE_CANDIDATES]
+	]
+	documents += [
+		(doctype, name)
+		for doctype, name, _amount, _here in vouchers
+		if frappe.has_permission(doctype, "read", doc=name)
+	]
 	detail = views.detail_view(
 		row,
 		account=site.account(row.bank_account),
@@ -1100,9 +1200,39 @@ def detail_of(values: dict, proposals: Proposals = NO_PROPOSALS) -> dict:
 		proposal=row.name in found.proposals,
 		duplicate=row.name in found.duplicates,
 		row_version=str(values.modified),
-		vouchers=reconciled(row.name),
+		vouchers=vouchers,
+		files=files(documents),
 	)
 	return detail | {"notes": [*site.notes, *detail["notes"]]}
+
+
+def files(
+	documents: Sequence[tuple[str, str]],
+) -> dict[tuple[str, str], list[tuple[str, str, str, int | None]]]:
+	"""The files attached to the documents, newest first: one query for all of them. The documents are the
+	candidates the person was given through their permissions and the reconciled vouchers the person may read;
+	Frappe serves a private file only to a person who may read the document it is attached to."""
+	wanted = {key for key in documents if key[0] in views.DOCUMENTS}
+	found: dict[tuple[str, str], list[tuple[str, str, str, int | None]]] = {}
+	if not wanted:
+		return found
+	for file in frappe.get_all(
+		"File",
+		filters={
+			"attached_to_doctype": ["in", sorted({doctype for doctype, _name in wanted})],
+			"attached_to_name": ["in", sorted({name for _doctype, name in wanted})],
+			"is_folder": 0,
+		},
+		fields=["name", "file_name", "file_url", "file_size", "attached_to_doctype", "attached_to_name"],
+		order_by="creation desc",
+		limit_page_length=MAX_FILES,
+	):
+		key = (file.attached_to_doctype, file.attached_to_name)
+		if key in wanted:
+			found.setdefault(key, []).append(
+				(file.name, file.file_name or file.name, file.file_url or "", file.file_size or None)
+			)
+	return found
 
 
 def reconciled(name: str) -> list[tuple[str, str, object, bool]]:

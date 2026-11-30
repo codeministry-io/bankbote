@@ -1,5 +1,5 @@
 <template>
-	<div class="bankbote-workbench">
+	<div class="bankbote-workbench" @click="return_focus">
 		<p v-if="store.loading" class="bankbote-note">{{ __("Loading the workbench…") }}</p>
 		<div v-else-if="store.failed" class="bankbote-empty" role="alert">
 			<p>{{ __("The workbench could not be loaded. Reload the page; if that does not help, ask your administrator.") }}</p>
@@ -8,34 +8,65 @@
 		<SetupState v-else-if="!store.companies.length" />
 		<template v-else>
 			<WorkbenchHeader ref="header" />
-			<div v-if="store.marked.length" class="bankbote-bulkbar" role="region" :aria-label="__('Bulk confirm')">
-				<strong>{{ __("{0} marked", [store.marked.length]) }}</strong>
-				<span v-if="store.marked.length > limit" class="bankbote-chip warning">
-					{{ __("At most {0} at once", [limit]) }}
+			<div class="bankbote-bulkbar" role="region" :aria-label="__('Bulk confirm')">
+				<template v-if="store.marked.length">
+					<strong>{{ __("{0} marked", [store.marked.length]) }}</strong>
+					<span v-if="store.marked.length > limit" class="bankbote-chip warning">
+						{{ __("At most {0} at once", [limit]) }}
+					</span>
+					<span class="bankbote-muted">{{ __("Bulk confirm as") }}</span>
+					<button
+						v-for="kind in bulk_kinds"
+						:key="kind.code"
+						class="btn btn-default btn-xs"
+						:disabled="store.marked.length > limit"
+						@click="bulk_confirm(store, kind.code)"
+					>
+						{{ kind.label }}
+					</button>
+					<button class="btn btn-link btn-xs" @click="store.marked = []">{{ __("Unmark all") }}</button>
+				</template>
+				<span v-else class="bankbote-muted">
+					{{ __("Mark bank transactions with their checkbox or the space bar to confirm several at once.") }}
 				</span>
-				<span class="bankbote-muted">{{ __("Bulk confirm as") }}</span>
-				<button
-					v-for="kind in bulk_kinds"
-					:key="kind.code"
-					class="btn btn-default btn-xs"
-					:disabled="store.marked.length > limit"
-					@click="bulk_confirm(store, kind.code)"
-				>
-					{{ kind.label }}
-				</button>
-				<button class="btn btn-link btn-xs" @click="store.marked = []">{{ __("Unmark all") }}</button>
 			</div>
-			<div class="bankbote-panes">
+			<div class="bankbote-panes" :class="{ 'with-document': wide }">
 				<RowList />
 				<RowDetail ref="detail_pane" />
-				<VoucherPreview />
+				<div class="bankbote-right">
+					<div v-if="!wide" class="bankbote-switch" role="tablist" :aria-label="__('Booking or document')">
+						<button
+							role="tab"
+							class="btn btn-xs"
+							:class="store.show_document ? 'btn-default' : 'btn-primary'"
+							:aria-selected="store.show_document ? 'false' : 'true'"
+							@click="store.show_document = false"
+						>
+							{{ __("Booking") }}
+						</button>
+						<button
+							role="tab"
+							class="btn btn-xs"
+							:class="store.show_document ? 'btn-primary' : 'btn-default'"
+							:aria-selected="store.show_document ? 'true' : 'false'"
+							@click="store.show_document = true"
+						>
+							<kbd class="bankbote-key">v</kbd>
+							{{ __("Document") }}
+							<span v-if="store.documents.length" class="bankbote-count">{{ store.documents.length }}</span>
+						</button>
+					</div>
+					<VoucherPreview v-show="wide || !store.show_document" />
+					<DocumentView v-if="!wide && store.show_document" />
+				</div>
+				<DocumentView v-if="wide" />
 			</div>
 		</template>
 	</div>
 </template>
 
 <script setup>
-import { onMounted, ref } from "vue";
+import { onBeforeUnmount, onMounted, ref } from "vue";
 import { useStore, BULK_LIMIT } from "./store.js";
 import { bind_keys } from "./keyboard.js";
 import { bulk_confirm } from "./bulk.js";
@@ -44,6 +75,7 @@ import WorkbenchHeader from "./components/WorkbenchHeader.vue";
 import RowList from "./components/RowList.vue";
 import RowDetail from "./components/RowDetail.vue";
 import VoucherPreview from "./components/VoucherPreview.vue";
+import DocumentView from "./components/DocumentView.vue";
 
 const props = defineProps({ page: { type: Object, default: null } });
 
@@ -75,7 +107,7 @@ const actions = {
 		store.post();
 	},
 	candidate(index) {
-		const candidate = store.detail?.candidates[index];
+		const candidate = store.visible_candidates[index];
 		if (!candidate) return false;
 		store.focus = "detail";
 		store.choose_candidate(candidate);
@@ -104,6 +136,13 @@ const actions = {
 		if (!store.allows.includes(code)) return false;
 		store.start_form(code);
 	},
+	document() {
+		if (!store.detail) return false;
+		store.show_document = !store.show_document;
+	},
+	next_file() {
+		return store.next_document();
+	},
 	search() {
 		header.value?.focus_search();
 	},
@@ -114,6 +153,24 @@ const actions = {
 	},
 };
 
+// A click on a button, checkbox or link of the panes would leave the keyboard focus on it, and Enter or Space
+// would press it again; the keys go back to the list or the row instead. Forms and fields keep their focus.
+function return_focus(event) {
+	const target = event.target.closest?.("button, a, summary, input[type=checkbox], input[type=radio]");
+	if (!target || target.closest(".bankbote-form, .bankbote-header, .modal")) return;
+	if (!target.closest(".bankbote-panes, .bankbote-bulkbar")) return;
+	if (store.selected && target.closest(".bankbote-detail, .bankbote-right, .bankbote-document")) store.focus = "detail";
+	if (target.closest(".bankbote-list")) store.focus = "list";
+	store.focus_pane();
+}
+
+// From this width the document has a column of its own beside the booking; below, the person switches.
+const WIDE = window.matchMedia("(min-width: 1700px)");
+const wide = ref(WIDE.matches);
+const follow_width = (event) => (wide.value = event.matches);
+WIDE.addEventListener("change", follow_width);
+onBeforeUnmount(() => WIDE.removeEventListener("change", follow_width));
+
 onMounted(() => {
 	if (props.page) bind_keys(props.page, actions);
 });
@@ -121,10 +178,13 @@ onMounted(() => {
 
 <style>
 .bankbote-workbench {
-	padding: var(--padding-md) 0;
+	/* Room on both sides, so the controls never touch the desk's sidebar. */
+	padding: var(--padding-md) var(--padding-sm);
+	min-width: 0;
 }
 
 .bankbote-bulkbar {
+	min-height: 2.5rem;
 	display: flex;
 	flex-wrap: wrap;
 	gap: var(--margin-xs) var(--margin-sm);
@@ -149,10 +209,29 @@ onMounted(() => {
 		align-items: start;
 	}
 
-	.bankbote-panes > .bankbote-pane {
+	.bankbote-panes > .bankbote-pane,
+	.bankbote-right > .bankbote-pane {
 		max-height: calc(100vh - 14rem);
 		overflow-y: auto;
 	}
+}
+
+@media (min-width: 1700px) {
+	.bankbote-panes.with-document {
+		grid-template-columns: minmax(0, 0.85fr) minmax(0, 1.15fr) minmax(0, 0.9fr) minmax(0, 1.3fr);
+	}
+}
+
+.bankbote-right {
+	display: flex;
+	flex-direction: column;
+	gap: var(--margin-xs);
+	min-width: 0;
+}
+
+.bankbote-switch {
+	display: flex;
+	gap: var(--margin-xs);
 }
 
 .bankbote-pane {

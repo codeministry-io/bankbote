@@ -136,3 +136,8 @@ class TranslationsTest(TestCase):
 			with self.subTest(text=english):
 				self.assertEqual(english.count("{0}"), german.count("{0}"))
 				self.assertEqual(placeholders(english), placeholders(german))
+
+	def test_a_german_row_says_it_in_german(self):
+		"""A label left in English reads as untranslated; only words German uses as they are stay."""
+		same = {english for english, german in self.german.items() if english == german}
+		self.assertLessEqual(same, {"IBAN", "Name", "Original", "{0} KB", "{0} MB"})

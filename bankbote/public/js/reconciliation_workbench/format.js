@@ -80,6 +80,12 @@ export function add_amounts(texts) {
 	return negative ? `-${text}` : text;
 }
 
+// left minus right, exactly, as a decimal text.
+export function subtract_amounts(left, right) {
+	const negated = String(right).startsWith("-") ? String(right).slice(1) : `-${right}`;
+	return add_amounts([left, negated]);
+}
+
 export function compare_amounts(left, right) {
 	const scale = Math.max(2, places(left), places(right));
 	const difference = scaled(left, scale) - scaled(right, scale);

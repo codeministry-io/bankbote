@@ -184,7 +184,15 @@ class ListTest(ReadingCase):
 		with mock.patch.object(reading, "MAX_ROWS", 2), mock.patch.object(reading, "MAX_INVOICES", 1):
 			value = self.rows(group="nothing_found")
 		self.assertEqual(codes(value["notes"]), ["too_many_rows", "too_many_invoices"])
-		self.assertEqual(len(value["rows"]), 2)
+		self.assertEqual(value["notes"][0]["params"], {"total": "3", "limit": "2"})
+		self.assertEqual((len(value["rows"]), value["total"]), (2, 3))
+
+	def test_the_counts_and_the_total_cover_the_whole_range(self):
+		for index in range(7):
+			s.bank_row(self.site.giro, -1.0 - index, description=f"Row {index}", days_ago=index * 30)
+		value = self.rows(from_date=str(s.day(400)))
+		self.assertEqual((value["total"], value["groups"][1]["count"]), (7, 7))
+		self.assertEqual(value["notes"], [])
 
 	def test_a_list_costs_the_same_number_of_queries_for_few_and_for_many_rows(self):
 		def queries() -> int:
@@ -884,3 +892,120 @@ class TransitTest(ReadingCase):
 		frappe.db.set_value("Reconciliation Settings", COMPANY, "transit_account", None)
 		value = self.as_user(s.ACCOUNTANT, api.transit, COMPANY)
 		self.assertEqual((value["account"], codes(value["notes"])), ("", ["no_transit_account"]))
+
+
+class WeakCandidatesInASiteTest(ReadingCase):
+	"""The shapes found with real data, on invented data: a card debit with many invoices of its party, an IBAN
+	recorded for two parties, a recurring bill."""
+
+	def test_a_debit_with_only_invoices_of_its_party_is_in_nothing_found_with_its_weak_candidates(self):
+		for amount in (12.0, 1200.0, 0.5):
+			s.purchase_invoice(amount, bill_no=f"C-{amount}")
+		name = s.bank_row(
+			self.site.giro, -49.99, description="CARD 4711 MARKETPLACE", iban=data.SUPPLIER_IBAN
+		)
+		detail = self.detail(name)
+		self.assertEqual((detail["shown_count"], detail["more_count"], detail["not_unique"]), (0, 3, False))
+		self.assertTrue(all(item["weak"] for item in detail["candidates"]))
+		(row,) = self.rows(group="nothing_found")["rows"]
+		self.assertEqual(row["name"], name)
+
+	def test_an_iban_of_two_parties_gives_a_note_and_no_candidate_by_party(self):
+		s.sales_invoice(77.0)
+		frappe.get_doc(
+			{
+				"doctype": "Bank Account",
+				"account_name": "Zweitkunde shared",
+				"bank": helpers.BANK,
+				"iban": data.CUSTOMER_IBAN,
+				"party_type": "Customer",
+				"party": s.OTHER_CUSTOMER,
+			}
+		).insert()
+		name = s.bank_row(self.site.giro, 12.0, description="Payment", iban=data.CUSTOMER_IBAN)
+		detail = self.detail(name)
+		self.assertEqual(detail["candidates"], [])
+		self.assertEqual(codes(detail["notes"]), ["iban_of_several_parties"])
+
+	def test_the_next_invoice_of_a_recurring_bill_is_no_candidate_for_last_years_row(self):
+		s.sales_invoice(119.0, days_ago=5)
+		name = s.bank_row(self.site.giro, 119.0, description="Monthly fee", days_ago=370)
+		self.assertEqual(self.detail(name)["candidates"], [])
+
+	def test_the_iban_is_shown_in_full_in_groups_of_four(self):
+		name = s.bank_row(
+			self.site.giro, -7.5, description=f"SEPA {data.CUSTOMER_IBAN} fee", iban=data.CUSTOMER_IBAN
+		)
+		row = self.detail(name)["row"]
+		self.assertEqual(row["description"]["value"], f"SEPA {data.CUSTOMER_IBAN} fee")
+		self.assertEqual(row["iban"]["value"], "DE60 1234 5678 0000 0000 03")
+
+	def test_an_original_amount_not_given_is_empty(self):
+		name = s.bank_row(self.site.giro, -7.5)
+		fields = {field["fieldname"]: field for field in self.detail(name)["row"]["fields"]}
+		self.assertEqual(fields["bankbote_original_amount"]["value"], {"known": True, "value": ""})
+		self.assertEqual(fields["bankbote_original_amount"]["kind"], "amount")
+
+
+class AttachmentsInASiteTest(ReadingCase):
+	def test_the_file_of_a_candidate_and_the_print_of_a_reconciled_voucher(self):
+		invoice = s.sales_invoice(1190.0)
+		frappe.get_doc(
+			{
+				"doctype": "File",
+				"file_name": "invoice-original.pdf",
+				"attached_to_doctype": "Sales Invoice",
+				"attached_to_name": invoice,
+				"is_private": 1,
+				"content": helpers.make_pdf(),
+			}
+		).insert(ignore_permissions=True)
+		name = s.bank_row(self.site.giro, 1190.0, description=f"RE {invoice}", iban=data.CUSTOMER_IBAN)
+		payment = s.payment(self.site, 100.0, reference_no="P")
+		self.assign(name, "Payment Entry", payment)
+		detail = self.detail(name)
+		(original,) = detail["candidates"][0]["attachments"]
+		self.assertEqual(
+			(original["file_name"], original["kind"], original["mime_type"]),
+			("invoice-original.pdf", "original", "application/pdf"),
+		)
+		self.assertTrue(original["url"].startswith("/private/files/"))
+		self.assertGreater(original["size"], 0)
+		(printed,) = detail["vouchers"][0]["attachments"]
+		self.assertEqual((printed["kind"], printed["file_name"]), ("print", f"{payment}.pdf"))
+
+	def test_the_files_of_every_candidate_cost_one_query(self):
+		def queries(name: str) -> int:
+			self.detail(name)
+			with mock.patch.object(frappe.db, "sql", wraps=frappe.db.sql) as sql:
+				self.detail(name)
+			return sql.call_count
+
+		one = s.bank_row(self.site.giro, 1190.0, description="Payment")
+		s.sales_invoice(1190.0)
+		few = queries(one)
+		for _ in range(5):
+			s.sales_invoice(1190.0)
+		self.assertEqual(queries(one), few)
+
+
+class NamesInASiteTest(ReadingCase):
+	def test_the_name_and_the_alias_of_a_party_are_evidence(self):
+		invoice = s.sales_invoice(300.0)
+		name = s.bank_row(self.site.giro, 120.0, description="Payment", name="TESTKUNDE, BANKBOTE")
+		detail = self.detail(name)
+		self.assertEqual(candidates(detail), [(invoice, ["name_matches", "within_payment_terms"])])
+		self.assertEqual(detail["candidates"][0]["name_words"], ["TESTKUNDE", "BANKBOTE"])
+		self.assertTrue(detail["candidates"][0]["weak"])
+		frappe.db.set_value("Customer", s.CUSTOMER, "alias", "Beispiel Online")
+		other = s.bank_row(self.site.giro, 120.0, description="Payment", name="BEISPIEL ONLINE GMBH")
+		self.assertEqual(candidates(self.detail(other))[0][1][0], "name_matches")
+
+	def test_a_name_with_the_amount_puts_the_row_into_candidate_found(self):
+		invoice = s.sales_invoice(300.0)
+		s.sales_invoice(300.0, customer=s.OTHER_CUSTOMER)
+		name = s.bank_row(self.site.giro, 300.0, description="Payment", name="Bankbote Testkunde")
+		first = self.detail(name)["candidates"][0]
+		self.assertEqual((first["name"], first["unique"]), (invoice, True))
+		(row,) = self.rows(group="candidate_found")["rows"]
+		self.assertEqual(row["name"], name)

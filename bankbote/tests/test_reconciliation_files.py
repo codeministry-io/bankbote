@@ -7,6 +7,8 @@ import re
 from pathlib import Path
 from unittest import TestCase
 
+from bankbote.reconciliation import settings
+
 APP = Path(__file__).resolve().parents[1]
 ROOT = APP.parent
 MODULE = APP / "bankbote_reconciliation"
@@ -80,6 +82,8 @@ PAGE_KEYS = {
 	"u",
 	"/",
 	"escape",
+	"v",
+	"f",
 }
 
 
@@ -204,7 +208,10 @@ class SettingsDefinitionTest(TestCase):
 		compact = re.sub(r"\s+", "", script)
 		self.assertIn('set_query("transit_account"', compact)
 		self.assertIn('set_query("fee_account"', compact)
-		self.assertIn('account_type:["notin",["Bank","Cash"]]', compact)
+		listed = re.search(r"const NOT_A_TRANSIT = \[(.*?)\];", script, re.DOTALL)
+		self.assertIsNotNone(listed)
+		self.assertEqual(set(re.findall(r'"([^"]+)"', listed[1])), set(settings.NOT_A_TRANSIT_ACCOUNT))
+		self.assertIn('account_type:["notin",NOT_A_TRANSIT],root_type:"Asset"', compact)
 		self.assertIn('root_type:"Expense"', compact)
 		# Two account fields of the settings and three of the table of discount accounts.
 		self.assertEqual(compact.count("company:frm.doc.company"), 5)
@@ -337,6 +344,13 @@ class DiscountSectionTest(TestCase):
 		self.assertIn('account_type:["notin",["Tax","Bank","Cash","Receivable","Payable"]]', self.script)
 		self.assertEqual(self.script.count("company:frm.doc.company"), 5)
 
+	def test_the_button_and_the_account_filters_speak_the_language_of_the_person(self):
+		"""The desk puts the untranslated label of a button into its title and lists filters with their values."""
+		script = (SETTINGS / "reconciliation_settings.js").read_text(encoding="utf-8")
+		self.assertRegex(script, r'attr\("title", __\("Propose discount accounts"\)\)')
+		self.assertRegex(script, r'attr\("aria-label", __\("Propose discount accounts"\)\)')
+		self.assertGreaterEqual(script.count("filter_description"), 5)
+
 	def test_the_button_asks_the_server_and_creates_no_account_itself(self):
 		self.assertIn("propose_discount_accounts(frm)", self.script)
 		self.assertIn(
@@ -436,3 +450,62 @@ class BundleTest(TestCase):
 		for name, source in self.sources().items():
 			with self.subTest(file=name):
 				self.assertNotIn("does not list bank transactions", source)
+
+	def test_every_accessible_name_title_and_placeholder_is_translated(self):
+		"""A name a screen reader or a tooltip reads is translated like every visible text."""
+		for name, source in self.sources().items():
+			for attribute, value in re.findall(r'\s(:?(?:aria-label|title|placeholder))="([^"]*)"', source):
+				with self.subTest(file=name, attribute=attribute, value=value):
+					self.assertTrue(attribute.startswith(":"), "a fixed text cannot be translated")
+					self.assertRegex(value, r"__\(|\.label\b")
+
+	def test_every_link_of_the_page_describes_its_filters_in_a_translated_sentence(self):
+		"""Without its own description, the desk lists a link's filters with their English values."""
+		for name, source in self.sources().items():
+			if re.search(r"""options: ["']Account["']""", source):
+				with self.subTest(file=name):
+					self.assertIn("filter_description: __(", source)
+
+	def test_a_click_on_a_button_of_the_page_gives_the_keys_back_to_the_list_or_the_row(self):
+		"""Enter and Space then act on the page's state, not on the button clicked last."""
+		workbench = self.sources()["Workbench.vue"]
+		self.assertRegex(workbench, r'<div class="bankbote-workbench"[^>]*@click="return_focus"')
+		self.assertIn("focus_pane", self.sources()["store.js"])
+
+	def test_the_filters_are_remembered_in_the_browser_and_the_page_works_without(self):
+		store = self.sources()["store.js"]
+		self.assertIn("localStorage", store)
+		for use in re.findall(r"localStorage\.\w+\(", store):
+			with self.subTest(use=use):
+				self.assertRegex(store, r"try \{\s*(return )?(JSON\.parse\()?window\.localStorage\.")
+
+	def test_the_bar_of_bulk_confirm_keeps_its_place_when_rows_are_marked(self):
+		workbench = self.sources()["Workbench.vue"]
+		self.assertNotRegex(workbench, r'<div\s+v-if="store\.marked\.length"\s+class="bankbote-bulkbar"')
+		self.assertIn("min-height", re.search(r"\.bankbote-bulkbar \{[^}]*\}", workbench)[0])
+
+	def test_the_dropdown_of_a_link_overlays_the_scrolling_panes(self):
+		self.assertIn("awesomplete-open", self.sources()["components/DeskControl.vue"])
+		self.assertIn("position", self.sources()["components/DeskControl.vue"])
+
+	def test_settling_a_duplicate_asks_first_with_a_reason(self):
+		store = self.sources()["store.js"]
+		self.assertRegex(store, r'settle_duplicate", \{[^}]*reason')
+		self.assertIn('"duplicate"', self.sources()["components/RowActions.vue"])
+
+	def test_the_document_shows_beside_the_booking_in_the_page_itself(self):
+		"""A PDF in the browser's own viewer in a frame of the same site, an image as an image, loaded only when
+		shown; no dialog, so the list and the candidates stay usable."""
+		view = self.sources()["components/DocumentView.vue"]
+		self.assertRegex(view, r"<iframe[^>]*loading=\"lazy\"")
+		self.assertIn("<img", view)
+		self.assertNotIn("frappe.ui.Dialog", view)
+		self.assertIn("DocumentView", self.sources()["Workbench.vue"])
+
+	def test_the_page_masks_no_iban(self):
+		for name, source in self.sources().items():
+			with self.subTest(file=name):
+				self.assertNotRegex(source, r"mask|slice\(-4\)")
+
+	def test_an_amount_of_the_bank_data_is_formatted_as_an_amount(self):
+		self.assertIn('field.kind === "amount"', self.sources()["components/RowFacts.vue"])

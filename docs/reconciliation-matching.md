@@ -44,11 +44,11 @@ All candidates are for the row's company. The texts searched are the row's descr
 
 **Tokens.** A text is split into runs of letters and digits; case does not matter. A number or reference is found in a text when its tokens appear in the text's tokens next to each other and in the same order. `RE-2027-0003` is found in `Invoice RE-2027-0003, thank you` and in `RE 2027 0003`, but not in `RE-2027-00031`; `4711` is not found in `47110`. A number without letters or digits is never found. There is no fuzzy comparison of any kind.
 
-**Open invoices.** Submitted Sales Invoices for a deposit, submitted Purchase Invoices for a withdrawal, in the row's currency, with an outstanding amount above zero. The number of a Sales Invoice is its name, the number of a Purchase Invoice is the supplier's `bill_no`; a Purchase Invoice without one has no number. When the settings hold a pattern for the kind of invoice, a number counts only if it matches the pattern completely (a regular expression), so short numbers such as `12` can be kept out of the search.
+**Open invoices.** Submitted Sales Invoices for a deposit, submitted Purchase Invoices for a withdrawal, in the row's currency, with an outstanding amount above zero. The number of a Sales Invoice is its name, the number of a Purchase Invoice is the supplier's `bill_no`; a Purchase Invoice without one has no number. When the settings hold a pattern for the kind of invoice, a number counts only if it matches the pattern completely (a regular expression), so short numbers such as `12` can be kept out of the search. An invoice dated after the bank date is a candidate only up to `ranking.LATER_INVOICE_DAYS` (31) days after it, a payment made before the invoice was written; a later one of the same amount is the next invoice of a recurring bill, not this one. An invoice dated before the bank date is a candidate whatever its age.
 
 **Posted vouchers.** Submitted Payment Entries and Journal Entries on the ledger account of the bank account, without a clearance date, in the row's direction and currency.
 
-**The party.** The party of a row is found only through the **exact IBAN**: the row's counterparty IBAN, without spaces and in upper case, equal to the IBAN of a bank account of an enabled customer or supplier. The party ERPNext's own matching sets on the row (by name, among others) is shown, but is never a reason.
+**The party.** The party of a row is found through the **exact IBAN** and, as weaker evidence, through its **name** (see [Names](#names)): the row's counterparty IBAN, without spaces and in upper case, equal to the IBAN of a bank account of an enabled customer or supplier. The party ERPNext's own matching sets on the row (by name, among others) is shown, but is never a reason. When the IBAN is recorded for several parties, it is evidence for none of them: no candidate gets the reason `party_iban`, and the row gets the note `iban_of_several_parties` instead.
 
 **Counter leg of a transfer.** When the counterparty IBAN of a row is the IBAN of another own bank account, a row of that account in the opposite direction, with the same amount, at most `transfer_window_days` days before or after, is a counter leg.
 
@@ -56,7 +56,9 @@ All candidates are for the row's company. The texts searched are the row's descr
 
 **The IBANs of a payment service are learnt, not configured.** `transfers.service_ibans` returns the counterparty IBANs (normalised) of bank rows that are paired with a service row as above: a service row of one of the three T-codes whose bank reference appears as whole tokens in a text of a bank row of the opposite direction. The reading on the site passes it the rows of the last 400 days (see [Reconciliation Workbench](reconciliation.md#what-the-workbench-reads)); the result is `payment_service_ibans`. Each text is split into tokens once and the references are looked up by their first token, so the cost grows with the number of rows, not with rows times references.
 
-A candidate appears only with at least one reason of tiers 1 to 4 (see below). A candidate without a reason, or with only a reason of tier 5, does not appear.
+A candidate appears only with at least one reason of tiers 1 to 6 (see below). A candidate without a reason, or with only a reason of tier 7, does not appear.
+
+**Strong and weak.** A candidate with a reason of tiers 1 to 3 (the row is named, a number or reference is in the text, the own account by its IBAN, the amount) is **strong**: there is evidence of the document itself. A candidate whose only reasons are the party's IBAN, its name and a date is **weak**: it says only that the party is the right one, as for a card or marketplace debit against which every invoice of the party would qualify. By the fixed ranking a weak candidate always comes after every strong one. Only a strong candidate puts a row into "Candidate found"; a row with weak candidates only is in "Nothing found", and the detail shows its weak candidates behind a count (see `shown_count` below).
 
 ## Reasons
 
@@ -68,19 +70,69 @@ A reason is a stable code, an English sentence template with named placeholders 
 | `invoice_number_in_text` | 2 | `Invoice number {number} is in the description or reference.` | the invoice's number is found in a text of the row |
 | `reference_matches` | 2 | `The reference {reference} is the reference of {voucher}.` | the row's reference, without surrounding spaces, equals the voucher's reference number |
 | `service_reference_in_text` | 2 | `The bank reference {reference} of {service_transaction} is in the description of {bank_transaction}.` | the pair of a payment service |
-| `own_account_iban` | 2 | `The counterparty IBAN {iban} is the own bank account {bank_account}.` | a counter leg; the IBAN is masked |
+| `own_account_iban` | 2 | `The counterparty IBAN {iban} is the own bank account {bank_account}.` | a counter leg; the IBAN in full, in groups of four |
 | `amount_equals_outstanding` | 3 | `The amount equals the outstanding amount of {amount}.` | the row's unallocated amount equals the invoice's outstanding amount |
 | `amount_equals_document` | 3 | `The amount equals the amount of {document}.` | the row's unallocated amount equals the voucher's amount; for a counter leg or a service pair, the two rows' amounts are equal |
 | `amount_equals_discounted` | 3 | `The amount equals the outstanding amount less the early payment discount until {date}.` | the invoice allows an early payment discount on the bank date (`discount.offer`) and the row's unallocated amount equals its outstanding amount less that discount; `{date}` is the last day of the discount |
 | `party_iban` | 4 | `The IBAN is a bank account of {party}.` | the party of the invoice or voucher has a bank account with the row's counterparty IBAN; `{party}` is `name (id)` |
-| `within_payment_terms` | 5 | `The bank date is on or before the due date {due_date}.` | the bank date is on or before the invoice's due date |
-| `within_transfer_window` | 5 | `The two dates are {days} days apart, within the window of {window} days.` | a counter leg |
+| `name_matches` | 5 | `The counterparty's name {name} has the same words as the name of {party}: {words}.` | see [Names](#names); `{words}` are the matched words as the row writes them |
+| `party_name_in_counterparty` | 5 | `The counterparty's name {name} contains every word of the name of {party}: {words}.` | |
+| `counterparty_name_in_party` | 5 | `Every word of the counterparty's name {name} is in the name of {party}: {words}.` | |
+| `name_with_initial` | 6 | `The counterparty's name {name} matches the name of {party} but for an initial: {words}.` | |
+| `within_payment_terms` | 7 | `The bank date is on or before the due date {due_date}.` | the bank date is on or before the invoice's due date |
+| `within_transfer_window` | 7 | `The two dates are {days} days apart, within the window of {window} days.` | a counter leg |
 
 A note of a row, not a reason of a candidate:
 
 | Code | Template |
 |---|---|
 | `counterpart_missing` | `The counterpart of this transfer is missing: no transaction with a matching bank reference was found.` |
+| `name_of_several_parties` | `The name {name} fits several parties ({parties}), so it points to none of them.` |
+| `iban_of_several_parties` | `The IBAN {iban} is recorded for several parties ({parties}), so it points to none of them.` |
+
+## Names
+
+A name is evidence of the party, never certainty: it ranks below the party's exact IBAN and above a date, and a candidate whose only evidence is a name is weak. A name together with an exact amount or a number in the text puts that candidate ahead of others with the same amount.
+
+**The names of a party** are its name (Customer Name, Supplier Name) and its **Alias**, the field ERPNext has on Customer and Supplier. They are read for the parties of the open invoices and posted vouchers of a request: one query per kind of party, as the person may read them (`reading.party_names`). `ranking.NameIndex` looks them up by their words, so a row is compared only with the parties that share a word with its counterparty's name.
+
+**The words of a name** (`ranking.name_words`): runs of letters and digits, in lower case; ä, ö, ü and ß are spelled ae, oe, ue and ss, and any other accent is dropped; punctuation and order do not count. These words are dropped, because they say nothing about who it is:
+
+- legal forms: GmbH, mbH, UG, haftungsbeschränkt, AG, KG, KGaA, OHG, GbR, eG, eV, SE, Co, Ltd, Limited, Inc, LLC, LLP, plc, Corp, SARL, SAS, BV, NV, SRL, SpA, and the dotted forms e.K., e.Kfm., e.Kfr., e.V. and e.G.;
+- forms of address and titles: Herr, Herrn, Frau, Hr, Fr, Dr, Prof, Dipl, Ing, Mr, Mrs, Ms;
+- fillers: Firma, Fa, und, and.
+
+**The stages** (`ranking.match_name`), whole words only:
+
+| Code | When |
+|---|---|
+| `name_matches` | the counterparty's name and the party's name have the same words |
+| `party_name_in_counterparty` | every word of the party's name is in the counterparty's name, which has more |
+| `counterparty_name_in_party` | every word of the counterparty's name is in the party's name, which has more |
+| `name_with_initial` | the same but for initials: each single letter on one side stands for one word on the other with that first letter |
+
+A match needs at least one matched word of three letters or more, so "AB" alone never points to a party. The best of a party's names counts.
+
+**Several parties.** When the counterparty's name fits several parties equally well at its best stage, it is evidence for none of them: no name reason, and the row gets the note `name_of_several_parties`. When one party fits better than the others (for example all words the same against all words of a shorter name), that one counts.
+
+**No similarity score.** A name either has the words of the other or it has not; there is no edit distance, no partial word and no percentage. A typo therefore finds nothing rather than something wrong, and every match can be read in its reason: which words matched. The party ERPNext's own fuzzy matching sets on the row stays shown only, never a reason.
+
+**Examples** (invented names):
+
+| Counterparty on the row | Party | Result |
+|---|---|---|
+| `BEISPIELFRAU, JANA` | Jana Beispielfrau | `name_matches`, words BEISPIELFRAU, JANA |
+| `Jana Beispielfrau Lohn 11/2027` | Jana Beispielfrau | `party_name_in_counterparty` |
+| `Beispiel Bau` | Beispiel Bau und Sanierung GmbH | `counterparty_name_in_party` |
+| `BEISPIEL BAU GMBH` | Beispiel Bau | `name_matches`: the legal form is dropped |
+| `Beispiel Bau GmbH & Co. KG` | Beispiel Bau e.K. | `name_matches` |
+| `MUELLER JUERGEN` | Jürgen Müller | `name_matches`: the umlauts spelled out |
+| `J. Beispielfrau` | Jana Beispielfrau | `name_with_initial` |
+| `K. Beispielfrau` | Jana Beispielfrau | nothing: the initial stands for another word |
+| `Beispielfrauen` | Jana Beispielfrau | nothing: no partial words |
+| `BEISPIEL ONLINE` | Example Customer, Alias "Beispiel Online" | `name_matches` through the alias |
+
+**Cost.** Two queries per request for the names; in memory, each row looks up its words in the index and compares only the parties that share one.
 
 ## Ranking
 
@@ -90,9 +142,11 @@ The ranking is fixed and lexicographic. For each candidate, the tiers 1 to 5 are
 2. a number or reference in the text, or the own account by its IBAN;
 3. the exact amount;
 4. the IBAN of the party;
-5. the date within the payment terms or the transfer window.
+5. the name of the party, by all its words;
+6. the name of the party, by all its words but an initial;
+7. the date within the payment terms or the transfer window.
 
-Candidates with the same tiers come in the order of their date (the posting date of the invoice or voucher, the bank date of a row), oldest first, then by document type and name; this order only makes the list stable. They share their **rank**, and each is **not unique**. Ranks are numbered 1, 2, 3 without gaps. The page says "Not unique" when the first rank is shared. The same input always gives the same candidates in the same order.
+Candidates with the same tiers come in the order of how likely they are, without a score: an invoice dated after the bank date last; then by **closeness** in days to the bank date, for an invoice 0 when the bank date lies between its posting date and its due date and otherwise the days to the nearer of the two (a payment falls between invoice and due date, an early one near the invoice, a late one past the due date; either date alone predicts worse), for a voucher or another bank row the days between its date and the bank date; then by the difference between its amount and the row's unallocated amount; then by document type and name. They share their **rank**, and each is **not unique**. Ranks are numbered 1, 2, 3 without gaps. The page says "Not unique" when the first rank is shared, and shows `closeness` with each candidate, so two candidates of the same evidence that lie far apart in time are not shown as equal. The same input always gives the same candidates in the same order.
 
 Example: a deposit of 1,190.00 with `RE-2027-0003` in the text, from the IBAN of customer 10001, on 14 January:
 
@@ -120,6 +174,10 @@ The person selects one or several invoices of one party and their order. `alloca
 Each share of an invoice can carry adjustments besides the payment (code, amount, account), which settle part of the outstanding amount without being paid. `allocate` takes them per invoice, keyed by doctype and name; an invoice with adjustments receives its outstanding amount less them, and only in full: adjustments never go with a partial payment, and adjustments that leave nothing to pay are refused.
 
 **Early payment discount.** `discount.settle(row, invoices, settings)` allocates the payment like `allocate` and, when the row's unallocated amount is exactly the outstanding amounts less the discounts the invoices allow on the bank date, gives each invoice with a discount its adjustments: `early_payment_discount` on the account of the net part and `early_payment_discount_tax` on each tax account, the latter negative for a row that deducts; they add up to the discount of the invoice. It returns the allocation, the discounts with their parts per group, and the refusals of the invoices that stay partly open. `discount.deduction_lines(allocation, direction=, cost_center=)` adds the adjustments of all invoices per account into the deduction lines of the Payment Entry (account, signed amount, cost centre, the invoices for the description `Early payment discount on {invoices}`). The rules, the refusals with their codes and the worked examples are in [Early payment discount](reconciliation.md#early-payment-discount).
+
+## An index of open invoices
+
+A list ranks every open row of the range. `ranking.InvoiceIndex` looks the open invoices up by the first token of their number, their outstanding amount, their party and whether they may allow an early payment discount, so that a row is compared only with the invoices that can be its candidates; `ranking.candidates` takes it in place of the invoices and gives the same result. For the group of a row only its strong candidates count, so a list asks the index without the party (`strong_only`) and leaves out the invoices only the party's IBAN would bring.
 
 ## The legs on the transit account
 
@@ -167,9 +225,9 @@ Every view model is a dict that `json.dumps` accepts. Dates are ISO texts (`"202
 
 **group**: `code`, `label` (English source text), `count`.
 
-**list**: `groups` (list of group), `rows` (list of row), `notes` (list of sentence: `too_many_rows`, `too_many_invoices`, `too_many_vouchers`, `too_many_discounts`, see below).
+**list**: `groups` (list of group), `rows` (list of row), `total` (the number of open rows of the range), `notes` (list of sentence: `too_many_rows`, `too_many_invoices`, `too_many_vouchers`, `too_many_discounts`, see below).
 
-**field**: `fieldname` (a field of the structured bank data), `label` (its English label), `value` (fact). A row lists every field of the app in the order of the app, also those the site does not have.
+**field**: `fieldname` (a field of the structured bank data), `label` (its English label, which the page translates), `kind` (`amount` for a plain decimal text the page formats, `text` otherwise), `value` (fact). A row lists every field of the app in the order of the app, also those the site does not have. The original amount is known and empty (`""`) when the row has no original currency: its column holds 0 where nothing was delivered.
 
 **row**:
 
@@ -180,8 +238,9 @@ Every view model is a dict that `json.dumps` accepts. Dates are ISO texts (`"202
 | `direction` | `in` or `out` |
 | `amount`, `unallocated`, `allocated` | amounts, without sign |
 | `counterparty` | fact: the counterparty's name |
-| `iban` | fact: the counterparty IBAN, masked to its first and last four characters (`DE60…0003`); a value of eight characters or fewer is masked completely (`…`) |
-| `description`, `reference`, `transaction_id`, `transaction_type` | facts |
+| `iban` | fact: the counterparty IBAN in full, in upper case and in groups of four characters (`DE60 1234 5678 0000 0000 03`, `facts.group_iban`), as a person reads and checks it |
+| `description`, `reference` | facts, as the bank gave them |
+| `transaction_id`, `transaction_type` | facts |
 | `suggested_party_type`, `suggested_party` | facts: the party ERPNext's own matching set; shown, never a reason |
 | `fields` | list of field |
 | `state`, `state_label` | see the table of states |
@@ -205,10 +264,14 @@ Every view model is a dict that `json.dumps` accepts. Dates are ISO texts (`"202
 | `amount` | outstanding amount of an invoice (the page labels it "Outstanding amount"), amount of anything else |
 | `party_type`, `party`, `party_name` | `""` where there is none |
 | `reasons` | list of sentence, in the order of their tiers |
+| `weak` | `true` when the candidate is weak (only the party's IBAN and a date) |
+| `name_words` | the words of the row's counterparty name, as the row writes them, that a name reason matched, for the page to mark; `[]` without a name reason |
+| `closeness` | days between the bank date and the document, as described under [Ranking](#ranking); 0 is as close as can be; a hint for the person, no reason and no score |
+| `attachments` | list of attachment for an invoice, Payment Entry or Journal Entry, empty for a bank row |
 
 **kind**: `code`, `label`, `available` (boolean), `suggested` (boolean), `reason` (sentence why it is not available, or `null`).
 
-**detail**: `row` (row), `candidates` (list of candidate, ranked), `not_unique` (the first rank is shared), `kinds` (list of kind, empty when the row does not allow `post`), `notes` (list of sentence, such as `counterpart_missing` and the notes of the list), `vouchers` (list of voucher: the vouchers reconciled with the row, in the order ERPNext keeps them), `row_version` (the version of the row the detail was built from; a posting presents it again and is refused when the row has changed since).
+**detail**: `row` (row), `candidates` (list of candidate, ranked, strong before weak, at most 60), `shown_count` (how many of them the page shows at once: the strong ones, at most 10), `more_count` (how many candidates the row has beyond those, also beyond the 60 sent; the page shows a count it can expand), `not_unique` (the first rank among the strong candidates is shared; weak candidates never make a row "not unique"), `kinds` (list of kind, empty when the row does not allow `post`), `notes` (list of sentence, such as `counterpart_missing` and the notes of the list), `vouchers` (list of voucher: the vouchers reconciled with the row, in the order ERPNext keeps them), `group` (the group of the list the row is in, `null` when it is reconciled), `row_version` (the version of the row the detail was built from; a posting presents it again and is refused when the row has changed since).
 
 **preview**: the voucher the page would post.
 
@@ -235,7 +298,9 @@ Every view model is a dict that `json.dumps` accepts. Dates are ISO texts (`"202
 
 **allocation**: `doctype`, `invoice`, `outstanding`, `allocated`, `remainder`. For an assignment, the one allocation is the voucher: `invoice` is its name, `outstanding` the amount of it still unallocated on the bank's ledger account, `allocated` what goes to the row (at most the row's unallocated amount, as ERPNext allocates it), `remainder` what stays for other rows.
 
-**voucher**: `doctype`, `name`, `amount` (what it gives the row), `created_here` (whether the workbench created it; see [Undo](reconciliation.md#undo)).
+**voucher**: `doctype`, `name`, `amount` (what it gives the row), `created_here` (whether the workbench created it; see [Undo](reconciliation.md#undo)), `attachments` (list of attachment, as plain objects).
+
+**attachment**: a file of a document the page shows next to the row (`views.attachments`): `name` (the File, `""` for a print), `file_name`, `url`, `mime_type` (from the file name), `size` (bytes, `null` for a print), `kind` (`original`, or `print` for the document's standard print as PDF, offered when it has no file). At most five per document, newest first. The candidate and voucher view models hold them as plain objects, not as nested view models, so a page that does not show them yet stays within its contract.
 
 **check**: a check of a preview, which a posting repeats under a lock.
 
