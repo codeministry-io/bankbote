@@ -101,9 +101,7 @@ class ReconciliationSettingsTest(IntegrationTestCase):
 			settings.PURCHASE_PATTERN_INVALID,
 			"unterminated character set at position 0",
 		)
-		self.assert_refused(
-			self.new(purchase_invoice_pattern="\\d*"), settings.PATTERN_MATCHES_NOTHING_IN_PARTICULAR
-		)
+		self.assertEqual(self.new(purchase_invoice_pattern="\\d*").insert().purchase_invoice_pattern, "\\d*")
 
 	def test_a_message_reaches_the_user_in_german(self):
 		frappe.local.lang = "de"

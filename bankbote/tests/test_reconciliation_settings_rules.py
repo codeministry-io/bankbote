@@ -2,7 +2,7 @@
 
 from unittest import TestCase
 
-from bankbote.reconciliation import settings
+from bankbote.reconciliation import facts, settings
 from bankbote.reconciliation.settings import Account, Refused
 
 COMPANY = "Bankbote Nord GmbH"
@@ -123,15 +123,27 @@ class PatternTest(TestCase):
 			(reason,) = refused.exception.arguments
 			self.assertIn("missing ), unterminated subpattern", reason)
 
-	def test_a_pattern_that_matches_an_empty_text_is_refused(self):
-		"""It would find an invoice number in every text."""
-		for pattern in (r"\d*", r"RE-?|", "(?:x)?"):
-			with self.subTest(pattern=pattern), self.assertRaises(Refused) as refused:
-				settings.invoice_pattern(pattern, settings.PURCHASE_PATTERN_INVALID)
-			self.assertEqual(
-				(refused.exception.message, refused.exception.arguments),
-				(settings.PATTERN_MATCHES_NOTHING_IN_PARTICULAR, ()),
-			)
+	def test_a_pattern_that_also_matches_an_empty_text_is_taken(self):
+		"""An invoice number must match the pattern completely before it is looked for in a text (facts.Settings),
+		and no invoice number is empty, so such a pattern does no harm."""
+		for pattern in (r"\d*", r"RE-?\d*"):
+			with self.subTest(pattern=pattern):
+				self.assertEqual(
+					settings.invoice_pattern(pattern, settings.PURCHASE_PATTERN_INVALID), pattern
+				)
+
+	def test_the_settings_of_the_rules_are_those_of_the_candidate_search(self):
+		"""What the rules accept, the frozen settings of the candidate search accept too."""
+		self.assertEqual(
+			facts.Settings(
+				transfer_window_days=settings.transfer_window_days(31),
+				sales_invoice_pattern=settings.invoice_pattern(
+					r"RE-\d{4}-\d{4}", settings.SALES_PATTERN_INVALID
+				),
+				purchase_invoice_pattern=settings.invoice_pattern(r"\d*", settings.PURCHASE_PATTERN_INVALID),
+			).transfer_window_days,
+			31,
+		)
 
 
 class MessagesTest(TestCase):
