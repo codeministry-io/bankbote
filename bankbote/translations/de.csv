@@ -66,3 +66,44 @@ Original Currency,Originalwährung
 "The currency of the original amount, where the source states one.","Die Währung des Originalbetrags, wo die Quelle einen nennt."
 Original Amount,Originalbetrag
 "The amount in its original currency, without sign, where the source states one.","Der Betrag in seiner Originalwährung, ohne Vorzeichen, wo die Quelle einen nennt."
+{voucher} names this bank transaction as its reference.,{voucher} nennt diese Banktransaktion als Referenz.
+Invoice number {number} is in the description or reference.,Rechnungsnummer {number} steht im Verwendungszweck oder in der Referenz.
+The reference {reference} is the reference of {voucher}.,Die Referenz {reference} ist die Referenz von {voucher}.
+The bank reference {reference} of {service_transaction} is in the description of {bank_transaction}.,Die Bankreferenz {reference} von {service_transaction} steht im Verwendungszweck von {bank_transaction}.
+The counterparty IBAN {iban} is the own bank account {bank_account}.,Die IBAN der Gegenseite {iban} ist das eigene Bankkonto {bank_account}.
+The amount equals the outstanding amount of {amount}.,Der Betrag ist gleich dem offenen Betrag von {amount}.
+The amount equals the amount of {document}.,Der Betrag ist gleich dem Betrag von {document}.
+The IBAN is a bank account of {party}.,Die IBAN ist ein Bankkonto von {party}.
+The bank date is on or before the due date {due_date}.,Das Bankdatum liegt am oder vor dem Fälligkeitsdatum {due_date}.
+"The two dates are {days} days apart, within the window of {window} days.","Die beiden Daten liegen {days} Tage auseinander, innerhalb des Fensters von {window} Tagen."
+The counterpart of this transfer is missing: no transaction with a matching bank reference was found.,Das Gegenstück dieser Umbuchung fehlt: Es wurde keine Transaktion mit passender Bankreferenz gefunden.
+Select at least one invoice.,Wählen Sie mindestens eine Rechnung.
+Invoice {invoice} is selected twice.,Rechnung {invoice} ist zweimal gewählt.
+Invoice {invoice} does not fit the direction of the bank transaction.,Rechnung {invoice} passt nicht zur Richtung der Banktransaktion.
+Invoice {invoice} is in another currency than the bank transaction.,Rechnung {invoice} hat eine andere Währung als die Banktransaktion.
+Invoice {invoice} has no outstanding amount.,Rechnung {invoice} hat keinen offenen Betrag.
+One payment pays the invoices of one party; invoice {invoice} belongs to another party.,Eine Zahlung begleicht die Rechnungen einer Partei; Rechnung {invoice} gehört zu einer anderen Partei.
+Invoice {invoice} is booked on another party account; pay it separately.,Rechnung {invoice} ist auf einem anderen Personenkonto gebucht; bezahlen Sie sie getrennt.
+The amount is used up before invoice {invoice}; deselect it.,Der Betrag ist vor Rechnung {invoice} aufgebraucht; wählen Sie sie ab.
+Not reconciled,Nicht abgeglichen
+Proposal of a rule,Vorschlag einer Regel
+Partly reconciled,Teilweise abgeglichen
+Reserved by draft,Reserviert durch Entwurf
+Put on hold,Zurückgestellt
+Fully reconciled,Abgeglichen
+Candidate found,Kandidat gefunden
+Nothing found,Nichts gefunden
+Bank fee,Bankgebühr
+Transfer leg,Umbuchungsbein
+Counter account,Gegenkonto
+Open as draft,Als Entwurf öffnen
+Not known,Nicht bekannt
+Not unique,Nicht eindeutig
+Possible duplicate,Mögliche Dublette
+Outstanding amount,Offener Betrag
+No fee account is set in the Reconciliation Settings.,In den Abgleich-Einstellungen ist kein Gebührenkonto eingetragen.
+No transit account is set in the Reconciliation Settings.,In den Abgleich-Einstellungen ist kein Transitkonto eingetragen.
+The selected invoices add up to the amount.,Die gewählten Rechnungen ergeben zusammen den Betrag.
+{amount} stays with {party} as unallocated credit.,{amount} bleibt als nicht zugeordnetes Guthaben bei {party}.
+{amount} of invoice {invoice} stays outstanding.,{amount} von Rechnung {invoice} bleiben offen.
+"Bank reconciliation, bank transaction {bank_transaction}","Bankabgleich, Banktransaktion {bank_transaction}"
