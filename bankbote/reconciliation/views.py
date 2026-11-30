@@ -21,6 +21,7 @@ from decimal import Decimal
 
 from bankbote import bank_transaction_fields
 from bankbote.reconciliation import discount, money
+from bankbote.reconciliation import document_data as dd
 from bankbote.reconciliation.allocation import Allocation
 from bankbote.reconciliation.facts import (
 	IN,
@@ -321,6 +322,7 @@ class CandidateView:
 	closeness: int
 	name_words: list[str]
 	attachments: list[dict]
+	data: dict | None
 
 
 @dataclass(frozen=True)
@@ -352,14 +354,15 @@ class AttachmentView:
 @dataclass(frozen=True)
 class VoucherView:
 	"""A voucher reconciled with the row: what it gives the row, and whether the workbench created it.
-	``attachments`` are attachment view models, plain dicts so that a page that does not show them yet keeps
-	working."""
+	``attachments`` are attachment view models and ``data`` the data of the document (document_data), plain dicts
+	so that a page that does not show them yet keeps working."""
 
 	doctype: str
 	name: str
 	amount: str
 	created_here: bool
 	attachments: list[dict]
+	data: dict | None
 
 
 @dataclass(frozen=True)
@@ -494,6 +497,18 @@ MODELS = {
 	"discount": DiscountView,
 	"discount_part": DiscountPartView,
 	"attachment": AttachmentView,
+	"document_data": dd.DocumentData,
+	"data_party": dd.PartyData,
+	"data_adjustment": dd.AdjustmentData,
+	"data_line": dd.LineData,
+	"data_vat": dd.VatData,
+	"data_totals": dd.TotalsData,
+	"data_account": dd.AccountData,
+	"data_debit": dd.DirectDebitData,
+	"data_discount": dd.DiscountTermData,
+	"data_payment": dd.PaymentData,
+	"data_preceding": dd.PrecedingData,
+	"data_difference": dd.DifferenceData,
 }
 # The keys of each view model, in order: the contract between this module and the page.
 KEYS = {name: tuple(field.name for field in dataclasses.fields(model)) for name, model in MODELS.items()}
@@ -834,7 +849,12 @@ def attachments(
 	]
 
 
-def _candidate(item: Ranked, files: Mapping | None = None, documents: Mapping | None = None) -> CandidateView:
+def _candidate(
+	item: Ranked,
+	files: Mapping | None = None,
+	documents: Mapping | None = None,
+	data: Mapping | None = None,
+) -> CandidateView:
 	candidate = item.candidate
 	return CandidateView(
 		rank=item.rank,
@@ -861,6 +881,7 @@ def _candidate(item: Ranked, files: Mapping | None = None, documents: Mapping | 
 			(files or {}).get((candidate.doctype, candidate.name), []),
 			(documents or {}).get((candidate.doctype, candidate.name)),
 		),
+		data=(data or {}).get((candidate.doctype, candidate.name)),
 	)
 
 
@@ -919,12 +940,14 @@ def detail_view(
 	vouchers: Iterable[tuple[str, str, object, bool]] = (),
 	files: Mapping[tuple[str, str], Sequence[tuple[str, str, str, int | None]]] | None = None,
 	documents: Mapping[tuple[str, str], Mapping[str, object]] | None = None,
+	data: Mapping[tuple[str, str], dict] | None = None,
 ) -> dict:
 	"""A row with its ranked candidates, the kinds of voucher that need no candidate, and its notes.
 	``row_version`` is the version of the row it was built from, which a posting must present again;
 	``vouchers`` are (doctype, name, allocated amount, created here) of the vouchers reconciled with the row;
 	``files`` the files of the documents by (doctype, name), newest first; ``documents`` the fields read of those
-	without a file, for the facts of their print."""
+	without a file, for the facts of their print; ``data`` the data of the documents (document_data) by the same
+	key."""
 	strong = [item for item in ranked if not item.weak]
 	view = _row(row, account, proposal=proposal, duplicate=duplicate, has_candidates=bool(strong))
 	ranked = [*strong, *(item for item in ranked if item.weak)]
@@ -932,7 +955,9 @@ def detail_view(
 	return _plain(
 		DetailView(
 			row=view,
-			candidates=[_candidate(item, files, documents) for item in ranked[: shown + MORE_CANDIDATES]],
+			candidates=[
+				_candidate(item, files, documents, data) for item in ranked[: shown + MORE_CANDIDATES]
+			],
 			shown_count=shown,
 			more_count=len(ranked) - shown,
 			not_unique=bool(strong) and not strong[0].unique,
@@ -950,6 +975,7 @@ def detail_view(
 						(files or {}).get((doctype, name), []),
 						(documents or {}).get((doctype, name)),
 					),
+					(data or {}).get((doctype, name)),
 				)
 				for doctype, name, amount, created_here in vouchers
 			],

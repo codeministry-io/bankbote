@@ -1341,7 +1341,7 @@ class AttachmentsTest(TestCase):
 class DocumentDataViewTest(TestCase):
 	"""The data of a document sits on each candidate and each voucher, beside its attachments."""
 
-	DATA = {"source": "e_invoice", "number": "R-1"}
+	DATA: ClassVar[dict] = {"source": "e_invoice", "number": "R-1"}
 
 	def detail(self, **extra):
 		ranked = ranking.candidates(
