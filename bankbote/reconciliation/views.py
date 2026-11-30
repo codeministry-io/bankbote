@@ -318,8 +318,8 @@ class KindView:
 @dataclass(frozen=True)
 class AttachmentView:
 	"""A file of a document the page shows next to the row: ``kind`` "original" for a file attached to the
-	document, "print" for its standard print as PDF, offered when it has none; ``size`` in bytes, None for a
-	print."""
+	document, "print" for its print as PDF, offered when it has none (``print_query``); ``size`` in bytes, None for
+	a print."""
 
 	name: str
 	file_name: str
@@ -659,16 +659,26 @@ def list_view(groups: list[dict], rows: list[dict], notes: Sequence[dict] = (), 
 DOCUMENTS = frozenset({SALES_INVOICE, PURCHASE_INVOICE, PAYMENT_ENTRY, JOURNAL_ENTRY})
 MAX_ATTACHMENTS = 5
 PRINT_URL = "/api/method/frappe.utils.print_format.download_pdf"
+# Frappe's generic format of every printable field, without letterhead, for the documents a site does not send
+# out: a format a site sets as their default may be one for sending that refuses an ordinary document.
+INTERNAL_PRINT = {"format": "Standard", "no_letterhead": 1}
+
+
+def print_query(doctype: str, name: str) -> dict:
+	"""The parameters of Frappe's ``download_pdf`` for the print of a document without a file: a Sales Invoice in
+	the site's default format, as the customer received it; any other document in Frappe's generic format."""
+	query = {"doctype": doctype, "name": name}
+	return query if doctype == SALES_INVOICE else query | INTERNAL_PRINT
 
 
 def attachments(doctype: str, name: str, files: Sequence[tuple[str, str, str, int | None]]) -> list[dict]:
 	"""The attachments of a document from its files (name, file name, URL, size), newest first as given, at most
-	MAX_ATTACHMENTS; without a file, the document's standard print as PDF through Frappe's download, which is not
-	the original. None for a document of another type."""
+	MAX_ATTACHMENTS; without a file, the document's print as PDF through Frappe's download (``print_query``),
+	which is not the original. None for a document of another type."""
 	if doctype not in DOCUMENTS:
 		return []
 	if not files:
-		query = urllib.parse.urlencode({"doctype": doctype, "name": name}, quote_via=urllib.parse.quote)
+		query = urllib.parse.urlencode(print_query(doctype, name), quote_via=urllib.parse.quote)
 		return [
 			_plain(
 				AttachmentView("", f"{name}.pdf", f"{PRINT_URL}?{query}", "application/pdf", None, "print")

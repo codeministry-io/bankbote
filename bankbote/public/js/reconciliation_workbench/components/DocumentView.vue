@@ -31,6 +31,9 @@
 					{{ __("Print of the document, not the original") }}
 				</span>
 				<span v-else class="bankbote-chip">{{ __("Original") }}</span>
+				<span v-if="current.kind === 'print' && owner.doctype === 'Purchase Invoice'" class="bankbote-muted">
+					{{ __("No original is attached to this purchase invoice.") }}
+				</span>
 				<span class="bankbote-muted">{{ current.file_name }}</span>
 				<span class="bankbote-muted">{{ size_text(current) }}</span>
 				<a :href="current.url" target="_blank" rel="noopener">{{ __("Open in a new tab") }}</a>

@@ -2,6 +2,12 @@
 
 All notable changes to Bankbote are documented in this file. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/). Each release gets a section `## [X.Y.Z] - YYYY-MM-DD`; the Release workflow copies it into the release notes.
 
+## [Unreleased]
+
+### Fixed
+
+- **Reconciliation Workbench: the print of a purchase invoice without a file no longer depends on the site's default print format.** When nothing is attached, the document pane shows a Purchase Invoice, Payment Entry or Journal Entry in Frappe's generic format `Standard`, without letterhead, as an internal view of the voucher. Before, it used the default print format of the DocType; a site whose default for Purchase Invoice was a format for sending, such as one for self-billing invoices that refuses every other purchase invoice, showed only that refusal. A Sales Invoice still prints in the site's default format, as the customer received it. For a purchase invoice the pane now says that no original is attached. See [Reconciliation Workbench](docs/reconciliation.md).
+
 ## [0.8.1] - 2026-11-30
 
 ### Added
