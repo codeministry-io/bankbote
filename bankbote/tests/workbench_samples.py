@@ -8,9 +8,11 @@ at the page without a bench (a stubbed desk renders the built bundle with them) 
 import json
 import sys
 from datetime import date
+from decimal import Decimal
 
 from bankbote.reconciliation import allocation, ranking, transfers, views
 from bankbote.reconciliation.facts import Settings
+from bankbote.reconciliation.transfers import Leg
 from bankbote.tests import reconciliation_data as data
 
 SETTINGS = Settings(
@@ -88,6 +90,7 @@ ROWS = (
 		counterparty_iban=data.OTHER_IBAN,
 		transaction_id="b1-r-0007",
 		reserved_by="ACC-JV-2027-00031",
+		reserved_doctype="Journal Entry",
 	),
 	data.row(
 		name="ACC-BTN-2027-00008",
@@ -145,6 +148,14 @@ ROWS = (
 	),
 )
 PROPOSALS = frozenset({"ACC-BTN-2027-00011"})
+ROW_VERSION = "2027-01-31 10:00:00.000000"
+# The vouchers already reconciled with a row: (doctype, name, allocated amount, created here).
+VOUCHERS = {
+	"ACC-BTN-2027-00008": (
+		("Payment Entry", "ACC-PAY-2027-00005", Decimal("500.00"), True),
+		("Journal Entry", "ACC-JV-2027-00012", Decimal("95.00"), False),
+	)
+}
 
 
 def _account(row):
@@ -185,26 +196,68 @@ def samples() -> dict:
 			settings=SETTINGS,
 			proposal=proposal,
 			duplicate=duplicate,
+			row_version=ROW_VERSION,
+			vouchers=VOUCHERS.get(row.name, ()),
 		)
 	supplier_row = ROWS[1]
+	passed = [
+		views.check(views.PERIOD, views.PERIOD_OPEN, date="2027-01-16"),
+		views.check(views.ROW, views.ROW_FREE),
+		views.check(views.CURRENCY, views.CURRENCY_MATCHES, currency="EUR"),
+	]
+	frozen = [
+		views.check(views.PERIOD, views.ACCOUNTS_FROZEN, company="Example GmbH", date="2027-01-31"),
+		*passed[1:],
+	]
 	return {
 		"groups": views.groups(codes, with_proposals=True),
 		"rows": rows,
+		"notes": [views.note(views.TOO_MANY_ROWS, limit="500")],
 		"details": details,
 		"previews": {
-			"pay_invoices": views.payment_preview(
-				supplier_row, allocation.allocate(supplier_row, INVOICES[2:4]), data.GIRO
+			"pay_invoices": views.shown(
+				views.payment_preview(
+					supplier_row, allocation.allocate(supplier_row, INVOICES[2:4]), data.GIRO
+				),
+				passed,
 			),
-			"pay_invoice_with_credit": views.payment_preview(
-				ROWS[0], allocation.allocate(ROWS[0], INVOICES[1:2]), data.GIRO
+			"pay_invoice_with_credit": views.shown(
+				views.payment_preview(ROWS[0], allocation.allocate(ROWS[0], INVOICES[1:2]), data.GIRO), passed
 			),
-			"bank_fee": views.bank_entry_preview(
-				ROWS[-2], data.GIRO, kind="bank_fee", counter_account=SETTINGS.fee_account
+			"bank_fee": views.shown(
+				views.bank_entry_preview(
+					ROWS[-2], data.GIRO, kind="bank_fee", counter_account=SETTINGS.fee_account
+				),
+				passed,
 			),
-			"transfer_leg": views.bank_entry_preview(
-				ROWS[3], data.GIRO, kind="transfer_leg", counter_account=SETTINGS.transit_account
+			"bank_fee_frozen": views.shown(
+				views.bank_entry_preview(
+					ROWS[-2], data.GIRO, kind="bank_fee", counter_account=SETTINGS.fee_account
+				),
+				frozen,
+			),
+			"transfer_leg": views.shown(
+				views.bank_entry_preview(
+					ROWS[3], data.GIRO, kind="transfer_leg", counter_account=SETTINGS.transit_account
+				),
+				passed,
 			),
 		},
+		"transit": views.transit_view(
+			SETTINGS.transit_account,
+			{"EUR": Decimal("500.00")},
+			[
+				Leg(
+					"ACC-JV-2027-00020",
+					ROWS[3].name,
+					data.GIRO.name,
+					ROWS[3].date,
+					"in",
+					Decimal("500.00"),
+					"EUR",
+				)
+			],
+		),
 	}
 
 

@@ -15,6 +15,7 @@
 			v-for="button in buttons"
 			:key="button.action"
 			class="btn btn-default btn-xs"
+			:disabled="button.disabled"
 			@click="button.run()"
 		>
 			<kbd v-if="button.key" class="bankbote-key">{{ button.key }}</kbd>
@@ -37,7 +38,11 @@ const buttons = computed(() => {
 	const all = {
 		hold: { label: __("Put on hold…"), run: () => store.start_form("hold") },
 		release: { label: __("Take up again"), run: () => store.release() },
-		open_draft: { label: __("Open the draft"), run: () => store.open_reserving_draft() },
+		open_draft: {
+			label: __("Open the draft"),
+			run: () => store.open_reserving_draft(),
+			disabled: !store.detail.row.reserved_doctype,
+		},
 		undo: { label: __("Undo"), run: () => store.start_form("undo") },
 	};
 	return store.allows

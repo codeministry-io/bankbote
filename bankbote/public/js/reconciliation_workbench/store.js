@@ -15,12 +15,35 @@ const CANDIDATE_KINDS = {
 	service_pair: "transfer_leg",
 };
 
+function call(method, args, type) {
+	return new Promise((resolve, reject) => {
+		frappe.call({
+			method,
+			args,
+			type,
+			callback: (response) => resolve(response.message),
+			error: (response) => reject(response || {}),
+		});
+	});
+}
+
 function read(method, args = {}) {
-	return frappe.xcall(API + method, args, "GET");
+	return call(API + method, args, "GET");
 }
 
 function write(method, args) {
-	return frappe.xcall(API + method, args, "POST");
+	return call(API + method, args, "POST");
+}
+
+// The sentence of an exception of the server, such as a missing permission, as the desk received it.
+function server_sentence(response) {
+	try {
+		return JSON.parse(response._server_messages || "[]")
+			.map((text) => $("<div>").html(JSON.parse(text).message).text())
+			.join(" ");
+	} catch (error) {
+		return "";
+	}
 }
 
 // From the first day of the last month to today, so the rows of a month close are in view at its start.
@@ -51,6 +74,8 @@ const store = reactive({
 	search: "",
 
 	provider: { available: false, interface: null, message: null },
+	provider_notice: null,
+	proposal_state: "idle",
 	transit: null,
 
 	list: null,
@@ -133,7 +158,7 @@ const store = reactive({
 
 	async load_provider() {
 		try {
-			this.provider = await frappe.xcall(PROVIDER + "status", {}, "GET");
+			this.provider = await call(PROVIDER + "status", {}, "GET");
 		} catch (error) {
 			this.provider = { available: false, interface: null, message: null };
 		}
@@ -280,11 +305,16 @@ const store = reactive({
 	},
 
 	async load_proposal(name) {
+		this.proposal_state = "loading";
 		try {
-			const proposals = await frappe.xcall(PROVIDER + "proposals", { bank_transactions: [name] }, "GET");
-			if (this.selected === name && proposals.ok) this.proposal = proposals.rows[name] || null;
+			const proposals = await call(PROVIDER + "proposals", { bank_transactions: [name] }, "GET");
+			if (this.selected !== name) return;
+			this.proposal = proposals.ok ? proposals.rows[name] || null : null;
+			this.provider_notice = proposals.ok ? null : proposals.message;
+			this.proposal_state = proposals.ok ? "ready" : "failed";
 		} catch (error) {
 			this.proposal = null;
+			this.proposal_state = "failed";
 		}
 	},
 
@@ -391,7 +421,7 @@ const store = reactive({
 	},
 
 	call_provider(method, args) {
-		return this.attempt(frappe.xcall(PROVIDER + method, args, "POST"));
+		return this.attempt(call(PROVIDER + method, args, "POST"));
 	},
 
 	async attempt(request) {
@@ -404,7 +434,9 @@ const store = reactive({
 			this.refusal = {
 				ok: false,
 				reason: "failed",
-				message: __("The server did not finish the request. Reload the row and try again."),
+				message:
+					server_sentence(error) ||
+					__("The server did not finish the request. Reload the row and try again."),
 			};
 		}
 		return null;
@@ -426,7 +458,7 @@ const store = reactive({
 			};
 			return;
 		}
-		this.form = { type, vouchers, voucher: null, options: null, failed: false };
+		this.form = { type, vouchers, voucher: null, options: null, failed: false, refused: null };
 		this.choose_undo_voucher(vouchers[0]);
 	},
 
@@ -444,9 +476,12 @@ const store = reactive({
 		form.voucher = voucher;
 		form.options = null;
 		form.failed = false;
+		form.refused = null;
 		try {
 			const options = await this.undo_options(voucher);
-			if (this.form === form && form.voucher === voucher) form.options = options;
+			if (this.form !== form || form.voucher !== voucher) return;
+			if (options.ok === false) form.refused = options.message;
+			else form.options = options;
 		} catch (error) {
 			if (this.form === form) form.failed = true;
 		}
@@ -481,7 +516,10 @@ const store = reactive({
 	async settle_duplicate(decision) {
 		const name = this.selected;
 		const result = await this.call_write("settle_duplicate", { bank_transaction: name, decision });
-		if (result) this.updated(result.row);
+		if (!result) return;
+		// A row settled as a duplicate is cancelled and has no detail any more; the list moves on.
+		if (result.row) this.updated(result.row);
+		else this.after_done(name);
 	},
 
 	// The row's new view replaces it in the list until the list is loaded again.
@@ -522,18 +560,12 @@ const store = reactive({
 		window.open(frappe.utils.get_form_link(result.doctype, result.name), "_blank");
 	},
 
-	// The row names its draft without its type; a draft is a Payment Entry or a Journal Entry.
-	async open_reserving_draft() {
-		const draft = this.detail.row.reserved_by;
-		if (!draft) return;
-		for (const doctype of ["Payment Entry", "Journal Entry"]) {
-			if (await frappe.db.exists(doctype, draft)) {
-				this.watch_return(this.selected);
-				window.open(frappe.utils.get_form_link(doctype, draft), "_blank");
-				return;
-			}
-		}
-		this.refusal = { ok: false, reason: "draft_missing", message: __("The draft {0} no longer exists. Reload the row.", [draft]) };
+	// A reservation through a field another app may add names no DocType; that app opens its draft.
+	open_reserving_draft() {
+		const row = this.detail.row;
+		if (!row.reserved_by || !row.reserved_doctype) return;
+		this.watch_return(this.selected);
+		window.open(frappe.utils.get_form_link(row.reserved_doctype, row.reserved_by), "_blank");
 	},
 
 	watch_return(name) {

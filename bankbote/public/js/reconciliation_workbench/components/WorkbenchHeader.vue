@@ -72,6 +72,7 @@ const account_options = computed(() => [
 // the transit account, such as a missing transit account in the settings.
 const notices = computed(() => [
 	...(store.provider.message ? [store.provider.message] : []),
+	...(store.provider_notice ? [store.provider_notice] : []),
 	...(store.transit ? store.transit.notes.map((sentence) => sentence_text(sentence)) : []),
 ]);
 

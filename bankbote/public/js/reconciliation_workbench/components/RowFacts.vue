@@ -39,7 +39,19 @@
 			</template>
 			<template v-if="row.reserved_by">
 				<dt>{{ __("Reserved by draft") }}</dt>
-				<dd>{{ row.reserved_by }}</dd>
+				<dd>{{ row.reserved_doctype ? `${__(row.reserved_doctype)} ${row.reserved_by}` : row.reserved_by }}</dd>
+			</template>
+			<template v-if="detail.vouchers.length">
+				<dt>{{ __("Vouchers") }}</dt>
+				<dd>
+					<div v-for="voucher in detail.vouchers" :key="voucher.doctype + voucher.name">
+						<a :href="frappe.utils.get_form_link(voucher.doctype, voucher.name)" target="_blank" rel="noopener">
+							{{ __(voucher.doctype) }} {{ voucher.name }}
+						</a>
+						{{ money(voucher.amount, row.currency) }}
+						<span v-if="voucher.created_here" class="bankbote-muted">{{ __("created here") }}</span>
+					</div>
+				</dd>
 			</template>
 		</dl>
 		<details class="bankbote-bank-data">

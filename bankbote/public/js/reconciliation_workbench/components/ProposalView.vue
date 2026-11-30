@@ -1,7 +1,13 @@
 <template>
 	<div class="bankbote-proposal">
 		<h5 class="bankbote-heading">{{ __("Proposal of a rule") }}</h5>
-		<p v-if="!proposal" class="bankbote-muted">{{ __("Loading the proposal…") }}</p>
+		<p v-if="store.proposal_state === 'failed'" class="bankbote-muted">
+			{{ __("The proposal cannot be shown now. The bank transaction can still be posted by hand below.") }}
+		</p>
+		<p v-else-if="!proposal && store.proposal_state === 'ready'" class="bankbote-muted">
+			{{ __("No proposal waits for this bank transaction any more. Reload the list.") }}
+		</p>
+		<p v-else-if="!proposal" class="bankbote-muted">{{ __("Loading the proposal…") }}</p>
 		<template v-else>
 			<p v-for="sentence in proposal.headline" :key="sentence" class="bankbote-headline">{{ sentence }}</p>
 			<p v-if="proposal.rule.title" class="bankbote-muted">{{ proposal.rule.title }}</p>

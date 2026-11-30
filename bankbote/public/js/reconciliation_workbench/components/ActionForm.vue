@@ -11,9 +11,10 @@
 			/>
 			<p v-else class="bankbote-line">
 				<span class="bankbote-muted">{{ __("Voucher") }}</span>
-				{{ form.voucher ? form.voucher.name : "" }}
+				{{ form.voucher ? voucher_label(form.voucher) : "" }}
 			</p>
-			<p v-if="form.failed" class="bankbote-refusal">{{ __("What can be undone could not be loaded. Reload the bank transaction.") }}</p>
+			<p v-if="form.refused" class="bankbote-refusal">{{ form.refused }}</p>
+			<p v-else-if="form.failed" class="bankbote-refusal">{{ __("What can be undone could not be loaded. Reload the bank transaction.") }}</p>
 			<p v-else-if="!options" class="bankbote-muted">{{ __("Loading what can be undone…") }}</p>
 			<template v-else>
 				<p v-if="!options.modes.length" class="bankbote-refusal">{{ __("This voucher cannot be undone here.") }}</p>
@@ -51,7 +52,7 @@
 <script setup>
 import { computed, nextTick, onMounted, ref, watch } from "vue";
 import { useStore } from "../store.js";
-import { date_text } from "../format.js";
+import { date_text, money } from "../format.js";
 import DeskControl from "./DeskControl.vue";
 
 const store = useStore();
@@ -64,9 +65,16 @@ const missing = ref("");
 const MODE_LABELS = { cancel: __("Cancel voucher"), unlink: __("Unlink only") };
 
 const form = computed(() => store.form);
+
+function voucher_label(voucher) {
+	const parts = [`${__(voucher.doctype)} ${voucher.name}`];
+	if (voucher.amount) parts.push(money(voucher.amount, store.detail.row.currency));
+	if (voucher.created_here) parts.push(__("created here"));
+	return parts.join(" · ");
+}
 const options = computed(() => store.form.options);
 const voucher_options = computed(() =>
-	store.form.vouchers.map((voucher) => ({ label: `${__(voucher.doctype)} ${voucher.name}`, value: voucher.name }))
+	store.form.vouchers.map((voucher) => ({ label: voucher_label(voucher), value: voucher.name }))
 );
 
 const title = computed(

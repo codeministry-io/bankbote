@@ -30,6 +30,7 @@ export const VIEW_KEYS = {
 		"possible_duplicate",
 		"hold_note",
 		"reserved_by",
+		"reserved_doctype",
 		"payment_service",
 		"actions",
 	],
@@ -70,6 +71,7 @@ export const VIEW_KEYS = {
 		"preview_digest",
 	],
 	line: ["account", "debit", "credit", "party"],
+	voucher: ["doctype", "name", "amount", "created_here"],
 	allocation: ["invoice", "outstanding", "allocated", "remainder"],
 	check: ["passed", "sentence"],
 	transit: ["balances", "open_legs", "notes"],
@@ -80,8 +82,7 @@ export const VIEW_KEYS = {
 export const RESULT_KEYS = {
 	result: ["ok", "message", "voucher", "row", "results", "doctype", "name"],
 	item: ["bank_transaction", "ok", "voucher", "message"],
-	voucher: ["doctype", "name"],
-	options: ["modes", "reversal_date"],
+	options: ["ok", "message", "modes", "reversal_date"],
 	context: ["companies", "can_set_up"],
 	company: ["name", "bank_accounts"],
 	account: ["name", "label", "iban"],
@@ -90,7 +91,7 @@ export const RESULT_KEYS = {
 // What bankbote.reconciliation.provider_api passes through from the provider of rule proposals, interface 1.
 export const PROVIDER_KEYS = {
 	provider: ["available", "message"],
-	proposals: ["ok", "rows"],
+	proposals: ["ok", "rows", "message"],
 	proposal: ["decision", "rule", "preview_digest", "headline", "voucher", "no_voucher", "reasons", "notes", "checks", "actions"],
 	rule: ["title"],
 	proposal_voucher: ["title", "rows", "lines", "totals", "remark"],
