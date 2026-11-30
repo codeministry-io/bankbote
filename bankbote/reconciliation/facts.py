@@ -72,7 +72,7 @@ def _exact(instance: object, *names: str) -> None:
 class BankRow:
 	"""A submitted Bank Transaction. ``unallocated`` is ERPNext's unallocated amount; ``fields`` holds the app's
 	structured bank data (bank_transaction_fields.py) the site has, by field name. ``reserved_by`` names a draft
-	voucher that carries the row as its reference; ``hold_note`` is the note of an open assignment, None if the
+	voucher that carries the row as its reference and ``reserved_doctype`` its DocType ("" when it is not known); ``hold_note`` is the note of an open assignment, None if the
 	row is not on hold."""
 
 	name: str
@@ -92,6 +92,7 @@ class BankRow:
 	party: Known[str] = UNKNOWN
 	fields: tuple[tuple[str, str], ...] = ()
 	reserved_by: str = ""
+	reserved_doctype: str = ""
 	hold_note: str | None = None
 
 	def __post_init__(self):

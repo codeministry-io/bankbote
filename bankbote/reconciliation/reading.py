@@ -14,6 +14,7 @@ from collections.abc import Callable, Collection, Iterable, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import date, timedelta
 from decimal import Decimal
+from pathlib import Path
 
 import frappe
 from frappe import _
@@ -616,7 +617,7 @@ def read_site(company: str, start: date, end: date, *, with_candidates: bool = T
 
 @dataclass(frozen=True)
 class States:
-	reserved: dict[str, str]
+	reserved: dict[str, tuple[str, str]]
 	held: dict[str, str]
 	duplicates: frozenset[str]
 	proposals: frozenset[str]
@@ -627,7 +628,10 @@ def states(company: str, rows: Sequence[dict], proposals: Proposals) -> States:
 	duplicates and the rows with an open proposal. Four queries for any number of rows, three without the
 	provider."""
 	names = [values.name for values in rows]
-	reserved = {values.name: values[RESERVATION_FIELD] for values in rows if values.get(RESERVATION_FIELD)}
+	# The field another app may add names a voucher without its DocType.
+	reserved = {
+		values.name: ("", values[RESERVATION_FIELD]) for values in rows if values.get(RESERVATION_FIELD)
+	}
 	if names:
 		for doctype, reference in ((JOURNAL_ENTRY, "cheque_no"), (PAYMENT_ENTRY, "reference_no")):
 			for draft in frappe.get_all(
@@ -636,7 +640,7 @@ def states(company: str, rows: Sequence[dict], proposals: Proposals) -> States:
 				fields=["name", reference],
 				order_by="creation asc",
 			):
-				reserved.setdefault(draft[reference], draft.name)
+				reserved.setdefault(draft[reference], (doctype, draft.name))
 	held = {}
 	if names:
 		for todo in frappe.get_all(
@@ -679,7 +683,8 @@ def settled_as_not_a_duplicate(values: dict) -> bool:
 
 
 def with_state(row: BankRow, found: States) -> BankRow:
-	return replace(row, reserved_by=found.reserved.get(row.name, ""), hold_note=found.held.get(row.name))
+	doctype, name = found.reserved.get(row.name, ("", ""))
+	return replace(row, reserved_by=name, reserved_doctype=doctype, hold_note=found.held.get(row.name))
 
 
 # ---------------------------------------------------------------------------------------------------------------
@@ -782,8 +787,63 @@ def detail_of(values: dict, proposals: Proposals = NO_PROPOSALS) -> dict:
 		proposal=row.name in found.proposals,
 		duplicate=row.name in found.duplicates,
 		row_version=str(values.modified),
+		vouchers=reconciled(row.name),
 	)
 	return detail | {"notes": [*site.notes, *detail["notes"]]}
+
+
+def reconciled(name: str) -> list[tuple[str, str, object, bool]]:
+	"""The vouchers reconciled with the row in the order ERPNext keeps them, each with what it gives the row and
+	whether the workbench created it."""
+	return [
+		(
+			entry.payment_document,
+			entry.payment_entry,
+			entry.allocated_amount or 0,
+			created_here(name, entry.payment_document, entry.payment_entry),
+		)
+		for entry in frappe.get_all(
+			"Bank Transaction Payments",
+			filters={"parent": name, "parenttype": BANK_TRANSACTION},
+			fields=["payment_document", "payment_entry", "allocated_amount"],
+			order_by="idx asc",
+		)
+	]
+
+
+REFERENCE_FIELD = {PAYMENT_ENTRY: "reference_no", JOURNAL_ENTRY: "cheque_no"}
+REMARK_FIELD = {PAYMENT_ENTRY: "remarks", JOURNAL_ENTRY: "user_remark"}
+
+
+def _remark_beginnings(bank_transaction: str) -> set[str]:
+	"""The remark of the workbench in English and in every language the app translates, the person's and the
+	site's included: a voucher made by another person in another language is still recognised."""
+	from frappe.translate import get_full_dict
+
+	template = views.TEMPLATES[views.REMARK]
+	languages = {"en", frappe.local.lang, frappe.db.get_default("lang") or "en"}
+	languages |= {
+		path.stem for path in (Path(frappe.get_app_path("bankbote")) / "translations").glob("*.csv")
+	}
+	found = {template}
+	for language in languages:
+		found.add(get_full_dict(language).get(template) or template)
+	return {text.format(bank_transaction=bank_transaction) for text in found}
+
+
+def created_here(bank_transaction: str, doctype: str, name: str) -> bool:
+	"""A voucher the workbench created: it names the row as its reference and its remark begins with the
+	workbench's remark. ERPNext's reconciliation type of the link is never relied on: another app may leave every
+	link as "Matched"."""
+	if doctype not in REFERENCE_FIELD:
+		return False
+	values = frappe.db.get_value(
+		doctype, name, [REFERENCE_FIELD[doctype], REMARK_FIELD[doctype]], as_dict=True
+	)
+	if not values or (values[REFERENCE_FIELD[doctype]] or "").strip() != bank_transaction:
+		return False
+	text = values[REMARK_FIELD[doctype]] or ""
+	return any(text.startswith(beginning) for beginning in _remark_beginnings(bank_transaction))
 
 
 # ---------------------------------------------------------------------------------------------------------------

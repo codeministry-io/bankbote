@@ -13,7 +13,6 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import date
 from decimal import Decimal
-from pathlib import Path
 
 import frappe
 from erpnext.accounts.doctype.bank_reconciliation_tool.bank_reconciliation_tool import reconcile_vouchers
@@ -30,8 +29,8 @@ from bankbote.reconciliation.reading import Plan, Proposals, Refused, refuse
 MAX_ITEMS = 100
 MODES = ("cancel", "unlink")
 DECISIONS = ("is_duplicate", "not_a_duplicate")
-REFERENCE_FIELD = {PAYMENT_ENTRY: "reference_no", JOURNAL_ENTRY: "cheque_no"}
-REMARK_FIELD = {PAYMENT_ENTRY: "remarks", JOURNAL_ENTRY: "user_remark"}
+REFERENCE_FIELD = reading.REFERENCE_FIELD
+REMARK_FIELD = reading.REMARK_FIELD
 
 ROW_CHANGED = (
 	"The bank transaction has changed since it was shown, perhaps by another person. Reload it and check the "
@@ -448,37 +447,6 @@ def _link(values: dict, doctype: str, name: str):
 	return row, entry
 
 
-def _remark_beginnings(bank_transaction: str) -> set[str]:
-	"""The remark of the workbench in English and in every language the app translates, the person's and the
-	site's included: a voucher made by another person in another language is still recognised."""
-	from frappe.translate import get_full_dict
-
-	template = views.TEMPLATES[views.REMARK]
-	languages = {"en", frappe.local.lang, frappe.db.get_default("lang") or "en"}
-	languages |= {
-		path.stem for path in (Path(frappe.get_app_path("bankbote")) / "translations").glob("*.csv")
-	}
-	found = {template}
-	for language in languages:
-		found.add(get_full_dict(language).get(template) or template)
-	return {text.format(bank_transaction=bank_transaction) for text in found}
-
-
-def created_here(bank_transaction: str, doctype: str, name: str) -> bool:
-	"""A voucher the workbench created: it names the row as its reference and its remark begins with the
-	workbench's remark. ERPNext's reconciliation type of the link is never relied on: another app may leave every
-	link as "Matched"."""
-	if doctype not in REFERENCE_FIELD:
-		return False
-	values = frappe.db.get_value(
-		doctype, name, [REFERENCE_FIELD[doctype], REMARK_FIELD[doctype]], as_dict=True
-	)
-	if not values or (values[REFERENCE_FIELD[doctype]] or "").strip() != bank_transaction:
-		return False
-	text = values[REMARK_FIELD[doctype]] or ""
-	return any(text.startswith(beginning) for beginning in _remark_beginnings(bank_transaction))
-
-
 def reversal_date(doctype: str, name: str) -> date:
 	"""The date of the reversal a cancellation books: today with ERPNext's immutable ledger, otherwise the
 	posting date of the voucher."""
@@ -497,7 +465,7 @@ def undo_options(values: dict, doctype: str, name: str) -> dict:
 		_row, entry = _link(values, doctype, name)
 	except Refused as refused:
 		return refused.answer()
-	here = created_here(values.name, entry.payment_document, entry.payment_entry)
+	here = reading.created_here(values.name, entry.payment_document, entry.payment_entry)
 	modes = []
 	if frappe.db.get_value(doctype, name, "docstatus") == 1 and frappe.has_permission(
 		doctype, "cancel", doc=name
@@ -559,10 +527,44 @@ def undo(name: str, doctype: str, voucher_name: str, mode: str, reason: str) -> 
 # Drafts, holds and duplicates
 
 
+def _bank_line_only(values: dict) -> dict:
+	"""A draft Bank Entry with only the line on the bank's ledger account, for the person to complete in the
+	form; ERPNext checks the balance of a Journal Entry only when it is submitted."""
+	row = reading.with_state(reading.bank_row(values), _states(values))
+	if row.unallocated <= 0:
+		raise refuse("row_reconciled", views.TEMPLATES[views.ROW_RECONCILED])
+	account = next(item for item in reading.own_accounts(values.company) if item.name == row.bank_account)
+	currency = frappe.get_cached_value("Company", values.company, "default_currency") or ""
+	shown = {"kind": views.COUNTER_ACCOUNT, "doctype": JOURNAL_ENTRY}
+	failed = [
+		check
+		for check in reading.checks(row, _states(values), values.company, currency, shown)
+		if not check["passed"] and check["code"] != views.PERIOD
+	]
+	if failed:
+		sentence = failed[0]["sentence"]
+		raise reading.refuse_sentence(sentence["code"], sentence["template"], sentence["params"])
+	amount = money.text(row.unallocated)
+	line = {
+		"account": account.gl_account,
+		"debit": amount if row.direction != OUT else "0",
+		"credit": amount if row.direction == OUT else "0",
+	}
+	plan = Plan(
+		row=row, company=values.company, account=account, preview={"lines": [line]}, kind="bank_entry"
+	)
+	doc = journal_entry(plan)
+	doc.insert()
+	return {"ok": True, "doctype": doc.doctype, "name": doc.name}
+
+
 def _draft(name: str, kind: str, choice: object, proposals: Proposals) -> dict:
 	if kind == "assign_voucher":
 		raise refuse("no_draft_of_an_assignment", NO_DRAFT_OF_AN_ASSIGNMENT)
-	plan = reading.plan(lock(name), kind, choice, proposals)
+	values = lock(name)
+	if kind == "bank_entry" and not reading._text(reading._choice(choice).get("account")):
+		return _bank_line_only(values)
+	plan = reading.plan(values, kind, choice, proposals)
 	failed = [check for check in views.failed(plan.preview) if check["code"] != views.PERIOD]
 	if failed:
 		sentence = failed[0]["sentence"]
@@ -574,7 +576,8 @@ def _draft(name: str, kind: str, choice: object, proposals: Proposals) -> dict:
 
 def draft(name: str, kind: str, choice: object, proposals: Proposals = reading.NO_PROPOSALS) -> dict:
 	"""A draft voucher with the row as its reference, which reserves the row until it is submitted or deleted. A
-	draft is made also in a closed period: the person may change its date in the form."""
+	draft is made also in a closed period: the person may change its date in the form. A bank entry without a
+	counter account is drafted with the bank line only."""
 	return _guarded("bankbote_draft", lambda: _draft(name, kind, choice, proposals))
 
 

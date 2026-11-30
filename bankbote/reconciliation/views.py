@@ -257,6 +257,7 @@ class RowView:
 	held: bool
 	hold_note: str
 	reserved_by: str
+	reserved_doctype: str
 	payment_service: bool
 	service_fee: bool
 	actions: list[str]
@@ -294,12 +295,23 @@ class KindView:
 
 
 @dataclass(frozen=True)
+class VoucherView:
+	"""A voucher reconciled with the row: what it gives the row, and whether the workbench created it."""
+
+	doctype: str
+	name: str
+	amount: str
+	created_here: bool
+
+
+@dataclass(frozen=True)
 class DetailView:
 	row: RowView
 	candidates: list[CandidateView]
 	not_unique: bool
 	kinds: list[KindView]
 	notes: list[SentenceView]
+	vouchers: list[VoucherView]
 	row_version: str
 
 
@@ -395,6 +407,7 @@ MODELS = {
 	"transit": TransitView,
 	"balance": BalanceView,
 	"leg": LegView,
+	"voucher": VoucherView,
 }
 # The keys of each view model, in order: the contract between this module and the page.
 KEYS = {name: tuple(field.name for field in dataclasses.fields(model)) for name, model in MODELS.items()}
@@ -539,6 +552,7 @@ def _row(row: BankRow, account: OwnBankAccount | None, *, proposal: bool, duplic
 		held=row.hold_note is not None,
 		hold_note=row.hold_note or "",
 		reserved_by=row.reserved_by,
+		reserved_doctype=row.reserved_doctype,
 		payment_service=account is not None and account.is_payment_service,
 		service_fee=is_service_fee(row, account),
 		actions=actions(state, duplicate=duplicate),
@@ -612,9 +626,11 @@ def detail_view(
 	proposal: bool,
 	duplicate: bool,
 	row_version: str = "",
+	vouchers: Iterable[tuple[str, str, object, bool]] = (),
 ) -> dict:
 	"""A row with its ranked candidates, the kinds of voucher that need no candidate, and its notes.
-	``row_version`` is the version of the row it was built from, which a posting must present again."""
+	``row_version`` is the version of the row it was built from, which a posting must present again;
+	``vouchers`` are (doctype, name, allocated amount, created here) of the vouchers reconciled with the row."""
 	view = _row(row, account, proposal=proposal, duplicate=duplicate)
 	return _plain(
 		DetailView(
@@ -623,6 +639,10 @@ def detail_view(
 			not_unique=bool(ranked) and not ranked[0].unique,
 			kinds=_kinds(row, account, settings, view.actions),
 			notes=[_reason(item) for item in notes],
+			vouchers=[
+				VoucherView(doctype, name, money.text(amount), created_here)
+				for doctype, name, amount, created_here in vouchers
+			],
 			row_version=row_version,
 		)
 	)
