@@ -2,6 +2,12 @@
 
 All notable changes to Bankbote are documented in this file. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/). Each release gets a section `## [X.Y.Z] - YYYY-MM-DD`; the Release workflow copies it into the release notes.
 
+## [Unreleased]
+
+### Changed
+
+- **PayPal: line 1 of a row says whether money came in or went out.** PayPal uses most T-codes for both directions; a positive `T0500` "General PayPal debit card transaction" is money coming back to the card, not a purchase. The gross row's first line now carries the direction of the amount PayPal reports after the verbatim name of the event, `(credit, money in)` or `(debit, money out)`, and nothing for an amount of 0 or a code without a name. It does not claim a refund or any other reason. The fee row, the transaction code, the reference and the identifier stay as they are; rows already delivered keep their first line. See [PayPal](docs/paypal.md#money-in-or-out-under-one-code).
+
 ## [0.8.1] - 2026-11-30
 
 ### Added
