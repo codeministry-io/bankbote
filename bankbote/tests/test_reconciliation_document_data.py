@@ -95,6 +95,7 @@ class FitTest(TestCase):
 	def test_what_the_provider_cannot_say_is_dropped(self):
 		data = fitted(
 			source_file="x.pdf",
+			file="f-1",
 			file_name="x.pdf",
 			syntax="cii",
 			differences=[{"subject": "gross"}],
@@ -102,7 +103,9 @@ class FitTest(TestCase):
 			seller={"name": "Named", "extra": "dropped"},
 		)
 		assert data is not None
-		self.assertEqual((data["file_name"], data["syntax"], data["differences"]), ("", "", []))
+		self.assertEqual(
+			(data["file"], data["file_name"], data["syntax"], data["differences"]), ("", "", "", [])
+		)
 		self.assertNotIn("unknown", data)
 		self.assertNotIn("extra", data["seller"])
 
@@ -156,6 +159,33 @@ class FitTest(TestCase):
 		data = dd.fit({"source": "S" * dd.MAX_LABEL, "lines": lines, "notes": ["n"] * dd.MAX_ROWS})
 		assert data is not None
 		self.assertEqual((len(data["lines"]), len(data["notes"])), (dd.MAX_LINES, dd.MAX_ROWS))
+
+
+class DescribedTest(TestCase):
+	def test_a_provider_of_interface_1_that_names_its_app(self):
+		self.assertTrue(dd.described({"app": "scan_reader", "interface": 1}))
+		self.assertTrue(dd.described({"app": " scan_reader ", "interface": 1, "version": "1.0"}))
+
+	def test_anything_else_is_not_used(self):
+		for description in (
+			None,
+			"scan_reader",
+			{},
+			{"interface": 1},
+			{"app": "", "interface": 1},
+			{"app": "  ", "interface": 1},
+			{"app": 3, "interface": 1},
+			{"app": "scan_reader"},
+			{"app": "scan_reader", "interface": 2},
+			{"app": "scan_reader", "interface": "1"},
+			{"app": "scan_reader", "interface": True},
+			{"app": "scan_reader", "interface": 1.0},
+		):
+			with self.subTest(description=description):
+				self.assertFalse(dd.described(description))
+
+	def test_the_interface_is_named_in_one_place(self):
+		self.assertEqual((dd.INTERFACE, dd.HOOK), (1, "bankbote_document_data_providers"))
 
 
 class DerivedTest(TestCase):
@@ -320,6 +350,11 @@ class PostedTest(TestCase):
 			("Example GmbH", "", []),
 		)
 		self.assertEqual(data["totals"]["gross"], "")
+
+	def test_a_document_with_more_items_than_the_limit_has_no_data(self):
+		items = [{"idx": index} for index in range(dd.MAX_LINES)]
+		self.assertEqual(len(dd.posted("Sales Invoice", invoice(), items, [])["lines"]), dd.MAX_LINES)
+		self.assertIsNone(dd.posted("Sales Invoice", invoice(), [*items, {"idx": 0}], []))
 
 	def test_no_data_of_a_payment_or_a_journal_entry(self):
 		for doctype in ("Payment Entry", "Journal Entry"):
