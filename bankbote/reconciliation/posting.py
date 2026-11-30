@@ -21,7 +21,8 @@ from frappe.desk.doctype.tag.tag import DocTags
 from frappe.desk.form import assign_to
 from frappe.utils import getdate, strip_html
 
-from bankbote.reconciliation import money, reading, views
+from bankbote.reconciliation import money, providers, reading, views
+from bankbote.reconciliation import provider_contract as contract
 from bankbote.reconciliation.allocation import Allocation
 from bankbote.reconciliation.facts import BANK_TRANSACTION, JOURNAL_ENTRY, OUT, PAYMENT_ENTRY
 from bankbote.reconciliation.reading import Plan, Proposals, Refused, refuse
@@ -69,9 +70,20 @@ class Mismatch(Exception):
 
 
 def after_post(bank_transaction: str, result: dict, shown: dict) -> None:
-	"""Called after every posting, inside its savepoint, with the row, the result ({"doctype", "name", "kind"})
-	and the preview that was shown. It does nothing here; the provider of rule proposals connects to it. If it
-	raises, the posting is rolled back and refused."""
+	"""Called after every posting, inside its savepoint, with the row, the voucher ({"doctype", "name"}) and what
+	the person was shown ({"candidates", "chosen", "preview_digest"}): records the booking by hand with the
+	provider of rule proposals, if one is used. If it raises, the posting is rolled back and refused."""
+	providers.after_post(bank_transaction, result, shown)
+
+
+def after_undo(bank_transaction: str, result: dict, reason: str) -> None:
+	"""Called after every undo, inside its savepoint: tells the provider of rule proposals, if one is used and
+	offers it. If it raises, the undo is rolled back and refused."""
+	providers.after_undo(bank_transaction, result, reason)
+
+
+def _not_recorded(error: providers.NotRecorded) -> Refused:
+	return Refused(error.reason, _message(error))
 
 
 # ---------------------------------------------------------------------------------------------------------------
@@ -343,6 +355,11 @@ def _post(
 		sentence = failed[0]["sentence"]
 		raise reading.refuse_sentence(sentence["code"], sentence["template"], sentence["params"])
 	unallocated = plan.row.unallocated
+	shown = {
+		"candidates": reading.detail_of(values)["candidates"] if proposals.available else [],
+		"chosen": contract.chosen_references(kind, reading._choice(choice)),
+		"preview_digest": plan.preview["preview_digest"],
+	}
 	if kind == "assign_voucher":
 		doctype, voucher_name = plan.voucher.doctype, plan.voucher.name
 	else:
@@ -359,9 +376,11 @@ def _post(
 		read_back(plan, doctype, voucher_name, unallocated)
 	except Mismatch:
 		raise refuse("readback_mismatch", READBACK_MISMATCH) from None
-	result = {"doctype": doctype, "name": voucher_name, "kind": kind}
+	result = {"doctype": doctype, "name": voucher_name}
 	try:
-		after_post(plan.row.name, result, plan.preview)
+		after_post(plan.row.name, result, shown)
+	except providers.NotRecorded as error:
+		raise _not_recorded(error) from None
 	except Exception as error:
 		raise refuse("after_post_failed", AFTER_POST_FAILED, _message(error)) from None
 	return {"doctype": doctype, "name": voucher_name}
@@ -509,16 +528,27 @@ def _undo(name: str, doctype: str, voucher_name: str, mode: str, reason: str) ->
 		{"parent": name, "payment_document": doctype, "payment_entry": voucher_name},
 	):
 		raise refuse("readback_mismatch", READBACK_MISMATCH)
+	try:
+		after_undo(name, {"doctype": doctype, "name": voucher_name}, reason)
+	except providers.NotRecorded as error:
+		raise _not_recorded(error) from None
 	return {"reversal_date": options["reversal_date"]}
 
 
-def undo(name: str, doctype: str, voucher_name: str, mode: str, reason: str) -> dict:
+def undo(
+	name: str,
+	doctype: str,
+	voucher_name: str,
+	mode: str,
+	reason: str,
+	proposals: Proposals = reading.NO_PROPOSALS,
+) -> dict:
 	answer = _guarded("bankbote_undo", lambda: {"undone": _undo(name, doctype, voucher_name, mode, reason)})
 	if "undone" not in answer:
 		return answer
 	return {
 		"ok": True,
-		"row": reading.detail_of(reading.find_row(name)),
+		"row": reading.detail_of(reading.find_row(name), proposals),
 		"reversal_date": answer["undone"]["reversal_date"],
 	}
 
@@ -605,10 +635,14 @@ def _hold(name: str, note: object) -> dict:
 	return {}
 
 
-def hold(name: str, note: object) -> dict:
+def hold(name: str, note: object, proposals: Proposals = reading.NO_PROPOSALS) -> dict:
 	"""Put the row on hold with a note: an open assignment (ToDo) on the row, to the person, as the desk makes it."""
 	answer = _guarded("bankbote_hold", lambda: _hold(name, note))
-	return answer if "ok" in answer else {"ok": True, "row": reading.detail_of(reading.find_row(name))}
+	return (
+		answer
+		if "ok" in answer
+		else {"ok": True, "row": reading.detail_of(reading.find_row(name), proposals)}
+	)
 
 
 def _release(name: str) -> dict:
@@ -619,10 +653,14 @@ def _release(name: str) -> dict:
 	return {}
 
 
-def release(name: str) -> dict:
+def release(name: str, proposals: Proposals = reading.NO_PROPOSALS) -> dict:
 	"""Take the row off hold: every open assignment on it is closed."""
 	answer = _guarded("bankbote_release", lambda: _release(name))
-	return answer if "ok" in answer else {"ok": True, "row": reading.detail_of(reading.find_row(name))}
+	return (
+		answer
+		if "ok" in answer
+		else {"ok": True, "row": reading.detail_of(reading.find_row(name), proposals)}
+	)
 
 
 def _twins(values: dict) -> list[str]:
@@ -661,12 +699,12 @@ def _settle(name: str, decision: str) -> dict:
 	return {"row": None}
 
 
-def settle_duplicate(name: str, decision: str) -> dict:
+def settle_duplicate(name: str, decision: str, proposals: Proposals = reading.NO_PROPOSALS) -> dict:
 	"""Settle a possible duplicate. "is_duplicate" cancels the row, which ERPNext offers for a Bank Transaction
 	and which takes it out of every list, with a comment that names its twins; "not_a_duplicate" tags it, a
 	durable mark of Frappe's own that anyone can see and remove in the desk, with a comment as well."""
 	answer = _guarded("bankbote_settle", lambda: _settle(name, decision))
 	if "row" not in answer:
 		return answer
-	row = reading.detail_of(reading.find_row(answer["row"])) if answer["row"] else None
+	row = reading.detail_of(reading.find_row(answer["row"]), proposals) if answer["row"] else None
 	return {"ok": True, "row": row}

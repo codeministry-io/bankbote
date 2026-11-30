@@ -22,6 +22,9 @@ HOOK = "bankbote_reconciliation_providers"
 UNDO = "record_undo"
 """The optional method that records an undo with the person's reason: called when the provider names it in the
 `functions` of `describe()`, or, when it names no functions, when the provider object has it."""
+# The refusal of record_undo for a voucher no decision by hand records: there is nothing to tell, so the undo
+# goes on.
+NOTHING_RECORDED_BY_HAND = "not_recorded_by_hand"
 SAVEPOINT = "bankbote_provider_call"
 LOG_TITLE = "Bankbote: the provider of rule proposals failed"
 
@@ -168,11 +171,18 @@ def call(method: str, *args: object) -> dict:
 	return _call(found, method, *args, writes=True) or _failed()
 
 
-def _record(method: Callable, check: Callable[[object], dict | None], *args: object) -> dict:
+def _record(
+	method: Callable,
+	check: Callable[[object], dict | None],
+	*args: object,
+	nothing: frozenset[str] = frozenset(),
+) -> dict | None:
 	try:
 		with _quiet():
 			answer = method(*args)
 	except Exception as error:
+		if getattr(error, "reason", None) in nothing:
+			return None
 		sentence = getattr(error, "reason", None) and strip_html(str(error)).strip()
 		if not sentence:
 			_log_failure()
@@ -208,7 +218,8 @@ def after_post(bank_transaction: str, result: dict, shown: dict) -> dict | None:
 def after_undo(bank_transaction: str, result: dict, reason: str) -> dict | None:
 	"""Tells the provider that the person undid the voucher `result` ({doctype, name}) of the row with `reason`, in
 	the caller's transaction, when the provider offers UNDO (contract.offers); otherwise nothing. Returns the
-	provider's answer {"ok": True, "decision"}. Raises NotRecorded like after_post when the provider cannot record
+	provider's answer {"ok": True, "decision"}, or None when the provider refuses with NOTHING_RECORDED_BY_HAND
+	because no booking by hand of that voucher was recorded. Raises NotRecorded like after_post when the provider cannot record
 	it, also when it names the function but does not have it: the caller then rolls the undo back."""
 	found = find()
 	if not contract.offers(found.status, UNDO, has_method=callable(getattr(found.provider, UNDO, None))):
@@ -219,4 +230,5 @@ def after_undo(bank_transaction: str, result: dict, reason: str) -> dict | None:
 		bank_transaction,
 		result,
 		reason,
+		nothing=frozenset({NOTHING_RECORDED_BY_HAND}),
 	)
