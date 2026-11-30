@@ -51,7 +51,7 @@ final class PayPalDescription {
   static String gross(PayPalTransaction record, Map<String, PayPalTransaction> related) {
     PayPalDetails details = record.details();
     List<String> lines = new ArrayList<>();
-    lines.add(name(record));
+    lines.add(nameWithDirection(record));
     lines.add(record.subject());
     lines.add(record.note());
     if (hasCounterparty(record)) {
@@ -135,6 +135,21 @@ final class PayPalDescription {
           text.appendCodePoint(breaking ? ' ' : point);
         });
     return SPACES.matcher(text).replaceAll(" ").strip();
+  }
+
+  /**
+   * PayPal's name of the event of a gross row with the direction of the amount PayPal reports,
+   * since PayPal uses most codes for money in and money out alike: a debit card transaction can be
+   * a purchase or money coming back. The direction says nothing about why the money moved. Empty
+   * for a code PayPal's page does not list; no direction for an amount of zero.
+   */
+  private static String nameWithDirection(PayPalTransaction record) {
+    String name = name(record);
+    int sign = record.amount().value().signum();
+    if (name.isEmpty() || sign == 0) {
+      return name;
+    }
+    return name + (sign > 0 ? " (credit, money in)" : " (debit, money out)");
   }
 
   /** PayPal's description of the event code, empty for a code PayPal's page does not list. */
