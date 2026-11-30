@@ -93,7 +93,7 @@ Up to 0.7.1, `bank_party_account_number` took `paypal_account_id`, otherwise `pa
 
 | # | Line | from |
 |---|---|---|
-| 1 | name of the event, for example `Bank deposit to PayPal account` | `transaction_event_code`, looked up in the [table of T-codes](#t-codes) |
+| 1 | name of the event and the direction of the amount, for example `Bank deposit to PayPal account (credit, money in)` | `transaction_event_code`, looked up in the [table of T-codes](#t-codes); the direction from the sign of `transaction_amount`, see [Money in or out under one code](#money-in-or-out-under-one-code) |
 | 2 | subject, without a label | `transaction_subject` |
 | 3 | note, without a label | `transaction_note` |
 | 4 | per item `Item: <quantity> x <name> (<code>) - <description>, invoice <number>`, at most 5, then `… and n more items`; only on a row that has a counterparty itself | `cart_info.item_details[]`: `item_name`; `item_quantity` only when it is not `1`; `item_code` and `item_description` only when they differ from the name; `invoice_number` only when it differs from `invoice_id` and `paypal_invoice_id` |
@@ -112,7 +112,7 @@ Up to 0.7.1, `bank_party_account_number` took `paypal_account_id`, otherwise `pa
 | 17 | `PayPal reference <type> <ID>`; if the record with this id is in the same reading, followed by `: <event>, <counterparty>`, the counterparty only when the row has one itself | `paypal_reference_id`, `paypal_reference_id_type`, only when it differs from `transaction_id` |
 | 18 | `PayPal <transaction_id>` | always, as the last line |
 
-The **fee row** carries only the name of the event, the line `PayPal reference …` without the addition, and `PayPal fee <transaction_id>`, nothing personal.
+The **fee row** carries only the name of the event, without a direction, the line `PayPal reference …` without the addition, and `PayPal fee <transaction_id>`, nothing personal; its own sign shows whether PayPal charged or refunded the fee.
 
 - **Labels** are in English, like `PayPal <transaction_id>`; subject and note have none, as before. The names of the events appear as PayPal writes them.
 - **Cleaned:** Every value becomes one line: control characters, format characters (Unicode `Cf`) and line or paragraph separators become spaces, runs of white space become one space, and leading and trailing white space is removed. So no value can fake a line of its own, such as a second `PayPal …`. Up to 0.5.1, a line break in a value was kept.
@@ -129,7 +129,7 @@ Reason: In the first real setup, the rows arrived correctly but often could not 
 Examples with invented values. A payment the account made (`T0003`):
 
 ```text
-Preapproved payment from a user for a recurring bill
+Preapproved payment from a user for a recurring bill (debit, money out)
 Item: 2 x Example cable - USB cable, 2 m
 Item: Example adapter
 E-mail: shop@example.com
@@ -142,7 +142,7 @@ PayPal 1AB34567CD890123E
 The deposit from the bank that funds this payment (`T0300`); it has no counterparty and therefore names only the event of the payment, neither its counterparty nor the items PayPal gives it:
 
 ```text
-Bank deposit to PayPal account
+Bank deposit to PayPal account (credit, money in)
 Bank reference: 1234567890123
 PayPal reference TXN 1AB34567CD890123E: Preapproved payment from a user for a recurring bill
 PayPal 2AB34567CD890123E
@@ -151,16 +151,22 @@ PayPal 2AB34567CD890123E
 A refund (`T1107`) to its counterparty, whose payment began before the window and is in the look-back, and a bonus (`T0801`) for which PayPal sends nothing more:
 
 ```text
-Payment refund
+Payment refund (debit, money out)
 PayPal reference TXN 3AB34567CD890123E: Express Checkout payment, Erika Example
 PayPal 4AB34567CD890123E
 ```
 
 ```text
-Debit card cash back bonus
+Debit card cash back bonus (credit, money in)
 Instrument: PayPal / PayPal Wallet
 PayPal 1AB34567CD890123E
 ```
+
+### Money in or out under one code
+
+PayPal's page of T-codes marks almost every code `CR`/`DR`: the same code stands for money coming in and money going out, relative to the account ("A T-code can be either credit (`CR`) or debit (`DR`), based on the direction of the payment (relative to the subject)", T-codes). `T0500` "General PayPal debit card transaction" is such a code. A purchase with the PayPal debit card arrives as `T0500` with a negative amount; money that comes back to the card can arrive as `T0500` with a positive amount and a `paypal_reference_id` of type `TXN`. Why it came back, PayPal's documents do not say; a refund by the merchant is the likely case. A refund of a checkout payment arrives under its own code, `T1107` "Payment refund", negative when the account pays the money back and positive when it receives it. In a real account, a few rows under `T0500` were money in; one followed a card purchase of almost the same amount from the same counterparty a few days earlier.
+
+So that a bookkeeper does not read every debit card transaction as a purchase, line 1 of a gross row carries the direction of the amount PayPal reports: ` (credit, money in)` for a positive amount, ` (debit, money out)` for a negative one, nothing for an amount of 0 and nothing for a code that is not in the table, which has no line 1. The direction is what the sign says and nothing more: it does not claim a refund, a reversal or any other reason, which PayPal does not state; the reference line names the record PayPal relates the row to. The name of the event stays verbatim; the direction stands after it. The fee row has no direction. Neither the direction nor any other text is part of the identifier, so this does not deliver a row again; rows that were delivered before keep their first line without the direction, because Bankbote never changes an existing row, and get it only when they are cancelled, deleted and delivered again in the window (for example on a test system).
 
 ### Personal data in ERPNext
 

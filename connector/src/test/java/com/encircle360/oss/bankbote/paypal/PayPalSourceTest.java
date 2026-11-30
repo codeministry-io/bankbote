@@ -380,7 +380,7 @@ class PayPalSourceTest {
         .isEqualTo(
             String.join(
                 "\n",
-                "Express Checkout payment",
+                "Express Checkout payment (credit, money in)",
                 "Example order 7XY12345AB678901C",
                 "Example note 7XY12345AB678901C",
                 "E-mail: buyer-7xy12345ab678901c@example.com",
@@ -425,7 +425,7 @@ class PayPalSourceTest {
     assertThat(gross.reference()).isEqualTo("7XY12345AB678901C");
     assertThat(gross.purpose())
         .isEqualTo(
-            "Express Checkout payment\nExample order 7XY12345AB678901C\n"
+            "Express Checkout payment (credit, money in)\nExample order 7XY12345AB678901C\n"
                 + "E-mail: buyer-7xy12345ab678901c@example.com\n"
                 + "PayPal reference TXN REF7XY12345AB678901C\nPayPal 7XY12345AB678901C");
   }
@@ -1095,7 +1095,7 @@ class PayPalSourceTest {
         .isEqualTo(
             String.join(
                 "\n",
-                "Preapproved payment from a user for a recurring bill",
+                "Preapproved payment from a user for a recurring bill (debit, money out)",
                 "Item: 2 x Example cable - USB cable, 2 m",
                 "Item: Example adapter",
                 "E-mail: shop@example.com",
@@ -1129,7 +1129,7 @@ class PayPalSourceTest {
         .isEqualTo(
             String.join(
                 "\n",
-                "Bank deposit to PayPal account",
+                "Bank deposit to PayPal account (credit, money in)",
                 "Bank reference: 1234567890123",
                 "PayPal reference TXN 1AB34567CD890123E: Preapproved payment from a user for a"
                     + " recurring bill",
@@ -1137,7 +1137,7 @@ class PayPalSourceTest {
     assertThat(ofType(rows, "T0300").counterpartyName()).isEmpty();
     assertThat(ofType(rows, "T0200").purpose())
         .isEqualTo(
-            "General currency conversion\nPayPal reference TXN 9AB34567CD890123E\n"
+            "General currency conversion (credit, money in)\nPayPal reference TXN 9AB34567CD890123E\n"
                 + "PayPal 3AB34567CD890123E");
   }
 
@@ -1299,6 +1299,39 @@ class PayPalSourceTest {
   }
 
   @Test
+  void moneyThatComesBackUnderTheDebitCardCodeIsADepositThatSaysSoWithoutClaimingWhy()
+      throws Exception {
+    paypal.balance("EUR", "0.00", "0.00", "0.00");
+    bare("1AB34567CD890123E", "2026-11-20T10:00:00Z", "-8.65", "T0500");
+    bare("2AB34567CD890123E", "2026-11-24T10:00:00Z", "8.69", "T0500")
+        .info("paypal_reference_id", "9AB34567CD890123E")
+        .info("paypal_reference_id_type", "TXN");
+
+    List<SourceTransaction> rows = booked(read(source("EUR"), "EUR"));
+
+    assertThat(rows)
+        .extracting(
+            SourceTransaction::type,
+            SourceTransaction::amount,
+            SourceTransaction::reference,
+            SourceTransaction::purpose)
+        .containsExactly(
+            org.assertj.core.groups.Tuple.tuple(
+                "T0500",
+                new BigDecimal("-8.65"),
+                "1AB34567CD890123E",
+                "General PayPal debit card transaction (debit, money out)\n"
+                    + "PayPal 1AB34567CD890123E"),
+            org.assertj.core.groups.Tuple.tuple(
+                "T0500",
+                new BigDecimal("8.69"),
+                "2AB34567CD890123E",
+                "General PayPal debit card transaction (credit, money in)\n"
+                    + "PayPal reference TXN 9AB34567CD890123E\nPayPal 2AB34567CD890123E"));
+    assertThat(rows).noneSatisfy(row -> assertThat(row.purpose()).containsIgnoringCase("refund"));
+  }
+
+  @Test
   void aCashBackBonusWithNothingButItsCodeSaysWhatItIs() throws Exception {
     paypal.balance("EUR", "0.00", "0.00", "0.00");
     bare("1AB34567CD890123E", "2026-11-20T10:00:00Z", "0.42", "T0801")
@@ -1309,7 +1342,7 @@ class PayPalSourceTest {
 
     assertThat(row.purpose())
         .isEqualTo(
-            "Debit card cash back bonus\nInstrument: PayPal / PayPal Wallet\n"
+            "Debit card cash back bonus (credit, money in)\nInstrument: PayPal / PayPal Wallet\n"
                 + "PayPal 1AB34567CD890123E");
     assertThat(row.type()).isEqualTo("T0801");
     assertThat(row.reference()).isEqualTo("1AB34567CD890123E");
@@ -1341,9 +1374,9 @@ class PayPalSourceTest {
     assertThat(booked(entries))
         .extracting(SourceTransaction::purpose)
         .containsExactly(
-            "Payment refund\nPayPal reference TXN 3AB34567CD890123E: Express Checkout payment,"
+            "Payment refund (debit, money out)\nPayPal reference TXN 3AB34567CD890123E: Express Checkout payment,"
                 + " Erika Example\nPayPal 4AB34567CD890123E",
-            "Payment refund\nPayPal reference TXN 7AB34567CD890123E\nPayPal 6AB34567CD890123E");
+            "Payment refund (debit, money out)\nPayPal reference TXN 7AB34567CD890123E\nPayPal 6AB34567CD890123E");
     assertThat(entries.details().holds()).isEqualTo(1);
     assertThat(entries.details().releases()).isEqualTo(1);
     assertThat(entries.unreadable()).isEmpty();
