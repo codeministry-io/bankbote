@@ -511,3 +511,12 @@ The counterparty's name {name} matches the name of {party} but for an initial: {
 "The name {name} fits several parties ({parties}), so it points to none of them.",Der Name {name} passt zu mehreren Parteien ({parties}) und weist daher auf keine von ihnen.
 "A tilde and a dashed border: weaker evidence, such as a name that matches but for an initial.","Tilde und gestrichelter Rand: schwächerer Hinweis, etwa ein Name, der bis auf eine Initiale passt."
 The words of the counterparty's name are those of the party's name,Die Wörter im Namen der Gegenseite sind die des Namens der Partei
+"Invoice {invoice} is dated {date}, after the bank date: it did not exist when the money moved.","Die Rechnung {invoice} ist vom {date}, nach dem Bankdatum: Bei der Zahlung gab es sie noch nicht."
+No customer or supplier has the IBAN {iban} or the name {name}.,Kein Kunde und kein Lieferant hat die IBAN {iban} oder den Namen {name}.
+{party} has no open {kind}.,{party} hat keine offene {kind}.
+"{party} has open invoices, but no open {kind}, which this bank transaction would pay.","{party} hat offene Rechnungen, aber keine offene {kind}, die diese Banktransaktion bezahlen würde."
+"{party} has {count} open invoices, none of {amount}; the nearest are {nearest}.","{party} hat {count} offene Rechnungen, keine über {amount}; die nächsten Beträge sind {nearest}."
+Open invoices of other parties are of {amount}: {invoices}.,Offene Rechnungen anderer Parteien lauten auf {amount}: {invoices}.
+Invoices of {party} dated more than {days} days after the bank date are not offered: {invoices}.,"Rechnungen von {party}, die mehr als {days} Tage nach dem Bankdatum datiert sind, werden nicht angeboten: {invoices}."
+sales invoice,Ausgangsrechnung
+purchase invoice,Eingangsrechnung
