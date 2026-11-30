@@ -87,13 +87,13 @@
    "fieldtype": "Section Break",
    "label": "Advanced: invoice numbers",
    "collapsible": 1,
-   "description": "Usually these stay empty: the workbench looks for the own number of each invoice in the text of a bank transaction. Fill one in only if invoice numbers appear in payment texts in a form the workbench does not find on its own."
+   "description": "Usually these stay empty: the workbench looks for the number of each open invoice in the text of a bank transaction. Fill one in only to look for invoice numbers of one form alone; the own number of an invoice that does not match is then not looked for."
   },
   {
    "fieldname": "sales_invoice_pattern",
    "fieldtype": "Data",
    "label": "Pattern for sales invoice numbers",
-   "description": "A regular expression that matches the numbers of your sales invoices in payment texts. Example: RE-\\d{4}-\\d{4} matches RE-2027-0003. Leave it empty to look for the own number of each invoice."
+   "description": "A regular expression that the number of a sales invoice must match completely before the workbench looks for it in a text. Example: RE-\\d{4}-\\d{4} matches RE-2027-0003. Leave it empty to look for the number of every open sales invoice."
   },
   {
    "fieldname": "column_break_patterns",
@@ -103,12 +103,12 @@
    "fieldname": "purchase_invoice_pattern",
    "fieldtype": "Data",
    "label": "Pattern for purchase invoice numbers",
-   "description": "A regular expression that matches the invoice numbers of your suppliers in payment texts. Example: \\d{5,} matches numbers of five digits or more. Leave it empty to look for the supplier invoice number of each purchase invoice."
+   "description": "A regular expression that the invoice number of a supplier must match completely before the workbench looks for it in a text. Example: \\d{5,} matches numbers of five digits or more. Leave it empty to look for the supplier invoice number of every open purchase invoice."
   }
  ],
  "index_web_pages_for_search": 0,
  "links": [],
- "modified": "2026-11-30 12:00:00.000000",
+ "modified": "2026-11-30 18:00:00.000000",
  "modified_by": "Administrator",
  "module": "Bankbote Reconciliation",
  "name": "Reconciliation Settings",

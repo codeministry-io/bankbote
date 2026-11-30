@@ -192,7 +192,7 @@ Against **PayPal** in the CI only with the fake server `FakePayPal`, which follo
 - **No deleting, no changing.** What is in ERPNext once, Bankbote does not change, not even when it is changed or deleted in the Hibiscus Server. A transaction cancelled in ERPNext stays cancelled.
 - **The notification of the Hibiscus Server is a hint.** It comes per account after the balance fetch, not after the transaction fetch, and only when the balance is synchronised too. The schedule catches what it misses.
 - **Purpose texts as Hibiscus stores them.** The lines are joined; SEPA markers such as `EREF+` stay in place.
-- **No reconciliation.** Bankbote creates Bank Transactions; ERPNext does the reconciliation with payments and invoices.
+- **No automatic reconciliation.** Bankbote creates Bank Transactions; a person reconciles them with payments and invoices, in ERPNext's own tools. The app's [Reconciliation Workbench](docs/reconciliation.md) is being built for that and does not reconcile yet.
 - **Statements as attachments need Write on the bank account.** This applies to `statement-mode: attachment`, the default; with the Bankbote app and `document`, its role is enough. Frappe attaches a file only to a document that the user may write. Whoever switches on statements shares the bank accounts with the service user for writing; the key can then also change these bank accounts. See [Operation](docs/operation.md#permissions-for-statements).
 - **Statements only from files.** Hibiscus Server has no interface for them; Bankbote needs the folder into which Hibiscus stores them, and its default folder template `${iban}/${jahr}`. The fetch interval cannot be set in the server's web console.
 
@@ -213,7 +213,7 @@ The repository holds two parts with one version and one tag:
 - [Configuration](docs/configuration.md): all keys and how they are checked
 - [Security](docs/security.md): security model, assumptions, limits
 - [App](docs/app.md): the Frappe app for ERPNext: statements as a document type of their own, role of the service user, API, installation and removal
-- [Reconciliation Workbench](docs/reconciliation.md): the page of the app for reconciling bank transactions, its settings per company and its permissions
+- [Reconciliation Workbench](docs/reconciliation.md): the page of the app for reconciling bank transactions, its settings per company and its permissions; [Reconciliation: candidates, reasons and view models](docs/reconciliation-matching.md): how it finds and ranks candidates
 - [Development](docs/development.md): structure, tests, style, CI
 - [Contributing](CONTRIBUTING.md), [Notes for coding agents](AGENTS.md), [Reporting vulnerabilities](SECURITY.md), [Changes](CHANGELOG.md)
 

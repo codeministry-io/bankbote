@@ -22,7 +22,7 @@ Die Dokumentation ist englisch:
 - [README](README.md): Überblick, Sicherheitsmodell, Schnellstart, was getestet ist
 - [Architecture](docs/architecture.md), [Hibiscus Server](docs/hibiscus.md), [PayPal](docs/paypal.md)
 - [Operation](docs/operation.md), [Running without containers](docs/without-containers.md), [Configuration](docs/configuration.md)
-- [Security](docs/security.md), [App](docs/app.md), [Reconciliation Workbench](docs/reconciliation.md), [Development](docs/development.md)
+- [Security](docs/security.md), [App](docs/app.md), [Reconciliation Workbench](docs/reconciliation.md), [Reconciliation matching](docs/reconciliation-matching.md), [Development](docs/development.md)
 - [Contributing](CONTRIBUTING.md), [Security policy](SECURITY.md), [Changelog](CHANGELOG.md)
 
 Fragen auf Deutsch sind in den [Discussions](https://github.com/encircle360-oss/bankbote/discussions) willkommen. Bankbote steht unter der [AGPL-3.0-or-later](LICENSE) und wird ohne Gewähr bereitgestellt, siehe [Disclaimer](README.md#disclaimer).

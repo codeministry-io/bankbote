@@ -28,10 +28,6 @@ PURCHASE_PATTERN_INVALID = (
 	"The pattern for purchase invoice numbers is not a valid regular expression ({0}). "
 	"Correct it or leave the field empty."
 )
-PATTERN_MATCHES_NOTHING_IN_PARTICULAR = (
-	"The pattern also matches an empty text, so it would find an invoice number in every text. "
-	"Make it require at least one character, or leave the field empty."
-)
 MESSAGES = (
 	ACCOUNT_OF_ANOTHER_COMPANY,
 	ACCOUNT_IS_A_GROUP,
@@ -41,7 +37,6 @@ MESSAGES = (
 	WINDOW_INVALID,
 	SALES_PATTERN_INVALID,
 	PURCHASE_PATTERN_INVALID,
-	PATTERN_MATCHES_NOTHING_IN_PARTICULAR,
 )
 
 
@@ -94,15 +89,13 @@ def transfer_window_days(value: object) -> int:
 
 
 def invoice_pattern(value: str | None, invalid: str) -> str | None:
-	"""A pattern in the syntax of Python's ``re``, or None when none is given; ``invalid`` is the message for the
-	field it comes from."""
+	"""A pattern in the syntax of Python's ``re`` that an invoice number must match completely, or None when none
+	is given; ``invalid`` is the message for the field it comes from."""
 	pattern = (value or "").strip()
 	if not pattern:
 		return None
 	try:
-		compiled = re.compile(pattern)
+		re.compile(pattern)
 	except re.error as error:
 		raise Refused(invalid, str(error)) from None
-	if compiled.fullmatch(""):
-		raise Refused(PATTERN_MATCHES_NOTHING_IN_PARTICULAR)
 	return pattern

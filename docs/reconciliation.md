@@ -2,6 +2,8 @@
 
 The Frappe app `bankbote` brings a desk page on which a person works through the bank transactions of a company that are not reconciled yet: for each transaction the candidates with the reasons why they fit, the voucher as a preview with debit and credit, posting and reconciling in one step, and undoing by cancelling. The page is called **Reconciliation Workbench** (*Bankabgleich* in the German user interface). It posts only through ERPNext's own functions and always as the person who is logged in.
 
+How the candidates are found and ranked, and what the page will render, is in [Reconciliation: candidates, reasons and view models](reconciliation-matching.md).
+
 **State of this version:** the page is a working shell. It shows the header with company, bank account, date range and search, and the empty three panes for the list, the candidates and the preview. The settings of a company and the permission check are complete. Listing the transactions, the candidates, the preview and posting follow in later versions; until then the list says so instead of pretending that nothing is open.
 
 ## What it is not
@@ -39,10 +41,10 @@ Each company that is reconciled on the page needs one document **Reconciliation 
 | `transit_account` Transit account | Link to Account | no | the account through which a transfer between two of the company's own accounts is booked, each side on its own bank date, so that its balance shows what is still on the way. Without it, the page offers no transfers |
 | `fee_account` Bank fee account | Link to Account | no | the expense account for bank fees and fees of payment services, booked without tax. Without it, the page offers no booking of fees |
 | `transfer_window_days` Transfer window in days | Int, 5 | yes | how many days apart the two sides of a transfer between own accounts may be booked and still be shown as a pair |
-| `sales_invoice_pattern` Pattern for sales invoice numbers | Data | no | in the collapsed section "Advanced: invoice numbers": a regular expression (Python syntax) for the numbers of sales invoices in payment texts, such as `RE-\d{4}-\d{4}` |
-| `purchase_invoice_pattern` Pattern for purchase invoice numbers | Data | no | the same for the invoice numbers of suppliers, such as `\d{5,}` |
+| `sales_invoice_pattern` Pattern for sales invoice numbers | Data | no | in the collapsed section "Advanced: invoice numbers": a regular expression (Python syntax) that the number of a sales invoice must match completely before it is looked for in a text, such as `RE-\d{4}-\d{4}` |
+| `purchase_invoice_pattern` Pattern for purchase invoice numbers | Data | no | the same for the supplier invoice number of a purchase invoice, such as `\d{5,}` |
 
-Without a pattern, the page looks for the own number of each invoice in the text of a bank transaction (the name of a sales invoice, the supplier invoice number of a purchase invoice); a pattern is only needed when numbers appear in payment texts in another form.
+Without a pattern, the page looks for the number of every open invoice in the text of a bank transaction (the name of a sales invoice, the supplier invoice number of a purchase invoice). A pattern narrows this to numbers of one form: an invoice whose number does not match it is not looked for by its number. How numbers are found in a text is in [Reconciliation: candidates, reasons and view models](reconciliation-matching.md).
 
 The server checks every rule when the settings are saved, also when they come through the REST API, and says what is wrong and what to do:
 
@@ -52,7 +54,7 @@ The server checks every rule when the settings are saved, also when they come th
 | The transit account is not of the account type Bank or Cash | ERPNext counts every line on such an account into the clearance of a voucher, so a transfer leg booked against it would look like a bank movement of its own |
 | The fee account is an expense account (root type Expense) | fees are an expense |
 | The transfer window is a whole number from 1 to 31 | |
-| A pattern, if given, is a valid regular expression and does not match an empty text | a pattern that matches an empty text would find an invoice number in every text |
+| A pattern, if given, is a valid regular expression | the candidate search compiles it |
 
 The form offers in its account fields only accounts that pass these rules: accounts of the company that are no groups and not disabled; for the transit account none of type Bank or Cash, for the fee account only expense accounts. Changing the company of new settings empties both account fields. Every change is kept in the history of the document (`track_changes`).
 
