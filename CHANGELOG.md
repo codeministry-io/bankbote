@@ -30,6 +30,10 @@ All notable changes to Bankbote are documented in this file. The format follows 
   `docs/app.md`, `docs/hibiscus.md` and `docs/paypal.md` keep their names. The issue templates are now `bug-report.yml` and `feature-request.yml`. The start failure of the connector points to `docs/configuration.md`, the disclaimer link of the "About Bankbote" block to `#disclaimer` in the README, and the release notes to `docs/without-containers.md`.
 - **The documentation no longer says that the PayPal source has never run against a real account.** It has run against one real business account, into a test installation of ERPNext; README, [PayPal](docs/paypal.md#observed-in-a-real-account), [Operation](docs/operation.md) and [Configuration](docs/configuration.md) say what that showed and what is still unchecked. [Operation](docs/operation.md) also names PayPal among the outbound connections of the container.
 
+### Fixed
+
+- **Reconciliation Workbench: the payment schedule of a paid invoice is settled.** A payment the workbench booked lowered the outstanding amount of an invoice but left the terms of its payment schedule open, so the schedule and reports based on payment terms showed a paid invoice as open. The references of the payment now name the terms, one per term in due order with the earliest first, so ERPNext settles them on submit and puts them back on undo; posting reads the schedule back. With an early payment discount the term is settled too, but ERPNext counts only the tax correction as *Discounted Amount* and the net part as *Paid Amount*. An invoice whose schedule names no terms is paid as before. See [Reconciliation Workbench](docs/reconciliation.md#what-erpnext-shows-afterwards).
+
 ## [0.7.1] - 2026-11-29
 
 ### Fixed

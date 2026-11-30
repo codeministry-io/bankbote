@@ -125,6 +125,8 @@ Each share of an invoice can carry adjustments besides the payment (code, amount
 
 Each leg of a transfer is booked on its own bank date against the transit account, so between the two dates the transit account holds the amount. `transfers.Leg` is one line on the transit account: `voucher`, `bank_transaction` (the row its voucher names, `""` when it names none), `bank_account` (that row's bank account), `date`, `direction` (`in` for a debit, money on its way from a bank account; `out` for a credit) and `amount`. `transfers.open_legs(legs, window)` returns the legs no other leg takes out again: two legs close each other when they are of different bank accounts (a leg without a bank account pairs with any), in opposite directions, of the same amount and currency, and at most `window` days apart. The pairs nearest in time are taken first, and each leg closes at most one other; the open legs come in the order of their dates.
 
+**By terms.** `allocation.by_terms(amount, terms)` gives what an invoice receives (its share with the discount) to the terms of its payment schedule, `terms` being (payment term, outstanding amount) in due order: each term at most its outstanding amount, the earliest first; what no term takes comes back with the term `""`, and a term that takes nothing is left out. Posting names these terms in the references of the payment.
+
 ## Rows, states and groups
 
 **State.** Where several apply, the first of these:
