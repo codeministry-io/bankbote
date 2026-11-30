@@ -209,7 +209,8 @@ class InvoiceItem:
 class InvoiceDetails:
 	"""What an early payment discount on an invoice depends on. ``credited`` is the total of the credit notes
 	against the invoice; ``cash_discount`` is a discount on the whole invoice marked as cash or non-trade discount;
-	``withholding_tax`` a tax withheld on the invoice; ``cost_center`` the invoice's own."""
+	``withholding_tax`` a tax withheld on the invoice; ``cost_center`` the invoice's own; ``invoice_currency`` the
+	currency the invoice is written in, which may differ from that of its party account ("" when not read)."""
 
 	grand_total: Decimal
 	company_currency: str
@@ -221,6 +222,7 @@ class InvoiceDetails:
 	cash_discount: bool = False
 	withholding_tax: bool = False
 	cost_center: str = ""
+	invoice_currency: str = ""
 
 	def __post_init__(self):
 		_exact(self, "grand_total", "credited", "rounding_adjustment")
