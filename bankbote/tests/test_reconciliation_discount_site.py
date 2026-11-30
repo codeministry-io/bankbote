@@ -75,6 +75,7 @@ def _ensure_terms():
 	for name, (kind, value) in TERMS.items():
 		if frappe.db.exists("Payment Terms Template", name):
 			continue
+		frappe.db.delete("Payment Term", name)
 		frappe.get_doc(
 			{
 				"doctype": "Payment Term",
@@ -92,7 +93,19 @@ def _ensure_terms():
 			{
 				"doctype": "Payment Terms Template",
 				"template_name": name,
-				"terms": [{"payment_term": name, "invoice_portion": 100}],
+				# The row of a template takes "Percentage" by default whatever its term says, so it is named here.
+				"terms": [
+					{
+						"payment_term": name,
+						"invoice_portion": 100,
+						"due_date_based_on": "Day(s) after invoice date",
+						"credit_days": 30,
+						"discount_type": kind,
+						"discount": value,
+						"discount_validity_based_on": "Day(s) after invoice date",
+						"discount_validity": 30,
+					}
+				],
 			}
 		).insert(ignore_permissions=True)
 
