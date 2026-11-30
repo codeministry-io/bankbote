@@ -549,7 +549,7 @@ class TransactionIdsTest {
   }
 
   /**
-   * The vectors of the table in docs/architektur.md for an account known by its number; both must
+   * The vectors of the table in docs/architecture.md for an account known by its number; both must
    * stay identical. Each hash is also derived independently of this code, as {@code printf '%s'
    * 'b1|c|9999123456780001|2026-11-21|2026-11-23|-42.9||BEISPIELMARKTMUSTERSTADT' | sha256sum | cut
    * -c1-32}.
