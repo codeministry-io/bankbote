@@ -742,6 +742,8 @@ The data of a document is one tree of the models below, in the answers of `row` 
 | `prepaid` | amount | yes | BT-113 |
 | `rounding` | amount | yes | BT-114 |
 | `due` | amount | yes | the amount due for payment (BT-115) |
+| `line_allowances` | text | no, Bankbote sets it | the sum of the allowances of the lines, which the net amount already includes; empty when no line has one |
+| `line_charges` | text | no, Bankbote sets it | the sum of the charges of the lines, which the net amount already includes |
 
 **`AccountData`**
 

@@ -526,6 +526,12 @@ class LineAdjustmentTest(TestCase):
 		(adjustment,) = sheet([line(unit_price="3.00", adjustments=[given])])["lines"][0]["adjustments"]
 		self.assertEqual((adjustment["percent"], adjustment["base_amount"]), ("", ""))
 
+	def test_a_price_for_no_quantity_has_no_percentage(self):
+		given = dd.AdjustmentData(amount="1.00")
+		priced = line(price_base_quantity="0", adjustments=[given])
+		(adjustment,) = sheet([priced])["lines"][0]["adjustments"]
+		self.assertEqual(adjustment["percent"], "")
+
 	def test_a_line_without_a_price_has_no_percentage(self):
 		given = dd.AdjustmentData(amount="1.00")
 		(adjustment,) = sheet([line(unit_price="", adjustments=[given])])["lines"][0]["adjustments"]
@@ -663,7 +669,7 @@ class ItemFieldsTest(TestCase):
 		source = (Path(__file__).resolve().parents[1] / "reconciliation" / "document_sources.py").read_text(
 			encoding="utf-8"
 		)
-		fields = re.search(r"^ITEM_FIELDS = \((.*?)\)$", source, re.MULTILINE)
+		fields = re.search(r"^ITEM_FIELDS = \((.*?)^\)", source, re.MULTILINE | re.DOTALL)
 		assert fields
 		for name in ("price_list_rate", "discount_percentage", "discount_amount"):
 			with self.subTest(field=name):

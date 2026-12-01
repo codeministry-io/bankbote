@@ -47,7 +47,19 @@ TABLES = {
 	SALES_INVOICE: ("Sales Invoice Item", "Sales Taxes and Charges"),
 	PURCHASE_INVOICE: ("Purchase Invoice Item", "Purchase Taxes and Charges"),
 }
-ITEM_FIELDS = ("parent", "idx", "item_name", "item_code", "qty", "uom", "rate", "amount")
+ITEM_FIELDS = (
+	"parent",
+	"idx",
+	"item_name",
+	"item_code",
+	"qty",
+	"uom",
+	"price_list_rate",
+	"discount_percentage",
+	"discount_amount",
+	"rate",
+	"amount",
+)
 TAX_FIELDS = ("parent", "description", "account_head", "rate", "tax_amount", "charge_type")
 
 Key = tuple[str, str]

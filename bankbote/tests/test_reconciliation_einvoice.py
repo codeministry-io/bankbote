@@ -128,6 +128,8 @@ class InvoiceTest(TestCase):
 					"prepaid": "78.00",
 					"rounding": "",
 					"due": "1100.00",
+					"line_allowances": "",
+					"line_charges": "",
 				},
 			)
 
