@@ -1,5 +1,5 @@
 <template>
-	<div class="bankbote-workbench" @click="return_focus">
+	<div class="bankbote-workbench" @click="return_focus" @dragover="keep_the_page" @drop="keep_the_page">
 		<p v-if="store.loading" class="bankbote-note">{{ __("Loading the workbench…") }}</p>
 		<div v-else-if="store.failed" class="bankbote-empty" role="alert">
 			<p>{{ __("The workbench could not be loaded. Reload the page; if that does not help, ask your administrator.") }}</p>
@@ -41,7 +41,8 @@
 				them is wide enough to read; otherwise the preview has a column and the document opens large. -->
 				<div v-if="wide" class="bankbote-middle">
 					<RowDetail ref="detail_pane" />
-					<VoucherPreview />
+					<CaptureForm v-if="store.capture_open" />
+					<VoucherPreview v-else />
 				</div>
 				<template v-else>
 					<RowDetail ref="detail_pane" />
@@ -54,7 +55,8 @@
 							<kbd class="bankbote-key">v</kbd>
 							{{ __("Show the document large ({0} files)", [store.documents.length]) }}
 						</button>
-						<VoucherPreview />
+						<CaptureForm v-if="store.capture_open" />
+						<VoucherPreview v-else />
 					</div>
 				</template>
 				<div
@@ -83,11 +85,13 @@ import { onBeforeUnmount, onMounted, ref } from "vue";
 import { useStore, BULK_LIMIT } from "./store.js";
 import { bind_keys } from "./keyboard.js";
 import { bulk_confirm } from "./bulk.js";
+import { carries_files } from "./capture_drop.js";
 import SetupState from "./components/SetupState.vue";
 import WorkbenchHeader from "./components/WorkbenchHeader.vue";
 import RowList from "./components/RowList.vue";
 import RowDetail from "./components/RowDetail.vue";
 import VoucherPreview from "./components/VoucherPreview.vue";
+import CaptureForm from "./components/CaptureForm.vue";
 import DocumentView from "./components/DocumentView.vue";
 import DocumentFocus from "./components/DocumentFocus.vue";
 
@@ -116,6 +120,7 @@ const actions = {
 		store.focus = "detail";
 	},
 	enter() {
+		if (store.capture_open) return false;
 		if (store.focus === "list") return actions.open_detail();
 		// On a proposal of a rule with nothing chosen by hand, Enter is the primary action: confirm the proposal.
 		if (store.proposal && !store.choice && store.proposal.actions.confirm.allowed) {
@@ -175,11 +180,17 @@ const actions = {
 	},
 	back() {
 		if (store.document_focus) return void store.toggle_document_focus();
+		if (store.capture_open) return void store.close_capture();
 		if (store.form) return void store.close_form();
 		if (store.focus !== "detail") return false;
 		store.focus = "list";
 	},
 };
+
+// A file dropped beside a drop target would make the browser leave the page for the file; it is ignored instead.
+function keep_the_page(event) {
+	if (carries_files(event.dataTransfer)) event.preventDefault();
+}
 
 // A click on a button, checkbox or link of the panes would leave the keyboard focus on it, and Enter or Space
 // would press it again; the keys go back to the list or the row instead. Forms and fields keep their focus.

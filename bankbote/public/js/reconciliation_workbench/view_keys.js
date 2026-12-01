@@ -160,13 +160,26 @@ export const VIEW_KEYS = {
 
 // The answers of the methods of bankbote.reconciliation.api that are no view model (docs/reconciliation.md).
 export const RESULT_KEYS = {
-	result: ["ok", "message", "voucher", "row", "results", "doctype", "name", "transit_changed"],
+	result: ["ok", "message", "voucher", "row", "results", "doctype", "name", "transit_changed", "invoices"],
 	duplicate: ["ok", "message", "twins", "reason_required", "is_duplicate", "not_a_duplicate"],
 	item: ["bank_transaction", "ok", "voucher", "message"],
-	options: ["ok", "message", "modes", "reversal_date"],
+	options: ["ok", "message", "modes", "reversal_date", "invoices"],
 	context: ["companies", "can_set_up"],
 	company: ["name", "bank_accounts"],
 	account: ["name", "label", "iban", "icon"],
+	// The capture of a document at a row (bankbote/reconciliation/capture_posting.py, docs/reconciliation.md).
+	capture: ["mode", "can_create", "pending", "documents"],
+	capture_document: ["id", "title", "files", "attachments", "data", "notes", "form"],
+	capture_file: ["name", "file_name", "part"],
+	capture_form: ["id", "fields", "tax_included", "lines", "expected_gross", "notes", "stop"],
+	capture_value: ["value", "origin"],
+	capture_line: ["description", "account", "amount", "tax_template", "rate"],
+	capture_preview: ["ok", "message", "invoices", "payment", "difference", "problems", "capture_digest", "signature"],
+	capture_invoice: ["supplier", "bill_no", "posting_date", "due_date", "net_total", "tax_total", "total", "lines", "taxes"],
+	capture_invoice_line: ["description", "account", "amount"],
+	capture_invoice_tax: ["account", "rate", "amount"],
+	capture_difference: ["signed", "sentence"],
+	capture_problem: ["sentence"],
 };
 
 // What bankbote.reconciliation.provider_api passes through from the provider of rule proposals, interface 1.
