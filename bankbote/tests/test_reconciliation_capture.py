@@ -388,38 +388,50 @@ class TemplateRateTest(TestCase):
 class TaxPlanTest(TestCase):
 	def test_no_template_no_tax_rows(self):
 		plan = capture.tax_plan([line(), line()], ROWS)
-		self.assertEqual(
-			(plan.templates, plan.rows, plan.item_rates, plan.problem), ((), (), (None, None), None)
+		self.assertEqual((plan.templates, plan.rows, plan.actual, plan.problem), ((), (), False, None))
+
+	def test_one_template_for_every_line_the_invoice_takes_its_rows_as_they_are(self):
+		plan = capture.tax_plan([line("VAT 19"), line("VAT 19")], ROWS, tax_included=True)
+		self.assertEqual((plan.templates, plan.rows, plan.actual), (("VAT 19",), (ACCOUNT_19,), False))
+
+	def test_a_line_without_a_template_next_to_one_with_gets_fixed_amounts_for_the_lines_with(self):
+		plan = capture.tax_plan([line("VAT 19", "100.00"), line("", "50.00")], ROWS)
+		self.assertEqual(plan.actual, True)
+		self.assertEqual(plan.rows, ({**ACCOUNT_19, "tax_amount": Decimal("19.00")},))
+
+	def test_several_templates_are_fixed_amounts_per_account_of_the_lines_that_use_them(self):
+		plan = capture.tax_plan(
+			[line("VAT 19", "900.00"), line("VAT 7", "100.00"), line("VAT 19", "0.50")], ROWS
 		)
-
-	def test_one_template_the_invoice_takes_its_rows_as_they_are(self):
-		plan = capture.tax_plan([line("VAT 19"), line("VAT 19")], ROWS)
+		self.assertEqual((plan.templates, plan.actual, plan.problem), (("VAT 19", "VAT 7"), True, None))
 		self.assertEqual(
-			(plan.templates, plan.rows, plan.item_rates), (("VAT 19",), (ACCOUNT_19,), (None, None))
-		)
-
-	def test_a_line_without_a_template_next_to_one_with_takes_no_tax(self):
-		plan = capture.tax_plan([line("VAT 19"), line()], ROWS)
-		self.assertEqual(plan.item_rates, (None, {"Input 19": Decimal("0")}))
-
-	def test_several_templates_are_merged_by_account_and_each_line_takes_its_own_rate(self):
-		plan = capture.tax_plan([line("VAT 19"), line("VAT 7"), line()], ROWS)
-		self.assertEqual(plan.templates, ("VAT 19", "VAT 7"))
-		self.assertEqual(plan.rows, (ACCOUNT_19, ACCOUNT_7))
-		self.assertEqual(
-			plan.item_rates,
+			plan.rows,
 			(
-				{"Input 19": Decimal("19"), "Input 7": Decimal("0")},
-				{"Input 19": Decimal("0"), "Input 7": Decimal("7")},
-				{"Input 19": Decimal("0"), "Input 7": Decimal("0")},
+				{**ACCOUNT_19, "tax_amount": Decimal("171.10")},
+				{**ACCOUNT_7, "tax_amount": Decimal("7.00")},
 			),
 		)
 
-	def test_two_templates_on_one_account_keep_one_row_and_give_each_line_its_rate(self):
+	def test_the_tax_of_an_account_is_rounded_to_the_cent_once_for_all_its_lines(self):
+		plan = capture.tax_plan([line("VAT 19", "0.03"), line("VAT 19", "0.03"), line("VAT 7", "1")], ROWS)
+		self.assertEqual([row["tax_amount"] for row in plan.rows], [Decimal("0.01"), Decimal("0.07")])
+
+	def test_two_templates_on_one_account_add_up_on_its_row(self):
 		rows = {"A": [ACCOUNT_19], "B": [ACCOUNT_19 | {"rate": 7}]}
-		plan = capture.tax_plan([line("A"), line("B")], rows)
+		plan = capture.tax_plan([line("A", "100.00"), line("B", "100.00")], rows)
 		self.assertEqual(len(plan.rows), 1)
-		self.assertEqual([item["Input 19"] for item in plan.item_rates], [Decimal("19"), Decimal("7")])
+		self.assertEqual(plan.rows[0]["tax_amount"], Decimal("26.00"))
+
+	def test_a_row_without_a_rate_adds_nothing(self):
+		rows = {"A": [ACCOUNT_19 | {"rate": None}], "B": [ACCOUNT_7]}
+		plan = capture.tax_plan([line("A"), line("B")], rows)
+		self.assertEqual([row["tax_amount"] for row in plan.rows], [Decimal("0.00"), Decimal("0.70")])
+
+	def test_amounts_with_tax_in_them_need_one_template(self):
+		plan = capture.tax_plan([line("VAT 19"), line("VAT 7")], ROWS, tax_included=True)
+		self.assertEqual(plan.problem["code"], names.TAX_INCLUDED_ONE_TEMPLATE)
+		plan = capture.tax_plan([line("VAT 19"), line()], ROWS, tax_included=True)
+		self.assertEqual(plan.problem["code"], names.TAX_INCLUDED_ONE_TEMPLATE)
 
 	def test_templates_with_a_row_that_is_not_on_the_net_total_cannot_be_combined(self):
 		for odd in ({"charge_type": "On Previous Row Total"}, {"add_deduct_tax": "Deduct"}):
