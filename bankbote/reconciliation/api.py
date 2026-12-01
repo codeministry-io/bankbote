@@ -5,7 +5,7 @@ import frappe
 from frappe import _
 from frappe.utils import getdate
 
-from bankbote.reconciliation import header, posting, providers, reading
+from bankbote.reconciliation import header, icon_reading, posting, providers, reading
 
 SETTINGS = "Reconciliation Settings"
 # The roles the page is open to. The role Bankbote of the connector holds rights on Bank Transaction too, so the
@@ -52,7 +52,7 @@ def context() -> dict:
 		frappe.get_list(
 			"Bank Account",
 			filters={"company": ["in", companies], "is_company_account": 1, "disabled": 0},
-			fields=["name", "account_name", "company", "iban"],
+			fields=["name", "account_name", "company", "iban", "bank"],
 		)
 		if companies
 		else []
@@ -61,6 +61,9 @@ def context() -> dict:
 		[{"company": company} for company in companies],
 		bank_accounts,
 		can_set_up=bool(frappe.has_permission(SETTINGS, "create")),
+		bank_images=icon_reading.bank_images(
+			{account["bank"] for account in bank_accounts if account["bank"]}
+		),
 	)
 
 

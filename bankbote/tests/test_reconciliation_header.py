@@ -133,27 +133,31 @@ class HeaderTest(TestCase):
 class IconTest(TestCase):
 	def accounts(self) -> list[dict]:
 		return [
-			{"name": "A - Testbank", "account_name": "Giro", "company": NORTH, "iban": NORTH_IBAN, "bank": "Testbank"},
+			{
+				"name": "A - Testbank",
+				"account_name": "Giro",
+				"company": NORTH,
+				"iban": NORTH_IBAN,
+				"bank": "Testbank",
+			},
 			{"name": "B - Other", "account_name": "Kasse", "company": NORTH, "iban": None, "bank": "Other"},
 			{"name": "C", "account_name": "Konto", "company": NORTH, "iban": None, "bank": None},
 		]
 
 	def built(self, images: dict[str, str] | None = None) -> dict[str, dict]:
-		found = header.build(
-			[{"company": NORTH}], self.accounts(), can_set_up=False, bank_images=images
-		)
+		found = header.build([{"company": NORTH}], self.accounts(), can_set_up=False, bank_images=images)
 		return {account["name"]: account["icon"] for account in found["companies"][0]["bank_accounts"]}
 
 	def test_the_image_of_the_bank_then_the_bank_icon_then_the_initials(self):
 		found = self.built({"Testbank": "/files/testbank.png"})
-		self.assertEqual((found["A - Testbank"]["kind"], found["A - Testbank"]["url"]), ("image", "/files/testbank.png"))
+		self.assertEqual(
+			(found["A - Testbank"]["kind"], found["A - Testbank"]["url"]), ("image", "/files/testbank.png")
+		)
 		self.assertEqual((found["B - Other"]["kind"], found["B - Other"]["name"]), ("icon", icons.BANK_ICON))
 		self.assertEqual((found["C"]["kind"], found["C"]["text"]), ("initials", "K"))
 
 	def test_without_images_every_account_still_has_an_icon(self):
-		self.assertEqual(
-			[icon["kind"] for icon in self.built().values()], ["icon", "icon", "initials"]
-		)
+		self.assertEqual([icon["kind"] for icon in self.built().values()], ["icon", "icon", "initials"])
 
 	def test_the_bank_is_not_in_the_answer(self):
 		found = header.build([{"company": NORTH}], self.accounts(), can_set_up=False)

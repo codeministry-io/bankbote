@@ -237,7 +237,12 @@ class IconTest(ReadingCase):
 	def test_a_row_shows_the_image_of_its_party_and_the_image_of_the_party_of_its_iban(self):
 		frappe.db.set_value("Customer", s.CUSTOMER, "image", self.LOGO)
 		s.bank_row(
-			self.site.giro, 50.0, name="Other Name", party_type="Customer", party=s.CUSTOMER, transaction_id="i-1"
+			self.site.giro,
+			50.0,
+			name="Other Name",
+			party_type="Customer",
+			party=s.CUSTOMER,
+			transaction_id="i-1",
 		)
 		s.bank_row(self.site.giro, 60.0, name="Other Name", iban=data.CUSTOMER_IBAN, transaction_id="i-2")
 		s.bank_row(self.site.giro, 70.0, name="Other Name", transaction_id="i-3")
@@ -279,12 +284,20 @@ class IconTest(ReadingCase):
 
 		for index in range(2):
 			s.bank_row(
-				self.site.giro, 10.0 + index, party_type="Customer", party=s.CUSTOMER, transaction_id=f"q-{index}"
+				self.site.giro,
+				10.0 + index,
+				party_type="Customer",
+				party=s.CUSTOMER,
+				transaction_id=f"q-{index}",
 			)
 		few = queries()
 		for index in range(30):
 			s.bank_row(
-				self.site.giro, 100.0 + index, party_type="Customer", party=s.CUSTOMER, transaction_id=f"r-{index}"
+				self.site.giro,
+				100.0 + index,
+				party_type="Customer",
+				party=s.CUSTOMER,
+				transaction_id=f"r-{index}",
 			)
 		self.assertEqual(queries(), few)
 

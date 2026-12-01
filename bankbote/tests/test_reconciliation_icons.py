@@ -16,7 +16,12 @@ OWN_LOGO = "/files/own-company.png"
 ALIASES = brands.parse(
 	{
 		"aliases": [
-			{"brand": "examplemarkt", "name": "Examplemarkt", "category": "retail", "names": ["Examplemarkt"]},
+			{
+				"brand": "examplemarkt",
+				"name": "Examplemarkt",
+				"category": "retail",
+				"names": ["Examplemarkt"],
+			},
 			{"brand": "kaffeeeck", "name": "Kaffeeeck", "category": None, "names": ["Kaffeeeck"]},
 		]
 	},
@@ -41,7 +46,8 @@ def resolve(row, *, account=data.GIRO, service_fee=False, **values) -> dict:
 class ShapeTest(TestCase):
 	def test_the_keys_of_a_reference(self):
 		self.assertEqual(
-			tuple(f.name for f in dataclasses.fields(icons.IconView)), ("kind", "url", "name", "text", "color")
+			tuple(f.name for f in dataclasses.fields(icons.IconView)),
+			("kind", "url", "name", "text", "color"),
 		)
 
 	def test_every_kind_has_all_keys(self):
@@ -56,16 +62,26 @@ class ShapeTest(TestCase):
 	def test_an_image_keeps_the_initials_for_a_broken_file(self):
 		self.assertEqual(
 			icons.image_icon("/files/a.png", "Example Customer"),
-			{"kind": "image", "url": "/files/a.png", "name": "", "text": "EC", "color": icons.colour_key("Example Customer")},
+			{
+				"kind": "image",
+				"url": "/files/a.png",
+				"name": "",
+				"text": "EC",
+				"color": icons.colour_key("Example Customer"),
+			},
 		)
 
 	def test_an_icon_names_the_symbol_of_the_desk(self):
 		value = icons.glyph_icon("landmark", "")
-		self.assertEqual((value["kind"], value["name"], value["url"], value["text"]), ("icon", "landmark", "", ""))
+		self.assertEqual(
+			(value["kind"], value["name"], value["url"], value["text"]), ("icon", "landmark", "", "")
+		)
 
 	def test_initials_have_no_url_and_no_icon_name(self):
 		value = icons.initials_icon("Example Customer")
-		self.assertEqual((value["kind"], value["url"], value["name"], value["text"]), ("initials", "", "", "EC"))
+		self.assertEqual(
+			(value["kind"], value["url"], value["name"], value["text"]), ("initials", "", "", "EC")
+		)
 
 
 class ColourAndInitialsTest(TestCase):
@@ -139,14 +155,24 @@ class CategoryTest(TestCase):
 	def test_a_transfer_to_an_own_account_is_by_its_iban_in_any_spelling(self):
 		for iban in (data.SAVINGS_IBAN, "de87 1234 5678 0000 0000 02"):
 			with self.subTest(iban=iban):
-				self.assertEqual(icons.category_of(data.row(counterparty_iban=iban), data.GIRO, lookups(), service_fee=False), "transfer")
+				self.assertEqual(
+					icons.category_of(
+						data.row(counterparty_iban=iban), data.GIRO, lookups(), service_fee=False
+					),
+					"transfer",
+				)
 
 	def test_the_fee_of_a_payment_service(self):
 		row = data.row(transaction_type="T0006-fee", counterparty_iban=UNKNOWN)
 		self.assertEqual(icons.category_of(row, data.SERVICE, lookups(), service_fee=True), "fee")
 
 	def test_the_purpose_code_names_payroll_tax_and_interest(self):
-		for code, category in (("SALA", "payroll"), ("TAXS", "tax"), ("INTE", "interest"), (" sala ", "payroll")):
+		for code, category in (
+			("SALA", "payroll"),
+			("TAXS", "tax"),
+			("INTE", "interest"),
+			(" sala ", "payroll"),
+		):
 			with self.subTest(code=code):
 				row = data.row(fields=(("bankbote_purpose_code", code),))
 				self.assertEqual(icons.category_of(row, data.GIRO, lookups(), service_fee=False), category)
@@ -174,7 +200,12 @@ class CategoryTest(TestCase):
 
 	def test_a_row_at_a_payment_service_without_a_kind_is_a_payment_service(self):
 		self.assertEqual(
-			icons.category_of(data.row(bank_account=data.SERVICE.name, counterparty_iban=UNKNOWN), data.SERVICE, lookups(), service_fee=False),
+			icons.category_of(
+				data.row(bank_account=data.SERVICE.name, counterparty_iban=UNKNOWN),
+				data.SERVICE,
+				lookups(),
+				service_fee=False,
+			),
 			"payment_service",
 		)
 
@@ -183,7 +214,11 @@ class CategoryTest(TestCase):
 		self.assertIsNone(icons.category_of(data.unknown_row(), None, lookups(), service_fee=False))
 
 	def test_the_first_signal_wins(self):
-		row = data.row(counterparty_iban=data.SAVINGS_IBAN, transaction_type="Entgelt", fields=(("bankbote_purpose_code", "SALA"),))
+		row = data.row(
+			counterparty_iban=data.SAVINGS_IBAN,
+			transaction_type="Entgelt",
+			fields=(("bankbote_purpose_code", "SALA"),),
+		)
 		self.assertEqual(icons.category_of(row, data.GIRO, lookups(), service_fee=False), "transfer")
 		row = data.row(transaction_type="Entgelt", fields=(("bankbote_purpose_code", "SALA"),))
 		self.assertEqual(icons.category_of(row, data.GIRO, lookups(), service_fee=False), "payroll")
@@ -193,7 +228,12 @@ class ChainTest(TestCase):
 	"""First hit wins: party image, own logo of a transfer, brand, category, initials."""
 
 	def test_the_image_of_the_matched_party_comes_first(self):
-		row = data.row(party_type="Customer", party="10001", counterparty_iban=data.SAVINGS_IBAN, transaction_type="Entgelt")
+		row = data.row(
+			party_type="Customer",
+			party="10001",
+			counterparty_iban=data.SAVINGS_IBAN,
+			transaction_type="Entgelt",
+		)
 		value = resolve(row, party_images={("Customer", "10001"): LOGO})
 		self.assertEqual((value["kind"], value["url"]), ("image", LOGO))
 
@@ -224,13 +264,19 @@ class ChainTest(TestCase):
 		self.assertEqual((value["kind"], value["name"]), ("icon", "arrow-left-right"))
 
 	def test_the_brand_comes_before_the_category(self):
-		row = data.row(counterparty_name="KARTENZAHLUNG EXAMPLEMARKT 12 SAGT DANKE", transaction_type="Kartenzahlung")
+		row = data.row(
+			counterparty_name="KARTENZAHLUNG EXAMPLEMARKT 12 SAGT DANKE", transaction_type="Kartenzahlung"
+		)
 		value = resolve(row)
 		self.assertEqual((value["kind"], value["name"]), ("icon", icons.BRAND_CATEGORIES["retail"]))
 
 	def test_a_brand_without_category_gives_the_initials_and_colour_of_the_brand(self):
-		value = resolve(data.row(counterparty_name="Kaffeeeck Musterstadt 12", transaction_type="Kartenzahlung"))
-		self.assertEqual((value["kind"], value["text"], value["color"]), ("initials", "K", icons.colour_key("kaffeeeck")))
+		value = resolve(
+			data.row(counterparty_name="Kaffeeeck Musterstadt 12", transaction_type="Kartenzahlung")
+		)
+		self.assertEqual(
+			(value["kind"], value["text"], value["color"]), ("initials", "K", icons.colour_key("kaffeeeck"))
+		)
 
 	def test_no_brand_is_looked_for_in_a_person(self):
 		row = data.row(party_type="Customer", party="10009", counterparty_name="Examplemarkt")
@@ -248,7 +294,10 @@ class ChainTest(TestCase):
 
 	def test_the_initials_of_the_counterparty_name_are_the_last_step(self):
 		value = resolve(data.row(counterparty_name="Example Customer"))
-		self.assertEqual((value["kind"], value["text"], value["color"]), ("initials", "EC", icons.colour_key("Example Customer")))
+		self.assertEqual(
+			(value["kind"], value["text"], value["color"]),
+			("initials", "EC", icons.colour_key("Example Customer")),
+		)
 
 	def test_the_initials_of_the_party_when_the_bank_gave_no_name(self):
 		row = data.row(counterparty_name="", party_type="Customer", party="Muster Kunde")
@@ -271,7 +320,7 @@ class PartyIconTest(TestCase):
 
 	def test_the_initials_of_the_name_else_of_the_party(self):
 		self.assertEqual(icons.party_icon("Supplier", "70002", "Example Supplier", lookups())["text"], "ES")
-		self.assertEqual(icons.party_icon("Supplier", "S-70002", "", lookups())["text"], "S")
+		self.assertEqual(icons.party_icon("Supplier", "Lieferant-Nord", "", lookups())["text"], "LN")
 
 	def test_no_party_no_icon_text(self):
 		value = icons.party_icon("", "", "", lookups())
@@ -310,7 +359,13 @@ class LookupsTest(TestCase):
 		self.assertEqual(built, {data.CUSTOMER_IBAN: ("Customer", "10001")})
 
 	def test_the_images_are_checked_when_a_lookup_is_made(self):
-		built = icons.safe_images({("Customer", "1"): "/files/a.png", ("Customer", "2"): "https://example.com/x.png", ("Customer", "3"): None})
+		built = icons.safe_images(
+			{
+				("Customer", "1"): "/files/a.png",
+				("Customer", "2"): "https://example.com/x.png",
+				("Customer", "3"): None,
+			}
+		)
 		self.assertEqual(built, {("Customer", "1"): "/files/a.png"})
 
 	def test_the_shipped_table_is_empty_and_valid(self):

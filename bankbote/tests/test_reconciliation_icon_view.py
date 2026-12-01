@@ -71,7 +71,7 @@ class ColourTest(TestCase):
 				self.assertEqual(run(f'colour_class({{ color: "{name}" }})'), f"color-{name}")
 
 	def test_anything_else_is_the_first_colour(self):
-		for value in ('{ color: "x y" }', '{ color: "red\\" onclick=\\"x" }', "{}", "null", '{ color: 3 }'):
+		for value in ('{ color: "x y" }', '{ color: "red\\" onclick=\\"x" }', "{}", "null", "{ color: 3 }"):
 			with self.subTest(value=value):
 				self.assertEqual(run(f"colour_class({value})"), f"color-{icons.PALETTE[0]}")
 
@@ -115,12 +115,12 @@ class ComponentTest(TestCase):
 
 	def test_it_is_used_where_a_counterparty_a_party_or_a_bank_account_is_shown(self):
 		used = {
-			"RowList.vue": 'row.icon',
-			"RowFacts.vue": 'row.icon',
-			"RowDetail.vue": 'candidate.icon',
-			"DocumentFocus.vue": 'candidate.icon',
-			"VoucherPreview.vue": 'in_view.icon',
-			"WorkbenchHeader.vue": 'account.icon',
+			"RowList.vue": "row.icon",
+			"RowFacts.vue": "row.icon",
+			"RowDetail.vue": "candidate.icon",
+			"DocumentFocus.vue": "candidate.icon",
+			"VoucherPreview.vue": "in_view.icon",
+			"WorkbenchHeader.vue": "account.icon",
 		}
 		for file, expression in used.items():
 			with self.subTest(file=file):

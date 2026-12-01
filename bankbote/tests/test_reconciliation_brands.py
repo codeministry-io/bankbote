@@ -9,8 +9,18 @@ from bankbote.reconciliation import brands
 CATEGORIES = frozenset({"retail", "delivery"})
 TABLE = {
 	"aliases": [
-		{"brand": "examplemarkt", "name": "Examplemarkt", "category": "retail", "names": ["Examplemarkt", "Example Markt"]},
-		{"brand": "examplemarkt-nord", "name": "Examplemarkt Nord", "category": "retail", "names": ["Examplemarkt Nord"]},
+		{
+			"brand": "examplemarkt",
+			"name": "Examplemarkt",
+			"category": "retail",
+			"names": ["Examplemarkt", "Example Markt"],
+		},
+		{
+			"brand": "examplemarkt-nord",
+			"name": "Examplemarkt Nord",
+			"category": "retail",
+			"names": ["Examplemarkt Nord"],
+		},
 		{"brand": "paketfix", "name": "Paketfix", "category": "delivery", "names": ["Paketfix"]},
 		{"brand": "kaffeeeck", "name": "Kaffeeeck", "category": None, "names": ["Kaffeeeck", "Cafe Eck"]},
 		{"brand": "twinone", "name": "Twin One", "category": None, "names": ["Twin Shop"]},
@@ -28,7 +38,9 @@ class NormaliseTest(TestCase):
 		self.assertEqual(brands.normalise("Café ÜBER Straße"), ("cafe", "ueber", "strasse"))
 
 	def test_drops_digits_store_numbers_and_punctuation(self):
-		self.assertEqual(brands.normalise("EXAMPLEMARKT 1234 // FIL. 07, Musterstadt"), ("examplemarkt", "musterstadt"))
+		self.assertEqual(
+			brands.normalise("EXAMPLEMARKT 1234 // FIL. 07, Musterstadt"), ("examplemarkt", "musterstadt")
+		)
 
 	def test_drops_the_noise_of_payment_terminals(self):
 		self.assertEqual(
@@ -49,7 +61,9 @@ class NormaliseTest(TestCase):
 class MatchTest(TestCase):
 	def test_a_noisy_text_gives_the_brand(self):
 		found = brands.match("KARTENZAHLUNG EXAMPLEMARKT 4711 FIL 03 SAGT DANKE", aliases())
-		self.assertEqual((found.brand, found.name, found.category), ("examplemarkt", "Examplemarkt", "retail"))
+		self.assertEqual(
+			(found.brand, found.name, found.category), ("examplemarkt", "Examplemarkt", "retail")
+		)
 
 	def test_every_name_of_a_brand_counts(self):
 		self.assertEqual(brands.match("Cafe Eck Musterstadt", aliases()).brand, "kaffeeeck")
@@ -79,7 +93,16 @@ class MatchTest(TestCase):
 
 	def test_the_first_of_the_same_brand_is_not_ambiguous(self):
 		table = brands.parse(
-			{"aliases": [{"brand": "paketfix", "name": "Paketfix", "category": None, "names": ["Paketfix", "Paket Fix", "Paketfix"]}]},
+			{
+				"aliases": [
+					{
+						"brand": "paketfix",
+						"name": "Paketfix",
+						"category": None,
+						"names": ["Paketfix", "Paket Fix", "Paketfix"],
+					}
+				]
+			},
 			CATEGORIES,
 		)
 		self.assertEqual(brands.match("Paketfix", table).brand, "paketfix")
@@ -87,7 +110,11 @@ class MatchTest(TestCase):
 
 class ParseTest(TestCase):
 	def entry(self, **values) -> dict:
-		return {"aliases": [{"brand": "paketfix", "name": "Paketfix", "category": None, "names": ["Paketfix"]} | values]}
+		return {
+			"aliases": [
+				{"brand": "paketfix", "name": "Paketfix", "category": None, "names": ["Paketfix"]} | values
+			]
+		}
 
 	def test_an_empty_table_is_valid(self):
 		self.assertEqual(brands.parse({"aliases": []}, CATEGORIES), ())
@@ -98,7 +125,14 @@ class ParseTest(TestCase):
 				brands.parse(value, CATEGORIES)
 
 	def test_refuses_an_entry_with_other_keys_or_wrong_types(self):
-		for values in ({"extra": 1}, {"brand": 3}, {"name": ""}, {"names": "Paketfix"}, {"names": []}, {"names": [3]}):
+		for values in (
+			{"extra": 1},
+			{"brand": 3},
+			{"name": ""},
+			{"names": "Paketfix"},
+			{"names": []},
+			{"names": [3]},
+		):
 			with self.subTest(values=values), self.assertRaises(ValueError):
 				brands.parse(self.entry(**values), CATEGORIES)
 		with self.assertRaises(ValueError):
