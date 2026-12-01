@@ -179,14 +179,18 @@ def template_rows(templates: list[str]) -> dict[str, list[dict]]:
 
 def template_rows_in_full(template: str) -> list[dict]:
 	"""The tax rows of a template as an invoice takes them over: every field of the row, without those a row
-	has by being a row of that template. The person must be allowed to read the template."""
+	has by being a row of that template. A template is the company's configuration and offered by name
+	(tax_templates); the roles of the page may select it but not always read it, so the rows are read without
+	the permission on the template."""
 	from frappe.model import child_table_fields, default_fields
 
-	document = frappe.get_doc(TEMPLATE, template)
-	document.check_permission("read")
 	rows = []
-	for row in document.get("taxes"):
-		values = row.as_dict()
+	for values in frappe.get_all(
+		TEMPLATE_ROW,
+		filters={"parenttype": TEMPLATE, "parent": template},
+		fields=["*"],
+		order_by="idx asc",
+	):
 		for fieldname in (*default_fields, *child_table_fields):
 			values.pop(fieldname, None)
 		rows.append(values)
