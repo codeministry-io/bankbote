@@ -9,6 +9,7 @@ All notable changes to Bankbote are documented in this file. The format follows 
 - **Reconciliation Workbench: the amount of a capture line is in the person's number format.** A line amount, also one filled in from the bank transaction, shows as `9,46` on a desk with the German number format instead of `9.46`, is read with the desk's own rule for that format when typed (`1.234,56`), and reaches the server as the exact decimal text it reads. A text that is no amount stays as typed, and the form names the amount as missing. The line amount is the only amount the workbench lets a person type; splits, fees and discounts are computed by the server and shown in the preview.
 - **The tax rate of a capture line shows whole.** The select of the Item Tax Template names each choice by its rate alone; the template's name is added only where two templates of the company carry the same rate. In a wide pane the expense account takes more of the line than the tax template.
 - **The date filters say what they limit.** A filled date field shows no placeholder, so the pair of dates in the header carries the short label "Bank date" beside it, in the same row; the German placeholder of the search is shorter, so it is not cut. The harness's stand-in for the desk has the desk's `get_number_format` and `strip_number_groups`.
+- The IBAN beside the large document is one line; the column of facts there is a little wider.
 
 ## [0.11.0] - 2026-12-01
 
