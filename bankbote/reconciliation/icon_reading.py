@@ -1,6 +1,6 @@
-"""What the icons of a page need from the site (icons.py), read for the whole page at once: one query per kind
-of party that appears, one for the images attached to the banks, and the logo of the company. The number of
-queries does not grow with the number of rows. Every read goes through ``frappe.get_list``, so a person who may
+"""What the icons of a page need from the site (icons.py), read for the whole page at once: two
+queries (customers and suppliers) when a party appears, one for the images attached to the banks, and the logo
+of the company. The number of queries does not grow with the number of rows. Every read goes through ``frappe.get_list``, so a person who may
 not read a party gets its initials and never its image."""
 
 import mimetypes
@@ -51,9 +51,11 @@ def _parties(wanted: Collection[tuple[str, str]]) -> tuple[dict[tuple[str, str],
 	images: dict[tuple[str, str], object] = {}
 	individuals = set()
 	for party_type, kind_field in PARTY_KINDS.items():
-		names = sorted(party for kind, party in wanted if kind == party_type)
-		if not names:
-			continue
+		if not wanted:
+			break
+		# Both kinds are asked for whenever a party appears, so that the cost of a page is the same whichever
+		# kinds its rows happen to have.
+		names = sorted(party for kind, party in wanted if kind == party_type) or [""]
 		for values in frappe.get_list(
 			party_type,
 			filters={"name": ["in", names]},

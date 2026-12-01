@@ -421,7 +421,7 @@ A candidate shows the image of its party, else the initials of its name. The bra
 
 For an own bank account: the first image file attached to the account's ERPNext `Bank` (a File with `attached_to_doctype` Bank, in the order they were attached, no new field), else the generic bank icon `landmark` when the account names a bank, else the initials of the account.
 
-All of it is read once per page and not per row: one query per kind of party that appears (customer, supplier), one for the files of the banks, and the logo of the company. The number of queries does not depend on the number of rows (`test_reconciliation_reading.py`). Every read goes through `frappe.get_list`: a person who may not read a party gets its initials and never its image. An image the page cannot load is replaced by the initials.
+All of it is read once per page and not per row: two queries (customers and suppliers) when a party appears, one for the files of the banks, and the logo of the company. The number of queries does not depend on the number of rows (`test_reconciliation_reading.py`). Every read goes through `frappe.get_list`: a person who may not read a party gets its initials and never its image. An image the page cannot load is replaced by the initials.
 
 The images are the operator's own: the logo of a customer or supplier and a file attached to a Bank are what the operator uploaded, and the operator is responsible for the right to use them. The app ships no artwork and makes no request to any outside service.
 
