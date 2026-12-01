@@ -2,9 +2,11 @@
 
 All notable changes to Bankbote are documented in this file. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/). Each release gets a section `## [X.Y.Z] - YYYY-MM-DD`; the Release workflow copies it into the release notes.
 
-## [Unreleased]
+## [0.9.1] - 2026-12-01
 
 ### Fixed
+
+- **Reconciliation Settings: the note about the logo cache no longer shows "Not permitted" after saving, and clearing the provider clears the key.** The form asked for the status of the logo cache with a verb that the method does not allow, so Frappe refused it with a dialog after every save. The form now reads it with a GET, and shows nothing when the call fails, because the note is a convenience. Clearing the Logo Provider now deletes the stored Logo Provider Key as well, so that no key stays on a site without a provider. A test compares every whitelisted method of the app with the verbs the front end calls it with.
 
 - **Reconciliation Workbench: a document dropped on a bank transaction can be removed and captured on a site that protects attached files.** A site that sets the DocType property Protect Attached Files on Bank Transaction, Purchase Invoice, Sales Invoice, Payment Entry and Journal Entry makes Frappe refuse to move or delete a file that hangs on a submitted one; the dropped file hung on the submitted bank transaction, so "Remove Document" and the move of the original onto the new invoice failed ("This file is attached to a protected document and cannot be changed or deleted."). A dropped file now waits as an unattached private File of the person who dropped it in the folder `Home/Bankbote Capture/<bank transaction>` and hangs on no document until it is captured. The invoice is inserted as a draft, the files go onto the draft and the invoice is submitted after that; attaching to a submitted invoice or voucher and removing work the same way, and undoing a capture leaves the original on the cancelled invoice, which the undo form says. Files dropped by an earlier version still wait and are captured (the file gets a copy; where the site protects the original it stays, which the app does not work around, and removing it is refused with a sentence). No DocType, field or setting is added, and the protection of the site is not weakened. The capture's site tests now run on a site without and on a site with the property set. See [Where a dropped file waits](docs/reconciliation.md#where-a-dropped-file-waits).
 
