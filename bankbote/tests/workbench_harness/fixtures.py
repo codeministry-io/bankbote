@@ -420,6 +420,9 @@ ROWS = (
 )
 PROPOSALS = frozenset({"ACC-BTN-2027-00034", "ACC-BTN-2027-00036"})
 PENDING = "ACC-BTN-2027-00040"
+# A second waiting document, on a chart that keeps its rates on the rows of its tax templates, with every field
+# filled, so that the form shows what the preview would book.
+PENDING_FILLED = "ACC-BTN-2027-00018"
 
 FILES = {
 	("Purchase Invoice", "ACC-PINV-2027-00011"): (
@@ -580,24 +583,39 @@ def _proposal(bank_row: BankRow, language: str) -> dict:
 	}
 
 
-def _capture(bank_row: BankRow) -> dict:
-	"""One document waiting at a row of money out, with the form the server fills without a model."""
-	document = {
-		"id": "f-0101",
-		"title": "invoice-4711.pdf",
-		"files": [{"name": "f-0101", "file_name": "invoice-4711.pdf", "part": "original"}],
+def _document(file_id: str, file_name: str) -> dict:
+	return {
+		"id": file_id,
+		"title": file_name,
+		"files": [{"name": file_id, "file_name": file_name, "part": "original"}],
 		"attachments": views.attachments(
-			"Purchase Invoice", "", (("f-0101", "invoice-4711.pdf", "/files/invoice-4711.pdf", 0),)
+			"Purchase Invoice", "", ((file_id, file_name, f"/files/{file_name}", 0),)
 		),
 		"data": None,
 		"notes": [],
 	}
+
+
+def _answer(bank_row: BankRow, document: dict, form: dict) -> dict:
+	return {
+		"ok": True,
+		"bank_transaction": bank_row.name,
+		"mode": capture.mode(bank_row.direction, bank_row.unallocated),
+		"can_create": True,
+		"pending": capture.pending(1),
+		"documents": [{**document, "form": form}],
+	}
+
+
+def _capture(bank_row: BankRow) -> dict:
+	"""One document waiting at a row of money out, with the form the server fills without a model."""
+	document = _document("f-0101", "invoice-4711.pdf")
 	form = capture.prefill(
 		row={"amount": bank_row.unallocated},
 		document=document,
 		company_currency="EUR",
 		suppliers={"row": "", "e_invoice": ""},
-		last_invoice=None,
+		last_invoice={"taxes_and_charges": "Domestic - EX"},
 		# A chart that keeps its rates in Item Tax Templates, so the form shows the rate of each line to choose.
 		templates=[{"name": "Domestic - EX", "rate": Decimal("0"), "item_mode": True}],
 		item_templates=[
@@ -606,13 +624,79 @@ def _capture(bank_row: BankRow) -> dict:
 			{"name": "0 % - EX", "rate": Decimal("0")},
 		],
 	)
+	return _answer(bank_row, document, form)
+
+
+FILLED_TEMPLATE = "Vorsteuer 19 % - EX"
+FILLED_ACCOUNT = "4930 - Bürobedarf - EX"
+
+
+def _filled_capture(bank_row: BankRow) -> dict:
+	"""A waiting document whose form the person has completed: the supplier from the row, account, cost center
+	and tax template like the supplier's last invoice, number, date and description typed in."""
+	document = _document("f-0102", "receipt-4712.png")
+	form = capture.prefill(
+		row={"amount": bank_row.unallocated},
+		document=document,
+		company_currency="EUR",
+		suppliers={"row": bank_row.counterparty_name, "e_invoice": ""},
+		last_invoice={
+			"expense_account": FILLED_ACCOUNT,
+			"cost_center": "Hauptkostenstelle - EX",
+			"taxes_and_charges": FILLED_TEMPLATE,
+		},
+		templates=[
+			{"name": FILLED_TEMPLATE, "rate": Decimal("19")},
+			{"name": "Vorsteuer 7 % - EX", "rate": Decimal("7")},
+		],
+	)
+	typed = {"value": "", "origin": "typed"}
+	form["fields"]["bill_no"] = {**typed, "value": "0452-118"}
+	form["fields"]["bill_date"] = {**typed, "value": bank_row.date.isoformat()}
+	form["lines"][0]["description"] = {**typed, "value": "Büromaterial"}
+	return _answer(bank_row, document, form)
+
+
+def _filled_preview(bank_row: BankRow) -> dict:
+	"""What the server would book for the completed form: the invoice with its tax and the payment against it."""
+	net, tax = Decimal("20.00"), Decimal("3.80")
 	return {
 		"ok": True,
-		"bank_transaction": bank_row.name,
-		"mode": capture.mode(bank_row.direction, bank_row.unallocated),
-		"can_create": True,
-		"pending": capture.pending(1),
-		"documents": [{**document, "form": form}],
+		"kind": "capture_invoice",
+		"invoices": [
+			{
+				"id": "0",
+				"supplier": bank_row.counterparty_name,
+				"bill_no": "0452-118",
+				"posting_date": bank_row.date.isoformat(),
+				"due_date": bank_row.date.isoformat(),
+				"net_total": str(net),
+				"tax_total": str(tax),
+				"total": str(net + tax),
+				"outstanding": str(net + tax),
+				"lines": [{"description": "Büromaterial", "account": FILLED_ACCOUNT, "amount": str(net)}],
+				"taxes": [
+					{"account": "1576 - Abziehbare Vorsteuer 19 % - EX", "rate": "19.00", "amount": str(tax)}
+				],
+			}
+		],
+		"payment": {
+			"lines": [
+				{
+					"account": "1600 - Verbindlichkeiten - EX",
+					"party": bank_row.counterparty_name,
+					"debit": str(net + tax),
+					"credit": "0",
+				},
+				{"account": "1200 - Giro - EX", "party": "", "debit": "0", "credit": str(net + tax)},
+			],
+			"checks": [],
+			"notes": [],
+		},
+		"difference": None,
+		"problems": [],
+		"capture_digest": "harness",
+		"row_version": ROW_VERSION,
 	}
 
 
@@ -684,7 +768,11 @@ def fixtures() -> dict:
 			language: {name: _proposal(by_name[name], language) for name in sorted(PROPOSALS)}
 			for language in PROPOSAL_TEXTS
 		},
-		"captures": {PENDING: _capture(by_name[PENDING])},
+		"captures": {
+			PENDING: _capture(by_name[PENDING]),
+			PENDING_FILLED: _filled_capture(by_name[PENDING_FILLED]),
+		},
+		"capture_previews": {PENDING_FILLED: _filled_preview(by_name[PENDING_FILLED])},
 		"transit": views.transit_view(
 			SETTINGS.transit_account,
 			{"EUR": Decimal("500.00")},

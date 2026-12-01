@@ -15,9 +15,9 @@ Shows the Reconciliation Workbench in a browser without a bench, for looking at 
 | `serve.mjs` | serves all of it on `127.0.0.1` |
 | `shoot.mjs` | takes the screenshots with a headless Chromium and measures the jump between bank transactions |
 
-The fixtures are about forty bank transactions in every group of the list: long names, a description of more than 400 characters with matches in its hidden part, images, initials and category icons (one image is missing on purpose), rows with one, five and twenty candidates, proposals of a rule, a document that waits to be captured, money in and out, rows of a payment service without an IBAN, a possible duplicate, and a held, a reserved and a partly reconciled row. Every name, bank, account number and amount is invented; the IBANs have a valid check digit and the bank code 12345678.
+The fixtures are about forty bank transactions in every group of the list: long names, a description of more than 400 characters with matches in its hidden part, images, initials and category icons (one image is missing on purpose), rows with one, five and twenty candidates, proposals of a rule, two documents that wait to be captured (one on a chart that keeps its rates in Item Tax Templates, one on a chart that keeps them on its templates, with a complete form and what it would book), money in and out, rows of a payment service without an IBAN, a possible duplicate, and a held, a reserved and a partly reconciled row. Every name, bank, account number and amount is invented; the IBANs have a valid check digit and the bank code 12345678.
 
-The server writes nothing: posting, putting on hold and undoing are answered with a refusal, which the page shows where it shows every refusal. A dropped file is answered with the waiting document of the fixtures. A choice of several invoices shows the preview of the first.
+The server writes nothing: posting, putting on hold and undoing are answered with a refusal, which the page shows where it shows every refusal. A dropped file is answered with the first waiting document of the fixtures; the complete form is answered with its preview. A choice of several invoices shows the preview of the first.
 
 ## Running it
 
@@ -52,4 +52,4 @@ node shoot.mjs --out /tmp/workbench --assets ~/frappe-bench/sites/assets
 node serve.mjs --assets ~/frappe-bench/sites/assets
 ```
 
-The folder needs `assets.json` with the entry `desk.bundle.css` and `frappe/` as `bench build` leaves them. The frame (`frame.css`, and the same in `desk.css`) leaves the room beside the page that makes the panes as wide as measured on a site in a window of 1800 pixels: 291, 484 and 692 pixels before the separators, 301, 484 and 692 with them.
+The folder needs `assets.json` with the entry `desk.bundle.css` and `frappe/` as `bench build` leaves them. The frame (`frame.css`, and the same in `desk.css`) leaves the room beside the page that a site's desk takes, 295 pixels with the scroll bar, so that the panes are as wide as on a site: in a window of 1600 pixels 300, 494 and 483 pixels by default.

@@ -14,7 +14,7 @@ body {
 }
 
 /* What the desk takes beside a page on a site, the scroll bar of the window included: with it the panes are as
-wide as measured on a site in a window of 1800 pixels (291, 484 and 692 pixels). */
+wide as on a site, 1505 pixels in a window of 1800. */
 .main-section {
 	padding-right: 47px;
 }

@@ -6,7 +6,7 @@
 		</div>
 		<p v-else-if="!store.list" class="bankbote-empty">{{ __("Loading the bank transactions…") }}</p>
 		<template v-else>
-			<p v-if="store.list.total" class="bankbote-muted bankbote-total">
+			<p v-if="store.list.total" class="bankbote-muted bankbote-total" :title="__('{0} bank transactions in this date range', [store.list.total])">
 				{{ __("{0} bank transactions in this date range", [store.list.total]) }}
 			</p>
 			<p v-for="sentence in store.list.notes" :key="sentence.code" class="bankbote-notice" role="note">
@@ -47,6 +47,7 @@
 							tabindex="-1"
 							:checked="store.marked.includes(row.name)"
 							:aria-label="__('Mark for bulk confirm')"
+							:title="__('Mark bank transactions with their checkbox or the space bar to confirm several at once.')"
 							@click.stop="store.toggle_mark(row.name)"
 						/>
 						<BrandIcon class="bankbote-row-icon" :icon="row.icon" size="xl" />
@@ -168,6 +169,14 @@ function is_typing() {
 	outline: none;
 }
 
+.bankbote-workbench .bankbote-list p.bankbote-total {
+	margin: 0 0 var(--margin-xs);
+	padding: 0 var(--padding-sm);
+	overflow: hidden;
+	white-space: nowrap;
+	text-overflow: ellipsis;
+}
+
 .bankbote-group + .bankbote-group {
 	margin-top: 2px;
 }
@@ -222,11 +231,11 @@ function is_typing() {
 of the icon stands beside both. */
 .bankbote-row {
 	display: grid;
-	grid-template-columns: auto 28px minmax(0, 1fr) max-content;
+	grid-template-columns: auto 32px minmax(0, 1fr) max-content;
 	grid-template-areas:
 		"mark icon name amount"
 		"mark icon second second";
-	gap: 0 var(--margin-xs);
+	gap: 0 6px;
 	align-items: center;
 	padding: 5px var(--padding-sm);
 	border-radius: var(--border-radius-sm);

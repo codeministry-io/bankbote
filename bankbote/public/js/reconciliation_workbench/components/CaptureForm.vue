@@ -1,5 +1,6 @@
 <template>
 	<section
+		ref="pane"
 		class="bankbote-pane bankbote-capture"
 		:aria-label="__('Capture a document')"
 		@keydown.esc.stop.prevent="store.close_capture()"
@@ -8,9 +9,10 @@
 			<p>{{ store.refusal.message }}</p>
 		</div>
 
+		<!-- One line: what is captured, for whom, and the way out. The counterparty gives way first. -->
 		<div class="bankbote-capture-head">
 			<h4>{{ heading }}</h4>
-			<span class="bankbote-capture-party">
+			<span class="bankbote-capture-party" :title="__('Counterparty: {0}', [fact_text(store.detail.row.counterparty)])">
 				<BrandIcon :icon="store.detail.row.icon" />
 				<span class="bankbote-muted">{{ fact_text(store.detail.row.counterparty) }}</span>
 			</span>
@@ -19,7 +21,6 @@
 				<kbd class="bankbote-key">Esc</kbd> {{ __("Close") }}
 			</button>
 		</div>
-		<p v-if="store.capture.pending" class="bankbote-muted">{{ sentence_text(store.capture.pending) }}</p>
 
 		<div v-if="store.capture.documents.length > 1" class="bankbote-capture-tabs" role="tablist" :aria-label="__('Documents')">
 			<button
@@ -60,13 +61,21 @@
 				<p class="bankbote-muted">{{ __("Please check the highlighted fields.") }}</p>
 
 				<div class="bankbote-capture-fields">
-					<div v-for="name in FIELDS" :key="name" class="bankbote-capture-field">
+					<div
+						v-for="name in FIELDS"
+						:key="name"
+						class="bankbote-capture-field"
+						:class="{ prefilled: origin_of(capture_form, name) }"
+						:title="LONG_LABELS[name].label"
+					>
 						<DeskControl
 							:df="field_df(name)"
 							:model-value="field_value(capture_form, name)"
 							@update:model-value="(text) => edit(name, text)"
 						/>
-						<span v-if="origin_of(capture_form, name)" class="bankbote-origin">{{ origin_label(origin_of(capture_form, name)) }}</span>
+						<span v-if="origin_of(capture_form, name)" class="bankbote-origin" :title="origin_note(origin_of(capture_form, name)).label">
+							{{ origin_note(origin_of(capture_form, name)).label }}
+						</span>
 					</div>
 				</div>
 				<label class="bankbote-capture-included">
@@ -74,74 +83,70 @@
 					{{ __("The amounts include tax") }}
 				</label>
 
-				<table class="bankbote-table bankbote-capture-lines">
-					<thead>
-						<tr>
-							<th>{{ __("Description") }}</th>
-							<th>{{ __("Expense account") }}</th>
-							<th class="number">{{ capture_form.tax_included ? __("Gross amount") : __("Net amount") }}</th>
-							<th>{{ __("Tax template") }}</th>
-							<th><span class="sr-only">{{ __("Remove the line") }}</span></th>
-						</tr>
-					</thead>
-					<tbody>
-						<tr v-for="(capture_line, index) in capture_form.lines" :key="index">
-							<td>
-								<DeskControl
-									:df="{ fieldtype: 'Data', fieldname: 'description', placeholder: __('Description') }"
-									:model-value="capture_line.description.value"
-									@update:model-value="(text) => edit_line(index, 'description', text)"
-								/>
-							</td>
-							<td>
-								<DeskControl
-									:df="account_df"
-									:model-value="capture_line.account.value"
-									@update:model-value="(text) => edit_line(index, 'account', text)"
-								/>
-								<span v-if="capture_line.account.origin" class="bankbote-origin">{{ origin_label(capture_line.account.origin) }}</span>
-							</td>
-							<td class="number">
-								<DeskControl
-									:df="{ fieldtype: 'Data', fieldname: 'amount', placeholder: __('Amount') }"
-									:model-value="capture_line.amount.value"
-									@update:model-value="(text) => edit_line(index, 'amount', text)"
-								/>
-								<span v-if="capture_line.amount.origin" class="bankbote-origin">{{ origin_label(capture_line.amount.origin) }}</span>
-								<span v-if="capture_line.rate" class="bankbote-muted">{{ percent(capture_line.rate) }}</span>
-							</td>
-							<td>
-								<DeskControl
-									:df="template_df"
-									:model-value="capture_line.tax_template.value"
-									@update:model-value="(text) => edit_line(index, 'tax_template', text)"
-								/>
-								<span v-if="capture_line.tax_template.origin" class="bankbote-origin">{{ origin_label(capture_line.tax_template.origin) }}</span>
-								<template v-if="takes_item_rate(capture_form, capture_line)">
-									<DeskControl
-										:df="item_template_df(capture_form)"
-										:model-value="capture_line.item_tax_template.value"
-										@update:model-value="(text) => edit_line(index, 'item_tax_template', text)"
-									/>
-									<span v-if="capture_line.item_tax_template.origin" class="bankbote-origin">{{ origin_label(capture_line.item_tax_template.origin) }}</span>
-									<span v-else class="bankbote-origin">{{ __("Choose the rate: without it no tax is booked.") }}</span>
-								</template>
-							</td>
-							<td>
-								<button
-									type="button"
-									class="btn btn-link btn-xs"
-									:disabled="capture_form.lines.length < 2"
-									:title="__('Remove the line')"
-									:aria-label="__('Remove the line')"
-									@click="remove_line_at(index)"
-								>
-									×
-								</button>
-							</td>
-						</tr>
-					</tbody>
-				</table>
+				<!-- Each line is a block of two rows, so nothing is cut at any width of the pane: what it is and its
+				amount, then where it is booked and its tax. Where a value came from is one muted line below. -->
+				<ol class="bankbote-capture-lines" :aria-label="__('Lines')">
+					<li
+						v-for="(capture_line, index) in capture_form.lines"
+						:key="index"
+						class="bankbote-capture-line"
+						:class="{ 'with-rate': takes_item_rate(capture_form, capture_line) }"
+					>
+						<DeskControl
+							class="bankbote-capture-description"
+							:df="{ fieldtype: 'Data', fieldname: 'description', placeholder: __('Description') }"
+							:model-value="capture_line.description.value"
+							@update:model-value="(text) => edit_line(index, 'description', text)"
+						/>
+						<DeskControl
+							class="bankbote-capture-amount"
+							:class="{ prefilled: capture_line.amount.origin }"
+							:df="{ fieldtype: 'Data', fieldname: 'amount', placeholder: __('Amount') }"
+							:model-value="capture_line.amount.value"
+							@update:model-value="(text) => edit_line(index, 'amount', text)"
+						/>
+						<button
+							type="button"
+							class="btn btn-link btn-xs bankbote-capture-remove"
+							:disabled="capture_form.lines.length < 2"
+							:title="__('Remove the line')"
+							:aria-label="__('Remove the line')"
+							@click="remove_line_at(index)"
+						>
+							×
+						</button>
+						<DeskControl
+							class="bankbote-capture-account"
+							:class="{ prefilled: capture_line.account.origin }"
+							:df="account_df"
+							:model-value="capture_line.account.value"
+							@update:model-value="(text) => edit_line(index, 'account', text)"
+						/>
+						<DeskControl
+							class="bankbote-capture-template"
+							:class="{ prefilled: capture_line.tax_template.origin }"
+							:df="template_df"
+							:model-value="capture_line.tax_template.value"
+							@update:model-value="(text) => edit_line(index, 'tax_template', text)"
+						/>
+						<DeskControl
+							v-if="takes_item_rate(capture_form, capture_line)"
+							class="bankbote-capture-rate"
+							:class="{ prefilled: capture_line.item_tax_template.origin, wanted: !capture_line.item_tax_template.value }"
+							:df="item_template_df(capture_form)"
+							:model-value="capture_line.item_tax_template.value"
+							@update:model-value="(text) => edit_line(index, 'item_tax_template', text)"
+						/>
+						<span
+							v-if="line_note(capture_form, capture_line).label"
+							class="bankbote-origin bankbote-capture-line-note"
+							:class="{ wanted: line_note(capture_form, capture_line).wanted }"
+							:title="line_note(capture_form, capture_line).label"
+						>
+							{{ line_note(capture_form, capture_line).label }}
+						</span>
+					</li>
+				</ol>
 				<button type="button" class="btn btn-default btn-xs" @click="add_line_here()">{{ __("Add a line") }}</button>
 				<p v-if="capture_form.expected_gross" class="bankbote-line">
 					<span class="bankbote-muted">{{ __("The document totals") }}</span>
@@ -151,9 +156,7 @@
 					<span class="bankbote-muted">{{ __("The document's tax") }}</span>
 					{{ capture_form.expected_taxes.map((tax) => money(tax, currency)).join(" · ") }}
 				</p>
-				<p v-if="capture_form.item_mode.length" class="bankbote-muted">
-					{{ __("This chart takes the tax rates from Item Tax Templates: choose the rate of each line.") }}
-				</p>
+				<p v-if="rate_wanted(capture_form)" class="bankbote-muted">{{ __("Choose the tax rate of each line.") }}</p>
 
 				<template v-if="!capture_form.stop">
 					<p v-if="store.capture_state === 'previewing'" class="bankbote-muted" role="status">{{ __("Building the preview…") }}</p>
@@ -256,6 +259,26 @@
 				/>
 			</template>
 
+			<!-- What the preview books, beside the bank transaction, right above the button that books it. -->
+			<dl v-if="invoice_mode && sums" class="bankbote-capture-sum" :class="{ equal: !store.capture_preview.difference }">
+				<div>
+					<dt>{{ __("Net") }}</dt>
+					<dd>{{ money(sums.net, currency) }}</dd>
+				</div>
+				<div v-for="tax in sums.taxes" :key="tax.rate">
+					<dt>{{ __("Tax") }} {{ tax.rate ? percent(tax.rate) : "" }}</dt>
+					<dd>{{ money(tax.amount, currency) }}</dd>
+				</div>
+				<div>
+					<dt>{{ __("Gross amount") }}</dt>
+					<dd>{{ money(sums.total, currency) }}</dd>
+				</div>
+				<div>
+					<dt>{{ __("Bank transaction") }}</dt>
+					<dd>{{ money(store.detail.row.unallocated, currency) }}</dd>
+				</div>
+			</dl>
+
 			<div class="bankbote-form-buttons">
 				<button
 					v-if="invoice_mode"
@@ -299,11 +322,11 @@
 </template>
 
 <script setup>
-import { computed, ref, watch } from "vue";
+import { computed, nextTick, onMounted, ref, watch } from "vue";
 import { useStore } from "../store.js";
 import { NAMES, origin_label } from "../capture_names.js";
 import { add_line, edit_field, edit_line as edit_line_of, full_form_route, missing, remove_line, set_tax_included, signature, takes_item_rate } from "../form_rules.js";
-import { date_text, fact_text, is_zero, money, percent, sentence_text, shortened } from "../format.js";
+import { add_amounts, date_text, fact_text, is_zero, money, percent, sentence_text, shortened } from "../format.js";
 import BrandIcon from "./BrandIcon.vue";
 import CopyRowButton from "./CopyRowButton.vue";
 import DeskControl from "./DeskControl.vue";
@@ -362,13 +385,25 @@ function field_value(capture_form, name) {
 	return capture_value.value;
 }
 
+// Short labels keep the fields in line; the full name of each is its tooltip.
 const LABELS = {
 	supplier: () => __("Supplier"),
-	bill_no: () => __("Supplier Invoice No"),
-	bill_date: () => __("Supplier Invoice Date"),
-	due_date: () => __("Due Date"),
+	bill_no: () => __("Invoice no."),
+	bill_date: () => __("Invoice date"),
+	due_date: () => __("Due date"),
 	cost_center: () => __("Cost Center"),
 };
+const LONG_LABELS = {
+	supplier: { label: __("Supplier") },
+	bill_no: { label: __("Supplier Invoice No") },
+	bill_date: { label: __("Supplier Invoice Date") },
+	due_date: { label: __("Due Date") },
+	cost_center: { label: __("Cost Center") },
+};
+
+function origin_note(origin) {
+	return { label: origin_label(origin) };
+}
 function field_df(name) {
 	const df = { fieldname: name, label: LABELS[name](), reqd: ["supplier", "bill_no", "bill_date"].includes(name) ? 1 : 0 };
 	if (name === "supplier") return { ...df, fieldtype: "Link", options: "Supplier" };
@@ -396,14 +431,83 @@ const template_df = computed(() => ({
 
 // The rates the company's Item Tax Templates carry, to choose from for a line whose tax template takes its rates from them.
 function item_template_df(capture_form) {
-	const options = [{ label: "", value: "" }].concat(
+	const options = [{ label: __("Tax rate"), value: "" }].concat(
 		capture_form.item_templates.map((capture_item_template) => ({
-			label: `${capture_item_template.name} (${percent(capture_item_template.rate)})`,
+			label: `${percent(capture_item_template.rate)} · ${capture_item_template.name}`,
 			value: capture_item_template.name,
 		}))
 	);
 	return { fieldtype: "Select", fieldname: "item_tax_template", placeholder: __("Tax rate"), options };
 }
+
+// Under a line, in one muted line: the rate of the e-invoice and where its values came from, or that its rate
+// is still to be chosen.
+function line_note(capture_form, capture_line) {
+	if (takes_item_rate(capture_form, capture_line) && !capture_line.item_tax_template.value) {
+		return { label: __("Choose the rate: without it no tax is booked."), wanted: true };
+	}
+	const origins = ["amount", "account", "tax_template", "item_tax_template"]
+		.map((key) => capture_line[key].origin)
+		.filter(Boolean);
+	const parts = [...new Set(origins)].map((origin) => origin_label(origin));
+	if (capture_line.rate) parts.unshift(`${__("Tax rate")} ${percent(capture_line.rate)}`);
+	return { label: parts.join(" · "), wanted: false };
+}
+
+function rate_wanted(capture_form) {
+	return (
+		capture_form.item_mode.length > 0 &&
+		capture_form.lines.some((capture_line) => takes_item_rate(capture_form, capture_line) && !capture_line.item_tax_template.value)
+	);
+}
+
+// The totals of the invoices the preview would book, the tax per rate.
+const sums = computed(() => {
+	const answer = store.capture_preview;
+	if (!answer || answer.ok === false || !answer.invoices) return null;
+	const by_rate = new Map();
+	for (const capture_invoice of answer.invoices) {
+		for (const tax of capture_invoice.taxes) {
+			const rate = tax.rate || "";
+			by_rate.set(rate, add_amounts([by_rate.get(rate) || "0", tax.amount]));
+		}
+	}
+	return {
+		net: add_amounts(answer.invoices.map((capture_invoice) => capture_invoice.net_total)),
+		taxes: [...by_rate].filter(([, amount]) => !is_zero(amount)).map(([rate, amount]) => ({ rate, amount })),
+		total: add_amounts(answer.invoices.map((capture_invoice) => capture_invoice.total)),
+	};
+});
+
+// The form opens in view with the keys in the first field still missing, as the server's order names them.
+const pane = ref(null);
+const MISSING_FIELDS = {
+	supplier: "supplier",
+	bill_no: "bill_no",
+	bill_date: "bill_date",
+	due_date: "due_date",
+	account: "expense_account",
+	amount: "amount",
+	item_tax_template: "item_tax_template",
+};
+function bring_into_view() {
+	nextTick(() => {
+		const element = pane.value;
+		if (!element) return;
+		// The facts of the row stay above the form while its start is well in view; otherwise the form moves up.
+		const scroller = element.closest(".bankbote-middle");
+		const top = element.getBoundingClientRect().top;
+		const view = scroller ? scroller.getBoundingClientRect() : { top: 0, bottom: window.innerHeight };
+		if (top < view.top || top > view.bottom - 240) element.scrollIntoView({ block: "start" });
+		const first = current_form.value ? missing(current_form.value)[0] : null;
+		const fieldname = first && MISSING_FIELDS[first.code];
+		if (!fieldname) return;
+		const scope = first.position ? element.querySelectorAll(".bankbote-capture-line")[first.position - 1] : element;
+		scope?.querySelector(`[data-fieldname="${fieldname}"] input, [data-fieldname="${fieldname}"] select`)?.focus({ preventScroll: true });
+	});
+}
+onMounted(bring_into_view);
+watch(() => store.capture_tab, bring_into_view);
 
 function edit(name, text) {
 	edit_field(current_form.value, name, text);
@@ -469,22 +573,36 @@ function attach() {
 </script>
 
 <style>
+/* The head is one line: the counterparty gives way to the title, copy row and the way out. */
 .bankbote-capture-head {
 	display: flex;
 	gap: var(--margin-sm);
 	align-items: center;
-	justify-content: space-between;
+	min-width: 0;
+	white-space: nowrap;
 }
 
-.bankbote-capture-party {
+.bankbote-capture-head > * {
+	flex: none;
+}
+
+.bankbote-capture-head > .bankbote-capture-party {
 	display: flex;
+	flex: 0 1 auto;
 	gap: var(--margin-xs);
 	align-items: center;
 	min-width: 0;
 	margin-right: auto;
+	overflow: hidden;
 }
 
-.bankbote-capture-head h4 {
+.bankbote-capture-party > .bankbote-muted {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+.bankbote-capture .bankbote-capture-head h4 {
 	margin: 0;
 }
 
@@ -512,22 +630,45 @@ function attach() {
 	overflow-wrap: anywhere;
 }
 
+/* The fields stand in columns of one width; a short label keeps every field in line with its neighbour. */
 .bankbote-capture-fields {
 	display: grid;
-	grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr));
-	gap: var(--margin-sm);
+	grid-template-columns: repeat(auto-fill, minmax(12rem, 1fr));
+	gap: var(--margin-xs) var(--margin-sm);
 	margin-top: var(--margin-sm);
 }
 
-.bankbote-capture-field.unsure .bankbote-control {
-	opacity: 1;
+.bankbote-capture-fields .frappe-control,
+.bankbote-capture-fields .form-group,
+.bankbote-capture-lines .frappe-control,
+.bankbote-capture-lines .form-group {
+	margin-bottom: 0;
 }
 
-/* The origin of a value is a line under it, so it is read with the value and never hidden in a tooltip. */
+.bankbote-capture-fields .control-label {
+	overflow: hidden;
+	white-space: nowrap;
+	text-overflow: ellipsis;
+}
+
+/* A value the page filled in is tinted, so it is checked; where it came from is the muted line below. */
+.bankbote-capture .prefilled input,
+.bankbote-capture .prefilled select {
+	background: var(--alert-bg-info, var(--subtle-accent));
+}
+
+.bankbote-capture .wanted select {
+	box-shadow: inset 0 0 0 1px var(--alert-text-warning);
+}
+
+/* Where a value came from is one line under it, read with the value; the whole sentence is its tooltip. */
 .bankbote-origin {
 	display: block;
+	overflow: hidden;
 	color: var(--text-muted);
 	font-size: var(--text-xs);
+	white-space: nowrap;
+	text-overflow: ellipsis;
 }
 
 .bankbote-capture-included {
@@ -538,8 +679,126 @@ function attach() {
 	font-size: var(--text-sm);
 }
 
-.bankbote-capture-lines td {
-	min-width: 7rem;
+/* A line is a block: its description, amount and removal; its account; its tax template and, where the chart
+keeps its rates in Item Tax Templates, the rate. Where the pane is wide enough the account and the tax share a
+row. */
+.bankbote-capture-lines {
+	display: flex;
+	flex-direction: column;
+	gap: var(--margin-xs);
+	margin: 0 0 var(--margin-xs);
+	padding: 0;
+	list-style: none;
+	container-type: inline-size;
+}
+
+.bankbote-capture-line {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) minmax(6.5rem, 0.45fr) 1.5rem;
+	grid-template-areas:
+		"description amount remove"
+		"account account ."
+		"template template .";
+	gap: 4px var(--margin-xs);
+	align-items: center;
+	padding: var(--padding-xs) 0;
+	border-bottom: 1px solid var(--border-color);
+}
+
+.bankbote-capture-line.with-rate {
+	grid-template-areas:
+		"description amount remove"
+		"account account ."
+		"template rate .";
+}
+
+@container (min-width: 34rem) {
+	.bankbote-capture-line {
+		grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(6.5rem, 0.6fr) 1.5rem;
+		grid-template-areas:
+			"description description amount remove"
+			"account template template .";
+	}
+
+	.bankbote-capture-line.with-rate {
+		grid-template-areas:
+			"description description amount remove"
+			"account template rate .";
+	}
+}
+
+.bankbote-capture-description {
+	grid-area: description;
+	min-width: 0;
+}
+
+.bankbote-capture-amount {
+	grid-area: amount;
+	min-width: 0;
+}
+
+.bankbote-capture-amount input {
+	text-align: right;
+	font-variant-numeric: tabular-nums;
+}
+
+.bankbote-capture-remove {
+	grid-area: remove;
+	padding: 0;
+}
+
+.bankbote-capture-account {
+	grid-area: account;
+	min-width: 0;
+}
+
+.bankbote-capture-template {
+	grid-area: template;
+	min-width: 0;
+}
+
+.bankbote-capture-rate {
+	grid-area: rate;
+	min-width: 0;
+}
+
+.bankbote-capture-line-note {
+	grid-column: 1 / -1;
+}
+
+.bankbote-capture-line-note.wanted {
+	color: var(--alert-text-warning);
+}
+
+/* What would be booked beside the bank transaction, green when they meet. */
+.bankbote-capture-sum {
+	display: flex;
+	flex-wrap: wrap;
+	gap: var(--margin-xs) var(--margin-lg);
+	margin: var(--margin-md) 0 0;
+	padding: var(--padding-xs) var(--padding-sm);
+	border-radius: var(--border-radius-sm);
+	background: var(--alert-bg-warning);
+	color: var(--alert-text-warning);
+	font-size: var(--text-sm);
+}
+
+.bankbote-capture-sum.equal {
+	background: var(--alert-bg-success);
+	color: var(--alert-text-success);
+}
+
+.bankbote-capture-sum dt {
+	opacity: 0.8;
+	font-size: var(--text-xs);
+	font-weight: var(--weight-regular);
+}
+
+.bankbote-capture-sum dd {
+	margin: 0;
+	font-weight: var(--weight-semibold);
+	font-variant-numeric: tabular-nums;
+	white-space: nowrap;
 }
 
 .bankbote-capture-invoice {

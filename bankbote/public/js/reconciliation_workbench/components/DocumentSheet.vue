@@ -399,6 +399,7 @@ function discount_text(data_discount) {
 <style>
 /* A sheet in the colours of the page: a card with a quiet border, numbers right-aligned in tabular figures. */
 .bankbote-sheet {
+	container-type: inline-size;
 	display: flex;
 	flex-direction: column;
 	gap: var(--margin-md);
@@ -533,6 +534,7 @@ function discount_text(data_discount) {
 	color: var(--text-muted);
 	font-weight: var(--weight-regular);
 	white-space: normal;
+	hyphens: auto;
 }
 
 .bankbote-sheet-table .bankbote-sheet-num,
@@ -601,17 +603,27 @@ function discount_text(data_discount) {
 	font-size: var(--text-xs);
 }
 
+/* The breakdown of the VAT beside the totals where both fit whole, otherwise the totals below it: an amount
+is never cut. */
 .bankbote-sheet-summary {
-	display: grid;
-	grid-template-columns: minmax(0, 1fr) minmax(15rem, max-content);
+	display: flex;
+	flex-wrap: wrap;
 	gap: var(--margin-md);
-	align-items: start;
+	align-items: flex-start;
+}
+
+.bankbote-sheet-summary > .bankbote-sheet-scroll {
+	flex: 1 1 26rem;
+	min-width: 0;
+}
+
+.bankbote-sheet-summary > .bankbote-sheet-totals {
+	flex: 1 0 15rem;
 }
 
 .bankbote-sheet-totals {
 	display: grid;
-	grid-template-columns: max-content max-content;
-	justify-content: end;
+	grid-template-columns: minmax(0, 1fr) max-content;
 	gap: 3px var(--margin-md);
 	margin: 0;
 	padding: var(--padding-sm);
@@ -638,20 +650,32 @@ function discount_text(data_discount) {
 	margin-top: var(--margin-xs);
 }
 
+/* In a narrow pane the tables leave out the number of the line, which their order gives, put the unit below
+its figure and set their headings smaller, so that the description keeps room to be read. */
+@container (max-width: 30rem) {
+	.bankbote-sheet-table .bankbote-sheet-pos {
+		display: none;
+	}
+
+	.bankbote-sheet-table .bankbote-sheet-unit {
+		display: block;
+		margin-left: 0;
+	}
+
+	.bankbote-sheet-table thead th {
+		font-size: var(--text-xs);
+	}
+
+	.bankbote-sheet-table th,
+	.bankbote-sheet-table td {
+		padding-right: 4px;
+		padding-left: 4px;
+	}
+}
+
 .bankbote-sheet-note {
 	margin: 0 0 var(--margin-xs);
 	white-space: pre-line;
 	overflow-wrap: anywhere;
-}
-
-@media (max-width: 900px) {
-	.bankbote-sheet-summary {
-		grid-template-columns: minmax(0, 1fr);
-	}
-
-	.bankbote-sheet-totals {
-		justify-content: stretch;
-		grid-template-columns: 1fr max-content;
-	}
 }
 </style>

@@ -541,10 +541,11 @@ class BundleTest(TestCase):
 			with self.subTest(use=use):
 				self.assertRegex(store, r"try \{\s*(return )?(JSON\.parse\()?window\.localStorage\.")
 
-	def test_the_bar_of_bulk_confirm_keeps_its_place_when_rows_are_marked(self):
+	def test_the_bar_of_bulk_confirm_moves_nothing_when_rows_are_marked(self):
+		"""It floats over the foot of the panes while rows are marked, so the panes keep their place."""
 		workbench = self.sources()["Workbench.vue"]
-		self.assertNotRegex(workbench, r'<div\s+v-if="store\.marked\.length"\s+class="bankbote-bulkbar"')
-		self.assertIn("min-height", re.search(r"\.bankbote-bulkbar \{[^}]*\}", workbench)[0])
+		self.assertRegex(workbench, r'<div\s+v-if="store\.marked\.length"\s+class="bankbote-bulkbar"')
+		self.assertIn("position: fixed", re.search(r"\.bankbote-bulkbar \{[^}]*\}", workbench)[0])
 
 	def test_the_dropdown_of_a_link_overlays_the_scrolling_panes(self):
 		self.assertIn("awesomplete-open", self.sources()["components/DeskControl.vue"])

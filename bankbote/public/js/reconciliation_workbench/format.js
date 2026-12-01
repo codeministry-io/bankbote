@@ -79,6 +79,15 @@ export function candidate_dates(candidate) {
 	return parts.join(" · ");
 }
 
+// The same dates for the line of a candidate, where the room is short: the first date without its label,
+// which the tooltip gives, and the date it is due.
+export function candidate_dates_short(candidate) {
+	if (candidate.opening) return [__("Opening item"), date_text(candidate.posting_date)].join(" · ");
+	const parts = [date_text(candidate.invoice_date || candidate.posting_date)];
+	if (candidate.due_date) parts.push(__("due {0}", [date_text(candidate.due_date)]));
+	return parts.join(" · ");
+}
+
 export function is_zero(text) {
 	return /^-?0*(\.0*)?$/.test(String(text));
 }

@@ -4,6 +4,7 @@ is development tooling that the app neither ships in its bundle nor imports."""
 
 import json
 import re
+from decimal import Decimal
 from pathlib import Path
 from unittest import TestCase
 
@@ -91,6 +92,31 @@ class FixturesTest(Answers):
 			{row["state"] for row in self.rows}, {"open", "proposal", "partly", "reserved", "held"}
 		)
 		self.assertTrue(any(row["possible_duplicate"] for row in self.rows))
+
+	def test_a_waiting_document_on_each_kind_of_chart_and_one_form_complete_with_its_preview(self):
+		"""One chart keeps its rates in Item Tax Templates, so its line asks for the rate; the other keeps them
+		on the rows of its templates, and its form is complete, so the page shows what would be booked."""
+		waiting = self.answers["captures"][fixtures.PENDING]["documents"][0]["form"]
+		self.assertTrue(waiting["item_mode"])
+		self.assertEqual(waiting["lines"][0]["tax_template"]["value"], waiting["item_mode"][0])
+		filled = self.answers["captures"][fixtures.PENDING_FILLED]["documents"][0]["form"]
+		self.assertEqual(filled["item_mode"], [])
+		self.assertTrue(
+			all(
+				entry["value"]
+				for entry in filled["fields"].values()
+				if entry is not filled["fields"]["due_date"]
+			)
+		)
+		preview = self.answers["capture_previews"][fixtures.PENDING_FILLED]
+		self.assertTrue(preview["ok"])
+		invoice = preview["invoices"][0]
+		self.assertEqual(
+			Decimal(invoice["net_total"]) + Decimal(invoice["tax_total"]), Decimal(invoice["total"])
+		)
+		row = next(row for row in self.rows if row["name"] == fixtures.PENDING_FILLED)
+		self.assertEqual(Decimal(invoice["total"]), Decimal(row["unallocated"]))
+		self.assertEqual(set(self.answers["capture_previews"]), {fixtures.PENDING_FILLED})
 
 	def test_every_candidate_that_is_an_invoice_has_its_preview(self):
 		for name, detail in self.details.items():

@@ -427,7 +427,7 @@ posted as {0},gebucht als {0}
 {0} marked,{0} markiert
 {0} of {1},{0} von {1}
 {0} posted · {1} skipped,{0} gebucht · {1} übersprungen
-Put on hold…,Zurückstellen …
+Put on hold…,Zurückstellen…
 Hold the bank transaction,Banktransaktion zurückstellen
 Vouchers,Belege
 created here,hier angelegt
@@ -830,4 +830,6 @@ The Item Tax Template {template} of line {position} is not offered for this comp
 Choose the rate: without it no tax is booked.,Wählen Sie den Satz: Ohne ihn wird keine Steuer gebucht.
 the tax rate of line {0},den Steuersatz von Zeile {0}
 The document's tax,Die Steuer des Belegs
-This chart takes the tax rates from Item Tax Templates: choose the rate of each line.,Dieser Kontenrahmen nimmt die Steuersätze aus Artikelsteuervorlagen: Wählen Sie den Satz jeder Zeile.
+Choose the tax rate of each line.,Steuersatz je Zeile wählen.
+Invoice no.,Rechnungsnr.
+Lines,Zeilen

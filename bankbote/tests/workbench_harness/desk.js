@@ -250,6 +250,8 @@
 		"bankbote.reconciliation.api.preview": preview,
 		"bankbote.reconciliation.api.transit": () => harness.fixtures.transit,
 		"bankbote.reconciliation.api.capture_options": capture,
+		// The preview of a completed form; a form of the fixtures without one is refused, as anything not shown.
+		"bankbote.reconciliation.api.capture_preview": (args) => harness.fixtures.capture_previews[args.bank_transaction] || REFUSAL,
 		// A dropped file is answered with the document that waits at the row of the fixtures.
 		"bankbote.reconciliation.api.drop_file": (args) => ({
 			...Object.values(harness.fixtures.captures)[0],

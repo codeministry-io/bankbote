@@ -75,6 +75,17 @@ const SCENARIOS = {
 		await page.evaluate(() => window.harness.store.open_capture());
 		await page.waitForTimeout(200);
 	},
+	"capture-filled": async (page) => {
+		await show(page, 18, "nothing_found");
+		await page.evaluate(() => window.harness.store.open_capture());
+		await page.waitForTimeout(1200);
+	},
+	"capture-filled-foot": async (page) => {
+		await show(page, 18, "nothing_found");
+		await page.evaluate(() => window.harness.store.open_capture());
+		await page.waitForTimeout(1200);
+		await page.evaluate(() => document.querySelector(".bankbote-capture .bankbote-form-buttons").scrollIntoView({ block: "end" }));
+	},
 	partly: async (page) => show(page, 32, "partly"),
 	held: async (page) => show(page, 30, "held"),
 	reserved: async (page) => show(page, 31, "reserved"),
@@ -118,7 +129,7 @@ async function measure(page, folder, prefix) {
 	}
 	const heights = await page.locator(".bankbote-row").evaluateAll((rows) => rows.map((row) => Math.round(row.getBoundingClientRect().height)));
 	const columns = await page
-		.locator(".bankbote-panes > .bankbote-pane, .bankbote-panes > .bankbote-middle, .bankbote-panes > .bankbote-right")
+		.locator(".bankbote-panes > .bankbote-pane, .bankbote-panes > .bankbote-middle")
 		.evaluateAll((panes) => panes.map((pane) => Math.round(pane.getBoundingClientRect().width)));
 	const values = Object.values(tops);
 	return {

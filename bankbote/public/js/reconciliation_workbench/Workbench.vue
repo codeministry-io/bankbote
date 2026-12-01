@@ -1,5 +1,5 @@
 <template>
-	<div class="bankbote-workbench" @click="return_focus" @dragover="keep_the_page" @drop="keep_the_page">
+	<div class="bankbote-workbench" ref="root" @click="return_focus" @dragover="keep_the_page" @drop="keep_the_page">
 		<p v-if="store.loading" class="bankbote-note">{{ __("Loading the workbench…") }}</p>
 		<div v-else-if="store.failed" class="bankbote-empty" role="alert">
 			<p>{{ __("The workbench could not be loaded. Reload the page; if that does not help, ask your administrator.") }}</p>
@@ -8,55 +8,21 @@
 		<SetupState v-else-if="!store.companies.length" />
 		<template v-else>
 			<WorkbenchHeader ref="header" />
-			<div class="bankbote-bulkbar" role="region" :aria-label="__('Bulk confirm')">
-				<template v-if="store.marked.length">
-					<strong>{{ __("{0} marked", [store.marked.length]) }}</strong>
-					<span v-if="store.marked.length > limit" class="bankbote-chip warning">
-						{{ __("At most {0} at once", [limit]) }}
-					</span>
-					<span class="bankbote-muted">{{ __("Bulk confirm as") }}</span>
-					<button
-						v-for="kind in bulk_kinds"
-						:key="kind.code"
-						class="btn btn-default btn-xs"
-						:disabled="store.marked.length > limit"
-						@click="bulk_confirm(store, kind.code)"
-					>
-						{{ kind.label }}
-					</button>
-					<button class="btn btn-link btn-xs" @click="store.marked = []">{{ __("Unmark all") }}</button>
-				</template>
-				<span v-else class="bankbote-muted">
-					{{ __("Mark bank transactions with their checkbox or the space bar to confirm several at once.") }}
-				</span>
-			</div>
 			<div
 				ref="panes"
 				class="bankbote-panes"
-				:class="{ 'with-document': wide, resizing: store.resizing }"
+				:class="{ resizing: store.resizing }"
 				:style="columns"
 			>
 				<RowList />
 				<PaneSeparator v-if="beside" :name="separators.left" :names="separators" :label="__('Width of the list')" />
-				<!-- With room for the document, booking and preview share the middle column, so the document beside
-				them is wide enough to read; otherwise the preview has a column and the document opens large. -->
-				<div v-if="wide" class="bankbote-middle">
+				<!-- The booking and its preview share the middle column. With room for it the document stands beside
+				them, wide enough to read; otherwise it opens large. -->
+				<div class="bankbote-middle">
 					<RowDetail ref="detail_pane" />
-					<CaptureForm v-if="store.capture_open" />
-					<VoucherPreview v-else />
-				</div>
-				<RowDetail v-else ref="detail_pane" />
-				<PaneSeparator
-					v-if="beside"
-					:name="separators.right"
-					:names="separators"
-					:label="wide ? __('Width of the document') : __('Width of the preview')"
-				/>
-				<DocumentView v-if="wide" />
-				<div v-else class="bankbote-right">
 					<button
-						v-if="store.documents.length"
-						class="btn btn-default btn-sm bankbote-open-document"
+						v-if="!wide && store.documents.length"
+						class="btn btn-default btn-xs bankbote-open-document"
 						@click="store.toggle_document_focus()"
 					>
 						<kbd class="bankbote-key">v</kbd>
@@ -65,6 +31,26 @@
 					<CaptureForm v-if="store.capture_open" />
 					<VoucherPreview v-else />
 				</div>
+				<PaneSeparator v-if="beside && wide" :name="separators.right" :names="separators" :label="__('Width of the document')" />
+				<DocumentView v-if="wide" />
+			</div>
+			<!-- Over the foot of the panes, only while something is marked, so that marking moves nothing. -->
+			<div v-if="store.marked.length" class="bankbote-bulkbar" role="region" :aria-label="__('Bulk confirm')">
+				<strong>{{ __("{0} marked", [store.marked.length]) }}</strong>
+				<span v-if="store.marked.length > limit" class="bankbote-chip warning">
+					{{ __("At most {0} at once", [limit]) }}
+				</span>
+				<span class="bankbote-muted">{{ __("Bulk confirm as") }}</span>
+				<button
+					v-for="kind in bulk_kinds"
+					:key="kind.code"
+					class="btn btn-default btn-xs"
+					:disabled="store.marked.length > limit"
+					@click="bulk_confirm(store, kind.code)"
+				>
+					{{ kind.label }}
+				</button>
+				<button class="btn btn-link btn-xs" @click="store.marked = []">{{ __("Unmark all") }}</button>
 			</div>
 			<DocumentFocus v-if="store.document_focus" />
 		</template>
@@ -198,7 +184,7 @@ function return_focus(event) {
 	const target = event.target.closest?.("button, a, summary, input[type=checkbox], input[type=radio]");
 	if (!target || target.closest(".bankbote-form, .bankbote-header, .modal, .bankbote-copy")) return;
 	if (!target.closest(".bankbote-panes, .bankbote-bulkbar")) return;
-	if (store.selected && target.closest(".bankbote-detail, .bankbote-right, .bankbote-document")) store.focus = "detail";
+	if (store.selected && target.closest(".bankbote-middle, .bankbote-document")) store.focus = "detail";
 	if (target.closest(".bankbote-list")) store.focus = "list";
 	store.focus_pane();
 }
@@ -217,13 +203,19 @@ BESIDE.addEventListener("change", follow_beside);
 
 const separators = computed(() => (wide.value ? WIDE_SEPARATORS : NARROW));
 
-// The width of the panes as the browser lays them out; the columns are computed from it, so that no pane gets
-// narrower than it can be read, whatever the browser remembered.
+// The width of the panes as the browser lays them out, and where they start on the page; the columns are computed
+// from the width, so that no pane gets narrower than it can be read, whatever the browser remembered, and the
+// panes end at the foot of the window wherever the header ends.
+const root = ref(null);
 const width = ref(0);
+const top = ref(0);
 const watcher = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(() => measure());
 
 function measure() {
-	if (panes.value) width.value = panes.value.getBoundingClientRect().width;
+	if (!panes.value) return;
+	const box = panes.value.getBoundingClientRect();
+	width.value = box.width;
+	top.value = Math.round(box.top + window.scrollY);
 }
 
 watch(panes, (element, before) => {
@@ -232,17 +224,23 @@ watch(panes, (element, before) => {
 	measure();
 });
 
+// The header grows when it has notices to show, and the panes move down with it.
+watch(root, (element) => element && watcher?.observe(element));
+
 const columns = computed(() => {
-	if (!beside.value) return null;
+	const height = top.value ? { "--bankbote-pane-height": `calc(100vh - ${top.value}px - var(--padding-md))` } : {};
+	if (!beside.value) return height;
 	const room = `${SEPARATOR_WIDTH}px`;
 	const shares = store.pane_widths;
+	const { left, right } = separators.value;
 	// Until the page is measured, the shares themselves.
 	if (!width.value) {
-		const { left, right } = separators.value;
-		return { gridTemplateColumns: `${shares[left]}% ${room} minmax(0, 1fr) ${room} ${shares[right]}%` };
+		const outer = right ? ` ${room} ${shares[right]}%` : "";
+		return { ...height, gridTemplateColumns: `${shares[left]}% ${room} minmax(0, 1fr)${outer}` };
 	}
-	const { left, right } = pane_columns(width.value, shares, separators.value);
-	return { gridTemplateColumns: `${left}px ${room} minmax(0, 1fr) ${room} ${right}px` };
+	const widths = pane_columns(width.value, shares, separators.value);
+	const outer = right ? ` ${room} ${widths.right}px` : "";
+	return { ...height, gridTemplateColumns: `${widths.left}px ${room} minmax(0, 1fr)${outer}` };
 });
 
 onBeforeUnmount(() => {
@@ -263,16 +261,23 @@ onMounted(() => {
 	min-width: 0;
 }
 
+/* What is done with the marked bank transactions floats over the foot of the panes. */
 .bankbote-bulkbar {
-	min-height: 2.5rem;
+	position: fixed;
+	bottom: var(--margin-lg);
+	left: 50%;
+	z-index: 20;
 	display: flex;
 	flex-wrap: wrap;
 	gap: var(--margin-xs) var(--margin-sm);
 	align-items: center;
-	margin-top: var(--margin-md);
-	padding: var(--padding-xs) var(--padding-sm);
-	border-radius: var(--border-radius);
-	background: var(--subtle-accent);
+	max-width: calc(100vw - 2 * var(--margin-lg));
+	padding: var(--padding-xs) var(--padding-md);
+	transform: translateX(-50%);
+	border: 1px solid var(--border-color);
+	border-radius: var(--border-radius-lg, var(--border-radius));
+	background: var(--fg-color);
+	box-shadow: var(--shadow-lg, var(--shadow-base));
 	font-size: var(--text-sm);
 }
 
@@ -280,39 +285,34 @@ onMounted(() => {
 	display: grid;
 	grid-template-columns: minmax(0, 1fr);
 	gap: var(--margin-md);
-	margin-top: var(--margin-md);
+	margin-top: var(--margin-sm);
 }
 
-/* Beside each other: the list, the booking and the preview, or with room for it the document, each two with a
-separator between them, which takes the place of a gap. The widths of the columns are set on the element. */
+.bankbote-middle {
+	display: flex;
+	flex-direction: column;
+	gap: var(--margin-sm);
+	min-width: 0;
+}
+
+.bankbote-middle > .bankbote-pane {
+	flex: 0 0 auto;
+}
+
+/* Beside each other: the list and the booking with its preview, and with room for it the document, each two
+with a separator between them, which takes the place of a gap. The widths of the columns are set on the element,
+and the panes end at the foot of the window. */
 @media (min-width: 1280px) {
 	.bankbote-panes {
-		grid-template-columns: 27% 14px minmax(0, 1fr) 14px 30%;
+		grid-template-columns: 32% 14px minmax(0, 1fr);
 		gap: var(--margin-md) 0;
 		align-items: start;
 	}
 
 	.bankbote-panes > .bankbote-pane,
-	.bankbote-right > .bankbote-pane {
-		max-height: calc(100vh - 14rem);
+	.bankbote-panes > .bankbote-middle {
+		max-height: var(--bankbote-pane-height, calc(100vh - 10rem));
 		overflow-y: auto;
-	}
-}
-
-@media (min-width: 1600px) {
-	.bankbote-middle {
-		display: flex;
-		flex-direction: column;
-		gap: var(--margin-md);
-		min-width: 0;
-		max-height: calc(100vh - 14rem);
-		overflow-y: auto;
-	}
-
-	.bankbote-middle > .bankbote-pane {
-		flex: 0 0 auto;
-		max-height: none;
-		overflow: visible;
 	}
 }
 
@@ -327,15 +327,7 @@ separator between them, which takes the place of a gap. The widths of the column
 }
 
 .bankbote-open-document {
-	align-self: stretch;
-	text-align: left;
-}
-
-.bankbote-right {
-	display: flex;
-	flex-direction: column;
-	gap: var(--margin-xs);
-	min-width: 0;
+	align-self: flex-start;
 }
 
 .bankbote-switch {

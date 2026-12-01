@@ -1,8 +1,9 @@
 <template>
 	<section class="bankbote-pane bankbote-document" :class="{ large }" :aria-label="__('Document')">
 		<div class="bankbote-document-head">
-			<h4>{{ __("Document") }}</h4>
-			<span v-if="owner" class="bankbote-muted">
+			<!-- Beside the booking the name of the document says what the pane shows. -->
+			<h4 :class="{ 'sr-only': owner && !large }">{{ __("Document") }}</h4>
+			<span v-if="owner" class="bankbote-muted bankbote-document-owner" :title="`${__(owner.doctype)} ${owner.name}`">
 				<OpenLink :doctype="owner.doctype" :name="owner.name" :text="`${__(owner.doctype)} ${owner.name}`" />
 			</span>
 			<span v-if="owner" class="bankbote-view-toggle" role="group" :aria-label="__('Show the document as')">
@@ -30,8 +31,15 @@
 			</span>
 			<span class="bankbote-document-keys">
 				<span v-if="store.can_zoom_document" class="bankbote-zoom" role="group" :aria-label="__('Zoom the document')">
-					<button type="button" class="btn btn-default btn-xs" @click="store.zoom_document(-25)">
-						<kbd v-if="large" class="bankbote-key">−</kbd> {{ __("Smaller") }}
+					<button
+						type="button"
+						class="btn btn-default btn-xs"
+						:title="__('Smaller')"
+						:aria-label="__('Smaller')"
+						@click="store.zoom_document(-25)"
+					>
+						<template v-if="large"><kbd class="bankbote-key">−</kbd> {{ __("Smaller") }}</template>
+						<template v-else>−</template>
 					</button>
 					<button
 						type="button"
@@ -42,8 +50,15 @@
 					>
 						{{ store.document_zoom }} %<kbd v-if="large" class="bankbote-key">0</kbd>
 					</button>
-					<button type="button" class="btn btn-default btn-xs" @click="store.zoom_document(25)">
-						<kbd v-if="large" class="bankbote-key">+</kbd> {{ __("Larger") }}
+					<button
+						type="button"
+						class="btn btn-default btn-xs"
+						:title="__('Larger')"
+						:aria-label="__('Larger')"
+						@click="store.zoom_document(25)"
+					>
+						<template v-if="large"><kbd class="bankbote-key">+</kbd> {{ __("Larger") }}</template>
+						<template v-else>+</template>
 					</button>
 				</span>
 				<template v-if="!large">
@@ -64,7 +79,7 @@
 
 		<p v-if="document_data" class="bankbote-data-source">
 			<span class="bankbote-chip" :class="{ warning: document_data.source !== 'e_invoice' }">{{ source_chip(document_data) }}</span>
-			<span class="bankbote-muted">{{ source_text(document_data) }}</span>
+			<span class="bankbote-muted bankbote-data-source-text" :title="source_line(document_data).label">{{ source_line(document_data).label }}</span>
 			<button
 				v-if="document_data.file && showing_data && file_index(document_data) >= 0"
 				type="button"
@@ -258,6 +273,11 @@ function differences_text(document_data) {
 	return __("The posted document differs from the e-invoice: {0}.", [parts.join("; ")]);
 }
 
+// The sentence about where the data comes from, also as the tooltip of its line where the line cuts it.
+function source_line(document_data) {
+	return { label: source_text(document_data) };
+}
+
 function size_text(attachment) {
 	const bytes = attachment.size;
 	if (!bytes) return "";
@@ -275,20 +295,48 @@ function size_text(attachment) {
 
 @media (min-width: 1280px) {
 	.bankbote-document {
-		height: calc(100vh - 14rem);
+		height: var(--bankbote-pane-height, calc(100vh - 10rem));
 	}
 }
 
+/* One line beside the document: what it belongs to gives way, from its start, to the controls. */
 .bankbote-document-head {
 	display: flex;
-	flex-wrap: wrap;
 	gap: var(--margin-sm);
-	align-items: baseline;
+	align-items: center;
+	min-width: 0;
 	font-size: var(--text-sm);
+	white-space: nowrap;
 }
 
-.bankbote-document-head h4 {
+.bankbote-document-head > * {
+	flex: none;
+}
+
+.bankbote-document .bankbote-document-head h4 {
 	margin: 0;
+}
+
+.bankbote-document-head > .bankbote-document-owner {
+	display: flex;
+	flex: 0 1 auto;
+	min-width: 2rem;
+}
+
+.bankbote-document-owner .bankbote-open-link {
+	display: inline-flex;
+	min-width: 0;
+}
+
+.bankbote-document-owner .bankbote-open-text {
+	min-width: 0;
+	overflow: hidden;
+	direction: rtl;
+	text-overflow: ellipsis;
+}
+
+.bankbote-document-owner .bankbote-open-icon {
+	flex: none;
 }
 
 .bankbote-files {
@@ -308,13 +356,25 @@ function size_text(attachment) {
 	font-weight: var(--weight-semibold);
 }
 
+/* Where the data comes from is one line: its sentence is cut, the chip and the way to the file stay. */
 .bankbote-data-source {
 	display: flex;
-	flex-wrap: wrap;
-	gap: 2px var(--margin-sm);
+	gap: var(--margin-sm);
 	align-items: center;
 	margin: 0;
 	font-size: var(--text-sm);
+	white-space: nowrap;
+}
+
+.bankbote-data-source > * {
+	flex: none;
+}
+
+.bankbote-data-source > .bankbote-data-source-text {
+	flex: 0 1 auto;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
 }
 
 .bankbote-data-differs {
@@ -336,7 +396,6 @@ function size_text(attachment) {
 
 .bankbote-document-keys {
 	display: flex;
-	flex-wrap: wrap;
 	gap: var(--margin-xs);
 	align-items: center;
 	margin-left: auto;
