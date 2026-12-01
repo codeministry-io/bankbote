@@ -933,6 +933,14 @@ class DocumentPaneTest(TestCase):
 		self.assertIn("@container (max-width: 30rem)", self.sheet)
 
 
+class DocumentFocusTest(TestCase):
+	def test_the_iban_beside_the_large_document_is_one_line(self):
+		view = source("components/DocumentFocus.vue")
+		self.assertIn('<dd class="bankbote-iban">', view)
+		self.assertIn("white-space: nowrap", rule(view, ".bankbote-focus-facts .bankbote-iban"))
+		self.assertIn("grid-template-columns: minmax(14rem, 22rem) minmax(0, 1fr)", rule(view, ".bankbote-focus"))
+
+
 class CaptureLayoutTest(TestCase):
 	def setUp(self):
 		self.view = source("components/CaptureForm.vue")
