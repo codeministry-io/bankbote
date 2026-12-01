@@ -233,10 +233,10 @@ def _cii_party(node: ET.Element) -> PartyData | None:
 				_text(address, "LineTwo"),
 				_text(address, "LineThree"),
 				_joined(_text(address, "PostcodeCode"), _text(address, "CityName")),
-				_text(address, "CountryID"),
 			)
 			if line
 		],
+		country=dd.country(_text(address, "CountryID")),
 		contact_name=_joined(_text(contact, "PersonName"), _text(contact, "DepartmentName")),
 		phone=_text(contact, "TelephoneUniversalCommunication", "CompleteNumber"),
 		email=_text(contact, "EmailURIUniversalCommunication", "URIID"),
@@ -444,10 +444,10 @@ def _ubl_party(node: ET.Element) -> PartyData | None:
 				_text(address, "AdditionalStreetName"),
 				_text(address, "AddressLine", "Line"),
 				_joined(_text(address, "PostalZone"), _text(address, "CityName")),
-				_text(address, "Country", "IdentificationCode"),
 			)
 			if line
 		],
+		country=dd.country(_text(address, "Country", "IdentificationCode")),
 		contact_name=_text(contact, "Name"),
 		phone=_text(contact, "Telephone"),
 		email=_text(contact, "ElectronicMail"),

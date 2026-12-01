@@ -82,3 +82,45 @@ class ChoiceTest(TestCase):
 			),
 			["data", "image", None, None, None],
 		)
+
+
+@skipUnless(NODE, "Node is not installed")
+class WordsTest(TestCase):
+	"""What the sheet shows instead of codes."""
+
+	def test_a_scheme_in_front_of_an_identifier_is_split_off(self):
+		self.assertEqual(
+			run(
+				'[split_scheme("0002: HRB 12345"), split_scheme("HRB 12345"), split_scheme("0088: 4012345000009"), split_scheme("")]'
+			),
+			[
+				{"scheme": "0002", "value": "HRB 12345"},
+				{"scheme": "", "value": "HRB 12345"},
+				{"scheme": "0088", "value": "4012345000009"},
+				{"scheme": "", "value": ""},
+			],
+		)
+
+	def test_a_text_with_a_colon_that_is_no_scheme_stays_whole(self):
+		self.assertEqual(run('split_scheme("Tel: 030 5550100")["scheme"]'), "")
+		self.assertEqual(run('split_scheme("a b: c")["value"]'), "a b: c")
+
+	def test_only_schemes_with_a_known_name_get_a_word(self):
+		self.assertEqual(
+			run('["0088", "0060", "0204", "0002", ""].map(scheme_word)'),
+			["GLN", "DUNS", "Leitweg-ID", "", ""],
+		)
+
+	def test_the_category_shows_only_where_it_is_not_the_standard_rate(self):
+		self.assertEqual(
+			run('["S", "", null, "AE", "Z"].map(shows_category)'), [False, False, False, True, True]
+		)
+
+	def test_the_file_of_the_data_is_found_among_the_files(self):
+		files = '[{ name: "f1" }, { name: "f2" }, { name: "f3" }]'
+		self.assertEqual(
+			run(
+				f'[file_index({files}, "f2"), file_index({files}, "x"), file_index({files}, ""), file_index([], "f1")]'
+			),
+			[1, -1, -1, -1],
+		)

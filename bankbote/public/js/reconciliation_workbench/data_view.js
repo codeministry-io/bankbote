@@ -29,3 +29,28 @@ export function can_switch(owner) {
 export function other_view(view) {
 	return view === DATA ? IMAGE : DATA;
 }
+
+// An identifier the data gives as "scheme: value" ("0088: 4012345000009"): the value is what a person reads, the
+// scheme goes into a tooltip, or into a word when the code list names one.
+export function split_scheme(text) {
+	const found = /^(\d{4}|[A-Z]{2,4}): (.+)$/.exec(String(text || ""));
+	return found ? { scheme: found[1], value: found[2] } : { scheme: "", value: String(text || "") };
+}
+
+// Schemes of the code list of electronic address and identifier schemes (EN 16931 / CEF EAS and ICD) with a name
+// of their own that needs no translation; any other scheme stays a tooltip.
+const SCHEME_WORDS = { "0088": "GLN", "0060": "DUNS", "0204": "Leitweg-ID" };
+
+export function scheme_word(scheme) {
+	return SCHEME_WORDS[scheme] || "";
+}
+
+// The VAT category is shown where it is not the standard rate; for the standard rate it is noise.
+export function shows_category(category) {
+	return Boolean(category) && category !== "S";
+}
+
+// Where the file of the data is among the files of the document, -1 when it is not.
+export function file_index(files, file) {
+	return file ? files.findIndex((attachment) => attachment.name === file) : -1;
+}

@@ -1,5 +1,5 @@
 import { reactive } from "vue";
-import { can_switch, effective_view, other_view, valid_choice } from "./data_view.js";
+import { can_switch, effective_view, file_index, other_view, valid_choice } from "./data_view.js";
 
 const API = "bankbote.reconciliation.api.";
 const PROVIDER = "bankbote.reconciliation.provider_api.";
@@ -451,6 +451,11 @@ const store = reactive({
 	// The person's choice of view, remembered in this browser; it holds for every document that has data.
 	set_document_view(view) {
 		if (!this.can_switch_view || !valid_choice(view)) return false;
+		// Back to the image from an e-invoice's data: the file the data was read from, not the first one.
+		if (view === "image" && this.document_view === "data" && this.document_data) {
+			const at = file_index(this.documents, this.document_data.file);
+			if (at >= 0) this.document_index = at;
+		}
 		this.document_view_choice = view;
 		remember_layout({ document_view: view });
 	},
@@ -462,8 +467,6 @@ const store = reactive({
 
 	// From the data to the file it was read from.
 	show_data_file() {
-		const at = this.documents.findIndex((attachment) => attachment.name === this.document_data.file);
-		if (at >= 0) this.document_index = at;
 		this.set_document_view("image");
 	},
 

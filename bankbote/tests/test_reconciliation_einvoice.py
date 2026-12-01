@@ -61,7 +61,8 @@ class InvoiceTest(TestCase):
 			self.assertEqual((seller["vat_id"], seller["tax_number"]), ("DE123456789", "27/123/45678"))
 			self.assertEqual(seller["legal_id"], "0002: HRB 12345")
 			self.assertEqual(seller["identifiers"], ["SELLER-17"])
-			self.assertEqual(seller["address"], ["Beispielweg 1", "10115 Berlin", "DE"])
+			self.assertEqual(seller["address"], ["Beispielweg 1", "10115 Berlin"])
+			self.assertEqual((seller["country"], seller["country_name"]), ("DE", ""))
 			self.assertEqual(
 				(seller["contact_name"], seller["phone"], seller["email"]),
 				("Erika Beispiel", "+49 30 5550100", "erika@example.com"),
@@ -73,7 +74,8 @@ class InvoiceTest(TestCase):
 			self.assertEqual(
 				(buyer["name"], buyer["trade_name"], buyer["vat_id"]), ("Beispiel Handel AG", "", "")
 			)
-			self.assertEqual(buyer["address"], ["Probestrasse 2", "20095 Hamburg", "DE"])
+			self.assertEqual(buyer["address"], ["Probestrasse 2", "20095 Hamburg"])
+			self.assertEqual(buyer["country"], "DE")
 
 	def test_the_lines_with_the_words_of_their_units(self):
 		for data in self.each():
@@ -107,6 +109,10 @@ class InvoiceTest(TestCase):
 				[("S", "19.00", "900.00", "171.00"), ("S", "7", "100.00", "7.00")],
 			)
 			self.assertEqual(data["vat"][0]["category_word"], "Standard rate")
+			self.assertEqual(
+				(data["lines"][0]["vat_category_word"], data["adjustments"][0]["vat_category_word"]),
+				("Standard rate", "Standard rate"),
+			)
 
 	def test_the_totals(self):
 		for data in self.each():

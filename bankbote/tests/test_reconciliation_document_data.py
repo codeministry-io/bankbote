@@ -92,6 +92,15 @@ class FitTest(TestCase):
 		self.assertEqual((data["type"], data["payment"]["means"]), ("Invoice", "SEPA credit transfer"))
 		self.assertEqual(fitted(type_code="999")["type"], "")
 
+	def test_the_word_of_a_vat_category_is_bankbote_s(self):
+		data = fitted(
+			lines=[{"vat_category": "AE", "vat_category_word": "Spoofed"}],
+			adjustments=[{"vat_category": "Z"}],
+		)
+		assert data is not None
+		self.assertEqual(data["lines"][0]["vat_category_word"], "Reverse charge")
+		self.assertEqual(data["adjustments"][0]["vat_category_word"], "Zero rate")
+
 	def test_what_the_provider_cannot_say_is_dropped(self):
 		data = fitted(
 			source_file="x.pdf",
@@ -159,6 +168,37 @@ class FitTest(TestCase):
 		data = dd.fit({"source": "S" * dd.MAX_LABEL, "lines": lines, "notes": ["n"] * dd.MAX_ROWS})
 		assert data is not None
 		self.assertEqual((len(data["lines"]), len(data["notes"])), (dd.MAX_LINES, dd.MAX_ROWS))
+
+
+class CountryTest(TestCase):
+	def test_a_provider_gives_the_code_and_bankbote_the_name(self):
+		data = dd.fit({"source": "S", "seller": {"name": "A", "country": "lu", "country_name": "Spoofed"}})
+		assert data is not None
+		self.assertEqual((data["seller"]["country"], data["seller"]["country_name"]), ("LU", ""))
+
+	def test_the_codes_of_a_document(self):
+		data = dd.fit({"source": "S", "seller": {"country": "DE"}, "buyer": {"country": " lu "}, "payee": {}})
+		assert data is not None
+		self.assertEqual(dd.country_codes(data), {"DE", "LU"})
+		self.assertEqual(dd.country_codes({"seller": None, "buyer": None, "payee": None}), set())
+
+	def test_the_names_are_filled_in_and_a_code_without_a_name_keeps_none(self):
+		data = dd.fit({"source": "S", "seller": {"country": "DE"}, "buyer": {"country": "ZZ"}})
+		assert data is not None
+		named = dd.with_country_names(data, {"DE": "Deutschland"})
+		self.assertEqual(
+			(named["seller"]["country_name"], named["buyer"]["country_name"]), ("Deutschland", "")
+		)
+		self.assertEqual(data["seller"]["country_name"], "")
+		self.assertEqual(
+			dd.with_country_names({"seller": None, "buyer": None, "payee": None}, {}),
+			{"seller": None, "buyer": None, "payee": None},
+		)
+
+	def test_a_malformed_country_is_refused(self):
+		for wrong in ("D", "DEU", "1E", "D E"):
+			with self.subTest(code=wrong), self.assertRaises(dd.Misfit):
+				dd.fit({"source": "S", "seller": {"country": wrong}})
 
 
 class DescribedTest(TestCase):

@@ -225,6 +225,22 @@ def posted_values(documents: Sequence[Key]) -> dict[Key, tuple[dict, list[dict],
 # ---------------------------------------------------------------------------------------------------------------
 
 
+def country_names(codes: set[str]) -> dict[str, str]:
+	"""The names of the countries with these ISO codes in the language of the person, one query for all of them:
+	a Country is named by its English name and has its code in lower case; the desk translates the name."""
+	if not codes:
+		return {}
+	return {
+		country.code.upper(): frappe._(country.name)
+		for country in frappe.get_all(
+			"Country",
+			filters={"code": ["in", sorted(code.lower() for code in codes)]},
+			fields=["name", "code"],
+		)
+		if country.code
+	}
+
+
 def read(documents: Sequence[Key], files: Mapping[Key, Files]) -> dict[Key, dict]:
 	"""The data of each document that has some, by (doctype, name): from an e-invoice among its files, else from
 	a provider, else from the posted document; the first MAX_DOCUMENTS documents are looked at for the first
@@ -246,4 +262,5 @@ def read(documents: Sequence[Key], files: Mapping[Key, Files]) -> dict[Key, dict
 		data = data or (dd.posted(doctype, *own) if own is not None else None)
 		if data is not None:
 			found[key] = data
-	return found
+	names = country_names(set().union(*(dd.country_codes(data) for data in found.values())))
+	return {key: dd.with_country_names(data, names) for key, data in found.items()}

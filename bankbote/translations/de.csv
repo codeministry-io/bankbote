@@ -694,3 +694,7 @@ week,Woche
 year,Jahr
 {0} if paid until {1},{0} bei Zahlung bis {1}
 {0} if paid within {1} days,{0} bei Zahlung innerhalb von {1} Tagen
+Scheme {0},Schema {0}
+Show all,Alles zeigen
+Show less,Weniger zeigen
+Country code {0},Ländercode {0}

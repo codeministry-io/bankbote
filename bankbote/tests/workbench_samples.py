@@ -306,8 +306,9 @@ def _e_invoice(number: str, gross: str, *, file: str, file_name: str, container:
 				vat_id="DE123456789",
 				tax_number="27/123/45678",
 				legal_id="0002: HRB 12345",
-				identifiers=["SELLER-17"],
-				address=["Beispielweg 1", "10115 Berlin", "DE"],
+				identifiers=["SELLER-17", "0088: 4012345000009"],
+				address=["Beispielweg 1", "10115 Berlin"],
+				country="DE",
 				contact_name="Erika Beispiel",
 				phone="+49 30 5550100",
 				email="erika@example.com",
@@ -315,7 +316,8 @@ def _e_invoice(number: str, gross: str, *, file: str, file_name: str, container:
 			buyer=dd.PartyData(
 				name="Example GmbH",
 				vat_id="DE987654321",
-				address=["Probestrasse 2", "20095 Hamburg", "DE"],
+				address=["Probestrasse 2", "L-1111 Luxembourg"],
+				country="LU",
 			),
 			lines=[
 				dd.LineData(
@@ -341,6 +343,16 @@ def _e_invoice(number: str, gross: str, *, file: str, file_name: str, container:
 					vat_rate="19",
 					adjustments=[dd.AdjustmentData(amount="2.50", reason="Rounded to the minute")],
 				),
+				dd.LineData(
+					position="3",
+					item="Delivery to the branch in Luxembourg",
+					quantity="1",
+					unit="C62",
+					unit_price="0.00",
+					line_net="0.00",
+					vat_category="AE",
+					vat_rate="0",
+				),
 			],
 			adjustments=[
 				dd.AdjustmentData(
@@ -360,7 +372,7 @@ def _e_invoice(number: str, gross: str, *, file: str, file_name: str, container:
 			payment=dd.PaymentData(
 				means_code="58",
 				reference=f"{number} Example",
-				terms="Payable within 14 days without deduction.\nThereafter 30 days net.",
+				terms="Payable within 14 days without deduction.\nThereafter 30 days net.\nLate payment is charged with default interest.\nThe place of performance is Berlin.\nThe law of Germany applies.",
 				due_date="2027-01-19",
 				credit_transfers=[
 					dd.AccountData(
@@ -371,7 +383,12 @@ def _e_invoice(number: str, gross: str, *, file: str, file_name: str, container:
 				],
 				discounts=[dd.DiscountTermData(days="14", percent="2.00", base_amount="595.00")],
 			),
-			notes=["Thank you for your order.", "Goods remain our property until paid in full."],
+			notes=[
+				"Thank you for your order.",
+				"Goods remain our property until paid in full. "
+				+ "Resale is allowed in the ordinary course of business; the claims against the buyers are assigned to us in advance up to the amount of our invoice, and the buyer keeps them only as our agent. "
+				* 2,
+			],
 		)
 	)
 
@@ -484,6 +501,10 @@ def _posted(invoice) -> dict:
 	return dd.posted(invoice.doctype, values, items, taxes)
 
 
+def _named(data: dict) -> dict:
+	return dd.with_country_names(data, {"DE": "Germany", "LU": "Luxembourg"})
+
+
 def _data() -> dict:
 	"""The data the page shows for some of the documents: an e-invoice read from the file the document has, an
 	e-invoice that disagrees with the posted document, a credit note by direct debit, a provider's answer, and the
@@ -498,7 +519,7 @@ def _data() -> dict:
 	}
 	found[("Purchase Invoice", "ACC-PINV-2027-00009")] = _provider_data()
 	found[("Sales Invoice", "RE-2027-0003")] = _direct_debit_invoice()
-	return found
+	return {key: _named(value) for key, value in found.items()}
 
 
 DATA = _data()

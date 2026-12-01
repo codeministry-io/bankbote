@@ -377,3 +377,45 @@ class DataViewTest(TestCase):
 				self.assertEqual(declared_names.count(name), 1, name)
 				self.assertEqual(sorted(set(views.KEYS[name]) - set(declared("VIEW_KEYS")[name])), [], name)
 				self.assertEqual(sorted(set(declared("VIEW_KEYS")[name]) - set(views.KEYS[name])), [], name)
+
+
+class SheetWordsTest(TestCase):
+	"""The sheet speaks in words, keeps long texts readable and never clamps a number."""
+
+	def sheet(self) -> str:
+		return (BUNDLE / "components" / "DocumentSheet.vue").read_text(encoding="utf-8")
+
+	def test_a_country_shows_by_its_name_with_the_code_as_a_tooltip(self):
+		sheet = self.sheet()
+		self.assertIn("data_party.country_name", sheet)
+		self.assertIn("Country code {0}", sheet)
+		self.assertEqual({"country", "country_name"} - set(declared("VIEW_KEYS")["data_party"]), set())
+
+	def test_the_standard_category_is_not_shown_and_the_others_by_their_word(self):
+		sheet = self.sheet()
+		self.assertIn("shows_category(data_line.vat_category)", sheet)
+		self.assertIn("data_line.vat_category_word", sheet)
+		self.assertIn("data_adjustment.vat_category_word", sheet)
+
+	def test_a_scheme_is_never_shown_as_a_bare_code(self):
+		sheet = self.sheet()
+		self.assertIn("split_scheme(", sheet)
+		self.assertIn("scheme_word(", sheet)
+
+	def test_notes_terms_and_descriptions_are_clamped_with_show_all_and_numbers_never(self):
+		sheet = self.sheet()
+		self.assertEqual(sheet.count("<ClampedText"), 3)
+		clamped = (BUNDLE / "components" / "ClampedText.vue").read_text(encoding="utf-8")
+		self.assertIn("-webkit-line-clamp", clamped)
+		self.assertIn(":aria-expanded", clamped)
+		self.assertNotRegex(sheet, r"<ClampedText[^>]*(money|quantity_text|percent)\(")
+
+	def test_the_head_names_the_number_and_the_date_and_a_posted_document_its_outstanding_amount(self):
+		sheet = self.sheet()
+		self.assertIn("bankbote-sheet-date", sheet)
+		self.assertIn('__("Outstanding amount")', sheet)
+		self.assertIn('document_data.source === "posted_document"', sheet)
+
+	def test_the_image_opens_on_the_file_the_data_was_read_from(self):
+		store = (BUNDLE / "store.js").read_text(encoding="utf-8")
+		self.assertIn("file_index(this.documents, this.document_data.file)", store)
