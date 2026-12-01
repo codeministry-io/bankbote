@@ -38,6 +38,7 @@ HEADER_FIELDS = (
 	"outstanding_amount",
 	"discount_amount",
 	"is_return",
+	"conversion_rate",
 )
 PARTY_FIELDS = {
 	SALES_INVOICE: ("customer", "customer_name", "po_no"),
@@ -60,7 +61,7 @@ ITEM_FIELDS = (
 	"rate",
 	"amount",
 )
-TAX_FIELDS = ("parent", "description", "account_head", "rate", "tax_amount", "charge_type")
+TAX_FIELDS = ("parent", "name", "description", "account_head", "rate", "tax_amount", "charge_type")
 
 Key = tuple[str, str]
 Files = Sequence[tuple[str, str, str, int | None]]
@@ -192,8 +193,9 @@ def from_provider(doctype: str, name: str) -> dict | None:
 
 
 def posted_values(documents: Sequence[Key]) -> dict[Key, tuple[dict, list[dict], list[dict]]]:
-	"""The fields, lines and tax rows of the invoices among the documents: three queries per kind of invoice. The
-	documents are the ones the person got through their permissions."""
+	"""The fields, lines and tax rows of the invoices among the documents: four queries per kind of invoice. Each tax
+	row carries what ERPNext computed for it per item (``computed``: rate and taxable amount of its Item Wise Tax
+	Detail rows, in company currency). The documents are the ones the person got through their permissions."""
 	wanted: dict[str, set[str]] = {}
 	for doctype, name in documents:
 		if doctype in TABLES:
@@ -221,9 +223,17 @@ def posted_values(documents: Sequence[Key]) -> dict[Key, tuple[dict, list[dict],
 		if MAX_ROWS in (len(item_rows), len(tax_rows)):
 			# Some document may be cut short, and a table that stops early would pass for the whole.
 			continue
+		computed: dict[str, list[dict]] = {}
+		for detail in frappe.get_all(
+			"Item Wise Tax Detail",
+			filters={"parenttype": doctype, "parent": ["in", ordered]},
+			fields=["tax_row", "rate", "taxable_amount"],
+		):
+			computed.setdefault(detail.pop("tax_row"), []).append(detail)
 		for item in item_rows:
 			items.setdefault(item.pop("parent"), []).append(item)
 		for tax in tax_rows:
+			tax["computed"] = computed.get(tax.pop("name"), [])
 			taxes.setdefault(tax.pop("parent"), []).append(tax)
 		for values in frappe.get_all(
 			doctype,

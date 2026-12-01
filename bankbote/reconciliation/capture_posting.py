@@ -298,6 +298,7 @@ def _prepare(values: dict, documents: object) -> tuple[list[capture.Invoice], di
 		"rows": rows,
 		"item_mode": frozenset(template["name"] for template in templates if template["item_mode"]),
 		"item_rates": {item["name"]: item["rate"] for item in item_templates},
+		"deducting": frozenset(template["name"] for template in templates if template["deducts"]),
 	}
 	for invoice in invoices:
 		for line in invoice.lines:
@@ -441,7 +442,7 @@ def _summary(invoice_id: str, doc) -> dict:
 		"taxes": [
 			{
 				"account": tax.account_head,
-				"rate": _effective_rate(doc, tax),
+				"rate": _computed_rate(doc, tax),
 				"amount": money.text(tax.tax_amount),
 			}
 			for tax in doc.taxes
@@ -449,22 +450,18 @@ def _summary(invoice_id: str, doc) -> dict:
 	}
 
 
-def _effective_rate(doc, tax) -> str:
-	"""The rate a tax account takes on the invoice: the rate of its row, or, where the rate comes from Item Tax
-	Templates, the rate all lines agree on for the account; empty where the lines differ. An account a line's
-	template does not rate counts as no rate for that line."""
-	if money.to_decimal(tax.rate or 0):
-		return money.text(tax.rate)
-	rates = set()
-	for item in doc.items:
-		mapped = frappe.parse_json(item.item_tax_rate or "{}")
-		try:
-			rates.add(money.to_decimal(mapped.get(tax.account_head, 0)))
-		except money.AmountError:
-			# ERPNext writes "N/A" for an account the item's tax template does not rate.
-			continue
-	rates.discard(money.ZERO)
-	return money.text(rates.pop()) if len(rates) == 1 else (money.text(0) if not rates else "")
+def _computed_rate(doc, tax) -> str:
+	"""The rate of a tax row as ERPNext computed it: the rate its item-wise tax details give the row for every item
+	they tax, where the rows of a chart carry rate 0 and the Item Tax Templates the rates; empty where the items
+	differ, and the rate of the row where no item has a detail for it."""
+	rates = {
+		money.to_decimal(detail.rate or 0)
+		for detail in doc.get("item_wise_tax_details") or []
+		if detail.tax_row == tax.name
+	}
+	if not rates:
+		return money.text(tax.rate or 0)
+	return money.text(rates.pop()) if len(rates) == 1 else ""
 
 
 def _create_all(
@@ -489,7 +486,7 @@ def _create_all(
 
 def _problems(invoices: list, docs: list, taxes: dict) -> list[dict]:
 	"""What the invoices ERPNext made say against the documents: a total other than the document's own, no tax
-	where nobody chose a zero rate, a breakdown other than the document's."""
+	where nobody chose a zero rate or where a template owes and deducts it, a breakdown other than the document's."""
 	found = []
 	for index, (invoice, doc) in enumerate(zip(invoices, docs, strict=True)):
 		total = money.to_decimal(doc.grand_total)
@@ -508,10 +505,11 @@ def _problems(invoices: list, docs: list, taxes: dict) -> list[dict]:
 			{"index": index, "sentence": sentence}
 			for sentence in capture.tax_problems(
 				invoice,
-				[tax.tax_amount for tax in doc.taxes],
+				[-tax.tax_amount if tax.add_deduct_tax == "Deduct" else tax.tax_amount for tax in doc.taxes],
 				total,
 				taxes["item_rates"],
 				taxes["item_mode"],
+				taxes["deducting"],
 			)
 		]
 	return found

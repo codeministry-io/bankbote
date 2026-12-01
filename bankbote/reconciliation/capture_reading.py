@@ -190,7 +190,8 @@ def supplier_of_document(data: dict | None) -> str:
 
 
 def last_invoice(company: str, supplier: str) -> dict | None:
-	"""Account, cost center and tax template of the supplier's most recent submitted invoice."""
+	"""Account, cost center and tax template of the supplier's most recent submitted invoice, from its first line,
+	and the Item Tax Template each expense account of its lines posted, the first line of an account counting."""
 	if not supplier:
 		return None
 	found = frappe.get_all(
@@ -207,14 +208,18 @@ def last_invoice(company: str, supplier: str) -> dict | None:
 		filters={"parent": found[0].name, "parenttype": PURCHASE_INVOICE},
 		fields=["expense_account", "cost_center", "item_tax_template"],
 		order_by="idx asc",
-		limit_page_length=1,
+		limit_page_length=capture.MAX_LINES,
 	)
+	posted: dict[str, str] = {}
+	for line in item:
+		posted.setdefault(line.expense_account or "", line.item_tax_template or "")
 	return {
 		"name": found[0].name,
 		"taxes_and_charges": found[0].taxes_and_charges or "",
 		"expense_account": item[0].expense_account if item else "",
 		"cost_center": item[0].cost_center if item else "",
 		"item_tax_template": (item[0].item_tax_template or "") if item else "",
+		"item_tax_templates": posted,
 	}
 
 
@@ -286,8 +291,9 @@ def tax_templates(company: str) -> tuple[list[dict], dict[str, list[dict]], list
 	"""The enabled purchase tax templates of the company with the rate each takes from the net total (None where
 	it takes none that way), their rows, and the Item Tax Templates. A template is ``item_mode`` where its rows
 	carry no rate (every row is on the net total with rate 0, adding or deducting) and an Item Tax Template of the company names one of its tax accounts: the
-	rate then comes from the Item Tax Template of each line. That is read from the data of the company, never
-	from names."""
+	rate then comes from the Item Tax Template of each line. A template ``deducts`` where a row deducts, as one for a
+	reverse charge or an intra-community acquisition adds the input tax and deducts the tax owed. That is read from
+	the data of the company, never from names."""
 	found = frappe.get_all(
 		TEMPLATE, filters={"company": company, "disabled": 0}, pluck="name", order_by="name asc"
 	)
@@ -300,7 +306,14 @@ def tax_templates(company: str) -> tuple[list[dict], dict[str, list[dict]], list
 		item_mode = capture.carries_no_rate(rows[name]) and any(
 			row["account_head"] in named for row in rows[name]
 		)
-		templates.append({"name": name, "rate": rate, "item_mode": item_mode})
+		templates.append(
+			{
+				"name": name,
+				"rate": rate,
+				"item_mode": item_mode,
+				"deducts": capture.has_deduction(rows[name]),
+			}
+		)
 	return templates, rows, items
 
 

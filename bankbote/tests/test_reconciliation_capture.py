@@ -891,5 +891,8 @@ class ReverseChargeProblemsTest(TestCase):
 		self.assertEqual(found["params"], {"computed": "0.00", "expected": "5.00"})
 		self.assertEqual(self.problems(reverse_invoice("19 %", gross=""), ["38.00", "-38.00"]), [])
 
+	def test_a_document_without_a_breakdown_is_compared_by_its_total_only(self):
+		self.assertEqual(self.problems(an_invoice("19 %"), ["19.00", "0.00"], "119.00"), [])
+
 	def test_a_template_that_only_adds_keeps_a_zero_rate_chosen_on_purpose(self):
 		self.assertEqual(self.problems(an_invoice("0 %", gross=None), ["0.00"]), [])

@@ -40,6 +40,8 @@ ITEM_TAX_TEMPLATE_MISSING = "item_tax_template_missing"
 ITEM_TAX_TEMPLATE_NOT_OFFERED = "item_tax_template_not_offered"
 ITEM_TEMPLATE_FOR_RATE_MISSING = "item_template_for_rate_missing"
 TAX_IS_ZERO = "tax_is_zero"
+REVERSE_CHARGE_ZERO_RATE = "reverse_charge_zero_rate"
+REVERSE_CHARGE_WITHOUT_TAX = "reverse_charge_without_tax"
 TAX_BREAKDOWN_DIFFERS = "tax_breakdown_differs"
 SUPPLIER_DIFFERS = "supplier_differs"
 FILES_DIFFER = "files_differ"
@@ -91,6 +93,16 @@ TEMPLATES = {
 	TAX_IS_ZERO: (
 		"The invoice would carry no tax, because no rate was chosen. Choose the Item Tax Template that carries the "
 		"rate (a zero rate on purpose is a template of rate 0), or a tax template without tax rows."
+	),
+	REVERSE_CHARGE_ZERO_RATE: (
+		"Line {position} has the tax rate 0, but {template} adds the input tax and deducts the tax owed: the "
+		"company owes the tax of an intra-community acquisition or a reverse charge itself, so no tax would be booked. "
+		"Choose the German rate of the supply, 19 % or 7 %, not the 0 % the document prints."
+	),
+	REVERSE_CHARGE_WITHOUT_TAX: (
+		"{template} adds the input tax and deducts the tax owed, but the invoice would book 0.00 for both. Choose for "
+		"each line the German rate of the supply, 19 % or 7 %, with an Item Tax Template that rates the accounts of "
+		"the template."
 	),
 	TAX_BREAKDOWN_DIFFERS: (
 		"The tax of the invoice, {computed}, is not the tax of the document's own breakdown, {expected}. Check "

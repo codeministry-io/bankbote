@@ -167,6 +167,10 @@ def pick_template(
 	return "", ""
 
 
+def _deducting_names(templates: Sequence[Mapping]) -> set[str]:
+	return {template["name"] for template in templates if template.get("deducts")}
+
+
 def pick_item_template(
 	rate: Decimal | None, last_invoice: Mapping | None, item_templates: Sequence[Mapping]
 ) -> tuple[str, str]:
@@ -179,6 +183,26 @@ def pick_item_template(
 	last = (last_invoice or {}).get("item_tax_template") or ""
 	if last in {item["name"] for item in item_templates}:
 		return last, names.FROM_LAST_INVOICE
+	return "", ""
+
+
+def pick_pair_item_template(
+	template: str, account: str, last_invoice: Mapping | None, item_templates: Sequence[Mapping]
+) -> tuple[str, str]:
+	"""The Item Tax Template for a line of a tax template that adds the input tax and deducts the tax owed (a
+	reverse charge or an intra-community acquisition): its rate is the German rate of the supply, which the
+	document does not print, so it is what the supplier's last invoice posted on the line's account under the same
+	template, never a rate of 0 and never the rate the document prints; else none, for the person to choose."""
+	last = last_invoice or {}
+	if not template or last.get("taxes_and_charges") != template:
+		return "", ""
+	posted = last.get("item_tax_templates")
+	if posted is None:
+		posted = {last.get("expense_account") or "": last.get("item_tax_template") or ""}
+	chosen = posted.get(account) or ""
+	rates = {item["name"]: item.get("rate") for item in item_templates}
+	if chosen in rates and rates[chosen] != 0:
+		return chosen, names.FROM_LAST_INVOICE
 	return "", ""
 
 
@@ -230,8 +254,9 @@ def prefill(
 	``row`` holds ``amount`` (the open amount, a Decimal), ``supplier`` ... as the reading found them in
 	``suppliers`` ("row" and "e_invoice": a Supplier or ""); ``document`` holds ``id``, ``title``, ``files``,
 	``data`` (the data of the e-invoice or None) and ``notes``. ``templates`` are the tax templates of the company
-	(``name``, ``rate``, and ``item_mode`` where the rows carry no rate and Item Tax Templates do),
-	``item_templates`` the Item Tax Templates of the company (``name``, ``rate``)."""
+	(``name``, ``rate``, ``item_mode`` where the rows carry no rate and Item Tax Templates do, and ``deducts`` where
+	a row deducts), ``item_templates`` the Item Tax Templates of the company (``name``, ``rate``). ``last_invoice``
+	may name the Item Tax Template of each expense account its lines posted (``item_tax_templates``)."""
 	data = document.get("data")
 	last_invoice = last_invoice or {}
 	notes = list(document.get("notes") or [])
@@ -245,6 +270,7 @@ def prefill(
 		supplier = value(from_document, names.FROM_E_INVOICE)
 	account = value(last_invoice.get("expense_account") or "", names.FROM_LAST_INVOICE)
 	item_mode = _item_mode_names(templates)
+	deducting = _deducting_names(templates)
 	missing_rate = ""
 	if data:
 		payment = data.get("payment") or {}
@@ -252,7 +278,11 @@ def prefill(
 		for rate, net in _einvoice_groups(data):
 			template, origin = pick_template(rate, last_invoice, templates)
 			item_template = value("", "")
-			if template in item_mode:
+			if template in deducting and template in item_mode:
+				item_template = value(
+					*pick_pair_item_template(template, account["value"], last_invoice, item_templates)
+				)
+			elif template in item_mode:
 				item_template = value(*pick_item_template(rate, last_invoice, item_templates))
 				if not item_template["value"] and rate is not None:
 					missing_rate = missing_rate or f"{rate:f}"
@@ -274,7 +304,11 @@ def prefill(
 	else:
 		template, origin = pick_template(None, last_invoice, templates)
 		item_template = value("", "")
-		if template in item_mode:
+		if template in deducting and template in item_mode:
+			item_template = value(
+				*pick_pair_item_template(template, account["value"], last_invoice, item_templates)
+			)
+		elif template in item_mode:
 			item_template = value(*pick_item_template(None, last_invoice, item_templates))
 		lines = [
 			_line(
@@ -498,30 +532,55 @@ def tax_problems(
 	gross: object,
 	item_rates: Mapping[str, Decimal],
 	item_mode: Collection[str],
+	deducting: Collection[str] = (),
 ) -> list[dict]:
-	"""What the tax ERPNext computed says against the form, for one invoice: a tax of nothing where tax rows
-	exist and nobody chose a zero rate (an Item Tax Template of rate 0, or a template without tax rows), and a
-	breakdown that is not the document's own. ``item_rates`` are the rates of the Item Tax Templates by name."""
+	"""What the tax ERPNext computed says against the form, for one invoice. ``tax_amounts`` are the amounts of its
+	tax rows, negative where a row deducts; ``item_rates`` the rates of the Item Tax Templates by name; ``deducting``
+	the tax templates that add the input tax and deduct the tax owed.
+
+	Under such a template the tax is owed and deducted at the German rate of the supply: a line with an Item Tax
+	Template of rate 0, or a pair that computes nothing, books an acquisition or a reverse charge without its tax, so
+	both stop the invoice. Otherwise a tax of nothing where tax rows exist and nobody chose a zero rate (an Item Tax
+	Template of rate 0, or a template without tax rows) stops it. Where the invoice totals what the document says, its
+	tax must be the document's own breakdown: per rate, or under a template that adds and deducts, the tax of the pair
+	together, which the document prints as none."""
 	amounts = [money.to_decimal(amount) for amount in tax_amounts]
+	paired = [
+		(position, line)
+		for position, line in enumerate(invoice.lines, start=1)
+		if line.tax_template in deducting
+	]
+	zero = [
+		sentence(names.REVERSE_CHARGE_ZERO_RATE, position=str(position), template=line.tax_template)
+		for position, line in paired
+		if line.tax_template in item_mode and item_rates.get(line.item_tax_template) == 0
+	]
+	if zero:
+		return zero
+	if paired and not any(amounts):
+		return [sentence(names.REVERSE_CHARGE_WITHOUT_TAX, template=paired[0][1].tax_template)]
 	chosen = [line.item_tax_template for line in invoice.lines if line.tax_template in item_mode]
 	explicit_zero = bool(chosen) and all(item_rates.get(name) == 0 for name in chosen)
 	if amounts and not any(amounts) and not explicit_zero:
 		return [sentence(names.TAX_IS_ZERO)]
-	if (
-		invoice.expected_taxes
-		and invoice.expected_gross is not None
-		and money.to_decimal(gross) == invoice.expected_gross
-	):
+	if invoice.expected_gross is None or money.to_decimal(gross) != invoice.expected_gross:
+		return []
+	if paired:
+		computed, expected = [sum(amounts, money.ZERO)], [sum(invoice.expected_taxes, money.ZERO)]
+	elif invoice.expected_taxes:
 		computed = sorted(amount for amount in amounts if amount)
-		if computed != sorted(invoice.expected_taxes):
-			return [
-				sentence(
-					names.TAX_BREAKDOWN_DIFFERS,
-					computed=", ".join(money.text(amount) for amount in computed) or money.text(0),
-					expected=", ".join(money.text(amount) for amount in sorted(invoice.expected_taxes)),
-				)
-			]
-	return []
+		expected = sorted(invoice.expected_taxes)
+	else:
+		return []
+	if computed == expected:
+		return []
+	return [
+		sentence(
+			names.TAX_BREAKDOWN_DIFFERS,
+			computed=", ".join(money.text(amount) for amount in computed) or money.text(0),
+			expected=", ".join(money.text(amount) for amount in expected),
+		)
+	]
 
 
 def difference(total: object, open_amount: object) -> dict | None:
