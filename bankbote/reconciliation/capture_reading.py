@@ -285,7 +285,7 @@ def item_tax_templates(company: str) -> list[dict]:
 def tax_templates(company: str) -> tuple[list[dict], dict[str, list[dict]], list[dict]]:
 	"""The enabled purchase tax templates of the company with the rate each takes from the net total (None where
 	it takes none that way), their rows, and the Item Tax Templates. A template is ``item_mode`` where its rows
-	carry no rate (every rate is 0) and an Item Tax Template of the company names one of its tax accounts: the
+	carry no rate (every row is on the net total with rate 0, adding or deducting) and an Item Tax Template of the company names one of its tax accounts: the
 	rate then comes from the Item Tax Template of each line. That is read from the data of the company, never
 	from names."""
 	found = frappe.get_all(
@@ -297,7 +297,9 @@ def tax_templates(company: str) -> tuple[list[dict], dict[str, list[dict]], list
 	templates = []
 	for name in found:
 		rate = capture.template_rate(rows[name])
-		item_mode = rate == 0 and any(row["account_head"] in named for row in rows[name])
+		item_mode = capture.carries_no_rate(rows[name]) and any(
+			row["account_head"] in named for row in rows[name]
+		)
 		templates.append({"name": name, "rate": rate, "item_mode": item_mode})
 	return templates, rows, items
 

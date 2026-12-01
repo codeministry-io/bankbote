@@ -734,3 +734,20 @@ class ItemModePlanTest(TestCase):
 					{"Domestic"},
 				)
 				self.assertEqual(plan.problem["code"], names.ITEM_MODE_ONE_TEMPLATE)
+
+
+class CarriesNoRateTest(TestCase):
+	def test_rows_on_the_net_total_without_a_rate_carry_none_adding_or_deducting(self):
+		zero = ACCOUNT_19 | {"rate": 0}
+		self.assertTrue(capture.carries_no_rate([zero, ACCOUNT_7 | {"rate": 0.0}]))
+		self.assertTrue(capture.carries_no_rate([zero, zero | {"add_deduct_tax": "Deduct"}]))
+
+	def test_a_rate_a_row_of_another_kind_or_no_row_is_not_that(self):
+		self.assertFalse(capture.carries_no_rate([]))
+		self.assertFalse(capture.carries_no_rate([ACCOUNT_19]))
+		self.assertFalse(capture.carries_no_rate([ACCOUNT_19 | {"rate": 0, "charge_type": "Actual"}]))
+		self.assertFalse(capture.carries_no_rate([ACCOUNT_19 | {"rate": None}]))
+
+	def test_whether_a_template_deducts(self):
+		self.assertTrue(capture.has_deduction([ACCOUNT_19, ACCOUNT_7 | {"add_deduct_tax": "Deduct"}]))
+		self.assertFalse(capture.has_deduction([ACCOUNT_19]))

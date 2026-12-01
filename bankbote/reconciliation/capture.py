@@ -414,6 +414,19 @@ def template_rate(rows: Sequence[Mapping]) -> Decimal | None:
 	return None if None in rates else sum(rates, money.ZERO)
 
 
+def carries_no_rate(rows: Sequence[Mapping]) -> bool:
+	"""Whether the rows of a tax template are all calculated on the net total with the rate 0, adding or deducting:
+	the template names tax accounts and leaves the rates to the Item Tax Templates of the lines (a reverse charge
+	adds the input tax and deducts the tax owed, so it has both kinds of row)."""
+	return bool(rows) and all(
+		row.get("charge_type") == ON_NET_TOTAL and _decimal(row.get("rate")) == 0 for row in rows
+	)
+
+
+def has_deduction(rows: Sequence[Mapping]) -> bool:
+	return any(not _adds(row) for row in rows)
+
+
 def _adds(row: Mapping) -> bool:
 	return (row.get("add_deduct_tax") or ADD) == ADD
 

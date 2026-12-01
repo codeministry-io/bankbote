@@ -340,9 +340,11 @@ def _tax_rows(invoice: capture.Invoice, plan: capture.TaxPlan, cost_center: str)
 	full = {template: capturing.template_rows_in_full(template) for template in plan.templates}
 	if not plan.actual:
 		rows = list(full[plan.templates[0]]) if plan.templates else []
+		# A template that deducts (a reverse charge) adds and deducts the same tax: the amount is the net one.
+		flagged = not capture.has_deduction(rows)
 		for row in rows:
 			row["cost_center"] = row.get("cost_center") or cost_center
-			if invoice.tax_included and row.get("charge_type") == "On Net Total":
+			if invoice.tax_included and flagged and row.get("charge_type") == "On Net Total":
 				row["included_in_print_rate"] = 1
 		return rows
 	rows = []
