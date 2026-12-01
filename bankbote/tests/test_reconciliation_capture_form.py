@@ -357,6 +357,93 @@ class DropTest(TestCase):
 		self.assertEqual(run("capture_drop.js", "dropped_files({})"), [])
 
 
+# The desk's number helpers for a person whose number format is German, as Frappe defines them for "#.###,##".
+GERMAN_DESK = r"""
+const __ = (text) => text;
+const get_number_format = () => "#.###,##";
+const strip_number_groups = (text) => text.replace(/\./g, "").replace(/,/g, ".");
+const format_number = (number, format, decimals) => {
+	const [whole, fraction] = Math.abs(number).toFixed(decimals).split(".");
+	const grouped = whole.replace(/\B(?=(\d{3})+(?!\d))/g, ".");
+	return `${number < 0 ? "-" : ""}${grouped}${fraction ? `,${fraction}` : ""}`;
+};
+"""
+
+
+def german(script: str):
+	"""A JavaScript expression of format.js, run with the desk's number helpers of a German desk."""
+	source = re.sub(r"^export ", "", (BUNDLE / "format.js").read_text(encoding="utf-8"), flags=re.MULTILINE)
+	code = GERMAN_DESK + source + f"\nconsole.log(JSON.stringify({script}));"
+	done = subprocess.run([NODE, "-e", code], capture_output=True, text=True, check=True, timeout=30)  # noqa: S603
+	return json.loads(done.stdout)
+
+
+@skipUnless(NODE, "Node is not installed")
+class AmountInputTest(TestCase):
+	"""An amount of the form is shown and typed in the person's number format and kept as the exact decimal text
+	the server reads."""
+
+	def test_an_amount_is_shown_in_the_persons_number_format_with_its_decimal_places(self):
+		self.assertEqual(
+			german('["9.46", "1234.5", "1234567.89", "0.005", "12", ""].map((text) => amount_input_text(text, "EUR"))'),
+			["9,46", "1.234,5", "1.234.567,89", "0,005", "12", ""],
+		)
+
+	def test_a_text_that_is_no_amount_is_shown_as_it_was_typed(self):
+		self.assertEqual(german('amount_input_text("12,3x", "EUR")'), "12,3x")
+
+	def test_a_typed_amount_becomes_the_exact_decimal_text_the_server_reads(self):
+		self.assertEqual(
+			german('["9,46", "1.234,56", " 12 ", "0,005", "-3,5", ""].map((text) => canonical_amount(text, "EUR"))'),
+			["9.46", "1234.56", "12", "0.005", "-3.5", ""],
+		)
+
+	def test_a_typed_text_that_is_no_amount_stays_as_it_is_so_the_form_names_it_missing(self):
+		self.assertEqual(german('["12,3x", "abc", "1,2,3"].map((text) => canonical_amount(text, "EUR"))'), ["12,3x", "abc", "1,2,3"])
+
+	def test_what_is_shown_reads_back_as_the_same_amount(self):
+		self.assertEqual(
+			german('["9.46", "1234.50", "0.005", "100"].map((text) => canonical_amount(amount_input_text(text, "EUR"), "EUR"))'),
+			["9.46", "1234.50", "0.005", "100"],
+		)
+
+	def test_the_line_amount_of_the_form_goes_through_both(self):
+		view = (BUNDLE / "components" / "CaptureForm.vue").read_text(encoding="utf-8")
+		self.assertIn(':model-value="amount_input_text(capture_line.amount.value, currency)"', view)
+		self.assertIn("edit_line(index, 'amount', canonical_amount(text, currency))", view)
+
+
+@skipUnless(NODE, "Node is not installed")
+class RateOptionsTest(TestCase):
+	"""The select of a line's tax rate names the rate whole; the template's name is added only where two templates
+	have the same rate."""
+
+	def options(self, templates) -> list:
+		return run("form_rules.js", f"rate_options({js(templates)}, (rate) => `${{rate}} %`)")
+
+	def test_each_rate_is_named_by_its_rate_alone(self):
+		self.assertEqual(
+			self.options([{"name": "19 % - EX", "rate": "19"}, {"name": "7 % - EX", "rate": "7"}]),
+			[{"label": "19 %", "value": "19 % - EX"}, {"label": "7 %", "value": "7 % - EX"}],
+		)
+
+	def test_two_templates_of_one_rate_are_told_apart_by_their_names(self):
+		self.assertEqual(
+			self.options(
+				[{"name": "19 % - EX", "rate": "19"}, {"name": "EU 19 % - EX", "rate": "19.00"}, {"name": "0 % - EX", "rate": "0"}]
+			),
+			[
+				{"label": "19 % · 19 % - EX", "value": "19 % - EX"},
+				{"label": "19.00 % · EU 19 % - EX", "value": "EU 19 % - EX"},
+				{"label": "0 %", "value": "0 % - EX"},
+			],
+		)
+
+	def test_the_form_offers_these_options(self):
+		view = (BUNDLE / "components" / "CaptureForm.vue").read_text(encoding="utf-8")
+		self.assertIn("rate_options(capture_form.item_templates, percent)", view)
+
+
 class NamesTest(TestCase):
 	"""The names of the page and the server are in one place each and say the same."""
 

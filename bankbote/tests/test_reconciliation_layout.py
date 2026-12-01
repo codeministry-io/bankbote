@@ -873,6 +873,15 @@ class HeaderTest(TestCase):
 			control,
 		)
 
+	def test_the_dates_say_what_they_limit_in_the_same_row(self):
+		"""A filled date shows no placeholder, so the pair carries a short label beside it, not above it."""
+		dates = self.template[self.template.index('<span class="bankbote-dates"') :]
+		dates = dates[: dates.index("</span>\n\t\t\t<DeskControl")]
+		self.assertIn('<span class="bankbote-label bankbote-dates-label">{{ __("Bank date") }}</span>', dates)
+		self.assertLess(dates.index("bankbote-dates-label"), dates.index("from_date"))
+		self.assertIn("align-items: center", rule(self.view, ".bankbote-dates"))
+		self.assertIn("white-space: nowrap", rule(self.view, ".bankbote-dates-label"))
+
 	def test_the_transit_account_stands_at_the_end_of_the_row_of_filters(self):
 		filters = self.template[self.template.index('<div class="bankbote-filters">') :]
 		filters = filters[: filters.index('<div v-if="notices.length"')]
@@ -952,6 +961,11 @@ class CaptureLayoutTest(TestCase):
 		self.assertEqual(narrow, ["description amount remove", "account account .", "template rate ."])
 		self.assertIn("container-type: inline-size", rule(self.view, ".bankbote-capture-lines"))
 		self.assertIn("@container (min-width: 34rem)", self.view)
+
+	def test_the_rate_takes_the_room_of_its_rate_and_the_account_more_than_the_template(self):
+		wide = self.view[self.view.index("@container (min-width: 34rem)") :]
+		columns = rule(wide, ".bankbote-capture-line")
+		self.assertIn("grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) minmax(6.5rem, 0.5fr) 1.5rem", columns)
 
 	def test_where_a_value_came_from_is_one_muted_line(self):
 		origin = rule(self.view, ".bankbote-origin")
