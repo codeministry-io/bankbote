@@ -28,15 +28,17 @@ export function plain_amount(text, separator) {
 
 // The values of a row that can be copied, in the order the lines of the whole row have; each has the key the
 // controls ask for, its label, the value that is copied and the text of its line. `label(key, field)` gives the
-// translated label of a key or of a field of the structured bank data. What the site does not have is not offered.
-export function row_entries(row, label, separator) {
+// translated label of a key or of a field of the structured bank data; `formats` holds the desk's `separator`
+// of decimals and its `date(iso)`, the date in the format the person has set. What the site does not have is not
+// offered.
+export function row_entries(row, label, formats) {
 	const entries = [];
 	const add = (key, value, text, field) => {
 		if (value) entries.push({ key, label: label(key, field), value, text: text || value });
 	};
 	add("bank_transaction", row.name);
-	add("date", row.date);
-	const amount = row.amount ? plain_amount(row.amount, separator) : "";
+	add("date", row.date ? formats.date(row.date) : "");
+	const amount = row.amount ? plain_amount(row.amount, formats.separator) : "";
 	add("amount", amount, `${row.direction === "out" ? "-" : ""}${amount} ${row.currency || ""}`.trim());
 	add("counterparty", given(row.counterparty));
 	const iban = given(row.iban);

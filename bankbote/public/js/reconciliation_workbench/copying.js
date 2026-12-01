@@ -2,6 +2,7 @@
 // confirmation. The rules are in copy.js and clipboard.js.
 import { COPIED, copy_text } from "./clipboard.js";
 import { entry_of, row_entries, row_text } from "./copy.js";
+import { date_text } from "./format.js";
 
 function label(key, field) {
 	if (field) return __(field.label);
@@ -24,7 +25,7 @@ function decimal_separator() {
 }
 
 export function entries_of(row) {
-	return row_entries(row, label, decimal_separator());
+	return row_entries(row, label, { separator: decimal_separator(), date: date_text });
 }
 
 export function entry(row, key) {
