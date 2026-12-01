@@ -24,6 +24,13 @@ TABLE = {
 		},
 		{"brand": "paketfix", "name": "Paketfix", "category": "delivery", "names": ["Paketfix"]},
 		{"brand": "kaffeeeck", "name": "Kaffeeeck", "category": None, "names": ["Kaffeeeck", "Cafe Eck"]},
+		{
+			"brand": "datenpunkt",
+			"name": "Datenpunkt",
+			"category": None,
+			"names": ["DP24", "Datenpunkt 24 Bank"],
+		},
+		{"brand": "einsundeins", "name": "Eins & Eins", "category": None, "names": ["1&1", "1&1 Telekom"]},
 		{"brand": "zahlfix", "name": "Zahlfix", "category": "payment_service", "names": ["Zahlfix"]},
 		{"brand": "zahlpay", "name": "Zahlpay", "category": "payment_service", "names": ["Zahlpay"]},
 		{"brand": "twinone", "name": "Twin One", "category": None, "names": ["Twin Shop"]},
@@ -129,6 +136,110 @@ class MatchTest(TestCase):
 			CATEGORIES,
 		)
 		self.assertEqual(brands.match("Paketfix", table).brand, "paketfix")
+
+
+class DeclaredTokenTest(TestCase):
+	"""A name that an entry declares with digits or an ampersand matches exactly as declared; the digit words of a
+	text stay dropped for every other name."""
+
+	def found(self, text: str) -> str | None:
+		return getattr(brands.match(text, aliases()), "brand", None)
+
+	def test_the_brand_is_found_in_typical_row_texts(self):
+		for text in (
+			"DP24",
+			"dp24 gmbh",
+			"KARTENZAHLUNG DP24 SAGT DANKE 4711",
+			"Datenpunkt 24 Bank AG",
+			"SEPA-Lastschrift DP24 Musterstadt",
+			"1&1 Telekom GmbH",
+			"1&1",
+			"Mandat 1&1 Internet SE, Montabaur",
+		):
+			with self.subTest(text=text):
+				self.assertIn(self.found(text), {"datenpunkt", "einsundeins"})
+		self.assertEqual(self.found("Kartenzahlung DP24 4711"), "datenpunkt")
+		self.assertEqual(self.found("1&1 Telekom GmbH"), "einsundeins")
+
+	def test_the_brand_is_not_found_inside_a_longer_word_or_number(self):
+		for text in (
+			"RE2026DP24001",
+			"DP2400",
+			"XDP24",
+			"DP245",
+			"Referenz 0DP24",
+			"11&1",
+			"1&11",
+			"A1&1B",
+			"1&1x",
+		):
+			with self.subTest(text=text):
+				self.assertIsNone(self.found(text))
+
+	def test_the_brand_is_not_found_inside_an_iban_a_card_number_or_an_amount(self):
+		for text in (
+			"DE02 1203 0000 0000 2020 51",
+			"DE89370400440532013000",
+			"DE02DP2400000000202051",
+			"NL91ABNA0417164300",
+			"IBAN DE12 5001 0517 0648 4898 90",
+			"Betrag 1.126,50 EUR",
+			"Rechnung 11 und 1",
+			"1 1",
+			"11",
+			"Nr. 24 DP",
+			"Zahlung 24,00",
+			"4111 1111 1111 1111",
+		):
+			with self.subTest(text=text):
+				self.assertIsNone(self.found(text))
+
+	def test_the_words_of_a_text_with_digits_are_still_dropped_for_every_other_name(self):
+		self.assertEqual(brands.match("Examplemarkt 4711 Filiale 03", aliases()).brand, "examplemarkt")
+		self.assertEqual(brands.normalise("DP24 Examplemarkt 4711"), ("examplemarkt",))
+
+	def test_a_declared_name_and_an_ordinary_one_compete_by_length(self):
+		self.assertEqual(self.found("1&1 Telekom"), "einsundeins")
+		self.assertEqual(self.found("1&1 Examplemarkt Nord"), "examplemarkt-nord")
+
+	def test_the_literal_words_of_a_text(self):
+		self.assertEqual(
+			brands.literal_words("KARTENZAHLUNG N26 Bank // 1&1 Telekom, Café-24"),
+			("kartenzahlung", "n26", "bank", "1&1", "telekom", "cafe", "24"),
+		)
+		self.assertEqual(brands.literal_words("***"), ())
+
+	def test_the_entry_keeps_both_kinds_of_names_apart(self):
+		(alias,) = brands.parse(
+			{
+				"aliases": [
+					{
+						"brand": "datenpunkt",
+						"name": "Datenpunkt",
+						"category": None,
+						"names": ["Datenpunkt", "DP24", "Datenpunkt 24 Bank", "dp24"],
+					}
+				]
+			},
+			CATEGORIES,
+		)
+		self.assertEqual(alias.names, (("datenpunkt",), ("datenpunkt", "bank")))
+		self.assertEqual(alias.literals, (("dp24",),))
+		self.assertEqual(alias.all_names, alias.names + alias.literals)
+
+	def test_a_declared_name_has_at_most_four_words_like_any_other(self):
+		with self.assertRaises(ValueError):
+			brands.parse(
+				{"aliases": [{"brand": "a", "name": "A", "category": None, "names": ["a b c d dp24"]}]},
+				CATEGORIES,
+			)
+
+	def test_a_pure_number_is_still_no_name(self):
+		for name in ("24", "1 1", "2026"):
+			with self.subTest(name=name), self.assertRaises(ValueError):
+				brands.parse(
+					{"aliases": [{"brand": "a", "name": "A", "category": None, "names": [name]}]}, CATEGORIES
+				)
 
 
 class ParseTest(TestCase):
@@ -300,10 +411,10 @@ class ShippedTableTest(TestCase):
 
 	def test_no_name_is_a_common_word_or_too_short_to_be_specific(self):
 		for alias in shipped():
-			for name in alias.names:
+			for name in alias.all_names:
 				with self.subTest(brand=alias.brand, name=name):
 					if len(name) == 1:
-						self.assertGreaterEqual(len(name[0]), 3)
+						self.assertGreaterEqual(len(name[0]), 2 if name in alias.literals else 3)
 						self.assertNotIn(name[0], COMMON_WORDS)
 					self.assertTrue(any(len(word) > 1 for word in name))
 
@@ -311,10 +422,13 @@ class ShippedTableTest(TestCase):
 		"""A name such as "X1 Bank" would turn into "bank"."""
 		data = json.loads(brands.DATA_FILE.read_text(encoding="utf-8"))
 		terminal = {"sagt", "danke"}
+		table = {alias.brand: alias for alias in shipped()}
 		for entry in data["aliases"]:
+			kept = {word for name in table[entry["brand"]].all_names for word in name}
 			for name in entry["names"]:
 				with self.subTest(brand=entry["brand"], name=name):
-					lost = set(brands.fold_words(name)) - set(brands.normalise(name)) - terminal
+					words = set(brands.literal_words(name)) - terminal
+					lost = {word for word in words - kept if not word.isdigit()}
 					self.assertEqual(lost, set())
 
 	def test_no_name_of_a_brand_lies_inside_the_name_of_another_unless_declared(self):
@@ -323,8 +437,8 @@ class ShippedTableTest(TestCase):
 			for other in table:
 				if one.brand == other.brand or other.brand in one.overlaps or one.brand in other.overlaps:
 					continue
-				for name in one.names:
-					for longer in other.names:
+				for name in one.all_names:
+					for longer in other.all_names:
 						with self.subTest(brand=one.brand, other=other.brand, name=name):
 							self.assertNotIn(" ".join(name), " ".join(longer))
 
@@ -336,13 +450,13 @@ class ShippedTableTest(TestCase):
 					self.assertTrue(
 						any(
 							" ".join(name) in " ".join(longer)
-							for name in table[other].names
-							for longer in alias.names
+							for name in table[other].all_names
+							for longer in alias.all_names
 						)
 						or any(
 							" ".join(name) in " ".join(longer)
-							for name in alias.names
-							for longer in table[other].names
+							for name in alias.all_names
+							for longer in table[other].all_names
 						)
 					)
 
@@ -361,6 +475,17 @@ class ShippedTableTest(TestCase):
 			"Volksbank Musterstadt eG": "volksbank",
 			"DM DROGERIE MARKT SAGT DANKE": "dm",
 			"Amazon Web Services EMEA SARL": "aws",
+			"KARTENZAHLUNG N26 BANK 4711": "n26",
+			"N26 Bank GmbH": "n26",
+			"CHECK24 Vergleichsportal GmbH": "check24",
+			"CHECK24.de 4711": "check24",
+			"1&1 Telecom GmbH": "1und1",
+			"1&1 Internet SE": "1und1",
+			"o2 Germany GmbH & Co. OHG": "telefonica",
+			"Telefónica Germany GmbH & Co. OHG": "telefonica",
+			"1Password AgileBits": "1password",
+			"DIGISTORE24 Inc.": "digistore24",
+			"H&M Hennes & Mauritz": "hm",
 		}
 		for text, brand in cases.items():
 			with self.subTest(text=text):
@@ -375,6 +500,11 @@ class ShippedTableTest(TestCase):
 			"Gehalt Dezember",
 			"Finanzamt Musterstadt Umsatzsteuer",
 			"Stadtwerke Musterstadt",
+			"RE2026N26001 Beratung",
+			"DE02 1203 0000 0000 2020 51",
+			"DE89370400440532013000 Miete",
+			"Rechnung 11 und 1 Check 24 Stunden",
+			"Zahlung 1.226,50 EUR",
 		):
 			with self.subTest(text=text):
 				self.assertIsNone(brands.match(text, table))
