@@ -91,6 +91,7 @@ def file_content(file: str) -> bytes | None:
 			if document.is_folder or document.is_remote_file:
 				return None
 			path = document.get_full_path()
+		# nosemgrep: frappe-security-file-traversal -- the path is the one File.get_full_path gave, which refuses any outside the files directories
 		with open(path, "rb") as stream:
 			return stream.read(einvoice.MAX_BYTES + 1)
 	except Exception:
