@@ -873,6 +873,16 @@ class HeaderTest(TestCase):
 			control,
 		)
 
+	def test_the_dates_say_what_they_limit_in_the_same_row(self):
+		"""A filled date shows no placeholder, so the pair carries a short label beside it, not above it."""
+		dates = self.template[self.template.index('<span class="bankbote-dates"') :]
+		dates = dates[: dates.index("</span>\n\t\t\t<DeskControl")]
+		self.assertIn('<span class="bankbote-label bankbote-dates-label">{{ __("Bank date") }}</span>', dates)
+		self.assertLess(dates.index("bankbote-dates-label"), dates.index("from_date"))
+		label = rule(self.view, ".bankbote-dates-label")
+		self.assertIn("white-space: nowrap", label)
+		self.assertIn("line-height: 28px", label)
+
 	def test_the_transit_account_stands_at_the_end_of_the_row_of_filters(self):
 		filters = self.template[self.template.index('<div class="bankbote-filters">') :]
 		filters = filters[: filters.index('<div v-if="notices.length"')]
@@ -923,6 +933,16 @@ class DocumentPaneTest(TestCase):
 		self.assertIn("@container (max-width: 30rem)", self.sheet)
 
 
+class DocumentFocusTest(TestCase):
+	def test_the_iban_beside_the_large_document_is_one_line(self):
+		view = source("components/DocumentFocus.vue")
+		self.assertIn('<dd class="bankbote-iban">', view)
+		self.assertIn("white-space: nowrap", rule(view, ".bankbote-focus-facts .bankbote-iban"))
+		self.assertIn(
+			"grid-template-columns: minmax(14rem, 22rem) minmax(0, 1fr)", rule(view, ".bankbote-focus")
+		)
+
+
 class CaptureLayoutTest(TestCase):
 	def setUp(self):
 		self.view = source("components/CaptureForm.vue")
@@ -952,6 +972,13 @@ class CaptureLayoutTest(TestCase):
 		self.assertEqual(narrow, ["description amount remove", "account account .", "template rate ."])
 		self.assertIn("container-type: inline-size", rule(self.view, ".bankbote-capture-lines"))
 		self.assertIn("@container (min-width: 34rem)", self.view)
+
+	def test_the_rate_takes_the_room_of_its_rate_and_the_account_more_than_the_template(self):
+		wide = self.view[self.view.index("@container (min-width: 34rem)") :]
+		columns = wide[wide.index(".bankbote-capture-line {") : wide.index("}")]
+		self.assertIn(
+			"grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) minmax(6.5rem, 0.5fr) 1.5rem", columns
+		)
 
 	def test_where_a_value_came_from_is_one_muted_line(self):
 		origin = rule(self.view, ".bankbote-origin")

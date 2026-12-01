@@ -102,8 +102,8 @@
 							class="bankbote-capture-amount"
 							:class="{ prefilled: capture_line.amount.origin }"
 							:df="{ fieldtype: 'Data', fieldname: 'amount', placeholder: __('Amount') }"
-							:model-value="capture_line.amount.value"
-							@update:model-value="(text) => edit_line(index, 'amount', text)"
+							:model-value="amount_input_text(capture_line.amount.value, currency)"
+							@update:model-value="(text) => edit_line(index, 'amount', canonical_amount(text, currency))"
 						/>
 						<button
 							type="button"
@@ -325,8 +325,8 @@
 import { computed, nextTick, onMounted, ref, watch } from "vue";
 import { useStore } from "../store.js";
 import { NAMES, origin_label } from "../capture_names.js";
-import { add_line, edit_field, edit_line as edit_line_of, full_form_route, missing, remove_line, set_tax_included, signature, takes_item_rate } from "../form_rules.js";
-import { add_amounts, date_text, fact_text, is_zero, money, percent, sentence_text, shortened } from "../format.js";
+import { add_line, edit_field, edit_line as edit_line_of, full_form_route, missing, rate_options, remove_line, set_tax_included, signature, takes_item_rate } from "../form_rules.js";
+import { add_amounts, amount_input_text, canonical_amount, date_text, fact_text, is_zero, money, percent, sentence_text, shortened } from "../format.js";
 import BrandIcon from "./BrandIcon.vue";
 import CopyRowButton from "./CopyRowButton.vue";
 import DeskControl from "./DeskControl.vue";
@@ -429,14 +429,9 @@ const template_df = computed(() => ({
 	get_query: () => ({ filters: { company: store.company, disabled: 0 } }),
 }));
 
-// The rates the company's Item Tax Templates carry, to choose from for a line whose tax template takes its rates from them.
+// The rates the company's Item Tax Templates carry, named by the rate, to choose from for a line whose tax template takes its rates from them.
 function item_template_df(capture_form) {
-	const options = [{ label: __("Tax rate"), value: "" }].concat(
-		capture_form.item_templates.map((capture_item_template) => ({
-			label: `${percent(capture_item_template.rate)} · ${capture_item_template.name}`,
-			value: capture_item_template.name,
-		}))
-	);
+	const options = [{ label: __("Tax rate"), value: "" }].concat(rate_options(capture_form.item_templates, percent));
 	return { fieldtype: "Select", fieldname: "item_tax_template", placeholder: __("Tax rate"), options };
 }
 
@@ -714,7 +709,7 @@ row. */
 
 @container (min-width: 34rem) {
 	.bankbote-capture-line {
-		grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(6.5rem, 0.6fr) 1.5rem;
+		grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) minmax(6.5rem, 0.5fr) 1.5rem;
 		grid-template-areas:
 			"description description amount remove"
 			"account template template .";

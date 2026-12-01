@@ -19,6 +19,7 @@
 				<OpenLink v-if="account" class="bankbote-account-open" doctype="Bank Account" :name="account.name" />
 			</div>
 			<span class="bankbote-dates">
+				<span class="bankbote-label bankbote-dates-label">{{ __("Bank date") }}</span>
 				<DeskControl
 					class="bankbote-datefield"
 					:df="{ fieldtype: 'Date', placeholder: __('First bank date'), fieldname: 'from_date' }"
@@ -98,8 +99,8 @@ defineExpose({ focus_search: () => search.value?.focus() });
 	gap: var(--margin-xs);
 }
 
-/* The filters stay one row in a window of 1280 pixels: each field gives way down to what its value needs, and
-the search takes what is left. */
+/* The filters stay one row in a window of 1280 pixels: the row wraps by the bases of the fields, so they are small,
+and each field grows from there; the search takes what is left. */
 .bankbote-filters {
 	display: flex;
 	flex-wrap: wrap;
@@ -118,14 +119,14 @@ the search takes what is left. */
 }
 
 .bankbote-company-field {
-	flex: 1 1 9rem;
+	flex: 1 1 8rem;
 	min-width: 7rem;
 	max-width: 14rem;
 }
 
 .bankbote-account-field {
 	display: flex;
-	flex: 1 1 11rem;
+	flex: 1 1 10rem;
 	gap: var(--margin-xs);
 	align-items: center;
 	min-width: 9rem;
@@ -152,13 +153,20 @@ the search takes what is left. */
 	line-height: 28px;
 }
 
+/* A filled date shows no placeholder: the pair says what it limits beside it, in the same row. */
+.bankbote-dates-label {
+	font-size: var(--text-sm);
+	line-height: 28px;
+	white-space: nowrap;
+}
+
 .bankbote-datefield {
 	width: 6.25rem;
 }
 
 .bankbote-search {
-	flex: 2 1 9rem;
-	min-width: 8rem;
+	flex: 2 1 7rem;
+	min-width: 7rem;
 	max-width: 24rem;
 }
 
