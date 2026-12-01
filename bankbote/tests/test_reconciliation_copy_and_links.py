@@ -386,7 +386,7 @@ class ControlsTest(TestCase):
 		facts = self.component("RowFacts.vue")
 		for key in ("counterparty", "iban", "amount", "date", "description", "reference", "bank_account"):
 			with self.subTest(key=key):
-				self.assertRegex(facts, rf'<CopyButton[^>]*entry\("{key}"\)')
+				self.assertRegex(facts, rf"<CopyButton[^>]*entry\(['\"]{key}['\"]\)")
 		self.assertIn("transaction_id", facts)
 		self.assertIn("REFERENCE_FIELDS", facts + source("copy.js"))
 		self.assertIn("<CopyRowButton", facts)
