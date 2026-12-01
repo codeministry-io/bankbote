@@ -144,7 +144,7 @@ export const VIEW_KEYS = {
 		"adjustments",
 	],
 	data_vat: ["category", "category_word", "rate", "taxable_amount", "tax_amount", "exemption_reason", "exemption_code", "description"],
-	data_totals: ["lines_net", "allowances", "charges", "net", "vat", "gross", "prepaid", "rounding", "due"],
+	data_totals: ["lines_net", "allowances", "charges", "net", "vat", "gross", "prepaid", "rounding", "due", "line_allowances", "line_charges"],
 	data_account: ["iban", "account", "bic", "holder", "bank"],
 	data_debit: ["mandate", "creditor_id", "debited_account"],
 	data_discount: ["days", "percent", "base_amount", "amount", "until"],

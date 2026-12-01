@@ -3,8 +3,10 @@ document, the differences from an e-invoice and the order in which the sources c
 
 import copy
 import dataclasses
+import re
 from datetime import date
 from decimal import Decimal
+from pathlib import Path
 from unittest import TestCase
 
 from bankbote.reconciliation import document_data as dd
@@ -468,3 +470,207 @@ class ChooseTest(TestCase):
 		self.assertIs(dd.choose(None, provider, posted), provider)
 		self.assertIs(dd.choose(None, None, posted), posted)
 		self.assertIsNone(dd.choose(None, None, None))
+
+
+def sheet(lines: list[dd.LineData], **totals: str) -> dict:
+	"""The data of an invented e-invoice with the given lines, as the page receives it."""
+	return dd.finish(
+		dd.DocumentData(
+			source=dd.E_INVOICE,
+			currency="EUR",
+			lines=lines,
+			totals=dd.TotalsData(net="100.00", **totals),
+		)
+	)
+
+
+def line(**changes: object) -> dd.LineData:
+	values = {"item": "Widget", "quantity": "1", "unit_price": "5.00", "line_net": "0.00"}
+	return dd.LineData(**{**values, **changes})
+
+
+class LineAdjustmentTest(TestCase):
+	def test_a_line_allowance_gets_its_percentage_from_price_and_quantity(self):
+		data = sheet([line(adjustments=[dd.AdjustmentData(amount="5.00", reason="Rabatt")])])
+		(adjustment,) = data["lines"][0]["adjustments"]
+		self.assertEqual((adjustment["amount"], adjustment["percent"]), ("5.00", "100"))
+		self.assertEqual((adjustment["base_amount"], adjustment["reason"]), ("5.00", "Rabatt"))
+
+	def test_the_base_is_the_price_times_the_quantity_for_the_quantity_the_price_is_for(self):
+		priced = line(
+			quantity="250",
+			unit_price="10.00",
+			price_base_quantity="100",
+			adjustments=[dd.AdjustmentData(amount="2.50")],
+		)
+		(adjustment,) = sheet([priced])["lines"][0]["adjustments"]
+		self.assertEqual((adjustment["base_amount"], adjustment["percent"]), ("25.00", "10"))
+
+	def test_the_base_the_document_gives_is_used_before_price_and_quantity(self):
+		given = dd.AdjustmentData(amount="25.00", base_amount="200.00")
+		(adjustment,) = sheet([line(adjustments=[given])])["lines"][0]["adjustments"]
+		self.assertEqual((adjustment["base_amount"], adjustment["percent"]), ("200.00", "12.5"))
+
+	def test_a_percentage_the_document_gives_is_kept(self):
+		given = dd.AdjustmentData(amount="5.00", percent="7")
+		(adjustment,) = sheet([line(adjustments=[given])])["lines"][0]["adjustments"]
+		self.assertEqual((adjustment["base_amount"], adjustment["percent"]), ("", "7"))
+
+	def test_a_charge_gets_its_percentage_too(self):
+		given = dd.AdjustmentData(charge=True, amount="1.50")
+		(adjustment,) = sheet([line(unit_price="30.00", adjustments=[given])])["lines"][0]["adjustments"]
+		self.assertEqual((adjustment["charge"], adjustment["percent"]), (True, "5"))
+
+	def test_a_percentage_that_is_not_exact_is_left_out(self):
+		given = dd.AdjustmentData(amount="1.00")
+		(adjustment,) = sheet([line(unit_price="3.00", adjustments=[given])])["lines"][0]["adjustments"]
+		self.assertEqual((adjustment["percent"], adjustment["base_amount"]), ("", ""))
+
+	def test_a_price_for_no_quantity_has_no_percentage(self):
+		given = dd.AdjustmentData(amount="1.00")
+		priced = line(price_base_quantity="0", adjustments=[given])
+		(adjustment,) = sheet([priced])["lines"][0]["adjustments"]
+		self.assertEqual(adjustment["percent"], "")
+
+	def test_a_line_without_a_price_has_no_percentage(self):
+		given = dd.AdjustmentData(amount="1.00")
+		(adjustment,) = sheet([line(unit_price="", adjustments=[given])])["lines"][0]["adjustments"]
+		self.assertEqual(adjustment["percent"], "")
+
+	def test_the_totals_say_how_much_of_the_net_amount_is_line_discounts_and_line_charges(self):
+		lines = [
+			line(
+				adjustments=[dd.AdjustmentData(amount="5.00"), dd.AdjustmentData(charge=True, amount="1.25")]
+			),
+			line(adjustments=[dd.AdjustmentData(amount="0.75")]),
+		]
+		totals = sheet(lines)["totals"]
+		self.assertEqual((totals["line_allowances"], totals["line_charges"]), ("5.75", "1.25"))
+		self.assertEqual(totals["net"], "100.00")
+
+	def test_the_allowances_of_the_document_are_not_part_of_the_line_sums(self):
+		data = dd.finish(
+			dd.DocumentData(
+				lines=[line()],
+				adjustments=[dd.AdjustmentData(amount="10.00")],
+				totals=dd.TotalsData(allowances="10.00"),
+			)
+		)
+		self.assertEqual((data["totals"]["line_allowances"], data["totals"]["line_charges"]), ("", ""))
+		self.assertEqual(data["totals"]["allowances"], "10.00")
+
+	def test_a_provider_cannot_set_the_sums(self):
+		data = fitted(totals={"net": "190", "line_allowances": "99"})
+		assert data is not None
+		self.assertEqual(data["totals"]["line_allowances"], "")
+
+	def test_a_document_without_an_adjustment_is_as_before(self):
+		data = sheet([line(line_net="5.00")])
+		self.assertEqual(data["lines"][0]["adjustments"], [])
+		self.assertEqual((data["totals"]["line_allowances"], data["totals"]["line_charges"]), ("", ""))
+		plain = dataclasses.asdict(line(line_net="5.00"))
+		self.assertEqual(data["lines"][0], plain | {"unit_word": "", "vat_category_word": ""})
+
+	def test_no_totals_no_sums(self):
+		data = dd.finish(dd.DocumentData(lines=[line(adjustments=[dd.AdjustmentData(amount="5.00")])]))
+		self.assertIsNone(data["totals"])
+
+
+DISCOUNTED_ITEMS = [
+	{
+		"idx": 1,
+		"item_name": "Widget",
+		"qty": 2.0,
+		"uom": "Nos",
+		"price_list_rate": 10.0,
+		"discount_percentage": 10.0,
+		"discount_amount": 1.0,
+		"rate": 9.0,
+		"amount": 18.0,
+	},
+	{
+		"idx": 2,
+		"item_name": "Gadget",
+		"qty": 1,
+		"uom": "Nos",
+		"rate": 4.5,
+		"amount": 4.5,
+		"discount_amount": 0.5,
+	},
+	{
+		"idx": 3,
+		"item_name": "Plain",
+		"qty": 1,
+		"uom": "Nos",
+		"rate": 3.0,
+		"amount": 3.0,
+		"discount_amount": 0.0,
+	},
+	{
+		"idx": 4,
+		"item_name": "Listed",
+		"qty": 4,
+		"uom": "Nos",
+		"price_list_rate": 2.5,
+		"rate": 2.0,
+		"amount": 8.0,
+	},
+]
+
+
+class PostedItemDiscountTest(TestCase):
+	def lines(self) -> list[dict]:
+		data = dd.posted("Sales Invoice", invoice(), DISCOUNTED_ITEMS, [])
+		assert data is not None
+		return data["lines"]
+
+	def test_the_list_price_is_the_unit_price_and_the_discount_is_the_line_s_own_adjustment(self):
+		first = self.lines()[0]
+		self.assertEqual((first["unit_price"], first["line_net"]), ("10.00", "18.00"))
+		(adjustment,) = first["adjustments"]
+		self.assertEqual(
+			(adjustment["charge"], adjustment["amount"], adjustment["percent"], adjustment["base_amount"]),
+			(False, "2.00", "10", "20.00"),
+		)
+
+	def test_without_a_list_price_it_is_the_rate_plus_the_discount(self):
+		second = self.lines()[1]
+		self.assertEqual((second["unit_price"], second["line_net"]), ("5.00", "4.50"))
+		(adjustment,) = second["adjustments"]
+		self.assertEqual((adjustment["amount"], adjustment["percent"]), ("0.50", "10"))
+
+	def test_a_list_price_above_the_rate_is_a_discount_even_without_a_discount_amount(self):
+		fourth = self.lines()[3]
+		(adjustment,) = fourth["adjustments"]
+		self.assertEqual(
+			(fourth["unit_price"], adjustment["amount"], adjustment["percent"]), ("2.50", "2.00", "20")
+		)
+
+	def test_an_item_without_a_discount_is_as_before(self):
+		third = self.lines()[2]
+		self.assertEqual((third["unit_price"], third["adjustments"]), ("3.00", []))
+
+	def test_the_totals_sum_the_item_discounts(self):
+		data = dd.posted("Sales Invoice", invoice(), DISCOUNTED_ITEMS, [])
+		assert data is not None
+		self.assertEqual(data["totals"]["line_allowances"], "4.50")
+		self.assertEqual(data["totals"]["line_charges"], "")
+
+	def test_the_discount_of_the_whole_document_stays_its_own_row(self):
+		data = dd.posted("Sales Invoice", invoice(discount_amount=25.0), DISCOUNTED_ITEMS, [])
+		assert data is not None
+		self.assertEqual([item["amount"] for item in data["adjustments"]], ["25.00"])
+		self.assertEqual(data["totals"]["line_allowances"], "4.50")
+
+
+class ItemFieldsTest(TestCase):
+	def test_the_items_of_a_posted_document_are_read_with_their_discounts(self):
+		"""document_sources imports Frappe, so its source is read as it is."""
+		source = (Path(__file__).resolve().parents[1] / "reconciliation" / "document_sources.py").read_text(
+			encoding="utf-8"
+		)
+		fields = re.search(r"^ITEM_FIELDS = \((.*?)^\)", source, re.MULTILINE | re.DOTALL)
+		assert fields
+		for name in ("price_list_rate", "discount_percentage", "discount_amount"):
+			with self.subTest(field=name):
+				self.assertIn(f'"{name}"', fields[1])

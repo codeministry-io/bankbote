@@ -14,6 +14,8 @@ import typing
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import date
+from decimal import Decimal
+from fractions import Fraction
 
 from bankbote.reconciliation import money
 from bankbote.reconciliation.facts import PURCHASE_INVOICE, SALES_INVOICE, group_iban, normalise_iban
@@ -191,6 +193,8 @@ class TotalsData:
 	prepaid: str = field(default="", metadata={"kind": "amount"})
 	rounding: str = field(default="", metadata={"kind": "amount"})
 	due: str = field(default="", metadata={"kind": "amount"})
+	line_allowances: str = field(default="", metadata={"kind": "derived"})
+	line_charges: str = field(default="", metadata={"kind": "derived"})
 
 
 @dataclass(frozen=True)
@@ -323,8 +327,63 @@ def _adjustment_word(item: AdjustmentData) -> AdjustmentData:
 	return dataclasses.replace(item, vat_category_word=CATEGORY_WORDS.get(item.vat_category, ""))
 
 
+# A percentage is shown when it is exact to this many places; a third is not a percentage anyone can check.
+_PERCENT_PLACES = 4
+_BASE_PLACES = 6
+
+
+def _exact(value: Fraction, places: int) -> Decimal | None:
+	"""The fraction as a decimal when it has at most ``places`` decimal places, else None."""
+	scaled = value * 10**places
+	if scaled.denominator != 1:
+		return None
+	return Decimal(scaled.numerator) / Decimal(10**places)
+
+
+def _line_base(line: LineData) -> Fraction | None:
+	"""What the line comes to before its allowances and charges: the unit price times the quantity, for the
+	quantity the price is for."""
+	if not line.unit_price or not line.quantity:
+		return None
+	price_for = (
+		Fraction(money.to_decimal(line.price_base_quantity)) if line.price_base_quantity else Fraction(1)
+	)
+	if not price_for:
+		return None
+	return Fraction(money.to_decimal(line.unit_price)) * Fraction(money.to_decimal(line.quantity)) / price_for
+
+
+def _with_percent(line: LineData, item: AdjustmentData) -> AdjustmentData:
+	"""A line adjustment with its percentage of the base, when the document gives none and it comes out exact:
+	the base is the one the document gives, else the price times the quantity."""
+	if item.percent or not item.amount:
+		return item
+	given = Fraction(money.to_decimal(item.base_amount)) if item.base_amount else None
+	base = given if given is not None else _line_base(line)
+	if not base:
+		return item
+	share = _exact(Fraction(money.to_decimal(item.amount)) * 100 / base, _PERCENT_PLACES)
+	if share is None or share <= 0:
+		return item
+	exact_base = _exact(base, _BASE_PLACES)
+	return dataclasses.replace(
+		item,
+		percent=f"{share.normalize():f}",
+		base_amount=item.base_amount or (money.text(exact_base) if exact_base is not None else ""),
+	)
+
+
+def _line_sum(lines: Sequence[LineData], *, charge: bool) -> str:
+	amounts = [
+		item.amount for line in lines for item in line.adjustments if item.charge is charge and item.amount
+	]
+	return money.text(money.total(amounts)) if amounts else ""
+
+
 def _words(data: DocumentData) -> DocumentData:
-	"""The words of the codes Bankbote knows, which the page translates."""
+	"""The words of the codes Bankbote knows, which the page translates, and what follows from the lines: the
+	percentage of a line adjustment and the sum of the line allowances and charges, which the net amount
+	already includes."""
 	payment = data.payment
 	if payment is not None:
 		payment = dataclasses.replace(payment, means=MEANS_WORDS.get(payment.means_code, ""))
@@ -336,7 +395,7 @@ def _words(data: DocumentData) -> DocumentData:
 				line,
 				unit_word=UNIT_WORDS.get(line.unit, ""),
 				vat_category_word=CATEGORY_WORDS.get(line.vat_category, ""),
-				adjustments=[_adjustment_word(item) for item in line.adjustments],
+				adjustments=[_adjustment_word(_with_percent(line, item)) for item in line.adjustments],
 			)
 			for line in data.lines
 		],
@@ -345,6 +404,13 @@ def _words(data: DocumentData) -> DocumentData:
 			dataclasses.replace(row, category_word=CATEGORY_WORDS.get(row.category, "")) for row in data.vat
 		],
 		payment=payment,
+		totals=None
+		if data.totals is None
+		else dataclasses.replace(
+			data.totals,
+			line_allowances=_line_sum(data.lines, charge=False),
+			line_charges=_line_sum(data.lines, charge=True),
+		),
 	)
 
 
@@ -510,14 +576,38 @@ def _nonzero(values: Mapping, key: str) -> str:
 	return money.text(values[key]) if _present(values, key) and money.to_decimal(values[key]) else ""
 
 
+def _item_discount(item: Mapping) -> tuple[str, AdjustmentData | None]:
+	"""The list price of an item and its discount for the whole line. ERPNext keeps the discount per unit on the
+	price list rate; where it has no list price, the list price is the rate plus the discount."""
+	rate = money.to_decimal(item["rate"]) if _present(item, "rate") else money.ZERO
+	listed = money.to_decimal(item["price_list_rate"]) if _present(item, "price_list_rate") else money.ZERO
+	per_unit = money.to_decimal(item["discount_amount"]) if _present(item, "discount_amount") else money.ZERO
+	if not per_unit and listed > rate:
+		per_unit = listed - rate
+	if not per_unit or not _present(item, "qty"):
+		return _amount(item, "rate"), None
+	price = listed if listed and listed - per_unit == rate else rate + per_unit
+	quantity = money.to_decimal(item["qty"])
+	percent = (
+		money.to_decimal(item["discount_percentage"]) if _present(item, "discount_percentage") else money.ZERO
+	)
+	return money.text(price), AdjustmentData(
+		amount=money.text(per_unit * quantity),
+		base_amount=money.text(price * quantity),
+		percent=f"{percent.normalize():f}" if percent and per_unit == listed * percent / 100 else "",
+	)
+
+
 def _line(item: Mapping) -> LineData:
+	price, discount = _item_discount(item)
 	return LineData(
 		position=str(item.get("idx") or ""),
 		item=str(item.get("item_name") or item.get("item_code") or ""),
 		quantity=f"{money.to_decimal(item['qty']).normalize():f}" if _present(item, "qty") else "",
 		unit=str(item.get("uom") or ""),
-		unit_price=_amount(item, "rate"),
+		unit_price=price,
 		line_net=_amount(item, "amount"),
+		adjustments=[discount] if discount else [],
 	)
 
 
