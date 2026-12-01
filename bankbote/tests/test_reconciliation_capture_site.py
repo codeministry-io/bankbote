@@ -809,6 +809,13 @@ class ItemRateTest(CaptureCase):
 			pluck="name",
 		):
 			frappe.db.set_value("Purchase Taxes and Charges Template", template, "disabled", 1)
+		# And only the rates of this test, since two templates with one rate are no choice for the form.
+		for template in frappe.get_all(
+			"Item Tax Template",
+			filters={"company": COMPANY, "name": ["not in", list(self.item_templates.values())]},
+			pluck="name",
+		):
+			frappe.db.set_value("Item Tax Template", template, "disabled", 1)
 		row, document = self.row_and_form(-1178.0, xml_on())
 		form = document["form"]
 		self.assertEqual(
