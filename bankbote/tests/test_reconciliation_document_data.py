@@ -570,50 +570,51 @@ class LineAdjustmentTest(TestCase):
 		self.assertIsNone(data["totals"])
 
 
-class PostedItemDiscountTest(TestCase):
-	ITEMS = [
-		{
-			"idx": 1,
-			"item_name": "Widget",
-			"qty": 2.0,
-			"uom": "Nos",
-			"price_list_rate": 10.0,
-			"discount_percentage": 10.0,
-			"discount_amount": 1.0,
-			"rate": 9.0,
-			"amount": 18.0,
-		},
-		{
-			"idx": 2,
-			"item_name": "Gadget",
-			"qty": 1,
-			"uom": "Nos",
-			"rate": 4.5,
-			"amount": 4.5,
-			"discount_amount": 0.5,
-		},
-		{
-			"idx": 3,
-			"item_name": "Plain",
-			"qty": 1,
-			"uom": "Nos",
-			"rate": 3.0,
-			"amount": 3.0,
-			"discount_amount": 0.0,
-		},
-		{
-			"idx": 4,
-			"item_name": "Listed",
-			"qty": 4,
-			"uom": "Nos",
-			"price_list_rate": 2.5,
-			"rate": 2.0,
-			"amount": 8.0,
-		},
-	]
+DISCOUNTED_ITEMS = [
+	{
+		"idx": 1,
+		"item_name": "Widget",
+		"qty": 2.0,
+		"uom": "Nos",
+		"price_list_rate": 10.0,
+		"discount_percentage": 10.0,
+		"discount_amount": 1.0,
+		"rate": 9.0,
+		"amount": 18.0,
+	},
+	{
+		"idx": 2,
+		"item_name": "Gadget",
+		"qty": 1,
+		"uom": "Nos",
+		"rate": 4.5,
+		"amount": 4.5,
+		"discount_amount": 0.5,
+	},
+	{
+		"idx": 3,
+		"item_name": "Plain",
+		"qty": 1,
+		"uom": "Nos",
+		"rate": 3.0,
+		"amount": 3.0,
+		"discount_amount": 0.0,
+	},
+	{
+		"idx": 4,
+		"item_name": "Listed",
+		"qty": 4,
+		"uom": "Nos",
+		"price_list_rate": 2.5,
+		"rate": 2.0,
+		"amount": 8.0,
+	},
+]
 
+
+class PostedItemDiscountTest(TestCase):
 	def lines(self) -> list[dict]:
-		data = dd.posted("Sales Invoice", invoice(), self.ITEMS, [])
+		data = dd.posted("Sales Invoice", invoice(), DISCOUNTED_ITEMS, [])
 		assert data is not None
 		return data["lines"]
 
@@ -644,13 +645,13 @@ class PostedItemDiscountTest(TestCase):
 		self.assertEqual((third["unit_price"], third["adjustments"]), ("3.00", []))
 
 	def test_the_totals_sum_the_item_discounts(self):
-		data = dd.posted("Sales Invoice", invoice(), self.ITEMS, [])
+		data = dd.posted("Sales Invoice", invoice(), DISCOUNTED_ITEMS, [])
 		assert data is not None
 		self.assertEqual(data["totals"]["line_allowances"], "4.50")
 		self.assertEqual(data["totals"]["line_charges"], "")
 
 	def test_the_discount_of_the_whole_document_stays_its_own_row(self):
-		data = dd.posted("Sales Invoice", invoice(discount_amount=25.0), self.ITEMS, [])
+		data = dd.posted("Sales Invoice", invoice(discount_amount=25.0), DISCOUNTED_ITEMS, [])
 		assert data is not None
 		self.assertEqual([item["amount"] for item in data["adjustments"]], ["25.00"])
 		self.assertEqual(data["totals"]["line_allowances"], "4.50")
