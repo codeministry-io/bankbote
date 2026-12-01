@@ -24,7 +24,7 @@ def source(name: str) -> str:
 
 def plain(name: str) -> str:
 	"""A module's source without its imports and exports, so that several run in one scope."""
-	text = re.sub(r"^import .*$", "", source(name), flags=re.MULTILINE)
+	text = re.sub(r"^import [^;]*;$", "", source(name), flags=re.MULTILINE)
 	return re.sub(r"^export ", "", text, flags=re.MULTILINE)
 
 
@@ -53,8 +53,15 @@ store.focused_candidate = "V-1";
 
 
 def run_store(script: str):
-	code = STORE_GLOBALS + plain("data_view.js") + plain("zoom.js") + plain("store.js") + OPEN_PDF
-	return node(code + f"\nconsole.log(JSON.stringify({script}));")
+	code = (
+		STORE_GLOBALS
+		+ plain("data_view.js")
+		+ plain("form_rules.js")
+		+ plain("zoom.js")
+		+ plain("store.js")
+		+ OPEN_PDF
+	)
+	return node(code + f"\nconsole.log(JSON.stringify(({script})));")
 
 
 @skipUnless(NODE, "Node is not installed")
@@ -149,7 +156,7 @@ const $ = (element) => ({
 $.fn = {};
 const document = { activeElement: null };
 const __ = (text) => text;
-const frappe = { ui: { keys: { add_shortcut: () => undefined, get_key: (event) => event.key, show_keyboard_shortcut_dialog: () => calls.push("table") } } };
+const frappe = { ui: { keys: { add_shortcut: () => undefined, get_key: (event) => `key-${event.key}`, show_keyboard_shortcut_dialog: () => calls.push("table") } } };
 const window = { cur_dialog: null };
 const page = { wrapper: { is: () => true } };
 let zooming = true;

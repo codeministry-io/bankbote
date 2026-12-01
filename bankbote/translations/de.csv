@@ -535,6 +535,7 @@ Bank date,Bankdatum
 Candidate in view,Kandidat im Blick
 Choose it to see the voucher with its debit and credit lines.,"Ihn wählen, um den Beleg mit seinen Soll- und Habenzeilen zu sehen."
 Confirm and post,Bestätigen und buchen
+Back to 100 %,Zurück auf 100 %
 Counterparty,Gegenseite
 "Document, large","Dokument, groß"
 Large,Groß
@@ -548,7 +549,9 @@ Show or hide the checks of a proposal,Prüfungen eines Vorschlags zeigen oder ve
 Show the document large ({0} files),Dokument groß zeigen ({0} Dateien)
 "Show the document large beside the facts of the row, or return",Dokument groß neben den Angaben der Zeile zeigen oder zurück
 Smaller,Kleiner
+"The keys act on the page. After a click into the document, click beside it to use them again.","Die Tasten wirken auf die Seite. Nach einem Klick in das Dokument neben das Dokument klicken, um sie wieder zu nutzen."
 Width of the document,Breite des Dokuments
+Zoom the document,Dokument vergrößern oder verkleinern
 for {0},zu {0}
 {0} checks passed,{0} Prüfungen bestanden
 "{0} checks passed, {1} against","{0} Prüfungen bestanden, {1} dagegen"

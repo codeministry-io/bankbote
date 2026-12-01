@@ -27,19 +27,29 @@
 				<kbd class="bankbote-key" :title="__('Show the document as its data or as its image')">m</kbd>
 			</span>
 			<span class="bankbote-document-keys">
+				<span v-if="store.can_zoom_document" class="bankbote-zoom" role="group" :aria-label="__('Zoom the document')">
+					<button type="button" class="btn btn-default btn-xs" @click="store.zoom_document(-25)">
+						<kbd v-if="large" class="bankbote-key">−</kbd> {{ __("Smaller") }}
+					</button>
+					<button
+						type="button"
+						class="btn btn-default btn-xs"
+						:disabled="store.document_zoom === 100"
+						:title="__('Back to 100 %')"
+						@click="store.reset_zoom()"
+					>
+						{{ store.document_zoom }} %<kbd v-if="large" class="bankbote-key">0</kbd>
+					</button>
+					<button type="button" class="btn btn-default btn-xs" @click="store.zoom_document(25)">
+						<kbd v-if="large" class="bankbote-key">+</kbd> {{ __("Larger") }}
+					</button>
+				</span>
 				<template v-if="!large">
 					<button type="button" class="btn btn-default btn-xs" :disabled="!files.length" @click="store.toggle_document_focus()">
 						<kbd class="bankbote-key">v</kbd> {{ __("Large") }}
 					</button>
 				</template>
 				<template v-else>
-					<button type="button" class="btn btn-default btn-xs" @click="store.zoom_document(-25)">
-						<kbd class="bankbote-key">−</kbd> {{ __("Smaller") }}
-					</button>
-					<span class="bankbote-muted">{{ store.document_zoom }} %</span>
-					<button type="button" class="btn btn-default btn-xs" @click="store.zoom_document(25)">
-						<kbd class="bankbote-key">+</kbd> {{ __("Larger") }}
-					</button>
 					<button type="button" class="btn btn-default btn-xs" @click="store.toggle_document_focus()">
 						<kbd class="bankbote-key">Esc</kbd> {{ __("Back") }}
 					</button>
@@ -115,21 +125,26 @@
 					<dd :class="{ unknown: !is_known(field.value) }">{{ field_text(field, current) }}</dd>
 				</template>
 			</dl>
+			<p v-if="large && is_pdf(current)" class="bankbote-muted bankbote-keys-hint">
+				{{ __("The keys act on the page. After a click into the document, click beside it to use them again.") }}
+			</p>
 			<div class="bankbote-viewer-box">
 				<!-- The browser's own viewer; a new address replaces the frame, which stops loading the old one. -->
 				<iframe
 					v-if="is_pdf(current)"
 					:key="current.url"
 					class="bankbote-viewer"
-					:src="viewer_url(current)"
+					:style="frame_style(store.document_zoom)"
+					:src="viewer_url(current.url)"
 					loading="lazy"
+					@load="keep_focus"
 					:title="__('Document {0}', [current.file_name])"
 				></iframe>
 				<img
 					v-else-if="is_image(current)"
 					:key="current.url"
 					class="bankbote-image"
-					:style="large ? { width: `${store.document_zoom}%` } : null"
+					:style="{ width: `${store.document_zoom}%` }"
 					:src="current.url"
 					loading="lazy"
 					:alt="__('Document {0}', [current.file_name])"
@@ -143,9 +158,10 @@
 </template>
 
 <script setup>
-import { computed } from "vue";
+import { computed, watch } from "vue";
 import { useStore } from "../store.js";
 import { date_text, fact_text, is_known, money } from "../format.js";
+import { frame_style, viewer_url } from "../zoom.js";
 import DocumentSheet from "./DocumentSheet.vue";
 
 const store = useStore();
@@ -159,13 +175,16 @@ const current = computed(() => files.value[current_index.value]);
 
 const props = defineProps({ large: { type: Boolean, default: false } });
 
-// Chrome's viewer reads toolbar, navpanes and view, Firefox's reads zoom; each ignores what it does not know.
-// Fitted to the width the first page's number, date and amount are as large as the pane allows.
-const FIT_WIDTH = "toolbar=0&navpanes=0&view=FitH&zoom=page-width";
+// Another file starts at 100 %.
+watch(
+	() => (current.value ? current.value.url : null),
+	() => store.reset_zoom()
+);
 
-function viewer_url(attachment) {
-	if (!props.large || store.document_zoom === 100) return `${attachment.url}#${FIT_WIDTH}`;
-	return `${attachment.url}#toolbar=0&navpanes=0&zoom=${store.document_zoom}`;
+// A viewer that takes the focus when it loads would swallow the keys of the page; the large view takes it back.
+function keep_focus(event) {
+	if (!props.large || document.activeElement !== event.target) return;
+	event.target.closest(".bankbote-focus")?.focus({ preventScroll: true });
 }
 
 // A file whose name does not carry the document's number gets the number beside it.
@@ -323,8 +342,15 @@ function size_text(attachment) {
 	height: 100%;
 }
 
-.bankbote-document.large .bankbote-image {
-	max-width: none;
+.bankbote-zoom {
+	display: inline-flex;
+	gap: 2px;
+	align-items: center;
+}
+
+.bankbote-keys-hint {
+	margin: 0;
+	font-size: var(--text-xs);
 }
 
 .bankbote-file-line {
@@ -348,6 +374,7 @@ function size_text(attachment) {
 
 .bankbote-viewer {
 	display: block;
+	box-sizing: border-box;
 	width: 100%;
 	height: 100%;
 	min-height: 32rem;
@@ -359,7 +386,7 @@ function size_text(attachment) {
 .bankbote-image {
 	display: block;
 	width: 100%;
-	max-width: 100%;
+	max-width: none;
 	border: 1px solid var(--border-color);
 	border-radius: var(--border-radius-sm);
 }

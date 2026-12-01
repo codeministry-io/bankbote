@@ -581,10 +581,10 @@ class BundleTest(TestCase):
 
 	def test_the_embedded_viewer_fits_the_width_without_its_toolbar(self):
 		"""Chrome reads toolbar, navpanes and view, Firefox's viewer zoom; each ignores what it does not know."""
-		view = self.sources()["components/DocumentView.vue"]
+		zoom = self.sources()["zoom.js"]
 		for parameter in ("toolbar=0", "navpanes=0", "view=FitH", "zoom=page-width"):
 			with self.subTest(parameter=parameter):
-				self.assertIn(parameter, view)
+				self.assertIn(parameter, zoom)
 
 	def test_the_document_has_a_focus_mode_with_zoom_and_the_facts_of_the_row(self):
 		focus = self.sources()["components/DocumentFocus.vue"]

@@ -8,6 +8,7 @@ import {
 	payload,
 	signature,
 } from "./form_rules.js";
+import { ZOOM_RESET, stepped_zoom } from "./zoom.js";
 
 const API = "bankbote.reconciliation.api.";
 const PROVIDER = "bankbote.reconciliation.provider_api.";
@@ -215,7 +216,7 @@ const store = reactive({
 	document_index: 0,
 	document_focus: false,
 	proposal_checks_open: false,
-	document_zoom: 100,
+	document_zoom: ZOOM_RESET,
 	document_width: saved_layout().document_width || 46,
 	// "data" or "image" once the person has chosen; until then the document decides (data_view.js).
 	document_view_choice: valid_choice(saved_layout().document_view),
@@ -308,6 +309,11 @@ const store = reactive({
 
 	get document_view() {
 		return effective_view(this.document_owner, this.document_view_choice);
+	},
+
+	// A file in the image view: the data sheet has no zoom.
+	get can_zoom_document() {
+		return this.documents.length > 0 && this.document_view === "image";
 	},
 
 	get can_switch_view() {
@@ -487,12 +493,16 @@ const store = reactive({
 	toggle_document_focus() {
 		if (!this.document_focus && !this.documents.length) return false;
 		this.document_focus = !this.document_focus;
-		this.document_zoom = 100;
+		this.document_zoom = ZOOM_RESET;
 	},
 
 	zoom_document(step) {
-		if (!this.document_focus) return false;
-		this.document_zoom = Math.min(300, Math.max(50, this.document_zoom + step));
+		if (!this.can_zoom_document) return false;
+		this.document_zoom = stepped_zoom(this.document_zoom, step);
+	},
+
+	reset_zoom() {
+		this.document_zoom = ZOOM_RESET;
 	},
 
 	// The share of the page the document takes beside the booking, in percent, remembered in this browser.
