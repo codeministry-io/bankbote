@@ -333,7 +333,9 @@ class PostTest(CaptureCase):
 		file = self.add_file(row, "invoice.xml", xml_on())
 		(document,) = self.options(row)["documents"]
 		documents = [self.complete(document)]
-		return row, file, documents, self.preview(row, documents)
+		preview = self.preview(row, documents)
+		self.assertTrue(preview["ok"], preview)
+		return row, file, documents, preview
 
 	def test_one_step_makes_the_invoice_with_its_original_and_the_payment_and_reconciles_the_row(self):
 		row, file, documents, preview = self.prepared()
@@ -442,7 +444,9 @@ class UndoTest(CaptureCase):
 		file = self.add_file(row, "invoice.xml", xml_on())
 		(document,) = self.options(row)["documents"]
 		documents = [self.complete(document)]
-		answer = self.capture(row, documents, self.preview(row, documents))
+		preview = self.preview(row, documents)
+		self.assertTrue(preview["ok"], preview)
+		answer = self.capture(row, documents, preview)
 		self.assertTrue(answer["ok"], answer)
 		return row, file, answer
 
