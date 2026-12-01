@@ -43,12 +43,19 @@ export function add_line(form) {
 		account: last ? { ...last.account } : { value: "", origin: "" },
 		amount: { value: "", origin: "" },
 		tax_template: last ? { ...last.tax_template } : { value: "", origin: "" },
+		item_tax_template: last ? { ...last.item_tax_template } : { value: "", origin: "" },
 		rate: "",
 	});
 }
 
 export function remove_line(form, index) {
 	if (form.lines.length > 1) form.lines.splice(index, 1);
+}
+
+// A line whose tax template has rows without a rate takes the rate from an Item Tax Template, which has to be
+// chosen: a line without one would be booked without tax.
+export function takes_item_rate(form, entry) {
+	return form.item_mode.includes(entry.tax_template.value);
 }
 
 const DECIMAL = /^-?\d+(\.\d+)?$/;
@@ -66,6 +73,7 @@ export function missing(form) {
 		if (!entry.account.value.trim()) found.push({ code: "account", position: index + 1 });
 		const amount = entry.amount.value.trim().replace(",", ".");
 		if (!DECIMAL.test(amount) || Number(amount) <= 0) found.push({ code: "amount", position: index + 1 });
+		if (takes_item_rate(form, entry) && !entry.item_tax_template.value) found.push({ code: "item_tax_template", position: index + 1 });
 	});
 	if (!form.lines.length) found.push({ code: "lines" });
 	return found;
@@ -96,7 +104,9 @@ export function payload(form) {
 			account: entry.account.value,
 			amount: entry.amount.value.trim().replace(",", "."),
 			tax_template: entry.tax_template.value,
+			item_tax_template: takes_item_rate(form, entry) ? entry.item_tax_template.value : "",
 		})),
+		expected_taxes: form.expected_taxes,
 	};
 }
 

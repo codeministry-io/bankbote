@@ -8,7 +8,7 @@ the same invoices in the savepoint of the posting, builds the payment again, ref
 the files from the row to their invoices and books the payment with the workbench's own path (posting.book), so
 that an invoice, its payment and the reconciliation are made together or not at all."""
 
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from contextlib import suppress
 
 import frappe
@@ -114,7 +114,7 @@ def state(values: dict) -> dict:
 		answer["documents"] = [{**document, "form": None} for document in documents]
 		return answer
 	company = values.company
-	templates, _rows = capturing.tax_templates(company)
+	templates, _rows, item_templates = capturing.tax_templates(company)
 	currency = frappe.get_cached_value("Company", company, "default_currency") or ""
 	from_row = capturing.supplier_of_row(company, values)
 	for document in documents:
@@ -126,6 +126,7 @@ def state(values: dict) -> dict:
 			suppliers={"row": from_row, "e_invoice": from_document},
 			last_invoice=capturing.last_invoice(company, from_row or from_document),
 			templates=templates,
+			item_templates=item_templates,
 		)
 		answer["documents"].append({**document, "form": form})
 	return answer
@@ -272,7 +273,7 @@ def _form_values(documents: object) -> list[dict]:
 	return documents
 
 
-def _prepare(values: dict, documents: object) -> tuple[list[capture.Invoice], dict, capture.TaxPlan]:
+def _prepare(values: dict, documents: object) -> tuple[list[capture.Invoice], dict, dict]:
 	"""The invoices the forms ask for, checked against the files that wait at the row and the templates the
 	company offers; refused with the first thing that is missing."""
 	forms = _form_values(documents)
@@ -291,25 +292,36 @@ def _prepare(values: dict, documents: object) -> tuple[list[capture.Invoice], di
 				raise refuse("document_twice", DOCUMENT_TWICE)
 			used.add(file)
 		invoices.append(invoice)
-	templates, rows = capturing.tax_templates(values.company)
+	templates, rows, item_templates = capturing.tax_templates(values.company)
 	offered = {template["name"] for template in templates}
+	taxes = {
+		"rows": rows,
+		"item_mode": frozenset(template["name"] for template in templates if template["item_mode"]),
+		"item_rates": {item["name"]: item["rate"] for item in item_templates},
+	}
 	for invoice in invoices:
 		for line in invoice.lines:
 			if line.tax_template and line.tax_template not in offered:
 				raise refuse("template_not_offered", TEMPLATE_NOT_OFFERED, line.tax_template, values.company)
-		plans = capture.tax_plan(invoice.lines, rows, invoice.tax_included)
+		lacking = capture.missing_rates(invoice.lines, taxes["item_mode"], taxes["item_rates"])
+		if lacking:
+			raise Refused(lacking[0]["code"], _sentence_text(lacking[0]))
+		plans = capture.tax_plan(invoice.lines, rows, invoice.tax_included, taxes["item_mode"])
 		if plans.problem:
 			raise Refused(plans.problem["code"], _sentence_text(plans.problem))
-	return invoices, rows, templates
+	return invoices, taxes
 
 
 def _uom() -> str:
 	return frappe.db.get_single_value("Stock Settings", "stock_uom") or DEFAULT_UOM
 
 
-def _item(invoice: capture.Invoice, line: capture.Line, cost_center: str) -> dict:
+def _item(invoice: capture.Invoice, line: capture.Line, cost_center: str, item_mode: Collection[str]) -> dict:
+	"""A line of the invoice. Where its tax template takes the rates from Item Tax Templates, the line names the
+	one the person chose and ERPNext derives the item tax rate from it, as for every item."""
 	title = (line.description or invoice.bill_no)[: capture.MAX_DESCRIPTION]
 	return {
+		**({"item_tax_template": line.item_tax_template} if line.tax_template in item_mode else {}),
 		"item_name": title,
 		"description": line.description or invoice.bill_no,
 		"qty": 1,
@@ -354,7 +366,13 @@ def _tax_rows(invoice: capture.Invoice, plan: capture.TaxPlan, cost_center: str)
 	return rows
 
 
-def make_invoice(values: dict, invoice: capture.Invoice, plan: capture.TaxPlan, files: Sequence[dict] = ()):
+def make_invoice(
+	values: dict,
+	invoice: capture.Invoice,
+	plan: capture.TaxPlan,
+	files: Sequence[dict] = (),
+	item_mode: Collection[str] = (),
+):
 	"""The purchase invoice the form asks for, inserted and submitted as the person: dated on the day of the
 	document, with the workbench's remark, and with the tax rows of its templates."""
 	company = values.company
@@ -378,7 +396,7 @@ def make_invoice(values: dict, invoice: capture.Invoice, plan: capture.TaxPlan, 
 	if len(plan.templates) == 1 and not plan.actual:
 		doc.taxes_and_charges = plan.templates[0]
 	for line in invoice.lines:
-		doc.append("items", _item(invoice, line, cost_center))
+		doc.append("items", _item(invoice, line, cost_center, item_mode))
 	for row in _tax_rows(invoice, plan, cost_center):
 		doc.append("taxes", row)
 	if frappe.db.exists(
@@ -419,33 +437,52 @@ def _summary(invoice_id: str, doc) -> dict:
 			for item in doc.items
 		],
 		"taxes": [
-			{"account": tax.account_head, "rate": money.text(tax.rate), "amount": money.text(tax.tax_amount)}
+			{
+				"account": tax.account_head,
+				"rate": _effective_rate(doc, tax),
+				"amount": money.text(tax.tax_amount),
+			}
 			for tax in doc.taxes
 		],
 	}
 
 
+def _effective_rate(doc, tax) -> str:
+	"""The rate a tax account takes on the invoice: the rate of its row, or, where the rate comes from Item Tax
+	Templates, the rate all lines agree on for the account; empty where the lines differ."""
+	if money.to_decimal(tax.rate or 0):
+		return money.text(tax.rate)
+	rates = set()
+	for item in doc.items:
+		mapped = frappe.parse_json(item.item_tax_rate or "{}")
+		rates.add(money.to_decimal(mapped.get(tax.account_head, 0)))
+	rates.discard(money.ZERO)
+	return money.text(rates.pop()) if len(rates) == 1 else (money.text(0) if not rates else "")
+
+
 def _create_all(
 	values: dict, documents: object, proposals: Proposals, waiting: dict | None = None
-) -> tuple[list, list, reading.Plan]:
+) -> tuple[list, list, reading.Plan, dict]:
 	"""The invoices of all forms created, and the payment of the row against them as the workbench would book it."""
-	invoices, rows, _templates = _prepare(values, documents)
+	invoices, taxes = _prepare(values, documents)
 	docs = [
 		make_invoice(
 			values,
 			invoice,
-			capture.tax_plan(invoice.lines, rows, invoice.tax_included),
+			capture.tax_plan(invoice.lines, taxes["rows"], invoice.tax_included, taxes["item_mode"]),
 			[waiting[file] for file in invoice.files] if waiting else (),
+			taxes["item_mode"],
 		)
 		for invoice in invoices
 	]
 	choice = {"invoices": [{"doctype": PURCHASE_INVOICE, "name": doc.name} for doc in docs]}
 	plan = reading.plan(values, "pay_invoices", choice, proposals)
-	return invoices, docs, plan
+	return invoices, docs, plan, taxes
 
 
-def _problems(invoices: list, docs: list) -> list[dict]:
-	"""What the invoices ERPNext made say against the documents: a total other than the document's own."""
+def _problems(invoices: list, docs: list, taxes: dict) -> list[dict]:
+	"""What the invoices ERPNext made say against the documents: a total other than the document's own, no tax
+	where nobody chose a zero rate, a breakdown other than the document's."""
 	found = []
 	for index, (invoice, doc) in enumerate(zip(invoices, docs, strict=True)):
 		total = money.to_decimal(doc.grand_total)
@@ -460,6 +497,16 @@ def _problems(invoices: list, docs: list) -> list[dict]:
 					),
 				}
 			)
+		found += [
+			{"index": index, "sentence": sentence}
+			for sentence in capture.tax_problems(
+				invoice,
+				[tax.tax_amount for tax in doc.taxes],
+				total,
+				taxes["item_rates"],
+				taxes["item_mode"],
+			)
+		]
 	return found
 
 
@@ -474,7 +521,7 @@ def preview(values: dict, documents: object, proposals: Proposals) -> dict:
 	difference to the bank transaction and the digest a booking must present. Everything is rolled back."""
 
 	def step() -> dict:
-		invoices, docs, plan = _create_all(values, documents, proposals)
+		invoices, docs, plan, taxes = _create_all(values, documents, proposals)
 		total = money.total(doc.outstanding_amount for doc in docs)
 		raise _Previewed(
 			{
@@ -483,7 +530,7 @@ def preview(values: dict, documents: object, proposals: Proposals) -> dict:
 				"invoices": [_summary(str(index), doc) for index, doc in enumerate(docs)],
 				"payment": plan.preview,
 				"difference": capture.difference(total, plan.row.unallocated),
-				"problems": _problems(invoices, docs),
+				"problems": _problems(invoices, docs, taxes),
 				"capture_digest": capture.digest(invoices, plan.preview, [doc.name for doc in docs]),
 				"row_version": str(values.modified),
 			}
@@ -509,11 +556,11 @@ def _post(
 	values = posting.lock(name)
 	posting._check_version(values, row_version)
 	waiting = {file.name: file for file in capturing.pending_files(name)}
-	invoices, docs, plan = _create_all(values, documents, proposals, waiting)
-	problems = _problems(invoices, docs)
+	invoices, docs, plan, taxes = _create_all(values, documents, proposals, waiting)
+	problems = _problems(invoices, docs, taxes)
 	if problems:
 		raise Refused(
-			"invoice_total_differs", _(TOTAL_DIFFERS).format(_sentence_text(problems[0]["sentence"]))
+			problems[0]["sentence"]["code"], _(TOTAL_DIFFERS).format(_sentence_text(problems[0]["sentence"]))
 		)
 	if capture.digest(invoices, plan.preview, [doc.name for doc in docs]) != capture_digest:
 		raise refuse("preview_changed", posting.PREVIEW_CHANGED)

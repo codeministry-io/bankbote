@@ -49,10 +49,14 @@ def form(**changes):
 				"account": value("6300 - EX", "last_invoice"),
 				"amount": value("100.00", "e_invoice"),
 				"tax_template": value("VAT 19", "last_invoice"),
+				"item_tax_template": value("", ""),
 				"rate": "19",
 			}
 		],
 		"expected_gross": "119.00",
+		"expected_taxes": ["19.00"],
+		"item_mode": [],
+		"item_templates": [],
 		"notes": [],
 		"stop": None,
 	}
@@ -194,6 +198,39 @@ class CompletenessTest(TestCase):
 
 
 @skipUnless(NODE, "Node is not installed")
+class ItemRateTest(TestCase):
+	def item_form(self, chosen: str = ""):
+		changed = form(item_mode=["VAT 19"])
+		changed["lines"][0]["item_tax_template"] = value(chosen, "typed" if chosen else "")
+		return changed
+
+	def test_a_line_whose_template_takes_item_rates_needs_the_item_template(self):
+		self.assertEqual(
+			run("form_rules.js", f"missing({js(self.item_form())})"),
+			[{"code": "item_tax_template", "position": 1}],
+		)
+		self.assertEqual(run("form_rules.js", f"missing({js(self.item_form('19 %'))})"), [])
+
+	def test_a_line_of_another_template_needs_none(self):
+		self.assertEqual(run("form_rules.js", f"missing({js(form())})"), [])
+
+	def test_the_item_template_is_sent_only_where_the_template_takes_item_rates(self):
+		self.assertEqual(
+			run("form_rules.js", f"payload({js(self.item_form('19 %'))}).lines[0].item_tax_template"), "19 %"
+		)
+		stale = form()
+		stale["lines"][0]["item_tax_template"] = value("19 %", "typed")
+		self.assertEqual(run("form_rules.js", f"payload({js(stale)}).lines[0].item_tax_template"), "")
+
+	def test_a_new_line_starts_with_the_item_template_of_the_last_one(self):
+		result = run(
+			"form_rules.js",
+			f"(() => {{ const f = {js(self.item_form('7 %'))}; add_line(f); return f.lines[1].item_tax_template; }})()",
+		)
+		self.assertEqual(result, value("7 %", "typed"))
+
+
+@skipUnless(NODE, "Node is not installed")
 class PayloadTest(TestCase):
 	def test_the_payload_is_the_values_without_their_origins(self):
 		result = run("form_rules.js", f"payload({js(form())})")
@@ -215,8 +252,10 @@ class PayloadTest(TestCase):
 						"account": "6300 - EX",
 						"amount": "100.00",
 						"tax_template": "VAT 19",
+						"item_tax_template": "",
 					}
 				],
+				"expected_taxes": ["19.00"],
 			},
 		)
 

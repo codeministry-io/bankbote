@@ -35,6 +35,12 @@ LINE_AMOUNT_INVALID = "line_amount_invalid"
 LINE_AMOUNT_NOT_POSITIVE = "line_amount_not_positive"
 TEMPLATES_NOT_COMBINABLE = "templates_not_combinable"
 TAX_INCLUDED_ONE_TEMPLATE = "tax_included_one_template"
+ITEM_MODE_ONE_TEMPLATE = "item_mode_one_template"
+ITEM_TAX_TEMPLATE_MISSING = "item_tax_template_missing"
+ITEM_TAX_TEMPLATE_NOT_OFFERED = "item_tax_template_not_offered"
+ITEM_TEMPLATE_FOR_RATE_MISSING = "item_template_for_rate_missing"
+TAX_IS_ZERO = "tax_is_zero"
+TAX_BREAKDOWN_DIFFERS = "tax_breakdown_differs"
 SUPPLIER_DIFFERS = "supplier_differs"
 FILES_DIFFER = "files_differ"
 XML_UNREADABLE = "xml_unreadable"
@@ -68,6 +74,27 @@ TEMPLATES = {
 	TAX_INCLUDED_ONE_TEMPLATE: (
 		"Amounts that include tax can be captured with one tax template for all lines. Use one template, or "
 		"enter the amounts without tax."
+	),
+	ITEM_MODE_ONE_TEMPLATE: (
+		"The tax rate of this tax template comes from Item Tax Templates, which one invoice can combine only under "
+		"one tax template for all lines. Use one tax template, or open the document in the full form."
+	),
+	ITEM_TAX_TEMPLATE_MISSING: (
+		"Choose the tax rate of line {position}: the tax template of the line takes its rates from Item Tax "
+		"Templates, and without one no tax would be booked."
+	),
+	ITEM_TAX_TEMPLATE_NOT_OFFERED: "The Item Tax Template {template} of line {position} is not offered for this company.",
+	ITEM_TEMPLATE_FOR_RATE_MISSING: (
+		"The document has a VAT rate of {rate} %, and the company has no Item Tax Template with that rate. Open it "
+		"in the full form."
+	),
+	TAX_IS_ZERO: (
+		"The invoice would carry no tax, because no rate was chosen. Choose the Item Tax Template that carries the "
+		"rate (a zero rate on purpose is a template of rate 0), or a tax template without tax rows."
+	),
+	TAX_BREAKDOWN_DIFFERS: (
+		"The tax of the invoice, {computed}, is not the tax of the document's own breakdown, {expected}. Check "
+		"the tax rate of each line."
 	),
 	SUPPLIER_DIFFERS: (
 		"The e-invoice names {seller}, the bank transaction is matched with {party}. "

@@ -598,7 +598,13 @@ def _capture(bank_row: BankRow) -> dict:
 		company_currency="EUR",
 		suppliers={"row": "", "e_invoice": ""},
 		last_invoice=None,
-		templates=[],
+		# A chart that keeps its rates in Item Tax Templates, so the form shows the rate of each line to choose.
+		templates=[{"name": "Domestic - EX", "rate": Decimal("0"), "item_mode": True}],
+		item_templates=[
+			{"name": "19 % - EX", "rate": Decimal("19")},
+			{"name": "7 % - EX", "rate": Decimal("7")},
+			{"name": "0 % - EX", "rate": Decimal("0")},
+		],
 	)
 	return {
 		"ok": True,

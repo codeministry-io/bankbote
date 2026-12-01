@@ -5,7 +5,7 @@ capture_bundle.py, which have no Frappe."""
 
 import frappe
 
-from bankbote.reconciliation import capture, document_sources, einvoice, reading, views
+from bankbote.reconciliation import capture, document_sources, einvoice, money, reading, views
 from bankbote.reconciliation import capture_bundle as bundle
 from bankbote.reconciliation import capture_names as names
 from bankbote.reconciliation import document_data as dd
@@ -205,7 +205,7 @@ def last_invoice(company: str, supplier: str) -> dict | None:
 	item = frappe.get_all(
 		"Purchase Invoice Item",
 		filters={"parent": found[0].name, "parenttype": PURCHASE_INVOICE},
-		fields=["expense_account", "cost_center"],
+		fields=["expense_account", "cost_center", "item_tax_template"],
 		order_by="idx asc",
 		limit_page_length=1,
 	)
@@ -214,6 +214,7 @@ def last_invoice(company: str, supplier: str) -> dict | None:
 		"taxes_and_charges": found[0].taxes_and_charges or "",
 		"expense_account": item[0].expense_account if item else "",
 		"cost_center": item[0].cost_center if item else "",
+		"item_tax_template": (item[0].item_tax_template or "") if item else "",
 	}
 
 
@@ -252,14 +253,49 @@ def template_rows_in_full(template: str) -> list[dict]:
 	return rows
 
 
-def tax_templates(company: str) -> tuple[list[dict], dict[str, list[dict]]]:
+def item_tax_templates(company: str) -> list[dict]:
+	"""The enabled Item Tax Templates of the company with the rate each carries (the sum of its rows that apply)
+	and the tax accounts it names: where a chart keeps the rates of its tax templates."""
+	found = frappe.get_all(
+		"Item Tax Template", filters={"company": company, "disabled": 0}, pluck="name", order_by="name asc"
+	)
+	rows: dict[str, list[dict]] = {name: [] for name in found}
+	if found:
+		for row in frappe.get_all(
+			"Item Tax Template Detail",
+			filters={"parenttype": "Item Tax Template", "parent": ["in", found]},
+			fields=["parent", "tax_type", "tax_rate", "not_applicable"],
+			order_by="parent asc, idx asc",
+		):
+			rows[row.pop("parent")].append(row)
+	return [
+		{
+			"name": name,
+			"rate": money.total(row.tax_rate or 0 for row in rows[name] if not row.not_applicable),
+			"accounts": frozenset(row.tax_type for row in rows[name] if not row.not_applicable),
+		}
+		for name in found
+	]
+
+
+def tax_templates(company: str) -> tuple[list[dict], dict[str, list[dict]], list[dict]]:
 	"""The enabled purchase tax templates of the company with the rate each takes from the net total (None where
-	it takes none that way), and their rows."""
+	it takes none that way), their rows, and the Item Tax Templates. A template is ``item_mode`` where its rows
+	carry no rate (every rate is 0) and an Item Tax Template of the company names one of its tax accounts: the
+	rate then comes from the Item Tax Template of each line. That is read from the data of the company, never
+	from names."""
 	found = frappe.get_all(
 		TEMPLATE, filters={"company": company, "disabled": 0}, pluck="name", order_by="name asc"
 	)
 	rows = template_rows(found)
-	return [{"name": name, "rate": capture.template_rate(rows[name])} for name in found], rows
+	items = item_tax_templates(company)
+	named = set().union(*(item["accounts"] for item in items)) if items else set()
+	templates = []
+	for name in found:
+		rate = capture.template_rate(rows[name])
+		item_mode = rate == 0 and any(row["account_head"] in named for row in rows[name])
+		templates.append({"name": name, "rate": rate, "item_mode": item_mode})
+	return templates, rows, items
 
 
 # ---------------------------------------------------------------------------------------------------------------

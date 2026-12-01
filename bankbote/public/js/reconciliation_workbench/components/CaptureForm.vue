@@ -117,6 +117,15 @@
 									@update:model-value="(text) => edit_line(index, 'tax_template', text)"
 								/>
 								<span v-if="capture_line.tax_template.origin" class="bankbote-origin">{{ origin_label(capture_line.tax_template.origin) }}</span>
+								<template v-if="takes_item_rate(capture_form, capture_line)">
+									<DeskControl
+										:df="item_template_df(capture_form)"
+										:model-value="capture_line.item_tax_template.value"
+										@update:model-value="(text) => edit_line(index, 'item_tax_template', text)"
+									/>
+									<span v-if="capture_line.item_tax_template.origin" class="bankbote-origin">{{ origin_label(capture_line.item_tax_template.origin) }}</span>
+									<span v-else class="bankbote-origin">{{ __("Choose the rate: without it no tax is booked.") }}</span>
+								</template>
 							</td>
 							<td>
 								<button
@@ -137,6 +146,13 @@
 				<p v-if="capture_form.expected_gross" class="bankbote-line">
 					<span class="bankbote-muted">{{ __("The document totals") }}</span>
 					{{ money(capture_form.expected_gross, currency) }}
+				</p>
+				<p v-if="capture_form.expected_taxes.length" class="bankbote-line">
+					<span class="bankbote-muted">{{ __("The document's tax") }}</span>
+					{{ capture_form.expected_taxes.map((tax) => money(tax, currency)).join(" · ") }}
+				</p>
+				<p v-if="capture_form.item_mode.length" class="bankbote-muted">
+					{{ __("This chart takes the tax rates from Item Tax Templates: choose the rate of each line.") }}
 				</p>
 
 				<template v-if="!capture_form.stop">
@@ -159,7 +175,7 @@
 										<td class="number">{{ money(capture_invoice_line.amount, currency) }}</td>
 									</tr>
 									<tr v-for="(capture_invoice_tax, index) in capture_invoice.taxes" :key="`tax${index}`">
-										<td>{{ capture_invoice_tax.account }} <span class="bankbote-muted">{{ percent(capture_invoice_tax.rate) }}</span></td>
+										<td>{{ capture_invoice_tax.account }} <span v-if="capture_invoice_tax.rate" class="bankbote-muted">{{ percent(capture_invoice_tax.rate) }}</span></td>
 										<td class="number">{{ money(capture_invoice_tax.amount, currency) }}</td>
 									</tr>
 								</tbody>
@@ -286,7 +302,7 @@
 import { computed, ref, watch } from "vue";
 import { useStore } from "../store.js";
 import { NAMES, origin_label } from "../capture_names.js";
-import { add_line, edit_field, edit_line as edit_line_of, full_form_route, missing, remove_line, set_tax_included, signature } from "../form_rules.js";
+import { add_line, edit_field, edit_line as edit_line_of, full_form_route, missing, remove_line, set_tax_included, signature, takes_item_rate } from "../form_rules.js";
 import { date_text, fact_text, is_zero, money, percent, sentence_text, shortened } from "../format.js";
 import BrandIcon from "./BrandIcon.vue";
 import CopyRowButton from "./CopyRowButton.vue";
@@ -330,6 +346,7 @@ const MISSING_WORDS = {
 	account: (position) => __("the expense account of line {0}", [position]),
 	amount: (position) => __("the amount of line {0}", [position]),
 	lines: () => __("a line"),
+	item_tax_template: (position) => __("the tax rate of line {0}", [position]),
 };
 const missing_text = computed(() =>
 	current_form.value ? missing(current_form.value).map((found) => MISSING_WORDS[found.code](found.position)).join(", ") : ""
@@ -376,6 +393,17 @@ const template_df = computed(() => ({
 	placeholder: __("Tax template"),
 	get_query: () => ({ filters: { company: store.company, disabled: 0 } }),
 }));
+
+// The rates the company's Item Tax Templates carry, to choose from for a line whose tax template takes its rates from them.
+function item_template_df(capture_form) {
+	const options = [{ label: "", value: "" }].concat(
+		capture_form.item_templates.map((capture_item_template) => ({
+			label: `${capture_item_template.name} (${percent(capture_item_template.rate)})`,
+			value: capture_item_template.name,
+		}))
+	);
+	return { fieldtype: "Select", fieldname: "item_tax_template", placeholder: __("Tax rate"), options };
+}
 
 function edit(name, text) {
 	edit_field(current_form.value, name, text);
