@@ -4,6 +4,10 @@ All notable changes to Bankbote are documented in this file. The format follows 
 
 ## [Unreleased]
 
+### Added
+
+- **Pictures of the Reconciliation Workbench in the README**, in English and German: five pictures under `docs/bilder/` of the German page with invented data, cut to the page itself, made by `readme.mjs` in the harness (see [Pictures of the README](docs/development.md#pictures-of-the-readme)). The harness has a third waiting document, completed with a rate of 7 % and 19 % on its lines, an e-invoice of invoice 4711 in German whose data says what its print says, at two rates, a print of every sales invoice of its own, and date fields without the browser's calendar button.
+
 ### Fixed
 
 - **Reconciliation Workbench: the amount of a capture line is in the person's number format.** A line amount, also one filled in from the bank transaction, shows as `9,46` on a desk with the German number format instead of `9.46`, is read with the desk's own rule for that format when typed (`1.234,56`), and reaches the server as the exact decimal text it reads. A text that is no amount stays as typed, and the form names the amount as missing. The line amount is the only amount the workbench lets a person type; splits, fees and discounts are computed by the server and shown in the preview.

@@ -116,7 +116,50 @@ class FixturesTest(Answers):
 		)
 		row = next(row for row in self.rows if row["name"] == fixtures.PENDING_FILLED)
 		self.assertEqual(Decimal(invoice["total"]), Decimal(row["unallocated"]))
-		self.assertEqual(set(self.answers["capture_previews"]), {fixtures.PENDING_FILLED})
+		self.assertEqual(
+			set(self.answers["capture_previews"]), {fixtures.PENDING_FILLED, fixtures.PENDING_RATES}
+		)
+
+	def test_a_completed_form_with_a_rate_on_each_line_and_two_rates_in_its_preview(self):
+		form = self.answers["captures"][fixtures.PENDING_RATES]["documents"][0]["form"]
+		self.assertTrue(form["item_mode"])
+		rates = [line["item_tax_template"]["value"] for line in form["lines"]]
+		self.assertEqual(rates, ["7 % - EX", "19 % - EX", "19 % - EX"])
+		self.assertEqual({template["name"] for template in form["item_templates"]} >= set(rates), True)
+		row = next(row for row in self.rows if row["name"] == fixtures.PENDING_RATES)
+		gross = sum(Decimal(line["amount"]["value"]) for line in form["lines"])
+		self.assertEqual(gross, Decimal(row["unallocated"]))
+		invoice = self.answers["capture_previews"][fixtures.PENDING_RATES]["invoices"][0]
+		self.assertEqual([tax["rate"] for tax in invoice["taxes"]], ["7.00", "19.00"])
+		self.assertEqual(Decimal(invoice["total"]), gross)
+		self.assertEqual(
+			Decimal(invoice["net_total"]) + Decimal(invoice["tax_total"]), Decimal(invoice["total"])
+		)
+
+	def test_the_e_invoice_says_what_its_print_says(self):
+		"""The data view and the print of invoice 4711 show the same lines, rates and totals."""
+		data = fixtures._data()[("Purchase Invoice", "ACC-PINV-2027-00011")]
+		self.assertEqual([vat["rate"] for vat in data["vat"]], ["19", "7"])
+		self.assertEqual(
+			sum(Decimal(line["line_net"]) for line in data["lines"]), Decimal(data["totals"]["net"])
+		)
+		self.assertEqual(
+			Decimal(data["totals"]["net"]) + Decimal(data["totals"]["vat"]), Decimal(data["totals"]["gross"])
+		)
+		self.assertEqual(data["totals"]["gross"], "595.00")
+		pdf = fixtures.invoice_pdf().decode("cp1252")
+		for line in data["lines"]:
+			with self.subTest(line=line["position"]):
+				self.assertIn(line["item"], pdf)
+		self.assertIn("595,00 EUR", pdf)
+
+	def test_each_sales_invoice_has_its_own_print(self):
+		for invoice in fixtures.INVOICES:
+			if invoice.doctype == "Sales Invoice":
+				with self.subTest(invoice=invoice.name):
+					pdf = fixtures.sales_print_pdf(invoice).decode("cp1252")
+					self.assertIn(f"Rechnung {invoice.name}", pdf)
+					self.assertIn(f"{fixtures.euro(invoice.outstanding)} EUR", pdf)
 
 	def test_every_candidate_that_is_an_invoice_has_its_preview(self):
 		for name, detail in self.details.items():
@@ -197,3 +240,28 @@ class ToolingTest(TestCase):
 			with self.subTest(file=name):
 				text = (HARNESS / name).read_text(encoding="utf-8")
 				self.assertNotRegex(text.replace("http://www.w3.org/2000/svg", ""), r"https?://")
+
+
+class ReadmePicturesTest(TestCase):
+	"""The pictures of the workbench under docs/bilder are the ones both READMEs show."""
+
+	ROOT = Path(__file__).resolve().parents[2]
+
+	def shown(self, readme: str) -> set[str]:
+		text = (self.ROOT / readme).read_text(encoding="utf-8")
+		return set(re.findall(r'<img src="(docs/bilder/[^"]+)"', text))
+
+	def test_every_picture_is_shown_by_both_readmes_and_every_picture_shown_is_there(self):
+		pictures = {f"docs/bilder/{path.name}" for path in (self.ROOT / "docs" / "bilder").glob("*.png")}
+		self.assertTrue(pictures)
+		for readme in ("README.md", "README.de.md"):
+			with self.subTest(readme=readme):
+				self.assertEqual(self.shown(readme), pictures)
+
+	def test_the_script_makes_each_picture(self):
+		script = (Path(__file__).resolve().parent / "workbench_harness" / "readme.mjs").read_text(
+			encoding="utf-8"
+		)
+		for picture in (self.ROOT / "docs" / "bilder").glob("*.png"):
+			with self.subTest(picture=picture.name):
+				self.assertIn(f'"{picture.stem}": async', script)

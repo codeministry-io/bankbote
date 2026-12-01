@@ -1,7 +1,7 @@
 // Serves the harness on this machine only: the page, the built bundle, the fixtures and their files, the German
 // rows and the page script of the app. With --assets <sites/assets of a bench> the desk's own style sheet and
 // icons replace the stand-ins.
-import { createReadStream } from "node:fs";
+import { createReadStream, existsSync } from "node:fs";
 import { readFile, stat } from "node:fs/promises";
 import http from "node:http";
 import path from "node:path";
@@ -37,7 +37,7 @@ async function desk(assets) {
 	};
 }
 
-function locate(address, assets) {
+function locate(address, assets, query = new URLSearchParams()) {
 	if (address === "/") return path.join(HERE, "index.html");
 	if (address === "/translations/de.csv") return path.join(APP, "translations", "de.csv");
 	if (address === "/page/reconciliation_workbench.js") {
@@ -45,9 +45,11 @@ function locate(address, assets) {
 	}
 	if (address.startsWith("/files/")) return inside(path.join(HERE, "dist", "files"), address.slice("/files/".length));
 	if (address.startsWith("/assets/")) return assets ? inside(assets, address.slice("/assets/".length)) : null;
-	// The print of a document without a file is the invented invoice.
+	// The print of a sales invoice is drawn for it; any other document without a file prints as the invented invoice.
 	if (address.startsWith("/api/method/frappe.utils.print_format.download_pdf")) {
-		return path.join(HERE, "dist", "files", "invoice-4711.pdf");
+		const name = query.get("doctype") === "Sales Invoice" ? query.get("name") : null;
+		const own = name && inside(path.join(HERE, "dist", "files", "print"), `${name}.pdf`);
+		return own && existsSync(own) ? own : path.join(HERE, "dist", "files", "invoice-4711.pdf");
 	}
 	return inside(HERE, address);
 }
@@ -67,7 +69,7 @@ export function serve({ assets = null, port = 0 } = {}) {
 				response.end("<!doctype html><title>Harness</title><p>The harness opens no form.</p>");
 				return;
 			}
-			const file = locate(address, folder);
+			const file = locate(address, folder, new URL(request.url, "http://localhost").searchParams);
 			if (!file || !(await stat(file)).isFile()) throw new Error("not found");
 			response.writeHead(200, { "Content-Type": TYPES[path.extname(file)] || "application/octet-stream", "Cache-Control": "no-store" });
 			createReadStream(file).pipe(response);

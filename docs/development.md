@@ -136,6 +136,18 @@ Before the installation, the job `frappe` in `app.yml` creates the role `Bankbot
 
 `bankbote/tests/workbench_harness/` shows the Reconciliation Workbench in a browser without a bench: the real page script and the real components, built with the esbuild and Vue versions of Frappe 16, against a stand-in for the desk and answers of the server that the modules of the reconciliation build from invented data. It is for looking at a change of the page before it reaches a site and for screenshots of the documentation; it is development tooling that the app neither imports nor bundles, and the only place of the repository with a `package.json`. How to run it, what its fixtures cover and how it measures the jump between two bank transactions is in its [README](../bankbote/tests/workbench_harness/README.md).
 
+### Pictures of the README
+
+The pictures of the workbench in the README and in `README.de.md` are under `docs/bilder/`, as in the sibling apps: PNG in the light theme, the German interface, in a table of two columns, each with an alt text and a caption in the language of its README. They are taken in a window of 1600 × 1000 pixels, the width from which the document stands beside the booking, and cut to the page itself, from the title to the right edge of the panes (or to the large view where it is open), without the harness's stand-in of the desk's sidebar; so they hold more per pixel than a picture of the whole window and are shown 400 pixels wide instead of the 280 of the sibling apps. They are brought down to 256 colours. `readme.mjs` in the harness makes all of them from the fixtures, deterministically: the same fixtures and the same Chromium give the same files.
+
+```bash
+cd bankbote/tests/workbench_harness
+(cd ../../.. && .venv/bin/python -m bankbote.tests.workbench_harness.fixtures bankbote/tests/workbench_harness/dist)
+nix shell nixpkgs#chromium nixpkgs#pngquant -c node readme.mjs     # writes ../../../docs/bilder/*.png
+```
+
+It finds `chromium` and `pngquant` on the `PATH`, or takes `--chromium <path>` and `--pngquant <path>` (or the variables `CHROMIUM` and `PNGQUANT`); `--out <folder>` writes elsewhere. Each entry of `PICTURES` in `readme.mjs` is one picture. `test_workbench_harness.py` checks that every picture under `docs/bilder/` is shown by both READMEs and every picture they show is there.
+
 ## Integration tests
 
 The integration tests under `connector/src/integrationTest` run Bankbote against real servers in containers. They have their own source set and their own Gradle tasks, are outside the coverage gate of the unit tests and do not run with `./gradlew check`. Where a real server is missing, they also use the fake servers of the unit tests.

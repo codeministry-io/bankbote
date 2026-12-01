@@ -203,6 +203,41 @@ The repository holds two parts with one version and one tag:
 - **Bankbote Connector** under `connector/`: the service as described above, as the image `ghcr.io/encircle360-oss/bankbote-connector` and, for running without containers, as an executable jar and a native program for Linux on the GitHub release, see [Running without containers](docs/without-containers.md). For transactions, ERPNext needs nothing else.
 - **The Frappe app `bankbote`** in the root directory, optional: it gives ERPNext 16 a document type of its own for electronic statements (`Bank Statement`), the role `Bankbote` for the service user, fields for structured bank data on Bank Transaction, an API through which the connector delivers statements, and the [Reconciliation Workbench](docs/reconciliation.md), a page for reconciling bank transactions that is being built up. Installation with `bench get-app` and `bench install-app`, see [App](docs/app.md). With `statement-mode: document`, the connector delivers statements to the app; without it, it attaches them to the bank account as before, see [Operation](docs/operation.md#attachment-or-document).
 
+## The Reconciliation Workbench in pictures
+
+The pictures come from the [harness of the workbench](bankbote/tests/workbench_harness/README.md) and show the page of the app in German with its invented data: companies, names, IBANs, invoice numbers and amounts are made up. A click on a picture opens it in full size.
+
+<table>
+  <tr>
+    <td align="center" valign="top">
+      <a href="docs/bilder/abgleich-ein-kandidat.png"><img src="docs/bilder/abgleich-ein-kandidat.png" width="400" alt="Reconciliation Workbench with the list of bank transactions grouped by what was found, an incoming payment of 1,190.00 EUR with the invoice number marked in its text and its IBAN marked, one candidate, sales invoice RE-2027-0003, with number, amount, IBAN, due date and name confirmed, and the print of that invoice beside it"></a><br>
+      List, booking and document side by side: one candidate with all its evidence, the matching number and IBAN marked in the bank transaction, the invoice beside it.
+    </td>
+    <td align="center" valign="top">
+      <a href="docs/bilder/abgleich-zwei-rechnungen.png"><img src="docs/bilder/abgleich-zwei-rechnungen.png" width="400" alt="A payment of 952.00 EUR to a stationer with two candidates, purchase invoices of 595.00 and 357.00 EUR, both chosen with their reasons; the chosen invoices meet the bank amount with a difference of 0; beside it the data of the e-invoice of the first invoice"></a><br>
+      One payment for two invoices: both chosen, each with the reasons why it fits, and the sum that meets the bank amount.
+    </td>
+  </tr>
+  <tr>
+    <td align="center" valign="top">
+      <a href="docs/bilder/abgleich-beleg-erfassen.png"><img src="docs/bilder/abgleich-beleg-erfassen.png" width="400" alt="Capturing a purchase invoice from a waiting document: supplier, invoice number and date, three lines with description, gross amount, expense account and tax rate 7 % or 19 %, below them the purchase invoice that would be booked; beside it the PDF of the receipt"></a><br>
+      A waiting document becomes a purchase invoice beside its PDF: a line per position, each with its tax rate, and what would be booked.
+    </td>
+    <td align="center" valign="top">
+      <a href="docs/bilder/abgleich-e-rechnung.png"><img src="docs/bilder/abgleich-e-rechnung.png" width="400" alt="The data of an e-invoice in the large view: seller and buyer with VAT ids, three lines with quantity, unit price, rate and net amount, the VAT breakdown at 19 % and 7 %, the totals, payment terms and the account to pay to; on the left the bank transaction and the candidate in view"></a><br>
+      The data of an attached e-invoice, large: parties, lines, the VAT breakdown per rate and the totals, beside the bank transaction.
+    </td>
+  </tr>
+  <tr>
+    <td align="center" valign="top" colspan="2">
+      <a href="docs/bilder/abgleich-ohne-kandidat.png"><img src="docs/bilder/abgleich-ohne-kandidat.png" width="400" alt="The group of bank transactions without a candidate, each with the brand or category icon of its counterparty; an account fee of the bank, booked as a bank fee with one key, with the journal entry it would post and the checks it passed"></a><br>
+      Without a candidate: the counterparties by their icons, and a bank fee booked with one key after its preview.
+    </td>
+  </tr>
+</table>
+
+To make the pictures again, see [Pictures of the README](docs/development.md#pictures-of-the-readme).
+
 ## Documentation
 
 - [Architecture](docs/architecture.md): building blocks, the course of a run, decisions

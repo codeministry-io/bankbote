@@ -66,3 +66,9 @@
 	padding: 2px 12px 2px 0;
 	font-size: 13px;
 }
+
+/* The desk's date field is a text field with a calendar that opens on focus; the browser's own date field draws a
+button inside that would take the room of the date. */
+input[type="date"]::-webkit-calendar-picker-indicator {
+	display: none;
+}

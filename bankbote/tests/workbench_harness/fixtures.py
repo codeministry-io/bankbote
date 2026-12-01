@@ -17,6 +17,7 @@ from decimal import Decimal
 from pathlib import Path
 
 from bankbote.reconciliation import allocation, brands, capture, header, icons, ranking, transfers, views
+from bankbote.reconciliation import document_data as dd
 from bankbote.reconciliation.facts import (
 	BankRow,
 	OpenInvoice,
@@ -24,6 +25,7 @@ from bankbote.reconciliation.facts import (
 	PartyBankAccount,
 	PartyNames,
 	Settings,
+	group_iban,
 )
 from bankbote.reconciliation.transfers import Leg
 from bankbote.tests import workbench_samples as samples
@@ -75,6 +77,7 @@ PARTY_LIST = (
 	("Supplier", "70003", "Probe Logistik Spedition GmbH", 203),
 	("Supplier", "70004", "Exempel Software Ltd.", None),
 	("Supplier", "70005", "Stadtwerke Beispielstadt", 205),
+	("Supplier", "70006", "Kontorhaus Probe Bürobedarf GmbH", 206),
 )
 PARTIES = tuple(
 	PartyBankAccount(party_type=kind, party=party, party_name=name, iban=iban(account))
@@ -408,6 +411,7 @@ ROWS = (
 	row(38, 27, "-1500.00", "Übertrag an PayPal", "PayPal", 5),
 	row(39, 27, "59.50", "RE-2027-0015 Ersatzteil", LONG_NAME, 102),
 	row(40, 28, "-88.00", "Fachbuch Bestellung 77120", "Beispielbuch Versand", 314),
+	row(42, 29, "-141.55", "Rechnung 2027-0815 Kundennr. 30417", "Kontorhaus Probe Bürobedarf GmbH", 206),
 	BankRow(
 		name="ACC-BTN-2027-00041",
 		bank_account=GIRO.name,
@@ -423,6 +427,9 @@ PENDING = "ACC-BTN-2027-00040"
 # A second waiting document, on a chart that keeps its rates on the rows of its tax templates, with every field
 # filled, so that the form shows what the preview would book.
 PENDING_FILLED = "ACC-BTN-2027-00018"
+# A third, on a chart that keeps its rates in Item Tax Templates, completed with a rate on each line: two rates in
+# one invoice, as the screenshots of the README show it.
+PENDING_RATES = "ACC-BTN-2027-00042"
 
 FILES = {
 	("Purchase Invoice", "ACC-PINV-2027-00011"): (
@@ -467,9 +474,93 @@ def _documents() -> dict:
 
 
 def _data() -> dict:
-	"""The data of an e-invoice for one document, as the samples of the contract test build it."""
-	e_invoice = samples._e_invoice("4711", "595.00", file="f-0001", file_name="invoice-4711.pdf")
+	"""The data of the e-invoice in invoice-4711.pdf: the same lines, rates and totals as its print."""
+	e_invoice = dd.finish(
+		dd.DocumentData(
+			source=dd.E_INVOICE,
+			file="f-0001",
+			file_name="invoice-4711.pdf",
+			syntax="cii",
+			container="pdf",
+			type_code="380",
+			number="4711",
+			issue_date="2027-01-03",
+			currency="EUR",
+			order_reference="B-2026-118",
+			delivery_date="2027-01-02",
+			seller=dd.PartyData(
+				name="Musterdruck Papier- und Bürobedarf e. K.",
+				vat_id="DE123456789",
+				tax_number="27/123/45678",
+				address=["Beispielweg 12", "12345 Beispielstadt"],
+				contact_name="Erika Beispiel",
+				phone="+49 30 5550100",
+				email="info@example.com",
+			),
+			buyer=dd.PartyData(
+				name=COMPANY,
+				vat_id="DE987654321",
+				identifiers=["70002"],
+				address=["Probestraße 3", "12345 Beispielstadt"],
+			),
+			lines=[dd.LineData(**line, vat_category="S") for line in INVOICE_4711_LINES],
+			vat=[
+				dd.VatData(category="S", rate="19", taxable_amount="393.00", tax_amount="74.67"),
+				dd.VatData(category="S", rate="7", taxable_amount="119.00", tax_amount="8.33"),
+			],
+			totals=dd.TotalsData(lines_net="512.00", net="512.00", vat="83.00", gross="595.00", due="595.00"),
+			payment=dd.PaymentData(
+				means_code="58",
+				reference="Rechnung 4711",
+				terms="Zahlbar bis 17.01.2027 ohne Abzug.",
+				due_date="2027-01-17",
+				credit_transfers=[
+					dd.AccountData(
+						iban=group_iban(iban(202)),
+						bic="BEISDEXXXXX",
+						holder="Musterdruck Papier- und Bürobedarf",
+					)
+				],
+			),
+			notes=["Vielen Dank für Ihren Auftrag."],
+		)
+	)
 	return {("Purchase Invoice", "ACC-PINV-2027-00011"): samples._named(e_invoice)}
+
+
+# The lines of invoice 4711, in its print and in its e-invoice: paper and envelopes at 19 %, a book at 7 %.
+INVOICE_4711_LINES = (
+	{
+		"position": "1",
+		"item": "Kopierpapier A4, 80 g/m², Karton à 2.500 Blatt",
+		"seller_item_id": "KP-A4-80",
+		"quantity": "6",
+		"unit": "H87",
+		"unit_price": "45.50",
+		"line_net": "273.00",
+		"vat_rate": "19",
+	},
+	{
+		"position": "2",
+		"item": "Briefumschläge DIN lang, mit Fenster, 1.000 Stück",
+		"seller_item_id": "BU-DL-F",
+		"quantity": "4",
+		"unit": "H87",
+		"unit_price": "30.00",
+		"line_net": "120.00",
+		"vat_rate": "19",
+	},
+	{
+		"position": "3",
+		"item": "Fachbuch „Ordnung im Büro“, 3. Auflage",
+		"seller_item_id": "FB-ORD-3",
+		"quantity": "2",
+		"unit": "H87",
+		"unit_price": "59.50",
+		"line_net": "119.00",
+		"vat_rate": "7",
+	},
+)
 
 
 def _account(bank_row: BankRow) -> OwnBankAccount:
@@ -657,6 +748,106 @@ def _filled_capture(bank_row: BankRow) -> dict:
 	return _answer(bank_row, document, form)
 
 
+RATES_TEMPLATE = "Vorsteuer Inland - EX"
+# What the receipt of the third waiting document lists, gross: a book at 7 %, paper and shipping at 19 %.
+RATES_LINES = (
+	("Fachbuch Steuerrecht kompakt", "64.20", "7 % - EX", "4940 - Zeitschriften, Bücher - EX"),
+	("Druckerpapier A4, 5 Pakete", "71.40", "19 % - EX", FILLED_ACCOUNT),
+	("Versandkosten", "5.95", "19 % - EX", "4730 - Ausgangsfrachten - EX"),
+)
+
+
+def _rates_capture(bank_row: BankRow) -> dict:
+	"""A waiting document on a chart with Item Tax Templates whose form is complete: a line per position of the
+	receipt, each with its rate."""
+	document = _document("f-0103", "rechnung-2027-0815.pdf")
+	form = capture.prefill(
+		row={"amount": bank_row.unallocated},
+		document=document,
+		company_currency="EUR",
+		suppliers={"row": bank_row.counterparty_name, "e_invoice": ""},
+		last_invoice={
+			"expense_account": FILLED_ACCOUNT,
+			"cost_center": "Hauptkostenstelle - EX",
+			"taxes_and_charges": RATES_TEMPLATE,
+		},
+		templates=[{"name": RATES_TEMPLATE, "rate": Decimal("0"), "item_mode": True}],
+		item_templates=[
+			{"name": "19 % - EX", "rate": Decimal("19")},
+			{"name": "7 % - EX", "rate": Decimal("7")},
+			{"name": "0 % - EX", "rate": Decimal("0")},
+		],
+	)
+	typed = {"value": "", "origin": "typed"}
+	form["fields"]["bill_no"] = {**typed, "value": "2027-0815"}
+	form["fields"]["bill_date"] = {**typed, "value": january(26).isoformat()}
+	first = form["lines"][0]
+	form["lines"] = [
+		{
+			**first,
+			"description": {**typed, "value": description},
+			"amount": {**typed, "value": amount},
+			"account": {**typed, "value": account} if account != FILLED_ACCOUNT else first["account"],
+			"item_tax_template": {**typed, "value": rate},
+		}
+		for description, amount, rate, account in RATES_LINES
+	]
+	return _answer(bank_row, document, form)
+
+
+def _rates_preview(bank_row: BankRow) -> dict:
+	"""What the server would book for the third form: three lines, input tax at 7 % and at 19 %."""
+	nets = (Decimal("60.00"), Decimal("60.00"), Decimal("5.00"))
+	taxes = (
+		("1571 - Abziehbare Vorsteuer 7 % - EX", "7.00", Decimal("4.20")),
+		("1576 - Abziehbare Vorsteuer 19 % - EX", "19.00", Decimal("12.35")),
+	)
+	net, tax = sum(nets), sum(amount for _, _, amount in taxes)
+	total = net + tax
+	return {
+		"ok": True,
+		"kind": "capture_invoice",
+		"invoices": [
+			{
+				"id": "0",
+				"supplier": bank_row.counterparty_name,
+				"bill_no": "2027-0815",
+				"posting_date": january(26).isoformat(),
+				"due_date": january(26).isoformat(),
+				"net_total": str(net),
+				"tax_total": str(tax),
+				"total": str(total),
+				"outstanding": str(total),
+				"lines": [
+					{"description": description, "account": account, "amount": str(amount)}
+					for (description, _, _, account), amount in zip(RATES_LINES, nets, strict=True)
+				],
+				"taxes": [
+					{"account": account, "rate": rate, "amount": str(amount)}
+					for account, rate, amount in taxes
+				],
+			}
+		],
+		"payment": {
+			"lines": [
+				{
+					"account": "1600 - Verbindlichkeiten - EX",
+					"party": bank_row.counterparty_name,
+					"debit": str(total),
+					"credit": "0",
+				},
+				{"account": "1200 - Giro - EX", "party": "", "debit": "0", "credit": str(total)},
+			],
+			"checks": [],
+			"notes": [],
+		},
+		"difference": None,
+		"problems": [],
+		"capture_digest": "harness",
+		"row_version": ROW_VERSION,
+	}
+
+
 def _filled_preview(bank_row: BankRow) -> dict:
 	"""What the server would book for the completed form: the invoice with its tax and the payment against it."""
 	net, tax = Decimal("20.00"), Decimal("3.80")
@@ -771,8 +962,12 @@ def fixtures() -> dict:
 		"captures": {
 			PENDING: _capture(by_name[PENDING]),
 			PENDING_FILLED: _filled_capture(by_name[PENDING_FILLED]),
+			PENDING_RATES: _rates_capture(by_name[PENDING_RATES]),
 		},
-		"capture_previews": {PENDING_FILLED: _filled_preview(by_name[PENDING_FILLED])},
+		"capture_previews": {
+			PENDING_FILLED: _filled_preview(by_name[PENDING_FILLED]),
+			PENDING_RATES: _rates_preview(by_name[PENDING_RATES]),
+		},
 		"transit": views.transit_view(
 			SETTINGS.transit_account,
 			{"EUR": Decimal("500.00")},
@@ -801,7 +996,7 @@ def _pdf(lines: list[tuple[int, int, int, str]]) -> bytes:
 		f"BT /F1 {size} Tf {x} {y} Td ({line.replace('(', '[').replace(')', ']')}) Tj ET\n"
 		for x, y, size, line in lines
 	)
-	stream = text.encode("latin-1", "replace")
+	stream = text.encode("cp1252", "replace")
 	objects = [
 		b"<< /Type /Catalog /Pages 2 0 R >>",
 		b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
@@ -822,39 +1017,119 @@ def _pdf(lines: list[tuple[int, int, int, str]]) -> bytes:
 	return body
 
 
+def euro(amount: Decimal | str) -> str:
+	"""An amount as a German print shows it: 1.190,00."""
+	return f"{Decimal(amount):,.2f}".replace(",", " ").replace(".", ",").replace(" ", ".")
+
+
+FOOT = (60, 120, 9, "Erfundener Beleg des Schaukastens der Abgleich-Werkbank. Kein echtes Dokument.")
+
+
+def _letter(sender: str, sender_line: str, recipient: list[str], title: str, dated: str) -> list:
+	return [
+		(60, 780, 18, sender),
+		(60, 762, 10, sender_line),
+		*((60, 700 - 14 * index, 11, line) for index, line in enumerate(recipient)),
+		(60, 620, 16, title),
+		(380, 620, 11, dated),
+	]
+
+
+def _positions(lines: list[tuple[str, str, str, str]], top: int = 580) -> list:
+	"""The table of positions: description, quantity, unit price and amount in columns."""
+	table = [
+		(60, top, 10, "Pos."),
+		(90, top, 10, "Bezeichnung"),
+		(330, top, 10, "Menge"),
+		(380, top, 10, "Einzelpreis"),
+	]
+	table += [(450, top, 10, "USt."), (490, top, 10, "Betrag")]
+	for index, (text, quantity, price, rate) in enumerate(lines, start=1):
+		y = top - 18 * index
+		amount = Decimal(quantity) * Decimal(price)
+		table += [
+			(60, y, 10, str(index)),
+			(90, y, 10, text),
+			(330, y, 10, quantity),
+			(380, y, 10, euro(price)),
+		]
+		table += [(450, y, 10, f"{rate} %"), (490, y, 10, euro(amount))]
+	return table
+
+
 def invoice_pdf() -> bytes:
-	lines = [
-		(60, 780, 18, "Musterdruck Papier- und Bürobedarf e. K."),
-		(60, 762, 10, "Beispielweg 12, 12345 Beispielstadt, info@example.com"),
-		(60, 700, 11, "Example GmbH"),
-		(60, 686, 11, "Probestraße 3"),
-		(60, 672, 11, "12345 Beispielstadt"),
-		(60, 620, 16, "Rechnung 4711"),
-		(380, 620, 11, "Rechnungsdatum 03.01.2027"),
-		(
-			60,
-			580,
-			11,
-			"Pos.   Bezeichnung                                   Menge        Einzelpreis        Betrag",
-		),
-		(
-			60,
-			562,
-			11,
-			"1        Kopierpapier A4, 80 g, Palette             2                 190,00            380,00",
-		),
-		(
-			60,
-			546,
-			11,
-			"2        Briefumschläge DIN lang, 1000 Stück     4                   30,00            120,00",
-		),
-		(380, 500, 11, "Netto                       500,00"),
-		(380, 484, 11, "Umsatzsteuer 19 %      95,00"),
-		(380, 462, 13, "Rechnungsbetrag     595,00 EUR"),
-		(60, 410, 10, "Zahlbar innerhalb von 14 Tagen ohne Abzug."),
-		(60, 394, 10, f"IBAN {iban(202)}   Beispielbank"),
-		(60, 120, 9, "Erfundener Beleg des Schaukastens der Abgleich-Werkbank. Kein echtes Dokument."),
+	"""Invoice 4711 of the stationer, the print of the e-invoice in its data: two rates."""
+	lines = _letter(
+		"Musterdruck Papier- und Bürobedarf e. K.",
+		"Beispielweg 12, 12345 Beispielstadt, info@example.com",
+		[COMPANY, "Probestraße 3", "12345 Beispielstadt"],
+		"Rechnung 4711",
+		"Rechnungsdatum 03.01.2027",
+	)
+	lines += _positions(
+		[
+			(line["item"], line["quantity"], line["unit_price"], line["vat_rate"])
+			for line in INVOICE_4711_LINES
+		]
+	)
+	lines += [
+		(380, 480, 11, "Netto 19 %          393,00"),
+		(380, 466, 11, "Umsatzsteuer 19 %   74,67"),
+		(380, 452, 11, "Netto 7 %            119,00"),
+		(380, 438, 11, "Umsatzsteuer 7 %      8,33"),
+		(380, 416, 13, "Rechnungsbetrag  595,00 EUR"),
+		(60, 380, 10, "Zahlbar bis 17.01.2027 ohne Abzug."),
+		(60, 364, 10, f"IBAN {iban(202)}   Beispielbank"),
+		FOOT,
+	]
+	return _pdf(lines)
+
+
+def office_pdf() -> bytes:
+	"""Invoice 2027-0815 of the office supplier, waiting to be captured: gross amounts at 7 % and 19 %."""
+	lines = _letter(
+		"Kontorhaus Probe Bürobedarf GmbH",
+		"Musterallee 5, 12345 Beispielstadt, service@example.com",
+		[COMPANY, "Kundennr. 30417", "Probestraße 3", "12345 Beispielstadt"],
+		"Rechnung 2027-0815",
+		"Datum 26.01.2027",
+	)
+	lines += _positions(
+		[
+			("Fachbuch Steuerrecht kompakt", "1", "64.20", "7"),
+			("Druckerpapier A4, 500 Blatt", "5", "14.28", "19"),
+			("Versandkosten", "1", "5.95", "19"),
+		]
+	)
+	lines += [
+		(330, 490, 10, "Preise inklusive Umsatzsteuer"),
+		(380, 466, 11, "enthaltene USt. 7 %        4,20"),
+		(380, 452, 11, "enthaltene USt. 19 %     12,35"),
+		(380, 430, 13, "Gesamtbetrag   141,55 EUR"),
+		(60, 390, 10, "Bezahlt per Überweisung am 29.01.2027."),
+		FOOT,
+	]
+	return _pdf(lines)
+
+
+def sales_print_pdf(invoice: OpenInvoice) -> bytes:
+	"""The print of one of the company's own sales invoices: one position at 19 %."""
+	net = (invoice.outstanding / Decimal("1.19")).quantize(Decimal("0.01"))
+	lines = _letter(
+		COMPANY,
+		"Probestraße 3, 12345 Beispielstadt, buchhaltung@example.com",
+		[invoice.party_name[:60], "Musterstraße 1", "12345 Beispielstadt"],
+		f"Rechnung {invoice.name}",
+		f"Rechnungsdatum {invoice.posting_date:%d.%m.%Y}",
+	)
+	lines += _positions([("Leistungen laut Auftrag", "1", str(net), "19")])
+	lines += [
+		(380, 520, 11, f"Netto              {euro(net)}"),
+		(380, 506, 11, f"Umsatzsteuer 19 %  {euro(invoice.outstanding - net)}"),
+		(380, 484, 13, f"Rechnungsbetrag  {euro(invoice.outstanding)} EUR"),
+		(60, 440, 10, f"Zahlbar bis {invoice.due_date:%d.%m.%Y} ohne Abzug."),
+		(60, 424, 10, f"IBAN {iban(1)}   Beispielbank"),
+		FOOT,
 	]
 	return _pdf(lines)
 
@@ -910,6 +1185,7 @@ def brand_svg(letters: str, background: str, shape: str) -> bytes:
 
 FILE_CONTENTS = {
 	"invoice-4711.pdf": invoice_pdf,
+	"rechnung-2027-0815.pdf": office_pdf,
 	"receipt-4712.png": receipt_png,
 	"brand-nordhafen.svg": lambda: brand_svg("BN", "#1f6f8b", "wave"),
 	"brand-energie.svg": lambda: brand_svg("BE", "#c9731a", "bolt"),
@@ -924,6 +1200,10 @@ def write(folder: Path) -> None:
 		content = build()
 		(folder / "files" / name).write_bytes(content)
 		sizes[f"/files/{name}"] = len(content)
+	(folder / "files" / "print").mkdir(exist_ok=True)
+	for invoice in INVOICES:
+		if invoice.doctype == "Sales Invoice":
+			(folder / "files" / "print" / f"{invoice.name}.pdf").write_bytes(sales_print_pdf(invoice))
 	answers = fixtures()
 	for detail in answers["details"].values():
 		for owner in (*detail["candidates"], *detail["vouchers"]):
