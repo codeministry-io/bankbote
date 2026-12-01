@@ -1,19 +1,21 @@
 """What the icons of a page need from the site (icons.py), read for the whole page at once: two
 queries (customers and suppliers) when a party appears, one for the images attached to the banks, and the logo
-of the company. The number of queries does not grow with the number of rows. Every read goes through ``frappe.get_list``, so a person who may
-not read a party gets its initials and never its image."""
+of the company; when the company switched a logo provider on, one more for the logos the provider job cached
+(logo_job.py). The number of queries does not grow with the number of rows. Every read goes through
+``frappe.get_list``, so a person who may not read a party gets its initials and never its image."""
 
 import mimetypes
-from collections.abc import Collection, Iterable, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 
 import frappe
 
-from bankbote.reconciliation import icons
+from bankbote.reconciliation import icons, logos
 from bankbote.reconciliation.facts import BankRow, OwnBankAccount, PartyBankAccount, has_value, normalise_iban
 
 # The field of a party DocType that tells a natural person from a company.
 PARTY_KINDS = {"Customer": "customer_type", "Supplier": "supplier_type"}
 INDIVIDUAL = "Individual"
+SETTINGS = "Reconciliation Settings"
 
 
 def lookups(
@@ -33,7 +35,8 @@ def lookups(
 	}
 	wanted |= {party for iban, party in by_iban.items() if iban in page_ibans}
 	wanted |= {party for party in extra_parties if party[0] in PARTY_KINDS and party[1]}
-	images, individuals = _parties(wanted)
+	images, individuals, websites = _parties(wanted)
+	on = logos_on(company)
 	own_ibans = frozenset(normalise_iban(account.iban) for account in accounts if has_value(account.iban))
 	return icons.Lookups(
 		party_images=images,
@@ -44,11 +47,74 @@ def lookups(
 		if own_ibans
 		else "",
 		aliases=icons.brand_table(),
+		domain_logos=cached_logos(company) if on else {},
+		party_domains=_party_domains(websites, individuals) if on else {},
 	)
 
 
-def _parties(wanted: Collection[tuple[str, str]]) -> tuple[dict[tuple[str, str], str], frozenset]:
+def logos_on(company: str) -> bool:
+	"""Whether the company switched a logo provider on."""
+	return frappe.get_cached_value(SETTINGS, company, "logo_provider") in logos.PROVIDERS
+
+
+def cached_logos(company: str) -> dict[str, str]:
+	"""The logo files the provider job cached for the company, by domain, in one query."""
+	found: dict[str, str] = {}
+	for values in frappe.get_list(
+		"File",
+		filters={
+			"attached_to_doctype": SETTINGS,
+			"attached_to_name": company,
+			"file_name": ["like", f"{logos.NAME_PREFIX}%"],
+			"is_folder": 0,
+		},
+		fields=["file_name", "file_url"],
+		order_by="creation asc, name asc",
+		limit_page_length=0,
+	):
+		domain = logos.domain_of(values.file_name)
+		if domain and domain not in found and (url := icons.site_file(values.file_url)):
+			found[domain] = url
+	return found
+
+
+def _party_domains(websites: dict, individuals: frozenset) -> dict[tuple[str, str], str]:
+	"""The domain of the website of each party that is a company; a person's website is never used."""
+	return {
+		party: host
+		for party, website in websites.items()
+		if party not in individuals and (host := logos.host_of(website))
+	}
+
+
+def bank_logos(accounts: Iterable[Mapping]) -> dict[str, str]:
+	"""The cached logo of the website of each bank account's bank, by the account's name, for the companies that
+	switched a provider on: one query for the websites of the banks and one per such company for the logos."""
+	by_company: dict[str, list[Mapping]] = {}
+	for account in accounts:
+		if account.get("bank") and logos_on(account["company"]):
+			by_company.setdefault(account["company"], []).append(account)
+	if not by_company:
+		return {}
+	banks = {account["bank"] for rows in by_company.values() for account in rows}
+	hosts = {
+		values.name: logos.host_of(values.website)
+		for values in frappe.get_list(
+			"Bank", filters={"name": ["in", sorted(banks)]}, fields=["name", "website"], limit_page_length=0
+		)
+	}
+	found: dict[str, str] = {}
+	for company, rows in by_company.items():
+		cached = cached_logos(company)
+		for account in rows:
+			if (url := cached.get(hosts.get(account["bank"]) or "")) is not None:
+				found[account["name"]] = url
+	return found
+
+
+def _parties(wanted: Collection[tuple[str, str]]) -> tuple[dict[tuple[str, str], str], frozenset, dict]:
 	images: dict[tuple[str, str], object] = {}
+	websites: dict[tuple[str, str], object] = {}
 	individuals = set()
 	for party_type, kind_field in PARTY_KINDS.items():
 		if not wanted:
@@ -59,13 +125,14 @@ def _parties(wanted: Collection[tuple[str, str]]) -> tuple[dict[tuple[str, str],
 		for values in frappe.get_list(
 			party_type,
 			filters={"name": ["in", names]},
-			fields=["name", "image", kind_field],
+			fields=["name", "image", "website", kind_field],
 			limit_page_length=0,
 		):
 			images[(party_type, values.name)] = values.get("image")
+			websites[(party_type, values.name)] = values.get("website")
 			if values.get(kind_field) == INDIVIDUAL:
 				individuals.add((party_type, values.name))
-	return icons.safe_images(images), frozenset(individuals)
+	return icons.safe_images(images), frozenset(individuals), websites
 
 
 def bank_images(banks: Collection[str]) -> dict[str, str]:

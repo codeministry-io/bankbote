@@ -53,7 +53,8 @@ def after_migrate():
 
 def after_uninstall():
 	"""Frappe removes the module with its workspace and sidebar, but deletes the sidebar without its on_trash, which
-	would drop the rows of the rail that lead to it; the dock and the block have no module at all."""
+	would drop the rows of the rail that lead to it; the dock and the block have no module at all, and the
+	scheduler would otherwise go on calling the job of an app that is gone."""
 	from frappe.desk.doctype.dock.dock import remove_sidebar_rows
 
 	remove_sidebar_rows(SIDEBAR)
@@ -61,6 +62,8 @@ def after_uninstall():
 		frappe.delete_doc("Dock", dock, ignore_permissions=True, force=True)
 	if frappe.db.exists("Custom HTML Block", BLOCK):
 		frappe.delete_doc("Custom HTML Block", BLOCK, ignore_permissions=True, force=True)
+	for job in frappe.get_all("Scheduled Job Type", filters={"method": ["like", "bankbote.%"]}, pluck="name"):
+		frappe.delete_doc("Scheduled Job Type", job, ignore_permissions=True, force=True)
 	frappe.clear_cache(doctype=fields.DOCTYPE)
 
 

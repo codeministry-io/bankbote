@@ -1,14 +1,27 @@
 """Recognising a brand in the text a bank gives a counterparty, without Frappe.
 
 ``normalise`` turns a noisy text such as ``KARTENZAHLUNG EXAMPLEMARKT 4711 FIL 03 SAGT DANKE`` into its words;
-``match`` finds the brand whose alias is the longest run of those words. The aliases come from a table in the
-data file ``brand_aliases.json``, which ships empty: the app brings the mechanism, and what the table holds is
-the decision of whoever maintains it. A table is a list of entries with these keys::
+``match`` finds the brand whose alias is the longest run of those words. The aliases come from the table in the
+data file ``brand_aliases.json``: real brand names with the text patterns under which they appear in bank texts
+and their official domain, as data and without artwork. A table is a list of entries with these keys::
 
-    {"brand": "key", "name": "Display name", "category": "retail" or null, "names": ["Alias", "Other alias"]}
+    {
+        "brand": "key",
+        "name": "Display name",
+        "category": "retail" or null,
+        "names": ["Alias", "Other alias"],
+        "domain": "example.com",
+        "overlaps": ["other-key"],
+    }
 
 ``brand`` is a unique key of lower-case letters, digits and hyphens, ``category`` null or a category the icons
-know, ``names`` one to four words each after normalising."""
+know, ``names`` one to four words each after normalising (a name with a word that mixes letters and digits, such as
+``N26``, or has an ampersand, such as ``1&1``, is matched exactly as declared: see ``literal_words``), ``domain`` (optional) the official host name of the
+brand, the only thing ever sent to a logo provider, ``overlaps`` (optional) the brands whose names contain a name
+of this one or the other way round, which the tests of the shipped table otherwise refuse.
+
+A payment service (category ``payment_service``) is named in a text next to the merchant it paid; the merchant
+wins over the service when both are found."""
 
 import json
 import re
@@ -22,6 +35,9 @@ DATA_FILE = Path(__file__).with_name("brand_aliases.json")
 MAX_WORDS = 4
 BRAND_KEY = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 ENTRY_KEYS = frozenset({"brand", "name", "category", "names"})
+OPTIONAL_KEYS = frozenset({"domain", "overlaps"})
+SERVICE_CATEGORY = "payment_service"
+DOMAIN = re.compile(r"(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,24}")
 
 # What terminals, card schemes and banks put around a name; none of it says who the counterparty is.
 NOISE = frozenset(
@@ -38,10 +54,12 @@ NOISE = frozenset(
 		"filiale",
 		"fil",
 		"nr",
-		"paypal",
 		"mktp",
 	}
 )
+# A word of a declared name that is matched as written: a letter-and-digit word such as n26 or check24, or one with
+# an ampersand such as 1&1 or h&m. A pure number stays dropped, since it is a store, terminal or reference number.
+LITERAL_WORD = re.compile(r"[a-z0-9]+(?:&[a-z0-9]+)*")
 UMLAUTS = str.maketrans({"ä": "ae", "ö": "oe", "ü": "ue", "ß": "ss"})
 
 
@@ -53,12 +71,44 @@ class Alias:
 	name: str
 	category: str | None
 	names: tuple[tuple[str, ...], ...]
+	domain: str | None = None
+	overlaps: tuple[str, ...] = ()
+	literals: tuple[tuple[str, ...], ...] = ()
+
+	@property
+	def all_names(self) -> tuple[tuple[str, ...], ...]:
+		return self.names + self.literals
+
+
+def _folded(text: str) -> str:
+	folded = unicodedata.normalize("NFKD", text.casefold().translate(UMLAUTS))
+	return "".join(c for c in folded if not unicodedata.combining(c))
 
 
 def fold_words(text: str) -> tuple[str, ...]:
 	"""The words of a text in lower case, umlauts spelled out and accents removed; nothing is dropped."""
-	folded = unicodedata.normalize("NFKD", text.casefold().translate(UMLAUTS))
-	return tuple(re.findall(r"[a-z0-9]+", "".join(c for c in folded if not unicodedata.combining(c))))
+	return tuple(re.findall(r"[a-z0-9]+", _folded(text)))
+
+
+def literal_words(text: str) -> tuple[str, ...]:
+	"""Like ``fold_words``, but a word keeps an ampersand between letters or digits (``1&1``, ``h&m``), so that
+	a declared name can be found as written. Whole words only: ``n26`` is not found in ``n2600`` or ``xn26``."""
+	return tuple(LITERAL_WORD.findall(_folded(text)))
+
+
+def is_literal(word: str) -> bool:
+	return "&" in word or (any(c.isdigit() for c in word) and any(c.isalpha() for c in word))
+
+
+def literal_view(text: str) -> tuple[str, ...]:
+	"""The words of a text with its digit words kept, without the noise of terminals: what declared names meet."""
+	return tuple(word for word in literal_words(text) if word not in NOISE)
+
+
+def is_domain(value: object) -> bool:
+	"""Whether the value is a host name in lower case such as ``example.com``: letters, digits and hyphens in
+	labels, at least one dot, a TLD of letters; no scheme, port, path, user or address."""
+	return isinstance(value, str) and DOMAIN.fullmatch(value) is not None
 
 
 def normalise(text: str) -> tuple[str, ...]:
@@ -74,8 +124,8 @@ def parse(table: object, categories: Collection[str]) -> tuple[Alias, ...]:
 		raise ValueError('a table of brand aliases is {"aliases": [...]}')
 	found: list[Alias] = []
 	for entry in table["aliases"]:
-		if not isinstance(entry, dict) or set(entry) != ENTRY_KEYS:
-			raise ValueError(f"an entry has exactly the keys {sorted(ENTRY_KEYS)}")
+		if not isinstance(entry, dict) or not ENTRY_KEYS <= set(entry) <= ENTRY_KEYS | OPTIONAL_KEYS:
+			raise ValueError(f"an entry has the keys {sorted(ENTRY_KEYS)} and maybe {sorted(OPTIONAL_KEYS)}")
 		brand, name, category, names = (entry[key] for key in ("brand", "name", "category", "names"))
 		if not isinstance(brand, str) or not BRAND_KEY.match(brand):
 			raise ValueError(f"{brand!r} is no brand key")
@@ -87,10 +137,28 @@ def parse(table: object, categories: Collection[str]) -> tuple[Alias, ...]:
 			raise ValueError(f"the brand {brand} has the unknown category {category!r}")
 		if not isinstance(names, list) or not names or not all(isinstance(item, str) for item in names):
 			raise ValueError(f"the brand {brand} needs a list of names")
-		words = tuple(dict.fromkeys(normalise(item) for item in names))
-		if not all(0 < len(item) <= MAX_WORDS for item in words):
+		declared = [
+			item
+			for item in dict.fromkeys(literal_view(item) for item in names)
+			if any(is_literal(word) for word in item)
+		]
+		plain = [normalise(item) for item in names if literal_view(item) not in declared]
+		words = tuple(dict.fromkeys(plain))
+		if not all(0 < len(item) <= MAX_WORDS for item in (*words, *declared)):
 			raise ValueError(f"a name of the brand {brand} has no word or more than {MAX_WORDS}")
-		found.append(Alias(brand, name.strip(), category, words))
+		domain = entry.get("domain")
+		if domain is not None:
+			domain = domain.lower() if isinstance(domain, str) else domain
+			if not is_domain(domain):
+				raise ValueError(f"the brand {brand} has no valid domain")
+		overlaps = entry.get("overlaps", [])
+		if not isinstance(overlaps, list) or not all(isinstance(item, str) for item in overlaps):
+			raise ValueError(f"the overlaps of the brand {brand} are a list of brand keys")
+		found.append(Alias(brand, name.strip(), category, words, domain, tuple(overlaps), tuple(declared)))
+	keys = {alias.brand for alias in found}
+	for alias in found:
+		if not set(alias.overlaps) <= keys - {alias.brand}:
+			raise ValueError(f"the overlaps of the brand {alias.brand} name brands the table does not have")
 	return tuple(found)
 
 
@@ -105,15 +173,13 @@ def _runs(words: tuple[str, ...], name: tuple[str, ...]) -> bool:
 
 def match(text: str, aliases: Collection[Alias]) -> Alias | None:
 	"""The brand of the longest name found in the text as a run of whole words. Two brands with a name of the same
-	length found in one text are no match: the text does not say which is meant."""
+	length found in one text are no match: the text does not say which is meant. A payment service counts only
+	when no other brand is found, so that the merchant behind it wins."""
 	words = normalise(text)
-	best: Mapping[str, Alias] = {}
-	length = 0
-	for alias in aliases:
-		for name in alias.names:
-			if not _runs(words, name) or len(name) < length:
-				continue
-			if len(name) > length:
-				best, length = {}, len(name)
-			best = {**best, alias.brand: alias}
+	literal = literal_view(text)
+	found = [(alias, len(name)) for alias in aliases for name in alias.names if _runs(words, name)]
+	found += [(alias, len(name)) for alias in aliases for name in alias.literals if _runs(literal, name)]
+	pool = [item for item in found if item[0].category != SERVICE_CATEGORY] or found
+	longest = max((length for _alias, length in pool), default=0)
+	best: Mapping[str, Alias] = {alias.brand: alias for alias, length in pool if length == longest}
 	return next(iter(best.values())) if len(best) == 1 else None

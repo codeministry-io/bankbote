@@ -81,8 +81,9 @@ class PackageTest(TestCase):
 		)
 
 	def test_the_app_changes_nothing_else_a_user_sees(self):
-		"""No property setters, no scripts on stock forms, no scheduler, no apps screen entry; the custom fields of
-		structured bank data come from bankbote.install, not from fixtures."""
+		"""No property setters, no scripts on stock forms, no scheduler beyond the one job of the logo provider, no
+		apps screen entry; the custom fields of structured bank data come from bankbote.install, not from
+		fixtures."""
 		names = {name for name in vars(hooks) if not name.startswith("_")}
 		self.assertEqual(
 			sorted(
@@ -93,7 +94,6 @@ class PackageTest(TestCase):
 					"app_include_js",
 					"app_include_css",
 					"doc_events",
-					"scheduler_events",
 					"add_to_apps_screen",
 					"override_doctype_class",
 					"override_whitelisted_methods",
@@ -107,3 +107,6 @@ class PackageTest(TestCase):
 		self.assertEqual(
 			hooks.fixtures, [{"dt": "Custom HTML Block", "filters": [["name", "=", "Über Bankbote"]]}]
 		)
+
+	def test_the_one_scheduled_job_is_the_logo_job(self):
+		self.assertEqual(hooks.scheduler_events, {"hourly_long": ["bankbote.reconciliation.logo_job.run"]})

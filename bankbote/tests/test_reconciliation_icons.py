@@ -13,6 +13,8 @@ from bankbote.tests import reconciliation_data as data
 DESK_SYMBOLS = Path(__file__).with_name("desk_symbols.txt")
 EXPECTED_COLOURS = ["red", "orange", "pink"]
 LOGO = "/files/logo-example-customer.png"
+CACHED = "/private/files/bankbote-logo-examplemarkt.example.png"
+SUPPLIER_CACHED = "/private/files/bankbote-logo-lieferant.example.png"
 OWN_LOGO = "/files/own-company.png"
 ALIASES = brands.parse(
 	{
@@ -22,6 +24,7 @@ ALIASES = brands.parse(
 				"name": "Examplemarkt",
 				"category": "retail",
 				"names": ["Examplemarkt"],
+				"domain": "examplemarkt.example",
 			},
 			{"brand": "kaffeeeck", "name": "Kaffeeeck", "category": None, "names": ["Kaffeeeck"]},
 		]
@@ -162,7 +165,17 @@ class CategoryTest(TestCase):
 	def test_the_categories_of_the_first_layer(self):
 		self.assertEqual(
 			set(icons.CATEGORIES),
-			{"transfer", "fee", "interest", "payroll", "tax", "card", "debit_return", "payment_service"},
+			{
+				"transfer",
+				"fee",
+				"interest",
+				"payroll",
+				"tax",
+				"card",
+				"debit_return",
+				"payment_service",
+				"authority",
+			},
 		)
 
 	def test_a_transfer_to_an_own_account_is_by_its_iban_in_any_spelling(self):
@@ -235,6 +248,178 @@ class CategoryTest(TestCase):
 		self.assertEqual(icons.category_of(row, data.GIRO, lookups(), service_fee=False), "transfer")
 		row = data.row(transaction_type="Entgelt", fields=(("bankbote_purpose_code", "SALA"),))
 		self.assertEqual(icons.category_of(row, data.GIRO, lookups(), service_fee=False), "payroll")
+
+
+class GermanTransactionCodeTest(TestCase):
+	"""The business transaction codes (GVC) of the banking industry's list, Anhang 1 to Anlage 3 of the DFÜ-Abkommen."""
+
+	def category(self, code, **values):
+		row = data.row(fields=(("bankbote_transaction_code", code),), **values)
+		return icons.category_of(row, data.GIRO, lookups(), service_fee=False)
+
+	def test_the_codes_of_the_kinds_the_icons_know(self):
+		cases = {
+			"153": "payroll",
+			"157": "payroll",
+			"819": "payroll",
+			"806": "fee",
+			"807": "fee",
+			"808": "fee",
+			"809": "fee",
+			"810": "fee",
+			"811": "fee",
+			"812": "interest",
+			"814": "interest",
+			"815": "interest",
+			"817": "interest",
+			"108": "debit_return",
+			"109": "debit_return",
+			"006": "card",
+			"106": "card",
+			"107": "card",
+			"182": "card",
+			"156": "tax",
+			"837": "tax",
+		}
+		for code, category in cases.items():
+			with self.subTest(code=code):
+				self.assertEqual(self.category(code), category)
+
+	def test_every_code_names_a_category_of_the_icons(self):
+		self.assertLessEqual(set(icons.TRANSACTION_CODES.values()), set(icons.CATEGORIES))
+		for code in icons.TRANSACTION_CODES:
+			self.assertRegex(code, r"^\d{3}$")
+
+	def test_surrounding_space_does_not_matter(self):
+		self.assertEqual(self.category(" 153 "), "payroll")
+
+	def test_the_ordinary_codes_say_nothing(self):
+		for code in ("116", "166", "105", "177", "117", "152", "805", "999"):
+			with self.subTest(code=code):
+				self.assertIsNone(self.category(code))
+
+	def test_what_is_no_three_digit_code_says_nothing(self):
+		for code in ("", "53", "1530", "T0006", "15a", "NTRF+153", UNKNOWN):
+			with self.subTest(code=code):
+				self.assertIsNone(self.category(code))
+
+	def test_the_purpose_code_beats_the_transaction_code(self):
+		row = data.row(fields=(("bankbote_purpose_code", "TAXS"), ("bankbote_transaction_code", "153")))
+		self.assertEqual(icons.category_of(row, data.GIRO, lookups(), service_fee=False), "tax")
+
+	def test_the_transaction_code_beats_the_words_of_the_bank(self):
+		row = data.row(transaction_type="Zinsen", fields=(("bankbote_transaction_code", "153"),))
+		self.assertEqual(icons.category_of(row, data.GIRO, lookups(), service_fee=False), "payroll")
+
+	def test_a_transfer_between_own_accounts_stays_a_transfer(self):
+		row = data.row(counterparty_iban=data.SAVINGS_IBAN, fields=(("bankbote_transaction_code", "153"),))
+		self.assertEqual(icons.category_of(row, data.GIRO, lookups(), service_fee=False), "transfer")
+
+
+class AuthorityTest(TestCase):
+	def category(self, name, **values):
+		return icons.category_of(
+			data.row(counterparty_name=name, **values), data.GIRO, lookups(), service_fee=False
+		)
+
+	def test_a_public_authority_by_its_name_gets_a_category_and_never_a_brand(self):
+		for name in (
+			"Finanzamt Musterstadt",
+			"HAUPTZOLLAMT MUSTERSTADT",
+			"Stadtkasse Musterstadt",
+			"Amtsgericht",
+		):
+			with self.subTest(name=name):
+				self.assertEqual(self.category(name), "authority")
+				value = resolve(data.row(counterparty_name=name))
+				self.assertEqual((value["kind"], value["name"]), ("icon", "landmark"))
+
+	def test_the_name_of_a_company_is_no_authority(self):
+		self.assertIsNone(self.category("Finanzamtfreund GmbH"))
+		self.assertIsNone(self.category("Examplemarkt"))
+
+	def test_a_code_decides_before_the_name(self):
+		self.assertEqual(
+			self.category("Finanzamt Musterstadt", fields=(("bankbote_purpose_code", "SALA"),)), "payroll"
+		)
+
+
+class LogoChainTest(TestCase):
+	"""The logo the provider job cached sits after the images of the operator and before the category icon."""
+
+	MARKT = "Examplemarkt Filiale 3"
+
+	def test_a_brand_with_a_cached_logo_shows_the_logo(self):
+		value = resolve(data.row(counterparty_name=self.MARKT), domain_logos={"examplemarkt.example": CACHED})
+		self.assertEqual((value["kind"], value["url"], value["text"]), ("image", CACHED, "E"))
+
+	def test_a_brand_whose_logo_is_not_cached_keeps_its_category_icon(self):
+		value = resolve(data.row(counterparty_name=self.MARKT), domain_logos={"other.example": CACHED})
+		self.assertEqual((value["kind"], value["name"]), ("icon", icons.BRAND_CATEGORIES["retail"]))
+
+	def test_the_logo_beats_the_category_of_the_row(self):
+		row = data.row(counterparty_name=self.MARKT, transaction_type="Kartenzahlung")
+		value = resolve(row, domain_logos={"examplemarkt.example": CACHED})
+		self.assertEqual(value["url"], CACHED)
+
+	def test_the_image_of_the_party_beats_the_cached_logo(self):
+		row = data.row(party_type="Customer", party="10001", counterparty_name=self.MARKT)
+		value = resolve(row, domain_logos={"examplemarkt.example": CACHED})
+		self.assertEqual(value["url"], LOGO)
+
+	def test_the_logo_of_the_company_beats_the_cached_logo_of_a_transfer(self):
+		row = data.row(counterparty_iban=data.SAVINGS_IBAN, counterparty_name=self.MARKT)
+		value = resolve(row, domain_logos={"examplemarkt.example": CACHED})
+		self.assertEqual(value["url"], OWN_LOGO)
+
+	def test_a_person_never_gets_a_logo_by_its_name(self):
+		row = data.row(party_type="Customer", party="10009", counterparty_name=self.MARKT)
+		value = resolve(
+			row,
+			individuals=frozenset({("Customer", "10009")}),
+			domain_logos={"examplemarkt.example": CACHED},
+			party_domains={("Customer", "10009"): "examplemarkt.example"},
+		)
+		self.assertEqual(value["kind"], "initials")
+
+	def test_the_website_of_a_matched_company_gives_its_logo(self):
+		row = data.row(party_type="Supplier", party="70002", counterparty_name="Lieferant Nord")
+		value = resolve(
+			row,
+			party_images={},
+			party_domains={("Supplier", "70002"): "lieferant.example"},
+			domain_logos={"lieferant.example": SUPPLIER_CACHED},
+		)
+		self.assertEqual((value["kind"], value["url"]), ("image", SUPPLIER_CACHED))
+
+	def test_the_website_logo_of_the_party_beats_a_brand_and_comes_after_its_image(self):
+		row = data.row(party_type="Supplier", party="70002", counterparty_name=self.MARKT)
+		logos = {"lieferant.example": SUPPLIER_CACHED, "examplemarkt.example": CACHED}
+		domains = {("Supplier", "70002"): "lieferant.example"}
+		self.assertEqual(
+			resolve(row, party_images={}, party_domains=domains, domain_logos=logos)["url"], SUPPLIER_CACHED
+		)
+		self.assertEqual(
+			resolve(
+				row, party_images={("Supplier", "70002"): LOGO}, party_domains=domains, domain_logos=logos
+			)["url"],
+			LOGO,
+		)
+
+	def test_the_party_found_by_iban_has_its_website_logo_too(self):
+		row = data.row(counterparty_iban="DE60 1234 5678 0000 0000 03")
+		value = resolve(
+			row,
+			party_images={},
+			party_by_iban={data.CUSTOMER_IBAN: ("Customer", "10001")},
+			party_domains={("Customer", "10001"): "lieferant.example"},
+			domain_logos={"lieferant.example": SUPPLIER_CACHED},
+		)
+		self.assertEqual(value["url"], SUPPLIER_CACHED)
+
+	def test_no_logos_no_change(self):
+		row = data.row(counterparty_name=self.MARKT)
+		self.assertEqual(resolve(row), resolve(row, domain_logos={}, party_domains={}))
 
 
 class ChainTest(TestCase):
@@ -358,6 +543,22 @@ class AccountIconTest(TestCase):
 		self.assertEqual(value["kind"], "icon")
 
 
+class AccountLogoTest(TestCase):
+	def test_the_file_of_the_operator_comes_before_the_cached_logo(self):
+		value = icons.account_icon("Giro Nord", has_bank=True, image_url="/files/bank.png", logo_url=CACHED)
+		self.assertEqual(value["url"], "/files/bank.png")
+
+	def test_the_cached_logo_of_the_bank_comes_before_the_generic_icon(self):
+		value = icons.account_icon("Giro Nord", has_bank=True, image_url="", logo_url=CACHED)
+		self.assertEqual((value["kind"], value["url"], value["text"]), ("image", CACHED, "GN"))
+
+	def test_a_logo_that_is_no_site_file_is_ignored(self):
+		value = icons.account_icon(
+			"Giro Nord", has_bank=True, image_url="", logo_url="https://example.com/a.png"
+		)
+		self.assertEqual(value["name"], icons.BANK_ICON)
+
+
 class LookupsTest(TestCase):
 	def test_the_iban_lookup_keeps_only_unambiguous_parties(self):
 		built = icons.party_by_iban(
@@ -381,8 +582,19 @@ class LookupsTest(TestCase):
 		)
 		self.assertEqual(built, {("Customer", "1"): "/files/a.png"})
 
-	def test_the_shipped_table_is_empty_and_valid(self):
-		self.assertEqual(icons.brand_table(), ())
+	def test_the_shipped_table_is_valid_and_not_empty(self):
+		self.assertGreater(len(icons.brand_table()), 100)
+
+	def test_the_logos_are_checked_when_a_lookup_is_made(self):
+		built = icons.safe_logos(
+			{
+				"a.example": "/private/files/a.png",
+				"b.example": "https://example.com/b.png",
+				"c.example": None,
+				"d.example": "/files/../x.png",
+			}
+		)
+		self.assertEqual(built, {"a.example": "/private/files/a.png"})
 
 	def test_the_palette_names_are_css_class_safe(self):
 		for name in icons.PALETTE:

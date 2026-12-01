@@ -64,6 +64,7 @@ def context() -> dict:
 		bank_images=icon_reading.bank_images(
 			{account["bank"] for account in bank_accounts if account["bank"]}
 		),
+		bank_logos=icon_reading.bank_logos(bank_accounts),
 	)
 
 
