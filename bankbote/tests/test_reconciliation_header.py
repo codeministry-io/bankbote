@@ -156,6 +156,22 @@ class IconTest(TestCase):
 		self.assertEqual((found["B - Other"]["kind"], found["B - Other"]["name"]), ("icon", icons.BANK_ICON))
 		self.assertEqual((found["C"]["kind"], found["C"]["text"]), ("initials", "K"))
 
+	def test_the_cached_logo_of_a_bank_comes_after_the_file_of_the_operator(self):
+		found = header.build(
+			[{"company": NORTH}],
+			self.accounts(),
+			can_set_up=False,
+			bank_images={"Testbank": "/files/testbank.png"},
+			bank_logos={"Testbank": "/private/files/a.png", "Other": "/private/files/b.png"},
+		)
+		icons_by_account = {a["name"]: a["icon"] for a in found["companies"][0]["bank_accounts"]}
+		self.assertEqual(icons_by_account["A - Testbank"]["url"], "/files/testbank.png")
+		self.assertEqual(
+			(icons_by_account["B - Other"]["kind"], icons_by_account["B - Other"]["url"]),
+			("image", "/private/files/b.png"),
+		)
+		self.assertEqual(icons_by_account["C"]["kind"], "initials")
+
 	def test_without_images_every_account_still_has_an_icon(self):
 		self.assertEqual([icon["kind"] for icon in self.built().values()], ["icon", "icon", "initials"])
 

@@ -1,12 +1,13 @@
 """Recognising a brand in the noisy counterparty text of a bank row: the normaliser and the alias matcher, with
-invented brands only, and the alias table the app ships, which is empty."""
+invented brands only, and the alias table the app ships."""
 
 import json
+import re
 from unittest import TestCase
 
-from bankbote.reconciliation import brands
+from bankbote.reconciliation import brands, icons
 
-CATEGORIES = frozenset({"retail", "delivery"})
+CATEGORIES = frozenset({"retail", "delivery", "payment_service", "fuel", "bank", "software"})
 TABLE = {
 	"aliases": [
 		{
@@ -23,6 +24,8 @@ TABLE = {
 		},
 		{"brand": "paketfix", "name": "Paketfix", "category": "delivery", "names": ["Paketfix"]},
 		{"brand": "kaffeeeck", "name": "Kaffeeeck", "category": None, "names": ["Kaffeeeck", "Cafe Eck"]},
+		{"brand": "zahlfix", "name": "Zahlfix", "category": "payment_service", "names": ["Zahlfix"]},
+		{"brand": "zahlpay", "name": "Zahlpay", "category": "payment_service", "names": ["Zahlpay"]},
 		{"brand": "twinone", "name": "Twin One", "category": None, "names": ["Twin Shop"]},
 		{"brand": "twintwo", "name": "Twin Two", "category": None, "names": ["Twin Shop"]},
 	]
@@ -47,8 +50,11 @@ class NormaliseTest(TestCase):
 			brands.normalise("KARTENZAHLUNG Examplemarkt SAGT DANKE POS TERMINAL 12"), ("examplemarkt",)
 		)
 
-	def test_drops_the_prefix_of_a_payment_service(self):
-		self.assertEqual(brands.normalise("PayPal *Paketfix"), ("paketfix",))
+	def test_keeps_the_name_of_a_payment_service_so_that_it_can_be_a_brand(self):
+		self.assertEqual(brands.normalise("PayPal *Paketfix"), ("paypal", "paketfix"))
+
+	def test_drops_the_abbreviation_of_a_marketplace(self):
+		self.assertEqual(brands.normalise("EXAMPLE MKTP DE*AB12"), ("example", "de"))
 
 	def test_text_without_a_word_is_empty(self):
 		self.assertEqual(brands.normalise("  12 / 34 *** "), ())
@@ -90,6 +96,23 @@ class MatchTest(TestCase):
 		self.assertIsNone(brands.match("", aliases()))
 		self.assertIsNone(brands.match("12 34", aliases()))
 		self.assertIsNone(brands.match("Examplemarkt", ()))
+
+	def test_the_merchant_behind_a_payment_service_wins_over_the_service(self):
+		self.assertEqual(brands.match("ZAHLFIX *PAKETFIX 4711", aliases()).brand, "paketfix")
+		self.assertEqual(brands.match("Paketfix via Zahlfix", aliases()).brand, "paketfix")
+
+	def test_the_service_is_the_brand_when_no_merchant_is_named(self):
+		self.assertEqual(brands.match("ZAHLFIX EUROPE SARL", aliases()).brand, "zahlfix")
+
+	def test_a_service_wins_nothing_over_a_longer_merchant_name_either_way(self):
+		self.assertEqual(brands.match("Zahlfix Examplemarkt Nord", aliases()).brand, "examplemarkt-nord")
+
+	def test_two_services_without_a_merchant_are_ambiguous(self):
+		self.assertIsNone(brands.match("Zahlfix Zahlpay", aliases()))
+
+	def test_two_merchants_behind_a_service_are_still_ambiguous(self):
+		self.assertIsNone(brands.match("Zahlfix Paketfix Twin Shop", aliases()))
+		self.assertIsNone(brands.match("Zahlfix Paketfix Kaffeeeck", aliases()))
 
 	def test_the_first_of_the_same_brand_is_not_ambiguous(self):
 		table = brands.parse(
@@ -155,15 +178,208 @@ class ParseTest(TestCase):
 			with self.subTest(name=name), self.assertRaises(ValueError):
 				brands.parse(self.entry(names=[name]), CATEGORIES)
 
+	def test_the_domain_is_kept_and_may_be_missing(self):
+		(alias,) = brands.parse(self.entry(domain="Paketfix.example"), CATEGORIES)
+		self.assertEqual(alias.domain, "paketfix.example")
+		(alias,) = brands.parse(self.entry(), CATEGORIES)
+		self.assertIsNone(alias.domain)
+		(alias,) = brands.parse(self.entry(domain=None), CATEGORIES)
+		self.assertIsNone(alias.domain)
+
+	def test_refuses_a_domain_that_is_no_host_name(self):
+		for domain in (
+			"",
+			3,
+			"https://paketfix.example",
+			"paketfix.example/path",
+			"paketfix",
+			"-a.example",
+			"a..example",
+			"a b.example",
+			"paketfix.example:8080",
+			"user@paketfix.example",
+			"127.0.0.1",
+			"a.1",
+			("x" * 64) + ".example",
+			"x." * 130 + "example",
+		):
+			with self.subTest(domain=domain), self.assertRaises(ValueError):
+				brands.parse(self.entry(domain=domain), CATEGORIES)
+
+	def test_valid_domains(self):
+		for domain in ("a.de", "xn--mller-kva.de", "aws.amazon.com", "scalable.capital", "a-b.co.uk"):
+			with self.subTest(domain=domain):
+				self.assertEqual(brands.parse(self.entry(domain=domain), CATEGORIES)[0].domain, domain)
+
+	def test_overlaps_name_other_brands_of_the_table(self):
+		table = {
+			"aliases": [
+				{"brand": "paketfix", "name": "Paketfix", "category": None, "names": ["Paketfix"]},
+				{
+					"brand": "paketfix-cloud",
+					"name": "Paketfix Cloud",
+					"category": None,
+					"names": ["Paketfix Cloud"],
+					"overlaps": ["paketfix"],
+				},
+			]
+		}
+		self.assertEqual(brands.parse(table, CATEGORIES)[1].overlaps, ("paketfix",))
+		self.assertEqual(brands.parse(table, CATEGORIES)[0].overlaps, ())
+
+	def test_refuses_overlaps_that_are_not_brands_of_the_table_or_not_a_list(self):
+		for overlaps in (["unknown"], "paketfix", [3], ["paketfix"]):
+			with self.subTest(overlaps=overlaps), self.assertRaises(ValueError):
+				brands.parse(self.entry(overlaps=overlaps), CATEGORIES)
+
 	def test_the_names_are_kept_as_words(self):
 		(alias,) = brands.parse(self.entry(names=["Paket Fix 24", "PAKETFIX"]), CATEGORIES)
 		self.assertEqual(alias.names, (("paket", "fix"), ("paketfix",)))
 
 
-class ShippedTableTest(TestCase):
-	"""The table in the repository ships empty: filling it is a decision of the maintainer."""
+DOMAIN = re.compile(r"^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,24}$")
+# Words that name a kind of business or a legal form and no brand; a name made of one of them alone would match
+# every text that contains it.
+COMMON_WORDS = frozenset(
+	{
+		"bank",
+		"markt",
+		"shop",
+		"online",
+		"direkt",
+		"service",
+		"gmbh",
+		"deutschland",
+		"versicherung",
+		"energie",
+		"strom",
+		"group",
+		"media",
+		"store",
+		"express",
+		"paket",
+		"post",
+		"web",
+		"cloud",
+		"payments",
+		"kasse",
+		"tankstelle",
+		"drogerie",
+		"handels",
+	}
+)
 
-	def test_the_data_file_is_valid_and_empty(self):
+
+def shipped() -> tuple[brands.Alias, ...]:
+	return icons.brand_table()
+
+
+class ShippedTableTest(TestCase):
+	"""The table in the repository: real brand names as data, a domain each, and no artwork."""
+
+	def test_the_data_file_is_valid(self):
 		data = json.loads(brands.DATA_FILE.read_text(encoding="utf-8"))
-		self.assertEqual(data, {"aliases": []})
-		self.assertEqual(brands.load(CATEGORIES), ())
+		self.assertEqual(set(data), {"aliases"})
+		self.assertEqual(len(shipped()), len(data["aliases"]))
+
+	def test_the_table_has_a_solid_starting_set(self):
+		self.assertGreaterEqual(len(shipped()), 150)
+		self.assertLessEqual(len(shipped()), 250)
+
+	def test_every_brand_has_a_domain_with_a_valid_syntax_and_every_domain_is_its_own(self):
+		domains = [alias.domain for alias in shipped()]
+		for alias in shipped():
+			with self.subTest(brand=alias.brand):
+				self.assertRegex(alias.domain or "", DOMAIN)
+		self.assertEqual(len(domains), len(set(domains)))
+
+	def test_every_brand_has_a_category_the_icons_know(self):
+		for alias in shipped():
+			with self.subTest(brand=alias.brand):
+				self.assertIsNotNone(alias.category)
+
+	def test_no_name_is_a_common_word_or_too_short_to_be_specific(self):
+		for alias in shipped():
+			for name in alias.names:
+				with self.subTest(brand=alias.brand, name=name):
+					if len(name) == 1:
+						self.assertGreaterEqual(len(name[0]), 3)
+						self.assertNotIn(name[0], COMMON_WORDS)
+					self.assertTrue(any(len(word) > 1 for word in name))
+
+	def test_no_name_loses_a_word_when_it_is_normalised(self):
+		"""A name such as "X1 Bank" would turn into "bank"."""
+		data = json.loads(brands.DATA_FILE.read_text(encoding="utf-8"))
+		terminal = {"sagt", "danke"}
+		for entry in data["aliases"]:
+			for name in entry["names"]:
+				with self.subTest(brand=entry["brand"], name=name):
+					lost = set(brands.fold_words(name)) - set(brands.normalise(name)) - terminal
+					self.assertEqual(lost, set())
+
+	def test_no_name_of_a_brand_lies_inside_the_name_of_another_unless_declared(self):
+		table = shipped()
+		for one in table:
+			for other in table:
+				if one.brand == other.brand or other.brand in one.overlaps or one.brand in other.overlaps:
+					continue
+				for name in one.names:
+					for longer in other.names:
+						with self.subTest(brand=one.brand, other=other.brand, name=name):
+							self.assertNotIn(" ".join(name), " ".join(longer))
+
+	def test_a_declared_overlap_names_a_real_pair(self):
+		table = {alias.brand: alias for alias in shipped()}
+		for alias in table.values():
+			for other in alias.overlaps:
+				with self.subTest(brand=alias.brand, other=other):
+					self.assertTrue(
+						any(
+							" ".join(name) in " ".join(longer)
+							for name in table[other].names
+							for longer in alias.names
+						)
+						or any(
+							" ".join(name) in " ".join(longer)
+							for name in alias.names
+							for longer in table[other].names
+						)
+					)
+
+	def test_the_texts_of_the_terminals_find_their_brands(self):
+		table = shipped()
+		cases = {
+			"KARTENZAHLUNG LIDL SAGT DANKE 1234 FIL 12": "lidl",
+			"REWE Markt GmbH//Musterstadt/DE": "rewe",
+			"AMZN Mktp DE*AB1CD2EF3": "amazon",
+			"AMAZON PAYMENTS EUROPE S.C.A.": "amazon",
+			"PayPal Europe S.a.r.l. et Cie S.C.A": "paypal",
+			"PAYPAL *LIEFERANDO": "lieferando",
+			"Deutsche Bahn Vertrieb GmbH": "bahn",
+			"Deutsche Bank AG": "deutschebank",
+			"Stadtsparkasse Musterstadt": "sparkasse",
+			"Volksbank Musterstadt eG": "volksbank",
+			"DM DROGERIE MARKT SAGT DANKE": "dm",
+			"Amazon Web Services EMEA SARL": "aws",
+		}
+		for text, brand in cases.items():
+			with self.subTest(text=text):
+				self.assertEqual(getattr(brands.match(text, table), "brand", None), brand)
+
+	def test_ordinary_texts_find_no_brand(self):
+		table = shipped()
+		for text in (
+			"Miete Büro Januar",
+			"Rechnung 2027-0003 Beratung",
+			"Max Mustermann",
+			"Gehalt Dezember",
+			"Finanzamt Musterstadt Umsatzsteuer",
+			"Stadtwerke Musterstadt",
+		):
+			with self.subTest(text=text):
+				self.assertIsNone(brands.match(text, table))
+
+	def test_a_public_authority_is_no_brand(self):
+		words = {word for alias in shipped() for name in alias.names for word in name}
+		for word in ("finanzamt", "zollamt", "hauptzollamt", "amtsgericht", "stadtkasse"):
+			self.assertNotIn(word, words)
