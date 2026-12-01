@@ -598,8 +598,10 @@ class BundleTest(TestCase):
 		self.assertIn("document_focus", self.sources()["store.js"])
 
 	def test_the_width_of_the_document_is_remembered_in_the_browser(self):
+		"""Under the name it always had, among the widths of the panes (test_reconciliation_layout.py)."""
 		store = self.sources()["store.js"]
-		self.assertIn("document_width", store)
+		self.assertIn('key: "document_width"', self.sources()["layout.js"])
+		self.assertIn("remember_layout({ [SEPARATORS[name].key]: share })", store)
 		self.assertRegex(store, r"try \{\s*window\.localStorage\.setItem\(layout_key\(\)")
 
 	def test_a_proposal_has_one_primary_action_that_says_whether_it_posts(self):
