@@ -123,7 +123,7 @@ Both methods need a logged-in user; for the connector, the API key and secret of
                                          "bankbote_original_currency", "bankbote_original_amount"]}}
 ```
 
-`version` is the installed version of the app, during development for example `0.10.1.dev0`. `api` changes only with an incompatible change to the methods. `bank_transaction_fields` names, in this order, the fields of the [structured bank data](#structured-bank-data) that the site has as fields of the app, without the section; a field of the same name created by hand is missing from it. The list is a compatible addition: `api` stays 1, and an app without it is older. The connector sends a value only into a field this list names ([Architecture](architecture.md#structured-bank-data)). `GET` only; every logged-in user gets the response.
+`version` is the installed version of the app, during development for example `0.11.1.dev0`. `api` changes only with an incompatible change to the methods. `bank_transaction_fields` names, in this order, the fields of the [structured bank data](#structured-bank-data) that the site has as fields of the app, without the section; a field of the same name created by hand is missing from it. The list is a compatible addition: `api` stays 1, and an app without it is older. The connector sends a value only into a field this list names ([Architecture](architecture.md#structured-bank-data)). `GET` only; every logged-in user gets the response.
 
 ### `POST /api/method/bankbote.api.deliver_statement`
 
