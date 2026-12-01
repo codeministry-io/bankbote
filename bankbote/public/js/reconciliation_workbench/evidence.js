@@ -2,6 +2,21 @@
 // number in the text, the exact amount, the IBAN of the party, the date, the name. The marks only sort the
 // server's reasons for the eye; which reasons there are, and the ranking, are the server's. This table is the one
 // place that maps reason codes to marks.
+// The notes that say why nothing was found; the page shows them where the candidates would be.
+export const NOTHING_FOUND_NOTES = [
+	"no_party",
+	"party_without_open_items",
+	"party_only_other_direction",
+	"no_open_item_of_this_amount",
+	"amount_of_other_parties",
+	"invoices_dated_after_window",
+];
+
+// The candidate is dated after the bank date; the server says so in a reason that lights no mark.
+export function dated_after_payment(reasons) {
+	return reasons.some((sentence) => sentence.code === "dated_after_payment");
+}
+
 const MARKS = [
 	{
 		code: "number",

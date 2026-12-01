@@ -84,6 +84,8 @@ PAGE_KEYS = {
 	"escape",
 	"v",
 	"f",
+	"i",
+	"m",
 }
 
 
@@ -509,3 +511,44 @@ class BundleTest(TestCase):
 
 	def test_an_amount_of_the_bank_data_is_formatted_as_an_amount(self):
 		self.assertIn('field.kind === "amount"', self.sources()["components/RowFacts.vue"])
+
+	def test_the_document_and_the_preview_follow_one_candidate_in_view(self):
+		store = self.sources()["store.js"]
+		self.assertIn("get candidate_in_view()", store)
+		for name in ("components/DocumentView.vue", "components/VoucherPreview.vue"):
+			with self.subTest(file=name):
+				self.assertIn("candidate_in_view", self.sources()[name] + store)
+		self.assertRegex(store, r"get document_owner\(\) \{[^}]*candidate_in_view")
+
+	def test_the_embedded_viewer_fits_the_width_without_its_toolbar(self):
+		"""Chrome reads toolbar, navpanes and view, Firefox's viewer zoom; each ignores what it does not know."""
+		view = self.sources()["components/DocumentView.vue"]
+		for parameter in ("toolbar=0", "navpanes=0", "view=FitH", "zoom=page-width"):
+			with self.subTest(parameter=parameter):
+				self.assertIn(parameter, view)
+
+	def test_the_document_has_a_focus_mode_with_zoom_and_the_facts_of_the_row(self):
+		focus = self.sources()["components/DocumentFocus.vue"]
+		for fact in ("row.amount", "row.date", "row.counterparty", "row.iban", "row.reference"):
+			with self.subTest(fact=fact):
+				self.assertIn(fact, focus)
+		keyboard = self.sources()["keyboard.js"]
+		self.assertIn('event.key === "+"', keyboard)
+		self.assertIn('event.key === "-"', keyboard)
+		self.assertIn("document_focus", self.sources()["store.js"])
+
+	def test_the_width_of_the_document_is_remembered_in_the_browser(self):
+		store = self.sources()["store.js"]
+		self.assertIn("document_width", store)
+		self.assertRegex(store, r"try \{\s*window\.localStorage\.setItem\(layout_key\(\)")
+
+	def test_a_proposal_has_one_primary_action_that_says_whether_it_posts(self):
+		view = self.sources()["components/ProposalView.vue"]
+		self.assertIn('__("Confirm and post")', view)
+		self.assertIn('__("Record the decision; nothing is posted")', view)
+		self.assertIn("checks_open", view)
+		self.assertIn("unique_sentences", view)
+		self.assertIn('__("Post by hand instead")', self.sources()["components/VoucherPreview.vue"])
+
+	def test_the_print_of_an_own_sales_invoice_is_named_as_such(self):
+		self.assertIn('__("Print of the sales invoice")', self.sources()["components/DocumentView.vue"])

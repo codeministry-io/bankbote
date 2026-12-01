@@ -79,6 +79,7 @@ def rows(
 	search: str | None = None,
 	group: str | None = None,
 	start: int = 0,
+	selected: str | None = None,
 ) -> dict:
 	"""The groups with their counts and one page of 50 rows of a group (docs/reconciliation.md)."""
 	check_access("read", company)
@@ -91,6 +92,7 @@ def rows(
 		group=group or None,
 		start=int(start or 0),
 		proposals=proposals(),
+		selected=selected or None,
 	)
 
 

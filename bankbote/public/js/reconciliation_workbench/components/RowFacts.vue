@@ -69,6 +69,9 @@
 						</a>
 						{{ money(voucher.amount, row.currency) }}
 						<span v-if="voucher.created_here" class="bankbote-muted">{{ __("created here") }}</span>
+						<span v-if="voucher.data && voucher.data.source === 'e_invoice'" class="bankbote-chip">
+							{{ __("E-invoice") }}
+						</span>
 						<button
 							v-if="voucher.attachments.length"
 							type="button"
@@ -123,7 +126,7 @@ const iban_found = computed(() => in_view.value.some((candidate) => names_iban(c
 
 function show_document(voucher) {
 	store.point_at(voucher);
-	store.show_document = true;
+	store.document_focus = true;
 }
 
 // The words of the counterparty's name that matched, as the server gives them for the candidate in view; each

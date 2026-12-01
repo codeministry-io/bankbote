@@ -24,6 +24,20 @@
 		<p v-else-if="store.choice && store.choice.key === 'counter_account' && !preview" class="bankbote-empty">
 			{{ __("Choose the counter account to see the voucher.") }}
 		</p>
+		<div v-else-if="!preview && in_view" class="bankbote-in-view">
+			<p>
+				<span class="bankbote-muted">{{ __("Candidate in view") }}</span>
+				<strong>{{ in_view.name }}</strong>
+				{{ in_view.party_name || in_view.party }}
+				<strong class="bankbote-amount">{{ money(in_view.amount, currency) }}</strong>
+			</p>
+			<p class="bankbote-muted">
+				<template v-if="in_view_key">
+					{{ __("Press {0} to choose it and see the voucher with its debit and credit lines.", [in_view_key]) }}
+				</template>
+				<template v-else>{{ __("Choose it to see the voucher with its debit and credit lines.") }}</template>
+			</p>
+		</div>
 		<p v-else-if="!preview" class="bankbote-empty">
 			{{ __("Choose a candidate to see the voucher with its debit and credit lines before it is posted.") }}
 		</p>
@@ -150,7 +164,17 @@
 			</dl>
 
 			<div class="bankbote-post">
+				<!-- On a proposal of a rule, confirming the proposal is the primary action; posting by hand is the other way. -->
 				<button
+					v-if="is_proposal"
+					class="btn btn-default btn-sm"
+					:disabled="!can_post || store.preview_state === 'posting'"
+					@click="store.post()"
+				>
+					{{ store.preview_state === "posting" ? __("Posting…") : __("Post by hand instead") }}
+				</button>
+				<button
+					v-else
 					class="btn btn-primary btn-sm"
 					:disabled="!can_post || store.preview_state === 'posting'"
 					@click="store.post()"
@@ -173,6 +197,13 @@ import ActionForm from "./ActionForm.vue";
 const store = useStore();
 
 const preview = computed(() => store.preview);
+const in_view = computed(() => store.candidate_in_view);
+const is_proposal = computed(() => store.detail?.row.state === "proposal" && Boolean(store.proposal));
+// The key that chooses the candidate in view, when it is one of the first nine on screen.
+const in_view_key = computed(() => {
+	const index = store.visible_candidates.indexOf(in_view.value);
+	return index >= 0 && index < 9 ? String(index + 1) : "";
+});
 const currency = computed(() => store.detail?.row.currency || "");
 const failed_check = computed(() => store.preview.checks.some((check) => !check.passed));
 const can_post = computed(
@@ -248,6 +279,26 @@ function retry() {
 .bankbote-table thead th {
 	color: var(--text-muted);
 	font-weight: var(--weight-regular);
+	/* Headings wrap instead of being cut, also in a narrow pane. */
+	white-space: normal;
+	overflow: visible;
+	text-overflow: clip;
+}
+
+.bankbote-table td:first-child {
+	overflow-wrap: anywhere;
+}
+
+.bankbote-in-view p {
+	margin: 0 0 var(--margin-xs);
+	font-size: var(--text-sm);
+}
+
+.bankbote-in-view p:first-child {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 0 var(--margin-sm);
+	align-items: baseline;
 }
 
 .bankbote-table tfoot th {

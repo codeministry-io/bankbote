@@ -352,7 +352,7 @@ class BankbotePayPalServiceTest {
         .isEqualTo(
             String.join(
                 "\n",
-                "Express Checkout payment",
+                "Express Checkout payment (credit, money in)",
                 "Example order 1AB34567CD890123E",
                 "Example note 1AB34567CD890123E",
                 "Item: 2 x Example mug",
@@ -378,7 +378,7 @@ class BankbotePayPalServiceTest {
     assertThat(refund.get("withdrawal").decimalValue()).isEqualByComparingTo("50.00");
     assertThat(refund.get("reference_number").asString()).isEqualTo("4AB34567CD890123E");
     assertThat(refund.get("description").asString())
-        .startsWith("Payment refund\n")
+        .startsWith("Payment refund (debit, money out)\n")
         .contains(
             "\nPayPal reference TXN 1AB34567CD890123E: Express Checkout payment, Erika"
                 + " Example-1AB34567CD890123E\n")

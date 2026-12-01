@@ -4,3 +4,5 @@ pytest==9.2.0
 pytest-cov==7.1.0
 ruff==0.17.6
 zizmor==1.32.0
+# The PDF library of Frappe 16 (its pyproject.toml pins the same version); the tests build PDFs with embedded XML
+pypdf==6.21.4

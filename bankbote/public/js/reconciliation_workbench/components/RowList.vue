@@ -54,6 +54,10 @@
 						<span class="bankbote-symbol" :title="symbol(row).label" :aria-label="symbol(row).label">
 							{{ symbol(row).sign }}
 						</span>
+						<span v-if="moved_to(row) || (row.has_proposal && row.state !== 'proposal')" class="bankbote-row-chips">
+							<span v-if="moved_to(row)" class="bankbote-chip">{{ moved_to(row) }}</span>
+							<span v-if="row.has_proposal && row.state !== 'proposal'" class="bankbote-chip">● {{ __("Proposal waiting") }}</span>
+						</span>
 						<span class="bankbote-counterparty" :title="__('Counterparty: {0}', [fact_text(row.counterparty)])">
 							{{ fact_text(row.counterparty) }}
 						</span>
@@ -109,6 +113,14 @@ function symbol(row) {
 	if (row.possible_duplicate) return { sign: "⚠", label: __("Possible duplicate") };
 	const signs = { proposal: "●", partly: "◐", reserved: "✎", held: "⏸" };
 	return { sign: signs[row.state] || "", label: __(row.state_label) };
+}
+
+// A row kept in place after it moved, or one held or reserved with a proposal waiting, says so.
+function moved_to(row) {
+	if (row.group === store.group) return "";
+	if (row.group === null) return __("Fully reconciled");
+	const group = store.groups.find((group) => group.code === row.group);
+	return group ? __("Now in: {0}", [__(group.label)]) : "";
 }
 
 // The selected row keeps the keyboard focus while the person moves through the list.
@@ -197,6 +209,7 @@ function is_typing() {
 	grid-template-columns: auto 5rem minmax(0, 1fr) 1.25rem;
 	grid-template-areas:
 		"mark date amount symbol"
+		". chips chips chips"
 		". name name name"
 		". text text text";
 	gap: 0 var(--margin-xs);
@@ -250,6 +263,13 @@ function is_typing() {
 	grid-area: symbol;
 	color: var(--text-muted);
 	text-align: center;
+}
+
+.bankbote-row-chips {
+	grid-area: chips;
+	display: flex;
+	flex-wrap: wrap;
+	gap: 2px var(--margin-xs);
 }
 
 .bankbote-counterparty {

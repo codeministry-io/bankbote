@@ -90,6 +90,8 @@ python3.14 -m venv .venv && .venv/bin/pip install -r requirements-dev.txt
 .venv/bin/pytest --cov     # with coverage of the modules without Frappe; fails below 100 %
 ```
 
+`requirements-dev.txt` also pins `pypdf`, the PDF library of Frappe 16, for the tests that build PDFs with an embedded e-invoice. The rules of the page that decide between the data and the image of a document (`data_view.js`) are tested by running the file with Node, which GitHub's runners have; without Node on your machine those tests are skipped.
+
 With a bench:
 
 ```bash

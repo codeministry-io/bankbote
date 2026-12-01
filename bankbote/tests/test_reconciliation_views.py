@@ -3,6 +3,7 @@
 import dataclasses
 import json
 from datetime import date, timedelta
+from typing import ClassVar
 from unittest import TestCase
 
 from bankbote import bank_transaction_fields
@@ -49,6 +50,18 @@ class KeysTest(TestCase):
 				"attachment",
 				"discount",
 				"discount_part",
+				"document_data",
+				"data_party",
+				"data_adjustment",
+				"data_line",
+				"data_vat",
+				"data_totals",
+				"data_account",
+				"data_debit",
+				"data_discount",
+				"data_payment",
+				"data_preceding",
+				"data_difference",
 			},
 		)
 		self.assertEqual(views.KEYS["fact"], ("known", "value"))
@@ -1134,6 +1147,8 @@ class AttachmentsTest(TestCase):
 					"mime_type": "application/pdf",
 					"size": 48213,
 					"kind": "original",
+					"facts": [],
+					"currency": "",
 				},
 				{
 					"name": "d4e5f6",
@@ -1142,6 +1157,8 @@ class AttachmentsTest(TestCase):
 					"mime_type": "image/jpeg",
 					"size": None,
 					"kind": "original",
+					"facts": [],
+					"currency": "",
 				},
 			],
 		)
@@ -1153,20 +1170,140 @@ class AttachmentsTest(TestCase):
 		self.assertEqual([item["name"] for item in found], ["f0", "f1", "f2", "f3", "f4"])
 		self.assertEqual(found[0]["mime_type"], "application/octet-stream")
 
-	def test_without_a_file_the_print_of_the_document(self):
+	def test_without_a_file_the_internal_print_of_a_purchase_invoice(self):
+		"""Frappe's generic format, without letterhead: never the format a site prints for sending, which may
+		refuse an ordinary purchase invoice."""
 		self.assertEqual(
 			views.attachments("Purchase Invoice", "ACC-PINV-2027/1", []),
 			[
 				{
 					"name": "",
 					"file_name": "ACC-PINV-2027/1.pdf",
-					"url": "/api/method/frappe.utils.print_format.download_pdf?doctype=Purchase%20Invoice&name=ACC-PINV-2027%2F1",
+					"url": "/api/method/frappe.utils.print_format.download_pdf"
+					"?doctype=Purchase%20Invoice&name=ACC-PINV-2027%2F1&format=Standard&no_letterhead=1",
 					"mime_type": "application/pdf",
 					"size": None,
 					"kind": "print",
+					"facts": [],
+					"currency": "",
 				}
 			],
 		)
+
+	def test_payments_and_journal_entries_print_internally_too(self):
+		for doctype, name, query in (
+			("Payment Entry", "ACC-PAY-1", "doctype=Payment%20Entry&name=ACC-PAY-1"),
+			("Journal Entry", "ACC-JV-1", "doctype=Journal%20Entry&name=ACC-JV-1"),
+		):
+			with self.subTest(doctype=doctype):
+				(printed,) = views.attachments(doctype, name, [])
+				self.assertEqual(
+					printed["url"],
+					f"/api/method/frappe.utils.print_format.download_pdf?{query}&format=Standard&no_letterhead=1",
+				)
+
+	def test_a_sales_invoice_prints_as_the_customer_received_it(self):
+		"""The site's default print format of Sales Invoice, which is the invoice that was sent."""
+		(printed,) = views.attachments("Sales Invoice", "RE-2027-0003", [])
+		self.assertEqual(
+			printed["url"],
+			"/api/method/frappe.utils.print_format.download_pdf?doctype=Sales%20Invoice&name=RE-2027-0003",
+		)
+		self.assertEqual(printed["kind"], "print")
+
+	PURCHASE: ClassVar[dict] = {
+		"supplier_name": "Beispiel Lieferant GmbH",
+		"bill_no": "LF-2027-0815",
+		"bill_date": date(2027, 1, 10),
+		"posting_date": date(2027, 1, 12),
+		"due_date": date(2027, 2, 11),
+		"grand_total": 238.0,
+		"outstanding_amount": 119.5,
+		"currency": "EUR",
+	}
+
+	@staticmethod
+	def field(fieldname: str, label: str, kind: str, value: str | None, known: bool = True) -> dict:
+		return {
+			"fieldname": fieldname,
+			"label": label,
+			"kind": kind,
+			"value": {"known": known, "value": value},
+		}
+
+	def test_the_print_of_a_purchase_invoice_names_the_facts_to_compare_with_the_supplier_s_invoice(self):
+		"""What the generic print hides: the supplier's invoice number and date, and the posting date."""
+		(printed,) = views.attachments("Purchase Invoice", "ACC-PINV-2027/1", [], self.PURCHASE)
+		keys_of("attachment", printed, self)
+		self.assertEqual(printed["currency"], "EUR")
+		self.assertEqual(
+			printed["facts"],
+			[
+				self.field("supplier_name", "Supplier", "text", "Beispiel Lieferant GmbH"),
+				self.field("bill_no", "Supplier invoice number", "text", "LF-2027-0815"),
+				self.field("bill_date", "Invoice date", "date", "2027-01-10"),
+				self.field("posting_date", "Posting date", "date", "2027-01-12"),
+				self.field("due_date", "Due date", "date", "2027-02-11"),
+				self.field("grand_total", "Gross amount", "amount", "238.00"),
+				self.field("outstanding_amount", "Outstanding amount", "amount", "119.50"),
+			],
+		)
+
+	def test_the_facts_of_each_kind_of_document(self):
+		for doctype, fieldnames in (
+			(
+				"Sales Invoice",
+				["customer_name", "posting_date", "due_date", "po_no", "grand_total", "outstanding_amount"],
+			),
+			(
+				"Payment Entry",
+				["party_name", "posting_date", "reference_no", "reference_date", "paid_amount"],
+			),
+			("Journal Entry", ["posting_date", "cheque_no", "cheque_date", "total_debit", "user_remark"]),
+		):
+			with self.subTest(doctype=doctype):
+				(printed,) = views.attachments(doctype, "X-1", [], {"currency": "EUR"})
+				self.assertEqual([fact["fieldname"] for fact in printed["facts"]], fieldnames)
+				self.assertTrue({fact["kind"] for fact in printed["facts"]} <= views.FIELD_KINDS)
+
+	def test_a_value_the_document_lacks_is_not_given_and_one_not_read_is_not_known(self):
+		(printed,) = views.attachments(
+			"Purchase Invoice", "ACC-PINV-2027/1", [], {"bill_no": None, "currency": "EUR"}
+		)
+		facts = {fact["fieldname"]: fact["value"] for fact in printed["facts"]}
+		self.assertEqual(facts["bill_no"], {"known": True, "value": ""})
+		self.assertEqual(facts["supplier_name"], {"known": False, "value": None})
+
+	def test_a_long_value_is_given_whole(self):
+		remark = "Abschlussbuchung " * 40
+		(printed,) = views.attachments(
+			"Journal Entry", "ACC-JV-1", [], {"user_remark": remark, "currency": "EUR"}
+		)
+		self.assertEqual(printed["facts"][-1]["value"]["value"], remark)
+
+	def test_an_original_carries_no_facts(self):
+		(original,) = views.attachments("Purchase Invoice", "ACC-PINV-2027/1", [self.FILE], self.PURCHASE)
+		self.assertEqual((original["facts"], original["currency"]), ([], ""))
+
+	def test_the_detail_gives_the_print_of_a_candidate_its_facts(self):
+		ranked = ranking.candidates(
+			data.row(), invoices=[data.sales_invoice()], vouchers=[], parties=data.PARTIES, settings=SETTINGS
+		)
+		value = views.detail_view(
+			data.row(),
+			account=data.GIRO,
+			ranked=ranked,
+			notes=(),
+			settings=SETTINGS,
+			proposal=False,
+			duplicate=False,
+			documents={
+				("Sales Invoice", "RE-2027-0003"): {"customer_name": "Beispiel Kunde", "currency": "EUR"}
+			},
+		)
+		(printed,) = value["candidates"][0]["attachments"]
+		self.assertEqual(printed["facts"][0]["value"], {"known": True, "value": "Beispiel Kunde"})
+		keys_of("detail", value, self)
 
 	def test_a_bank_transaction_has_none_here(self):
 		self.assertEqual(views.attachments("Bank Transaction", "ACC-BTN-1", [self.FILE]), [])
@@ -1201,6 +1338,61 @@ class AttachmentsTest(TestCase):
 		self.assertEqual(without["candidates"][0]["attachments"][0]["kind"], "print")
 
 
+class DocumentDataViewTest(TestCase):
+	"""The data of a document sits on each candidate and each voucher, beside its attachments."""
+
+	DATA: ClassVar[dict] = {"source": "e_invoice", "number": "R-1"}
+
+	def detail(self, **extra):
+		ranked = ranking.candidates(
+			data.row(), invoices=[data.sales_invoice()], vouchers=[], parties=data.PARTIES, settings=SETTINGS
+		)
+		return views.detail_view(
+			data.row(unallocated=100.0),
+			account=data.GIRO,
+			ranked=ranked,
+			notes=(),
+			settings=SETTINGS,
+			proposal=False,
+			duplicate=False,
+			vouchers=[("Payment Entry", "ACC-PAY-1", 1090.0, False)],
+			**extra,
+		)
+
+	def test_the_keys(self):
+		self.assertEqual(views.KEYS["candidate"][-2:], ("attachments", "data"))
+		self.assertEqual(views.KEYS["voucher"][-2:], ("attachments", "data"))
+		self.assertEqual(views.NESTED["document_data"]["seller"], "data_party")
+		self.assertEqual(views.NESTED["document_data"]["lines"], "data_line")
+		self.assertEqual(views.NESTED["document_data"]["totals"], "data_totals")
+		self.assertEqual(views.NESTED["document_data"]["differences"], "data_difference")
+		self.assertEqual(views.NESTED["data_payment"]["credit_transfers"], "data_account")
+		self.assertEqual(views.NESTED["data_payment"]["direct_debit"], "data_debit")
+
+	def test_a_document_has_the_data_that_was_read_for_it(self):
+		value = self.detail(
+			data={
+				("Sales Invoice", "RE-2027-0003"): self.DATA,
+				("Payment Entry", "ACC-PAY-1"): {"source": "provider"},
+			}
+		)
+		self.assertEqual(value["candidates"][0]["data"], self.DATA)
+		self.assertEqual(value["vouchers"][0]["data"], {"source": "provider"})
+
+	def test_a_document_without_data_has_none(self):
+		for value in (self.detail(), self.detail(data={})):
+			self.assertIsNone(value["candidates"][0]["data"])
+			self.assertIsNone(value["vouchers"][0]["data"])
+		keys_of("detail", self.detail(), self)
+
+	def test_the_data_of_a_whole_document_has_exactly_the_documented_keys(self):
+		from bankbote.reconciliation import einvoice
+		from bankbote.tests import einvoice_samples
+
+		read = einvoice.read(einvoice_samples.cii(debit=True)).data
+		keys_of("document_data", read, self)
+
+
 class NameWordsViewTest(TestCase):
 	def test_a_candidate_names_the_words_of_the_row_its_name_reason_matched(self):
 		index = ranking.NameIndex([facts.PartyNames("Customer", "10001", "Example Customer", ())])
@@ -1219,3 +1411,70 @@ class NameWordsViewTest(TestCase):
 		)
 		self.assertEqual(value["candidates"][0]["name_words"], ["CUSTOMER", "EXAMPLE"])
 		self.assertIn("name_words", views.KEYS["candidate"])
+
+
+class WalkThroughViewTest(TestCase):
+	def test_a_candidate_labels_its_dates(self):
+		row = data.row(deposit=0, withdrawal=595.0, unallocated=595.0, description="4711")
+		invoice = data.purchase_invoice(invoice_date=date(2026, 11, 3), opening=True)
+		ranked = ranking.candidates(row, invoices=[invoice], vouchers=[], parties=(), settings=SETTINGS)
+		(candidate,) = views.detail_view(
+			row,
+			account=data.GIRO,
+			ranked=ranked,
+			notes=(),
+			settings=SETTINGS,
+			proposal=False,
+			duplicate=False,
+		)["candidates"]
+		self.assertEqual(
+			{key: candidate[key] for key in ("date", "posting_date", "invoice_date", "due_date", "opening")},
+			{
+				"date": "2027-01-05",
+				"posting_date": "2027-01-05",
+				"invoice_date": "2026-11-03",
+				"due_date": "2027-01-19",
+				"opening": True,
+			},
+		)
+
+	def test_strong_candidates_come_before_weak_ones_in_the_list(self):
+		row = data.row(description="RE-2027-0009")
+		later = data.sales_invoice(
+			name="RE-2027-0009", outstanding=5.0, posting_date=row.date + timedelta(days=3)
+		)
+		weak = data.sales_invoice(outstanding=7.0)
+		ranked = ranking.candidates(
+			row, invoices=[later, weak], vouchers=[], parties=data.PARTIES, settings=SETTINGS
+		)
+		value = views.detail_view(
+			row,
+			account=data.GIRO,
+			ranked=ranked,
+			notes=(),
+			settings=SETTINGS,
+			proposal=False,
+			duplicate=False,
+		)
+		self.assertEqual([item["name"] for item in value["candidates"]], ["RE-2027-0009", "RE-2027-0003"])
+		self.assertEqual(value["shown_count"], 1)
+
+	def test_a_row_says_its_group_and_whether_a_proposal_waits(self):
+		value = views.row_view(
+			data.row(hold_note="x"), account=data.GIRO, proposal=True, duplicate=False, has_candidates=False
+		)
+		self.assertEqual((value["state"], value["group"], value["has_proposal"]), ("held", "held", True))
+		value = views.row_view(
+			data.row(), account=data.GIRO, proposal=False, duplicate=False, has_candidates=True
+		)
+		self.assertEqual((value["group"], value["has_proposal"]), ("candidate_found", False))
+		self.assertIsNone(
+			views.row_view(data.row(unallocated=0), account=data.GIRO, proposal=False, duplicate=False)[
+				"group"
+			]
+		)
+
+	def test_the_list_carries_the_selected_row(self):
+		row = views.row_view(data.row(), account=data.GIRO, proposal=False, duplicate=False)
+		self.assertEqual(views.list_view([], [], selected=row)["selected"], row)
+		self.assertIsNone(views.list_view([], [])["selected"])

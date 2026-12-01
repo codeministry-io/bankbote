@@ -5,13 +5,15 @@ at the page without a bench (a stubbed desk renders the built bundle with them) 
 	python -m bankbote.tests.workbench_samples > samples.json
 """
 
+import dataclasses
 import json
 import sys
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 
 from bankbote.reconciliation import allocation, discount, ranking, transfers, views
-from bankbote.reconciliation.facts import PartyNames, Settings
+from bankbote.reconciliation import document_data as dd
+from bankbote.reconciliation.facts import PartyNames, Settings, group_iban
 from bankbote.reconciliation.transfers import Leg
 from bankbote.tests import discount_data
 from bankbote.tests import reconciliation_data as data
@@ -223,6 +225,17 @@ ROWS = (
 		counterparty_iban=data.OTHER_IBAN,
 		transaction_id="b1-r-0016",
 	),
+	data.row(
+		name="ACC-BTN-2027-00017",
+		date=date(2027, 1, 27),
+		deposit=0.0,
+		withdrawal=50.0,
+		unallocated=50.0,
+		description="Refund",
+		counterparty_name="Example Customer",
+		counterparty_iban=data.CUSTOMER_IBAN,
+		transaction_id="b1-r-0017",
+	),
 )
 PROPOSALS = frozenset({"ACC-BTN-2027-00011"})
 ROW_VERSION = "2027-01-31 10:00:00.000000"
@@ -239,6 +252,279 @@ FILES = {
 		("f-0004", "invoice-4711.pdf", "files/invoice-4711.pdf", 30817),
 	),
 }
+# The fields of the documents without a file, as the site reads them for the facts above their print.
+DOCUMENTS = {
+	**{
+		(invoice.doctype, invoice.name): {
+			"supplier_name" if invoice.doctype == "Purchase Invoice" else "customer_name": invoice.party_name,
+			**(
+				{"bill_no": invoice.bill_no, "bill_date": invoice.posting_date - timedelta(days=2)}
+				if invoice.doctype == "Purchase Invoice"
+				else {"po_no": None}
+			),
+			"posting_date": invoice.posting_date,
+			"due_date": invoice.due_date,
+			"grand_total": invoice.outstanding,
+			"outstanding_amount": invoice.outstanding,
+			"currency": invoice.currency,
+		}
+		for invoice in INVOICES
+		if (invoice.doctype, invoice.name) not in FILES
+	},
+	("Journal Entry", "ACC-JV-2027-00012"): {
+		"posting_date": date(2027, 1, 14),
+		"cheque_no": "UMB-2027-0003",
+		"cheque_date": date(2027, 1, 14),
+		"total_debit": Decimal("95.00"),
+		"user_remark": "Rebooking of a payment received on the wrong customer account",
+		"currency": "EUR",
+	},
+}
+
+
+def _e_invoice(number: str, gross: str, *, file: str, file_name: str, container: str = "pdf") -> dict:
+	"""The data of an invoice of 500.00 net in two lines, read from an attached e-invoice."""
+	return dd.finish(
+		dd.DocumentData(
+			source=dd.E_INVOICE,
+			file=file,
+			file_name=file_name,
+			syntax="cii",
+			container=container,
+			type_code="380",
+			number=number,
+			issue_date="2027-01-03",
+			currency="EUR",
+			buyer_reference="04011000-12345-34",
+			order_reference="PO-2027-11",
+			delivery_date="2027-01-02",
+			period_start="2026-12-01",
+			period_end="2026-12-31",
+			seller=dd.PartyData(
+				name="Example Office Supplies & Furniture GmbH",
+				trade_name="Example Office Supplies",
+				vat_id="DE123456789",
+				tax_number="27/123/45678",
+				legal_id="0002: HRB 12345",
+				identifiers=["SELLER-17", "0088: 4012345000009"],
+				address=["Beispielweg 1", "10115 Berlin"],
+				country="DE",
+				contact_name="Erika Beispiel",
+				phone="+49 30 5550100",
+				email="erika@example.com",
+			),
+			buyer=dd.PartyData(
+				name="Example GmbH",
+				vat_id="DE987654321",
+				address=["Probestrasse 2", "L-1111 Luxembourg"],
+				country="LU",
+			),
+			lines=[
+				dd.LineData(
+					position="1",
+					item="Standing desk, height-adjustable, 160 x 80 cm, oak veneer, with cable tray",
+					description="Delivered flat-packed with assembly instructions and a ten-year warranty on the frame",
+					seller_item_id="DESK-160-OAK",
+					quantity="2",
+					unit="H87",
+					unit_price="195.00",
+					line_net="390.00",
+					vat_category="S",
+					vat_rate="19",
+				),
+				dd.LineData(
+					position="2",
+					item="Assembly",
+					quantity="2.5",
+					unit="HUR",
+					unit_price="48.00",
+					line_net="120.00",
+					vat_category="S",
+					vat_rate="19",
+					adjustments=[dd.AdjustmentData(amount="2.50", reason="Rounded to the minute")],
+				),
+				dd.LineData(
+					position="3",
+					item="Delivery to the branch in Luxembourg",
+					quantity="1",
+					unit="C62",
+					unit_price="0.00",
+					line_net="0.00",
+					vat_category="AE",
+					vat_rate="0",
+				),
+			],
+			adjustments=[
+				dd.AdjustmentData(
+					amount="10.00",
+					reason="Volume discount",
+					reason_code="95",
+					vat_category="S",
+					vat_rate="19",
+				)
+			],
+			vat=[
+				dd.VatData(category="S", rate="19", taxable_amount="500.00", tax_amount="95.00"),
+			],
+			totals=dd.TotalsData(
+				lines_net="510.00", allowances="10.00", net="500.00", vat="95.00", gross=gross, due=gross
+			),
+			payment=dd.PaymentData(
+				means_code="58",
+				reference=f"{number} Example",
+				terms="Payable within 14 days without deduction.\nThereafter 30 days net.\nLate payment is charged with default interest.\nThe place of performance is Berlin.\nThe law of Germany applies.",
+				due_date="2027-01-19",
+				credit_transfers=[
+					dd.AccountData(
+						iban=group_iban(data.SUPPLIER_IBAN),
+						bic="EXAMPLEXXX",
+						holder="Example Office Supplies GmbH",
+					)
+				],
+				discounts=[dd.DiscountTermData(days="14", percent="2.00", base_amount="595.00")],
+			),
+			notes=[
+				"Thank you for your order.",
+				"Goods remain our property until paid in full. "
+				+ "Resale is allowed in the ordinary course of business; the claims against the buyers are assigned to us in advance up to the amount of our invoice, and the buyer keeps them only as our agent. "
+				* 2,
+			],
+		)
+	)
+
+
+def _direct_debit_invoice() -> dict:
+	"""The data of a credit note with a preceding invoice and a direct debit, from a Universal Business Language file."""
+	return dd.finish(
+		dd.DocumentData(
+			source=dd.E_INVOICE,
+			file="f-0009",
+			file_name="credit-note.xml",
+			syntax="ubl",
+			container="xml",
+			type_code="381",
+			number="G-2027-0003",
+			issue_date="2027-01-12",
+			currency="EUR",
+			preceding=[dd.PrecedingData("RE-2027-0001", "2026-12-20")],
+			seller=dd.PartyData(name="Example Customer Consulting Partners KG", vat_id="DE111222333"),
+			buyer=dd.PartyData(name="Example GmbH"),
+			lines=[
+				dd.LineData(
+					position="1",
+					item="Consulting, credited",
+					quantity="1",
+					unit="C62",
+					unit_price="100.00",
+					line_net="100.00",
+					vat_category="S",
+					vat_rate="19",
+				)
+			],
+			vat=[dd.VatData(category="S", rate="19", taxable_amount="100.00", tax_amount="19.00")],
+			totals=dd.TotalsData(net="100.00", vat="19.00", gross="119.00", due="119.00"),
+			payment=dd.PaymentData(
+				means_code="59",
+				direct_debit=dd.DirectDebitData(
+					"MANDATE-77", "DE98ZZZ09999999999", group_iban(data.GIRO_IBAN)
+				),
+			),
+		)
+	)
+
+
+def _provider_data() -> dict:
+	return dd.fit(
+		{
+			"source": "Scan reader, page 1",
+			"confidence": "Read from a scan; check the amounts.",
+			"number": "4698",
+			"issue_date": "2027-01-04",
+			"currency": "EUR",
+			"seller": {"name": "Example Supplier", "address": ["Beispielweg 1", "10115 Berlin"]},
+			"lines": [
+				{
+					"position": "1",
+					"item": "Paper A4, 80 g",
+					"quantity": "10",
+					"unit": "BX",
+					"unit_price": "12.00",
+					"line_net": "120.00",
+				}
+			],
+			"totals": {"gross": "120.00", "due": "120.00"},
+		}
+	)
+
+
+def _posted(invoice) -> dict:
+	purchase = invoice.doctype == "Purchase Invoice"
+	values = {
+		"name": invoice.name,
+		"company": "Example GmbH",
+		"posting_date": invoice.posting_date,
+		"due_date": invoice.due_date,
+		"currency": invoice.currency,
+		"net_total": float(invoice.outstanding) / 1.19,
+		"total_taxes_and_charges": float(invoice.outstanding) - float(invoice.outstanding) / 1.19,
+		"grand_total": float(invoice.outstanding),
+		"outstanding_amount": float(invoice.outstanding),
+		**(
+			{
+				"supplier": "70002",
+				"supplier_name": invoice.party_name,
+				"bill_no": invoice.bill_no,
+				"bill_date": invoice.posting_date - timedelta(days=2),
+			}
+			if purchase
+			else {"customer": "10001", "customer_name": invoice.party_name, "po_no": "PO-2027-11"}
+		),
+	}
+	items = [
+		{
+			"idx": 1,
+			"item_name": "Service",
+			"qty": 1,
+			"uom": "Nos",
+			"rate": values["net_total"],
+			"amount": values["net_total"],
+		}
+	]
+	taxes = [
+		{
+			"description": "VAT 19 % - EX",
+			"rate": 19,
+			"tax_amount": values["total_taxes_and_charges"],
+			"charge_type": "On Net Total",
+		}
+	]
+	return dd.posted(invoice.doctype, values, items, taxes)
+
+
+def _named(data: dict) -> dict:
+	return dd.with_country_names(data, {"DE": "Germany", "LU": "Luxembourg"})
+
+
+def _data() -> dict:
+	"""The data the page shows for some of the documents: an e-invoice read from the file the document has, an
+	e-invoice that disagrees with the posted document, a credit note by direct debit, a provider's answer, and the
+	posted document of every other invoice."""
+	found = {(invoice.doctype, invoice.name): _posted(invoice) for invoice in INVOICES + NAME_INVOICES}
+	found[("Purchase Invoice", "ACC-PINV-2027-00011")] = _e_invoice(
+		"4711", "595.00", file="f-0001", file_name="invoice-4711.pdf"
+	)
+	found[("Sales Invoice", "RE-2027-0001")] = {
+		**_e_invoice("RE-2027-0001", "599.00", file="f-0010", file_name="RE-2027-0001.xml", container="xml"),
+		"differences": [dataclasses.asdict(dd.DifferenceData("gross", "595.00", "599.00"))],
+	}
+	found[("Purchase Invoice", "ACC-PINV-2027-00009")] = _provider_data()
+	found[("Sales Invoice", "RE-2027-0003")] = _direct_debit_invoice()
+	return {key: _named(value) for key, value in found.items()}
+
+
+DATA = _data()
+
+
 # The vouchers already reconciled with a row: (doctype, name, allocated amount, created here).
 VOUCHERS = {
 	"ACC-BTN-2027-00008": (
@@ -264,7 +550,12 @@ def _ranked(row):
 		names=NAMES,
 	)
 	several = NAMES.note(row)
-	return ranked, (*found.notes, *((several,) if several else ()))
+	notes = (*found.notes, *((several,) if several else ()))
+	if not ranked:
+		# What was looked for and not found, as the server says it for a row without a candidate.
+		index = ranking.InvoiceIndex(INVOICES + NAME_INVOICES, SETTINGS)
+		notes = (*notes, *ranking.explain(row, index, data.PARTIES, NAMES))
+	return ranked, notes
 
 
 def _discounted() -> dict:
@@ -283,12 +574,6 @@ def samples() -> dict:
 		ranked, notes = _ranked(row)
 		proposal = row.name in PROPOSALS
 		duplicate = row.name in duplicates
-		state = views.row_state(row, proposal=proposal)
-		code = views.row_group(state, has_candidates=bool(ranked))
-		codes.append(code)
-		rows.setdefault(code, []).append(
-			views.row_view(row, account=_account(row), proposal=proposal, duplicate=duplicate)
-		)
 		details[row.name] = views.detail_view(
 			row,
 			account=_account(row),
@@ -300,6 +585,20 @@ def samples() -> dict:
 			row_version=ROW_VERSION,
 			vouchers=VOUCHERS.get(row.name, ()),
 			files=FILES,
+			documents=DOCUMENTS,
+			data=DATA,
+		)
+		# The group as the server reads it from the detail, so list, row and detail agree.
+		code = details[row.name]["group"]
+		codes.append(code)
+		rows.setdefault(code, []).append(
+			views.row_view(
+				row,
+				account=_account(row),
+				proposal=proposal,
+				duplicate=duplicate,
+				has_candidates=code == views.CANDIDATE_FOUND,
+			)
 		)
 	supplier_row = ROWS[1]
 	passed = [
@@ -337,7 +636,7 @@ def samples() -> dict:
 				f"pay:{row.name}": views.shown(
 					views.payment_preview(row, allocation.allocate(row, [invoice]), data.GIRO), passed
 				)
-				for row, invoice in zip(ROWS[-4:], (*NAME_INVOICES, NAME_INVOICES[0]), strict=True)
+				for row, invoice in zip(ROWS[-5:-1], (*NAME_INVOICES, NAME_INVOICES[0]), strict=True)
 			},
 			"bank_fee": views.shown(
 				views.bank_entry_preview(

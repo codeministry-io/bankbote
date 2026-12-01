@@ -18,9 +18,13 @@ PURE = (
 	"settings",
 	"header",
 	"provider_contract",
+	"document_data",
+	"einvoice",
 )
 # The only module outside the reconciliation that its pure modules may import: the names of the app's fields.
 ALLOWED = {"bankbote.bank_transaction_fields"}
+# The PDF library of Frappe 16, for the XML an e-invoice carries inside a PDF.
+EXTRA = {"einvoice": {"pypdf"}}
 
 
 def imports(path: Path) -> set[str]:
@@ -43,6 +47,7 @@ class BoundaryTest(TestCase):
 					if module.split(".")[0] not in sys.stdlib_module_names
 					and not module.startswith("bankbote.reconciliation")
 					and module not in ALLOWED
+					and module.split(".")[0] not in EXTRA.get(name, set())
 					and module != "bankbote"
 				}
 				self.assertEqual(foreign, set())

@@ -3,6 +3,7 @@ every kind of voucher with its checks and refusals, and the transit account, for
 their permissions and a bounded number of queries."""
 
 import json
+import urllib.parse
 from unittest import mock
 
 import frappe
@@ -973,6 +974,78 @@ class AttachmentsInASiteTest(ReadingCase):
 		self.assertGreater(original["size"], 0)
 		(printed,) = detail["vouchers"][0]["attachments"]
 		self.assertEqual((printed["kind"], printed["file_name"]), ("print", f"{payment}.pdf"))
+		query = urllib.parse.parse_qs(urllib.parse.urlsplit(printed["url"]).query)
+		self.assertEqual((query["format"], query["no_letterhead"]), (["Standard"], ["1"]))
+		facts = {fact["fieldname"]: fact["value"]["value"] for fact in printed["facts"]}
+		self.assertEqual(facts["reference_no"], "P")
+		self.assertEqual(facts["paid_amount"], "100.00")
+		self.assertEqual(original["facts"], [])
+
+	def test_the_print_of_a_purchase_invoice_names_the_supplier_s_number_and_dates(self):
+		invoice = s.purchase_invoice(238.0, bill_no="LF-2027-0815", bill_date=s.day(25))
+		documents = reading.printed_documents([("Purchase Invoice", invoice)], {})
+		(printed,) = views.attachments(
+			"Purchase Invoice", invoice, [], documents[("Purchase Invoice", invoice)]
+		)
+		facts = {fact["fieldname"]: fact["value"]["value"] for fact in printed["facts"]}
+		self.assertEqual(facts["supplier_name"], s.SUPPLIER)
+		self.assertEqual(facts["bill_no"], "LF-2027-0815")
+		self.assertEqual(facts["bill_date"], str(s.day(25)))
+		self.assertEqual(facts["posting_date"], str(s.day(20)))
+		self.assertEqual(facts["grand_total"], "238.00")
+		self.assertEqual(printed["currency"], s.CURRENCY)
+
+	def test_a_document_with_a_file_or_of_another_type_is_not_read(self):
+		invoice = s.sales_invoice(119.0)
+		self.assertEqual(
+			reading.printed_documents(
+				[("Sales Invoice", invoice), ("Bank Transaction", "x")],
+				{("Sales Invoice", invoice): [("f", "a.pdf", "/files/a.pdf", 1)]},
+			),
+			{},
+		)
+
+	def test_the_print_of_a_purchase_invoice_ignores_the_default_print_format(self):
+		"""A site may make a format for sending the default of Purchase Invoice, one that refuses an ordinary
+		purchase invoice; the workbench's print shows the invoice in Frappe's generic format all the same."""
+		invoice = s.purchase_invoice(238.0)
+		sending = frappe.get_doc(
+			{
+				"doctype": "Print Format",
+				"name": "Bankbote Test Sending Format",
+				"doc_type": "Purchase Invoice",
+				"standard": "No",
+				"custom_format": 1,
+				"print_format_type": "Jinja",
+				"html": "<p>ONLY FOR SENDING</p>",
+			}
+		).insert(ignore_permissions=True)
+		frappe.make_property_setter(
+			{
+				"doctype": "Purchase Invoice",
+				"doctype_or_field": "DocType",
+				"property": "default_print_format",
+				"value": sending.name,
+				"property_type": "Data",
+			}
+		)
+		self.addCleanup(frappe.clear_cache, doctype="Purchase Invoice")
+		self.assertIn("ONLY FOR SENDING", frappe.get_print("Purchase Invoice", invoice))
+
+		(printed,) = views.attachments("Purchase Invoice", invoice, [])
+		query = {
+			key: value
+			for key, (value,) in urllib.parse.parse_qs(urllib.parse.urlsplit(printed["url"]).query).items()
+		}
+		html = frappe.get_print(
+			query["doctype"],
+			query["name"],
+			print_format=query["format"],
+			no_letterhead=query["no_letterhead"],
+		)
+		self.assertNotIn("ONLY FOR SENDING", html)
+		self.assertIn(invoice, html)
+		self.assertIn(s.SUPPLIER, html)
 
 	def test_the_files_of_every_candidate_cost_one_query(self):
 		def queries(name: str) -> int:
@@ -1009,3 +1082,49 @@ class NamesInASiteTest(ReadingCase):
 		self.assertEqual((first["name"], first["unique"]), (invoice, True))
 		(row,) = self.rows(group="candidate_found")["rows"]
 		self.assertEqual(row["name"], name)
+
+
+class WalkThroughTest(ReadingCase):
+	def test_the_total_follows_the_search(self):
+		for n in range(4):
+			s.bank_row(self.site.giro, -10.0 - n, description=f"Rent {n}")
+		s.bank_row(self.site.giro, -99.0, description="Insurance")
+		value = self.rows(search="insurance")
+		self.assertEqual((value["total"], sum(group["count"] for group in value["groups"])), (1, 1))
+		self.assertEqual(self.rows()["total"], 5)
+
+	def test_the_selected_row_comes_with_the_list_wherever_it_is(self):
+		held = s.bank_row(self.site.giro, -10.0, description="Wait")
+		assign_to.add(
+			{"assign_to": [s.ACCOUNTANT], "doctype": "Bank Transaction", "name": held, "description": "x"}
+		)
+		s.bank_row(self.site.giro, -11.0, description="Other")
+		value = self.rows(group="nothing_found", selected=held)
+		self.assertEqual((value["selected"]["name"], value["selected"]["group"]), (held, "held"))
+		self.assertNotIn(held, [row["name"] for row in value["rows"]])
+		self.assertIsNone(self.rows(selected="ACC-BTN-0000-00000")["selected"])
+		self.assertIsNone(self.rows(selected=held, search="Other")["selected"])
+		done = s.bank_row(self.site.giro, 50.0)
+		self.assign(done, "Payment Entry", s.payment(self.site, 50.0, reference_no="P"))
+		self.assertIsNone(self.rows(selected=done)["selected"])
+
+	def test_a_candidate_labels_its_dates_and_an_opening_item(self):
+		bill = s.purchase_invoice(595.0, bill_no="4711", bill_date=s.day(400), days_ago=20)
+		# Marked as ERPNext's opening tool marks one; posting an opening item here would need opening accounts.
+		frappe.db.set_value("Purchase Invoice", bill, "is_opening", "Yes")
+		name = s.bank_row(self.site.giro, -595.0, description="4711", iban=data.SUPPLIER_IBAN)
+		(candidate,) = [item for item in self.detail(name)["candidates"] if item["name"] == bill]
+		self.assertEqual(
+			(candidate["posting_date"], candidate["invoice_date"], candidate["opening"]),
+			(str(s.day(20)), str(s.day(400)), True),
+		)
+
+	def test_nothing_found_says_what_was_looked_for(self):
+		s.sales_invoice(77.0)
+		name = s.bank_row(self.site.giro, 12.0, description="Payment", iban=data.CUSTOMER_IBAN)
+		detail = self.detail(name)
+		self.assertIn("no_open_item_of_this_amount", codes(detail["notes"]))
+		unknown = s.bank_row(
+			self.site.giro, 12.0, description="Payment", iban=data.OTHER_IBAN, name="Nobody Known"
+		)
+		self.assertIn("no_party", codes(self.detail(unknown)["notes"]))

@@ -21,6 +21,7 @@ from decimal import Decimal
 
 from bankbote import bank_transaction_fields
 from bankbote.reconciliation import discount, money
+from bankbote.reconciliation import document_data as dd
 from bankbote.reconciliation.allocation import Allocation
 from bankbote.reconciliation.facts import (
 	IN,
@@ -38,7 +39,7 @@ from bankbote.reconciliation.facts import (
 	has_value,
 	is_known,
 )
-from bankbote.reconciliation.ranking import Ranked, Reason
+from bankbote.reconciliation.ranking import KINDS_OF_INVOICE, Ranked, Reason
 from bankbote.reconciliation.transfers import Leg
 
 OPEN = "open"
@@ -113,6 +114,7 @@ TOO_MANY_INVOICES = "too_many_invoices"
 TOO_MANY_DISCOUNTS = "too_many_discounts"
 TOO_MANY_VOUCHERS = "too_many_vouchers"
 TOO_MANY_LEGS = "too_many_legs"
+PROPOSALS_INCOMPLETE = "proposals_incomplete"
 
 # The checks of a preview and the outcomes of each; the first outcome of a check is the one that lets it pass.
 PERIOD = "period"
@@ -162,6 +164,10 @@ TEMPLATES = {
 		"There are more than {limit} uncleared payments and journal entries around this date, so some may be "
 		"missing among the candidates. Reconcile the older ones first."
 	),
+	PROPOSALS_INCOMPLETE: (
+		"The app that provides rule proposals could not answer for {count} bank transactions; they are shown "
+		"without a proposal."
+	),
 	TOO_MANY_LEGS: "Only the latest {limit} entries on the transit account are checked for open legs.",
 	PERIOD_OPEN: "The bank date {date} is in an open period.",
 	ACCOUNTS_FROZEN: (
@@ -203,6 +209,8 @@ TEXTS = tuple(
 			POSSIBLE_DUPLICATE,
 			OUTSTANDING_AMOUNT,
 			*TEMPLATES.values(),
+			# The values of the parameter kind of the notes of ranking.explain, which the page translates too.
+			*KINDS_OF_INVOICE.values(),
 		)
 	)
 )
@@ -233,7 +241,7 @@ class SentenceView:
 
 @dataclass(frozen=True)
 class FieldView:
-	"""``kind`` is "amount" for a plain decimal the page formats, "text" otherwise."""
+	"""``kind`` is "amount" for a plain decimal the page formats, "date" for an ISO date, "text" otherwise."""
 
 	fieldname: str
 	label: str
@@ -277,14 +285,20 @@ class RowView:
 	payment_service: bool
 	service_fee: bool
 	actions: list[str]
+	group: str | None
+	has_proposal: bool
 
 
 @dataclass(frozen=True)
 class ListView:
+	"""``selected`` is the row view of the row the person has open, wherever it is, or None; a plain object so
+	that a page that does not show it yet keeps its contract."""
+
 	groups: list[GroupView]
 	rows: list[RowView]
 	notes: list[SentenceView]
 	total: int
+	selected: dict | None
 
 
 @dataclass(frozen=True)
@@ -295,6 +309,10 @@ class CandidateView:
 	doctype: str
 	name: str
 	date: str
+	posting_date: str
+	invoice_date: str
+	due_date: str
+	opening: bool
 	amount: str
 	party_type: str
 	party: str
@@ -304,6 +322,7 @@ class CandidateView:
 	closeness: int
 	name_words: list[str]
 	attachments: list[dict]
+	data: dict | None
 
 
 @dataclass(frozen=True)
@@ -318,8 +337,9 @@ class KindView:
 @dataclass(frozen=True)
 class AttachmentView:
 	"""A file of a document the page shows next to the row: ``kind`` "original" for a file attached to the
-	document, "print" for its standard print as PDF, offered when it has none; ``size`` in bytes, None for a
-	print."""
+	document, "print" for its print as PDF, offered when it has none (``print_query``); ``size`` in bytes, None for
+	a print. A print carries the key facts of its document (``document_facts``), amounts in ``currency``; an
+	original carries none, because it shows them itself."""
 
 	name: str
 	file_name: str
@@ -327,19 +347,22 @@ class AttachmentView:
 	mime_type: str
 	size: int | None
 	kind: str
+	facts: list[FieldView]
+	currency: str
 
 
 @dataclass(frozen=True)
 class VoucherView:
 	"""A voucher reconciled with the row: what it gives the row, and whether the workbench created it.
-	``attachments`` are attachment view models, plain dicts so that a page that does not show them yet keeps
-	working."""
+	``attachments`` are attachment view models and ``data`` the data of the document (document_data), plain dicts
+	so that a page that does not show them yet keeps working."""
 
 	doctype: str
 	name: str
 	amount: str
 	created_here: bool
 	attachments: list[dict]
+	data: dict | None
 
 
 @dataclass(frozen=True)
@@ -474,6 +497,18 @@ MODELS = {
 	"discount": DiscountView,
 	"discount_part": DiscountPartView,
 	"attachment": AttachmentView,
+	"document_data": dd.DocumentData,
+	"data_party": dd.PartyData,
+	"data_adjustment": dd.AdjustmentData,
+	"data_line": dd.LineData,
+	"data_vat": dd.VatData,
+	"data_totals": dd.TotalsData,
+	"data_account": dd.AccountData,
+	"data_debit": dd.DirectDebitData,
+	"data_discount": dd.DiscountTermData,
+	"data_payment": dd.PaymentData,
+	"data_preceding": dd.PrecedingData,
+	"data_difference": dd.DifferenceData,
 }
 # The keys of each view model, in order: the contract between this module and the page.
 KEYS = {name: tuple(field.name for field in dataclasses.fields(model)) for name, model in MODELS.items()}
@@ -606,7 +641,14 @@ def _fields(row: BankRow) -> list[FieldView]:
 	return found
 
 
-def _row(row: BankRow, account: OwnBankAccount | None, *, proposal: bool, duplicate: bool) -> RowView:
+def _row(
+	row: BankRow,
+	account: OwnBankAccount | None,
+	*,
+	proposal: bool,
+	duplicate: bool,
+	has_candidates: bool = False,
+) -> RowView:
 	state = row_state(row, proposal=proposal)
 	iban = row.counterparty_iban
 	if has_value(iban):
@@ -641,37 +683,153 @@ def _row(row: BankRow, account: OwnBankAccount | None, *, proposal: bool, duplic
 		payment_service=account is not None and account.is_payment_service,
 		service_fee=is_service_fee(row, account),
 		actions=actions(state, duplicate=duplicate),
+		group=row_group(state, has_candidates=has_candidates),
+		has_proposal=proposal,
 	)
 
 
-def row_view(row: BankRow, *, account: OwnBankAccount | None, proposal: bool, duplicate: bool) -> dict:
+def row_view(
+	row: BankRow,
+	*,
+	account: OwnBankAccount | None,
+	proposal: bool,
+	duplicate: bool,
+	has_candidates: bool = False,
+) -> dict:
 	"""A row as the list and the detail show it. ``suggested_party`` is the party ERPNext's own matching set; it is
-	shown, never a reason."""
-	return _plain(_row(row, account, proposal=proposal, duplicate=duplicate))
+	shown, never a reason. ``group`` is the group of the list the row is in (by its state and whether it has a
+	strong candidate), ``has_proposal`` whether the provider has an open proposal for it, also when it is held or
+	reserved and so in another group."""
+	return _plain(_row(row, account, proposal=proposal, duplicate=duplicate, has_candidates=has_candidates))
 
 
-def list_view(groups: list[dict], rows: list[dict], notes: Sequence[dict] = (), total: int = 0) -> dict:
-	"""``total`` is the number of open rows in the chosen range, also beyond what the list counted."""
-	return {"groups": groups, "rows": rows, "notes": list(notes), "total": total}
+def list_view(
+	groups: list[dict],
+	rows: list[dict],
+	notes: Sequence[dict] = (),
+	total: int = 0,
+	selected: dict | None = None,
+) -> dict:
+	"""``total`` is the number of open rows that pass the filters, search included, also beyond what the list
+	counted; ``selected`` the row view of the open row the person has selected, or None."""
+	return {"groups": groups, "rows": rows, "notes": list(notes), "total": total, "selected": selected}
 
 
 # The documents whose files the page shows, and how many of the files of one.
 DOCUMENTS = frozenset({SALES_INVOICE, PURCHASE_INVOICE, PAYMENT_ENTRY, JOURNAL_ENTRY})
 MAX_ATTACHMENTS = 5
 PRINT_URL = "/api/method/frappe.utils.print_format.download_pdf"
+# Frappe's generic format of every printable field, without letterhead, for the documents a site does not send
+# out: a format a site sets as their default may be one for sending that refuses an ordinary document.
+INTERNAL_PRINT = {"format": "Standard", "no_letterhead": 1}
 
 
-def attachments(doctype: str, name: str, files: Sequence[tuple[str, str, str, int | None]]) -> list[dict]:
+def print_query(doctype: str, name: str) -> dict:
+	"""The parameters of Frappe's ``download_pdf`` for the print of a document without a file: a Sales Invoice in
+	the site's default format, as the customer received it; any other document in Frappe's generic format."""
+	query = {"doctype": doctype, "name": name}
+	return query if doctype == SALES_INVOICE else query | INTERNAL_PRINT
+
+
+FIELD_KINDS = frozenset({"amount", "date", "text"})
+# What a person compares with the bank row when no original is attached, field by field as ERPNext names it, with
+# its label and kind. Frappe's generic print leaves out what ERPNext marks print_hide, on Purchase Invoice the
+# supplier's invoice number and date and the posting date.
+DOCUMENT_FACTS = {
+	SALES_INVOICE: (
+		("customer_name", "Customer", "text"),
+		("posting_date", "Invoice date", "date"),
+		("due_date", "Due date", "date"),
+		("po_no", "Customer's purchase order", "text"),
+		("grand_total", "Gross amount", "amount"),
+		("outstanding_amount", "Outstanding amount", "amount"),
+	),
+	PURCHASE_INVOICE: (
+		("supplier_name", "Supplier", "text"),
+		("bill_no", "Supplier invoice number", "text"),
+		("bill_date", "Invoice date", "date"),
+		("posting_date", "Posting date", "date"),
+		("due_date", "Due date", "date"),
+		("grand_total", "Gross amount", "amount"),
+		("outstanding_amount", "Outstanding amount", "amount"),
+	),
+	PAYMENT_ENTRY: (
+		("party_name", "Party", "text"),
+		("posting_date", "Posting date", "date"),
+		("reference_no", "Reference", "text"),
+		("reference_date", "Reference date", "date"),
+		("paid_amount", "Amount", "amount"),
+	),
+	JOURNAL_ENTRY: (
+		("posting_date", "Posting date", "date"),
+		("cheque_no", "Reference", "text"),
+		("cheque_date", "Reference date", "date"),
+		("total_debit", "Total", "amount"),
+		("user_remark", "Remark", "text"),
+	),
+}
+
+TEXTS = tuple(
+	dict.fromkeys(
+		(*TEXTS, *(label for facts in DOCUMENT_FACTS.values() for _fieldname, label, _kind in facts))
+	)
+)
+
+
+def _document_value(kind: str, value: object) -> str:
+	if value is None or value == "":
+		return ""
+	if kind == "amount":
+		return money.text(value)
+	if kind == "date":
+		return value.isoformat() if hasattr(value, "isoformat") else str(value)
+	return str(value)
+
+
+def document_facts(doctype: str, values: Mapping[str, object]) -> list[FieldView]:
+	"""The key facts of a document from its fields as read: a field without a value is "not given", one that was
+	not read "not known". Values are given whole."""
+	return [
+		FieldView(
+			fieldname,
+			label,
+			kind,
+			FactView(True, _document_value(kind, values[fieldname]))
+			if fieldname in values
+			else FactView(False, None),
+		)
+		for fieldname, label, kind in DOCUMENT_FACTS.get(doctype, ())
+	]
+
+
+def attachments(
+	doctype: str,
+	name: str,
+	files: Sequence[tuple[str, str, str, int | None]],
+	document: Mapping[str, object] | None = None,
+) -> list[dict]:
 	"""The attachments of a document from its files (name, file name, URL, size), newest first as given, at most
-	MAX_ATTACHMENTS; without a file, the document's standard print as PDF through Frappe's download, which is not
-	the original. None for a document of another type."""
+	MAX_ATTACHMENTS; without a file, the document's print as PDF through Frappe's download (``print_query``),
+	which is not the original, with the key facts of ``document``, its fields as read, when given. None for a
+	document of another type."""
 	if doctype not in DOCUMENTS:
 		return []
 	if not files:
-		query = urllib.parse.urlencode({"doctype": doctype, "name": name}, quote_via=urllib.parse.quote)
+		query = urllib.parse.urlencode(print_query(doctype, name), quote_via=urllib.parse.quote)
+		facts = document_facts(doctype, document) if document is not None else []
+		currency = str((document or {}).get("currency") or "")
 		return [
 			_plain(
-				AttachmentView("", f"{name}.pdf", f"{PRINT_URL}?{query}", "application/pdf", None, "print")
+				AttachmentView(
+					"",
+					f"{name}.pdf",
+					f"{PRINT_URL}?{query}",
+					"application/pdf",
+					None,
+					"print",
+					facts,
+					currency,
+				)
 			)
 		]
 	return [
@@ -683,13 +841,20 @@ def attachments(doctype: str, name: str, files: Sequence[tuple[str, str, str, in
 				mimetypes.guess_type(file_name.lower())[0] or "application/octet-stream",
 				size,
 				"original",
+				[],
+				"",
 			)
 		)
 		for file, file_name, url, size in files[:MAX_ATTACHMENTS]
 	]
 
 
-def _candidate(item: Ranked, files: Mapping | None = None) -> CandidateView:
+def _candidate(
+	item: Ranked,
+	files: Mapping | None = None,
+	documents: Mapping | None = None,
+	data: Mapping | None = None,
+) -> CandidateView:
 	candidate = item.candidate
 	return CandidateView(
 		rank=item.rank,
@@ -698,6 +863,10 @@ def _candidate(item: Ranked, files: Mapping | None = None) -> CandidateView:
 		doctype=candidate.doctype,
 		name=candidate.name,
 		date=candidate.date.isoformat(),
+		posting_date=candidate.date.isoformat(),
+		invoice_date=candidate.invoice_date.isoformat() if candidate.invoice_date else "",
+		due_date=candidate.due_date.isoformat() if candidate.due_date else "",
+		opening=candidate.opening,
 		amount=money.text(candidate.amount),
 		party_type=candidate.party_type,
 		party=candidate.party,
@@ -707,8 +876,12 @@ def _candidate(item: Ranked, files: Mapping | None = None) -> CandidateView:
 		closeness=candidate.closeness,
 		name_words=list(candidate.name_words),
 		attachments=attachments(
-			candidate.doctype, candidate.name, (files or {}).get((candidate.doctype, candidate.name), [])
+			candidate.doctype,
+			candidate.name,
+			(files or {}).get((candidate.doctype, candidate.name), []),
+			(documents or {}).get((candidate.doctype, candidate.name)),
 		),
+		data=(data or {}).get((candidate.doctype, candidate.name)),
 	)
 
 
@@ -766,18 +939,25 @@ def detail_view(
 	row_version: str = "",
 	vouchers: Iterable[tuple[str, str, object, bool]] = (),
 	files: Mapping[tuple[str, str], Sequence[tuple[str, str, str, int | None]]] | None = None,
+	documents: Mapping[tuple[str, str], Mapping[str, object]] | None = None,
+	data: Mapping[tuple[str, str], dict] | None = None,
 ) -> dict:
 	"""A row with its ranked candidates, the kinds of voucher that need no candidate, and its notes.
 	``row_version`` is the version of the row it was built from, which a posting must present again;
 	``vouchers`` are (doctype, name, allocated amount, created here) of the vouchers reconciled with the row;
-	``files`` the files of the documents by (doctype, name), newest first."""
-	view = _row(row, account, proposal=proposal, duplicate=duplicate)
+	``files`` the files of the documents by (doctype, name), newest first; ``documents`` the fields read of those
+	without a file, for the facts of their print; ``data`` the data of the documents (document_data) by the same
+	key."""
 	strong = [item for item in ranked if not item.weak]
+	view = _row(row, account, proposal=proposal, duplicate=duplicate, has_candidates=bool(strong))
+	ranked = [*strong, *(item for item in ranked if item.weak)]
 	shown = min(len(strong), SHOWN_CANDIDATES)
 	return _plain(
 		DetailView(
 			row=view,
-			candidates=[_candidate(item, files) for item in ranked[: shown + MORE_CANDIDATES]],
+			candidates=[
+				_candidate(item, files, documents, data) for item in ranked[: shown + MORE_CANDIDATES]
+			],
 			shown_count=shown,
 			more_count=len(ranked) - shown,
 			not_unique=bool(strong) and not strong[0].unique,
@@ -789,12 +969,18 @@ def detail_view(
 					name,
 					money.text(amount),
 					created_here,
-					attachments(doctype, name, (files or {}).get((doctype, name), [])),
+					attachments(
+						doctype,
+						name,
+						(files or {}).get((doctype, name), []),
+						(documents or {}).get((doctype, name)),
+					),
+					(data or {}).get((doctype, name)),
 				)
 				for doctype, name, amount, created_here in vouchers
 			],
 			row_version=row_version,
-			group=row_group(view.state, has_candidates=bool(strong)),
+			group=view.group,
 		)
 	)
 

@@ -1,13 +1,77 @@
 <template>
-	<section class="bankbote-pane bankbote-document" :aria-label="__('Document')">
+	<section class="bankbote-pane bankbote-document" :class="{ large }" :aria-label="__('Document')">
 		<div class="bankbote-document-head">
 			<h4>{{ __("Document") }}</h4>
 			<span v-if="owner" class="bankbote-muted">{{ __(owner.doctype) }} {{ owner.name }}</span>
+			<span v-if="owner" class="bankbote-view-toggle" role="group" :aria-label="__('Show the document as')">
+				<button
+					type="button"
+					class="btn btn-xs"
+					:class="showing_data ? 'btn-primary' : 'btn-default'"
+					:aria-pressed="showing_data ? 'true' : 'false'"
+					:disabled="!store.can_switch_view"
+					:title="store.can_switch_view ? '' : __('No data could be read for this document.')"
+					@click="store.set_document_view('data')"
+				>
+					{{ __("Data") }}
+				</button>
+				<button
+					type="button"
+					class="btn btn-xs"
+					:class="showing_data ? 'btn-default' : 'btn-primary'"
+					:aria-pressed="showing_data ? 'false' : 'true'"
+					@click="store.set_document_view('image')"
+				>
+					{{ __("Image") }}
+				</button>
+				<kbd class="bankbote-key" :title="__('Show the document as its data or as its image')">m</kbd>
+			</span>
+			<span class="bankbote-document-keys">
+				<template v-if="!large">
+					<button type="button" class="btn btn-default btn-xs" :disabled="!files.length" @click="store.toggle_document_focus()">
+						<kbd class="bankbote-key">v</kbd> {{ __("Large") }}
+					</button>
+				</template>
+				<template v-else>
+					<button type="button" class="btn btn-default btn-xs" @click="store.zoom_document(-25)">
+						<kbd class="bankbote-key">−</kbd> {{ __("Smaller") }}
+					</button>
+					<span class="bankbote-muted">{{ store.document_zoom }} %</span>
+					<button type="button" class="btn btn-default btn-xs" @click="store.zoom_document(25)">
+						<kbd class="bankbote-key">+</kbd> {{ __("Larger") }}
+					</button>
+					<button type="button" class="btn btn-default btn-xs" @click="store.toggle_document_focus()">
+						<kbd class="bankbote-key">Esc</kbd> {{ __("Back") }}
+					</button>
+				</template>
+				<span v-if="files.length > 1 && !showing_data" class="bankbote-muted">
+					<kbd class="bankbote-key">f</kbd> {{ __("Next file") }}
+				</span>
+			</span>
 		</div>
+
+		<p v-if="document_data" class="bankbote-data-source">
+			<span class="bankbote-chip" :class="{ warning: document_data.source !== 'e_invoice' }">{{ source_chip(document_data) }}</span>
+			<span class="bankbote-muted">{{ source_text(document_data) }}</span>
+			<button
+				v-if="document_data.file && showing_data && file_index(document_data) >= 0"
+				type="button"
+				class="btn btn-link btn-xs"
+				@click="store.show_data_file()"
+			>
+				{{ __("Show the file") }}
+			</button>
+		</p>
+		<p v-if="document_data && document_data.differences.length" class="bankbote-data-differs" role="status">
+			{{ differences_text(document_data) }}
+		</p>
 
 		<p v-if="!owner" class="bankbote-empty">
 			{{ __("Choose a candidate to see its document here, beside the booking.") }}
 		</p>
+		<div v-else-if="showing_data" class="bankbote-viewer-box">
+			<DocumentSheet :document_data="document_data" />
+		</div>
 		<p v-else-if="!files.length" class="bankbote-empty">
 			{{ __("No document is attached to {0}.", [owner.name]) }}
 		</p>
@@ -24,37 +88,56 @@
 				>
 					{{ label(attachment) }}
 				</button>
-				<kbd class="bankbote-key">f</kbd>
 			</div>
 			<p class="bankbote-file-line">
-				<span v-if="current.kind === 'print'" class="bankbote-chip warning">
+				<span v-if="current.kind === 'print' && owner.doctype === 'Sales Invoice'" class="bankbote-chip">
+					{{ __("Print of the sales invoice") }}
+				</span>
+				<span v-else-if="current.kind === 'print'" class="bankbote-chip warning">
 					{{ __("Print of the document, not the original") }}
 				</span>
 				<span v-else class="bankbote-chip">{{ __("Original") }}</span>
+				<span v-if="current.kind === 'print' && owner.doctype === 'Purchase Invoice'" class="bankbote-muted">
+					{{ __("No original is attached to this purchase invoice.") }}
+				</span>
 				<span class="bankbote-muted">{{ current.file_name }}</span>
+				<span v-if="!names_document(current)" class="bankbote-muted">{{ __("for {0}", [owner.name]) }}</span>
 				<span class="bankbote-muted">{{ size_text(current) }}</span>
 				<a :href="current.url" target="_blank" rel="noopener">{{ __("Open in a new tab") }}</a>
 			</p>
-			<!-- The browser's own viewer; a new address replaces the frame, which stops loading the old one. -->
-			<iframe
-				v-if="is_pdf(current)"
-				:key="current.url"
-				class="bankbote-viewer"
-				:src="current.url"
-				loading="lazy"
-				:title="__('Document {0}', [current.file_name])"
-			></iframe>
-			<img
-				v-else-if="is_image(current)"
-				:key="current.url"
-				class="bankbote-image"
-				:src="current.url"
-				loading="lazy"
-				:alt="__('Document {0}', [current.file_name])"
-			/>
-			<p v-else class="bankbote-empty">
-				{{ __("This file cannot be shown here. Open it in a new tab.") }}
-			</p>
+			<dl
+				v-if="facts_of(current).length"
+				class="bankbote-fact-list bankbote-print-facts"
+				:aria-label="__('Facts of the document')"
+			>
+				<template v-for="field in facts_of(current)" :key="field.fieldname">
+					<dt>{{ __(field.label) }}</dt>
+					<dd :class="{ unknown: !is_known(field.value) }">{{ field_text(field, current) }}</dd>
+				</template>
+			</dl>
+			<div class="bankbote-viewer-box">
+				<!-- The browser's own viewer; a new address replaces the frame, which stops loading the old one. -->
+				<iframe
+					v-if="is_pdf(current)"
+					:key="current.url"
+					class="bankbote-viewer"
+					:src="viewer_url(current)"
+					loading="lazy"
+					:title="__('Document {0}', [current.file_name])"
+				></iframe>
+				<img
+					v-else-if="is_image(current)"
+					:key="current.url"
+					class="bankbote-image"
+					:style="large ? { width: `${store.document_zoom}%` } : null"
+					:src="current.url"
+					loading="lazy"
+					:alt="__('Document {0}', [current.file_name])"
+				/>
+				<p v-else class="bankbote-empty">
+					{{ __("This file cannot be shown here. Open it in a new tab.") }}
+				</p>
+			</div>
 		</template>
 	</section>
 </template>
@@ -62,13 +145,34 @@
 <script setup>
 import { computed } from "vue";
 import { useStore } from "../store.js";
+import { date_text, fact_text, is_known, money } from "../format.js";
+import DocumentSheet from "./DocumentSheet.vue";
 
 const store = useStore();
 
 const owner = computed(() => store.document_owner);
+const document_data = computed(() => store.document_data);
+const showing_data = computed(() => store.document_view === "data");
 const files = computed(() => store.documents);
 const current_index = computed(() => Math.min(store.document_index, files.value.length - 1));
 const current = computed(() => files.value[current_index.value]);
+
+const props = defineProps({ large: { type: Boolean, default: false } });
+
+// Chrome's viewer reads toolbar, navpanes and view, Firefox's reads zoom; each ignores what it does not know.
+// Fitted to the width the first page's number, date and amount are as large as the pane allows.
+const FIT_WIDTH = "toolbar=0&navpanes=0&view=FitH&zoom=page-width";
+
+function viewer_url(attachment) {
+	if (!props.large || store.document_zoom === 100) return `${attachment.url}#${FIT_WIDTH}`;
+	return `${attachment.url}#toolbar=0&navpanes=0&zoom=${store.document_zoom}`;
+}
+
+// A file whose name does not carry the document's number gets the number beside it.
+function names_document(attachment) {
+	const plain = (text) => String(text || "").toLowerCase().replace(/[^a-z0-9]/g, "");
+	return plain(attachment.file_name).includes(plain(owner.value.name));
+}
 
 function is_pdf(attachment) {
 	return attachment.mime_type === "application/pdf" || attachment.kind === "print";
@@ -80,6 +184,55 @@ function is_image(attachment) {
 
 function label(attachment) {
 	return attachment.kind === "print" ? __("Print copy") : attachment.file_name;
+}
+
+// A print shows what the original would: the facts of its document, which the generic print partly leaves out.
+function facts_of(attachment) {
+	return attachment.kind === "print" ? attachment.facts || [] : [];
+}
+
+function field_text(field, attachment) {
+	if (!is_known(field.value)) return fact_text(field.value);
+	if (field.kind === "amount") return money(field.value.value, attachment.currency);
+	if (field.kind === "date") return date_text(field.value.value);
+	return field.value.value;
+}
+
+// Where the data of the document comes from, in a word and in a sentence; the sheet never passes for the original.
+function source_chip(document_data) {
+	if (document_data.source === "e_invoice") return __("E-invoice");
+	if (document_data.source === "provider") return __("Read by an app");
+	return __("Posted document");
+}
+
+function source_text(document_data) {
+	if (document_data.source === "e_invoice") {
+		const syntax = document_data.syntax === "cii" ? "UN/CEFACT CII" : "UBL";
+		const container = document_data.container === "pdf" ? __("XML inside a PDF") : __("XML file");
+		return __("Data read from {0} ({1}, {2}).", [document_data.file_name, syntax, container]);
+	}
+	if (document_data.source === "provider") {
+		const note = document_data.confidence ? ` ${document_data.confidence}` : "";
+		return `${__("Data from {0}.", [document_data.label])}${note}`;
+	}
+	return __("Data of the posted document: what ERPNext holds, not what the document says.");
+}
+
+function file_index(document_data) {
+	return files.value.findIndex((attachment) => attachment.name === document_data.file);
+}
+
+// Where the posted document says something else than the e-invoice, in plain words, both values.
+function differences_text(document_data) {
+	const parts = document_data.differences.map((data_difference) =>
+		data_difference.subject === "number"
+			? __("invoice number {0}, the e-invoice has {1}", [data_difference.posted, data_difference.document])
+			: __("gross amount {0}, the e-invoice has {1}", [
+					money(data_difference.posted, document_data.currency),
+					money(data_difference.document, document_data.currency),
+				])
+	);
+	return __("The posted document differs from the e-invoice: {0}.", [parts.join("; ")]);
 }
 
 function size_text(attachment) {
@@ -122,6 +275,58 @@ function size_text(attachment) {
 	align-items: center;
 }
 
+.bankbote-view-toggle {
+	display: inline-flex;
+	gap: 2px;
+	align-items: center;
+}
+
+.bankbote-view-toggle .btn[aria-pressed="true"] {
+	font-weight: var(--weight-semibold);
+}
+
+.bankbote-data-source {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 2px var(--margin-sm);
+	align-items: center;
+	margin: 0;
+	font-size: var(--text-sm);
+}
+
+.bankbote-data-differs {
+	margin: 0;
+	padding: var(--padding-xs) var(--padding-sm);
+	border-radius: var(--border-radius-sm);
+	background: var(--alert-bg-warning);
+	color: var(--alert-text-warning);
+	font-size: var(--text-sm);
+}
+
+.bankbote-print-facts {
+	margin: 0;
+	padding: var(--padding-sm);
+	border: 1px solid var(--border-color);
+	border-radius: var(--border-radius-sm);
+	background: var(--subtle-fg);
+}
+
+.bankbote-document-keys {
+	display: flex;
+	flex-wrap: wrap;
+	gap: var(--margin-xs);
+	align-items: center;
+	margin-left: auto;
+}
+
+.bankbote-document.large {
+	height: 100%;
+}
+
+.bankbote-document.large .bankbote-image {
+	max-width: none;
+}
+
 .bankbote-file-line {
 	display: flex;
 	flex-wrap: wrap;
@@ -131,9 +336,20 @@ function size_text(attachment) {
 	font-size: var(--text-sm);
 }
 
-.bankbote-viewer {
+.bankbote-file-line .bankbote-chip {
+	white-space: normal;
+}
+
+.bankbote-viewer-box {
 	flex: 1 1 auto;
+	min-height: 0;
+	overflow: auto;
+}
+
+.bankbote-viewer {
+	display: block;
 	width: 100%;
+	height: 100%;
 	min-height: 32rem;
 	border: 1px solid var(--border-color);
 	border-radius: var(--border-radius-sm);
@@ -141,6 +357,8 @@ function size_text(attachment) {
 }
 
 .bankbote-image {
+	display: block;
+	width: 100%;
 	max-width: 100%;
 	border: 1px solid var(--border-color);
 	border-radius: var(--border-radius-sm);

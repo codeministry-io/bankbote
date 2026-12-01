@@ -48,38 +48,53 @@
 				</table>
 				<p v-if="proposal_voucher.remark" class="bankbote-muted">{{ proposal_voucher.remark }}</p>
 			</template>
-			<p v-else class="bankbote-muted">{{ proposal.no_voucher }}</p>
+			<p v-else-if="unique_sentences.no_voucher" class="bankbote-muted">{{ proposal.no_voucher }}</p>
 
 			<ul v-if="proposal.reasons.length" class="bankbote-reasons bankbote-proposal-list bankbote-checks">
 				<li v-for="(entry, index) in reasons" :key="index" :class="entry.state">
 					<span aria-hidden="true">{{ MARKS[entry.state] }}</span> {{ entry.text }}
 				</li>
 			</ul>
-			<ul class="bankbote-sentences bankbote-checks">
-				<li v-for="proposal_check in proposal_checks.failed" :key="proposal_check.title" class="failed">
-					<span aria-hidden="true">✗</span> {{ proposal_check.title }}: {{ proposal_check.text }}
-				</li>
-				<li v-for="proposal_check in proposal_checks.not_evaluated" :key="proposal_check.title">
-					<span aria-hidden="true">–</span> {{ proposal_check.title }}: {{ proposal_check.text }}
-				</li>
-				<li v-for="proposal_check in proposal_checks.passed" :key="proposal_check.title" class="passed">
-					<span aria-hidden="true">✓</span> {{ proposal_check.title }}: {{ proposal_check.text }}
-				</li>
-			</ul>
-			<p v-for="note in proposal.notes" :key="note" class="bankbote-muted">{{ note }}</p>
+			<p v-for="note in unique_sentences.notes" :key="note" class="bankbote-muted">{{ note }}</p>
 
+			<!-- One primary action, named after what it does: post the proposed voucher, or only record the decision. -->
 			<div class="bankbote-actions">
-				<button class="btn btn-primary btn-xs" :disabled="!confirm.allowed" @click="store.confirm_proposal()">
-					<kbd class="bankbote-key">a</kbd> {{ __("Confirm") }}
+				<button class="btn btn-primary btn-sm" :disabled="!confirm.allowed" @click="store.confirm_proposal()">
+					<kbd class="bankbote-key">a</kbd>
+					<kbd class="bankbote-key">{{ __("Enter") }}</kbd>
+					{{ proposal.voucher ? __("Confirm and post") : __("Record the decision; nothing is posted") }}
 				</button>
 				<button class="btn btn-default btn-xs" :disabled="!reject.allowed" @click="store.start_form('reject')">
 					<kbd class="bankbote-key">x</kbd> {{ __("Reject") }}
 				</button>
 			</div>
 			<p v-if="!confirm.allowed && confirm.message" class="bankbote-muted">{{ confirm.message }}</p>
-			<p v-else-if="confirm.allowed && !proposal.voucher" class="bankbote-muted">
-				{{ confirm.message || __("Confirming records the decision of the rule; nothing is posted.") }}
+			<p v-if="!reject.allowed && reject.message && reject.message !== confirm.message" class="bankbote-muted">
+				{{ reject.message }}
 			</p>
+
+			<!-- The checks behind their count, so the candidates stay on screen; a key opens them. -->
+			<button
+				type="button"
+				class="btn btn-link btn-xs bankbote-checks-toggle"
+				:class="{ against: proposal_checks.failed.length }"
+				:aria-expanded="checks_open ? 'true' : 'false'"
+				@click="store.proposal_checks_open = !checks_open"
+			>
+				<kbd class="bankbote-key">i</kbd>
+				{{ checks_summary }}
+			</button>
+			<ul v-if="checks_open" class="bankbote-sentences bankbote-checks">
+				<li v-for="proposal_check in proposal_checks.failed" :key="proposal_check.title" class="failed">
+					<span aria-hidden="true">✗</span> {{ check_text(proposal_check) }}
+				</li>
+				<li v-for="proposal_check in proposal_checks.not_evaluated" :key="proposal_check.title">
+					<span aria-hidden="true">–</span> {{ check_text(proposal_check) }}
+				</li>
+				<li v-for="proposal_check in proposal_checks.passed" :key="proposal_check.title" class="passed">
+					<span aria-hidden="true">✓</span> {{ check_text(proposal_check) }}
+				</li>
+			</ul>
 			<p v-if="!reject.allowed && reject.message && reject.message !== confirm.message" class="bankbote-muted">
 				{{ reject.message }}
 			</p>
@@ -98,6 +113,32 @@ const proposal_voucher = computed(() => store.proposal.voucher);
 const totals = computed(() => store.proposal.voucher.totals);
 const proposal_checks = computed(() => store.proposal.checks);
 const confirm = computed(() => store.proposal.actions.confirm);
+const checks_open = computed(() => store.proposal_checks_open);
+
+const checks_summary = computed(() => {
+	const passed = store.proposal.checks.passed.length;
+	const against = store.proposal.checks.failed.length;
+	const open = store.proposal.checks.not_evaluated.length;
+	if (against && open) return __("{0} checks passed, {1} against, {2} not evaluated", [passed, against, open]);
+	if (against) return __("{0} checks passed, {1} against", [passed, against]);
+	if (open) return __("{0} checks passed, {1} not evaluated", [passed, open]);
+	return __("{0} checks passed", [passed]);
+});
+
+// Each of the provider's sentences once: a reason for no voucher that the headline already says, or a note that
+// repeats it, is not shown again; a check whose sentence was shown keeps only its title.
+const unique_sentences = computed(() => {
+	const shown = new Set(store.proposal.headline);
+	const no_voucher = store.proposal.no_voucher && !shown.has(store.proposal.no_voucher);
+	if (store.proposal.no_voucher) shown.add(store.proposal.no_voucher);
+	const notes = store.proposal.notes.filter((note) => !shown.has(note) && shown.add(note));
+	return { no_voucher, notes, shown };
+});
+
+function check_text(proposal_check) {
+	if (unique_sentences.value.shown.has(proposal_check.text)) return proposal_check.title;
+	return `${proposal_check.title}: ${proposal_check.text}`;
+}
 
 // Interface 1 sends a reason as a plain sentence, shown without a mark of the page's own; a reason that carries
 // its own state is shown with it.
@@ -133,6 +174,16 @@ const reject = computed(() => store.proposal.actions.reject);
 
 .bankbote-headline + .bankbote-headline {
 	font-weight: var(--weight-medium);
+}
+
+.bankbote-checks-toggle {
+	padding: 0;
+	color: var(--text-muted);
+	font-size: var(--text-sm);
+}
+
+.bankbote-checks-toggle.against {
+	color: var(--alert-text-danger);
 }
 
 .bankbote-proposal-list {

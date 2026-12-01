@@ -2,6 +2,9 @@
 // locale. Nothing here decides anything; the running sum of chosen invoices is for the eye only, and the
 // preview from the server is what gets posted.
 
+// Parameters that are words of the user interface, such as "sales invoice", translated like the template.
+const TRANSLATED_PARAMETERS = ["kind"];
+
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
 const AMOUNT = /^-?\d+\.\d+$/;
 
@@ -14,6 +17,7 @@ export function sentence_text(sentence, currency = "") {
 	return __(sentence.template).replace(/\{(\w+)\}/g, (placeholder, name) => {
 		if (!(name in params)) return placeholder;
 		const value = String(params[name]);
+		if (TRANSLATED_PARAMETERS.includes(name)) return __(value);
 		if (ISO_DATE.test(value)) return date_text(value);
 		if (name === "amount" && AMOUNT.test(value)) return money(value, currency);
 		return value;
@@ -43,6 +47,12 @@ export function money(text, currency) {
 	return format_currency(Number(text), currency, decimals);
 }
 
+// A quantity as the document gives it, with its decimal places: "2.500" stays "2.500".
+export function quantity_text(text) {
+	if (text === null || text === undefined || text === "") return "";
+	return format_number(Number(text), null, places(text));
+}
+
 export function percent(text) {
 	return `${format_number(Number(text), null, places(text))} %`;
 }
@@ -54,6 +64,19 @@ export function signed_money(text, currency, direction) {
 
 export function date_text(iso) {
 	return iso ? frappe.datetime.str_to_user(iso) : "";
+}
+
+// The dates of a candidate, each with its label, in one line: an opening item says so; an invoice gives the
+// date of the invoice and when it is due; anything else the date it was posted.
+export function candidate_dates(candidate) {
+	if (candidate.opening) {
+		return [__("Opening item"), __("posted {0}", [date_text(candidate.posting_date)])].join(" · ");
+	}
+	const parts = [];
+	if (candidate.invoice_date) parts.push(__("invoice of {0}", [date_text(candidate.invoice_date)]));
+	else parts.push(__("posted {0}", [date_text(candidate.posting_date)]));
+	if (candidate.due_date) parts.push(__("due {0}", [date_text(candidate.due_date)]));
+	return parts.join(" · ");
 }
 
 export function is_zero(text) {

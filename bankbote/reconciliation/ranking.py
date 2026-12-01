@@ -16,6 +16,8 @@ from decimal import Decimal
 
 from bankbote.reconciliation import discount, money
 from bankbote.reconciliation.facts import (
+	IN,
+	OUT,
 	SALES_INVOICE,
 	BankRow,
 	OpenInvoice,
@@ -46,6 +48,13 @@ PARTY_NAME_IN_COUNTERPARTY = "party_name_in_counterparty"
 COUNTERPARTY_NAME_IN_PARTY = "counterparty_name_in_party"
 NAME_WITH_INITIAL = "name_with_initial"
 NAME_OF_SEVERAL_PARTIES = "name_of_several_parties"
+DATED_AFTER_PAYMENT = "dated_after_payment"
+NO_PARTY = "no_party"
+PARTY_WITHOUT_OPEN_ITEMS = "party_without_open_items"
+PARTY_ONLY_OTHER_DIRECTION = "party_only_other_direction"
+NO_OPEN_ITEM_OF_THIS_AMOUNT = "no_open_item_of_this_amount"
+AMOUNT_OF_OTHER_PARTIES = "amount_of_other_parties"
+INVOICES_DATED_AFTER_WINDOW = "invoices_dated_after_window"
 
 # English sentence templates; the desk translates the template and then fills in the parameters.
 TEMPLATES = {
@@ -67,6 +76,13 @@ TEMPLATES = {
 	COUNTERPARTY_NAME_IN_PARTY: "Every word of the counterparty's name {name} is in the name of {party}: {words}.",
 	NAME_WITH_INITIAL: "The counterparty's name {name} matches the name of {party} but for an initial: {words}.",
 	NAME_OF_SEVERAL_PARTIES: "The name {name} fits several parties ({parties}), so it points to none of them.",
+	DATED_AFTER_PAYMENT: "Invoice {invoice} is dated {date}, after the bank date: it did not exist when the money moved.",
+	NO_PARTY: "No customer or supplier has the IBAN {iban} or the name {name}.",
+	PARTY_WITHOUT_OPEN_ITEMS: "{party} has no open {kind}.",
+	PARTY_ONLY_OTHER_DIRECTION: "{party} has open invoices, but no open {kind}, which this bank transaction would pay.",
+	NO_OPEN_ITEM_OF_THIS_AMOUNT: "{party} has {count} open invoices, none of {amount}; the nearest are {nearest}.",
+	AMOUNT_OF_OTHER_PARTIES: "Open invoices of other parties are of {amount}: {invoices}.",
+	INVOICES_DATED_AFTER_WINDOW: "Invoices of {party} dated more than {days} days after the bank date are not offered: {invoices}.",
 }
 TEXTS = tuple(TEMPLATES.values())
 
@@ -160,6 +176,9 @@ class Candidate:
 	later: bool = False
 	gap: Decimal = Decimal(0)
 	name_words: tuple[str, ...] = ()
+	invoice_date: date | None = None
+	due_date: date | None = None
+	opening: bool = False
 
 	@property
 	def key(self) -> tuple[bool, ...]:
@@ -297,7 +316,8 @@ def invoice_candidates(
 	for invoice in invoices:
 		if invoice.direction != row.direction or invoice.currency != row.currency or invoice.outstanding <= 0:
 			continue
-		if (invoice.posting_date - row.date).days > LATER_INVOICE_DAYS:
+		later = invoice.issued > row.date
+		if (invoice.issued - row.date).days > LATER_INVOICE_DAYS:
 			continue
 		reasons = []
 		number = invoice_number(invoice, settings)
@@ -310,7 +330,9 @@ def invoice_candidates(
 			reasons.append(reason(AMOUNT_EQUALS_DISCOUNTED, date=offer.until.isoformat()))
 		reasons += _party_reasons(invoice.party_type, invoice.party, accounts)
 		reasons += _name_reason(row, invoice.party_type, invoice.party, invoice.party_name, fits or {})
-		if invoice.due_date is not None and row.date <= invoice.due_date:
+		if later:
+			reasons.append(reason(DATED_AFTER_PAYMENT, invoice=invoice.name, date=invoice.issued.isoformat()))
+		elif invoice.due_date is not None and row.date <= invoice.due_date:
 			reasons.append(reason(WITHIN_PAYMENT_TERMS, due_date=invoice.due_date.isoformat()))
 		found.append(
 			Candidate(
@@ -324,7 +346,10 @@ def invoice_candidates(
 				party=invoice.party,
 				party_name=invoice.party_name,
 				closeness=invoice_closeness(invoice, row.date),
-				later=invoice.posting_date > row.date,
+				later=later,
+				invoice_date=invoice.invoice_date,
+				due_date=invoice.due_date,
+				opening=invoice.opening,
 				gap=abs(invoice.outstanding - row.unallocated),
 				name_words=_matched(fits, invoice.party_type, invoice.party),
 			)
@@ -597,24 +622,26 @@ def _qualifies(candidate: Candidate) -> bool:
 
 
 def rank(candidates: Iterable[Candidate]) -> tuple[Ranked, ...]:
-	"""The candidates with a reason in the fixed order: tier by tier; within the same reasons an invoice dated
-	after the bank row last, then the closest in time, the closest amount, and the document type and name.
-	Candidates with the same reasons share a rank and are not unique."""
+	"""The candidates with a reason in the fixed order: an invoice dated after the bank row after every document
+	that existed at the payment; then tier by tier; then the closest in time, the closest amount, and the document
+	type and name. Candidates with the same reasons share a rank and are not unique."""
 	qualified = sorted(
 		(candidate for candidate in candidates if _qualifies(candidate)),
 		key=lambda candidate: (
-			tuple(not has for has in candidate.key),
 			candidate.later,
+			tuple(not has for has in candidate.key),
 			candidate.closeness,
 			candidate.gap,
 			candidate.doctype,
 			candidate.name,
 		),
 	)
-	shared = Counter(candidate.key for candidate in qualified)
-	ranks = {key: position for position, key in enumerate(dict.fromkeys(c.key for c in qualified), start=1)}
+	keys = [(candidate.later, candidate.key) for candidate in qualified]
+	shared = Counter(keys)
+	ranks = {key: position for position, key in enumerate(dict.fromkeys(keys), start=1)}
 	return tuple(
-		Ranked(candidate, ranks[candidate.key], shared[candidate.key] == 1) for candidate in qualified
+		Ranked(candidate, ranks[key], shared[key] == 1)
+		for candidate, key in zip(qualified, keys, strict=True)
 	)
 
 
@@ -698,3 +725,105 @@ def candidates(
 			*(_placed(candidate, row) for candidate in others),
 		)
 	)
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# What nothing found looked for
+
+KINDS_OF_INVOICE = {IN: "sales invoice", OUT: "purchase invoice"}
+MAX_EXPLAINED = 3
+NEAREST = 3
+
+
+def explain(
+	row: BankRow, index: InvoiceIndex, parties: Iterable[PartyBankAccount], names: NameIndex | None = None
+) -> tuple[Reason, ...]:
+	"""For a row without a strong candidate, what was looked for and not found, the most specific first, at most
+	MAX_EXPLAINED: no party by IBAN or name; the party's open items of the other direction only, none at all, or
+	none of this amount with the nearest amounts; the amount on invoices of other parties; the party's invoices
+	left out because they are dated too long after the bank date. Only facts the search computed anyway."""
+	party = _party_of(row, parties, names)
+	kind = KINDS_OF_INVOICE[row.direction]
+	found: list[Reason] = []
+	if party is None:
+		found.append(
+			reason(
+				NO_PARTY,
+				iban=group_iban(row.counterparty_iban) if has_value(row.counterparty_iban) else "—",
+				name=row.counterparty_name.strip() if has_value(row.counterparty_name) else "—",
+			)
+		)
+	else:
+		party_type, party_id, party_name = party
+		label = f"{party_name} ({party_id})"
+		own = [index.invoices[at] for at in index.parties.get((party_type, party_id), ())]
+		usable = [
+			invoice
+			for invoice in own
+			if invoice.direction == row.direction
+			and invoice.currency == row.currency
+			and (invoice.issued - row.date).days <= LATER_INVOICE_DAYS
+		]
+		if not own:
+			found.append(reason(PARTY_WITHOUT_OPEN_ITEMS, party=label, kind=kind))
+		elif not any(invoice.direction == row.direction for invoice in own):
+			found.append(reason(PARTY_ONLY_OTHER_DIRECTION, party=label, kind=kind))
+		elif not usable:
+			found.append(reason(PARTY_WITHOUT_OPEN_ITEMS, party=label, kind=kind))
+		elif not any(invoice.outstanding == row.unallocated for invoice in usable):
+			nearest = sorted(
+				usable, key=lambda invoice: (abs(invoice.outstanding - row.unallocated), invoice.name)
+			)
+			found.append(
+				reason(
+					NO_OPEN_ITEM_OF_THIS_AMOUNT,
+					party=label,
+					count=str(len(usable)),
+					amount=money.text(row.unallocated),
+					nearest=", ".join(money.text(invoice.outstanding) for invoice in nearest[:NEAREST]),
+				)
+			)
+	others = [
+		index.invoices[at]
+		for at in index.amounts.get(row.unallocated, ())
+		if index.invoices[at].direction == row.direction
+		and (party is None or (index.invoices[at].party_type, index.invoices[at].party) != party[:2])
+	]
+	if others:
+		found.append(
+			reason(
+				AMOUNT_OF_OTHER_PARTIES,
+				amount=money.text(row.unallocated),
+				invoices=", ".join(f"{invoice.name} ({invoice.party_name})" for invoice in others[:NEAREST]),
+			)
+		)
+	if party is not None:
+		late = [
+			invoice
+			for invoice in own
+			if invoice.direction == row.direction and (invoice.issued - row.date).days > LATER_INVOICE_DAYS
+		]
+		if late:
+			found.append(
+				reason(
+					INVOICES_DATED_AFTER_WINDOW,
+					party=label,
+					days=str(LATER_INVOICE_DAYS),
+					invoices=", ".join(invoice.name for invoice in late[:NEAREST]),
+				)
+			)
+	return tuple(found[:MAX_EXPLAINED])
+
+
+def _party_of(
+	row: BankRow, parties: Iterable[PartyBankAccount], names: NameIndex | None
+) -> tuple[str, str, str] | None:
+	"""The one party the row's IBAN, or else its name, points to."""
+	accounts = parties_of_iban(row, parties)
+	if accounts:
+		return accounts[0].party_type, accounts[0].party, accounts[0].party_name
+	fits = names.fits(row) if names is not None else {}
+	if fits:
+		((party_type, party),) = fits
+		return party_type, party, names.parties[(party_type, party)].party_name
+	return None

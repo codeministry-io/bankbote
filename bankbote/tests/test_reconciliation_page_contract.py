@@ -41,6 +41,8 @@ NESTED = {
 	("result", "voucher"): "voucher",
 	("candidate", "attachments"): "attachment",
 	("voucher", "attachments"): "attachment",
+	("candidate", "data"): "document_data",
+	("voucher", "data"): "document_data",
 	("result", "row"): "detail",
 	("item", "voucher"): "voucher",
 	("context", "companies"): "company",
@@ -225,8 +227,195 @@ class EvidenceTest(TestCase):
 		)
 		self.assertEqual(name["weaker"], {ranking.NAME_WITH_INITIAL})
 
+	def test_the_print_of_a_document_shows_its_facts_in_its_currency(self):
+		self.assertEqual(views.NESTED["attachment"], {"facts": "field"})
+		self.assertTrue({"facts", "currency"} <= set(declared("VIEW_KEYS")["attachment"]))
+
 	def test_the_marked_words_of_the_name_are_the_servers_name_words(self):
 		"""The page marks exactly the words the server says matched, never words it finds itself."""
 		facts = (BUNDLE / "components" / "RowFacts.vue").read_text(encoding="utf-8")
 		self.assertIn("candidate.name_words", facts)
 		self.assertIn("name_words", declared("VIEW_KEYS")["candidate"])
+
+
+class SelectionAndDatesTest(TestCase):
+	def test_the_list_is_asked_with_the_open_row_and_keeps_it_while_it_is_open(self):
+		store = (BUNDLE / "store.js").read_text(encoding="utf-8")
+		self.assertRegex(store, r"selected: this\.selected")
+		self.assertIn("list.selected", store)
+		self.assertIn("selected", declared("VIEW_KEYS")["list"])
+
+	def test_the_proposal_chip_and_the_group_come_from_the_row(self):
+		for key in ("group", "has_proposal"):
+			with self.subTest(key=key):
+				self.assertIn(key, declared("VIEW_KEYS")["row"])
+		self.assertIn("row.has_proposal", (BUNDLE / "components" / "RowList.vue").read_text(encoding="utf-8"))
+
+	def test_every_date_of_a_candidate_is_labelled(self):
+		self.assertEqual(
+			{"posting_date", "invoice_date", "due_date", "opening"} - set(declared("VIEW_KEYS")["candidate"]),
+			set(),
+		)
+		dates = (BUNDLE / "format.js").read_text(encoding="utf-8")
+		for text in ('__("invoice of {0}"', '__("due {0}"', '__("posted {0}"', '__("Opening item")'):
+			with self.subTest(text=text):
+				self.assertIn(text, dates)
+		self.assertIn(
+			"candidate_dates(candidate)",
+			(BUNDLE / "components" / "RowDetail.vue").read_text(encoding="utf-8"),
+		)
+
+	def test_a_date_after_the_payment_lights_no_mark(self):
+		marks = evidence_marks()
+		self.assertEqual(
+			[mark for mark, value in marks.items() if ranking.DATED_AFTER_PAYMENT in value["reasons"]], []
+		)
+
+	def test_the_kind_of_invoice_in_a_sentence_is_translated(self):
+		self.assertRegex(
+			(BUNDLE / "format.js").read_text(encoding="utf-8"), r"TRANSLATED_PARAMETERS = \[\s*\"kind\""
+		)
+
+
+class DataViewTest(TestCase):
+	"""The two views of a document: a toggle that is a real control, one key, a remembered choice, a sheet whose
+	tables have headings, and a line that says where the data comes from."""
+
+	def component(self, name: str) -> str:
+		return (BUNDLE / "components" / name).read_text(encoding="utf-8")
+
+	def test_the_toggle_is_a_pair_of_buttons_that_say_which_is_pressed(self):
+		view = self.component("DocumentView.vue")
+		toggle = view[
+			view.index('class="bankbote-view-toggle"') : view.index(
+				"</span>", view.index("bankbote-view-toggle")
+			)
+		]
+		self.assertEqual(len(re.findall(r'<button\s+type="button"', toggle)), 2)
+		self.assertEqual(len(re.findall(r":aria-pressed=", toggle)), 2)
+		self.assertIn('role="group"', toggle)
+		self.assertIn("aria-label", toggle)
+		self.assertIn('{{ __("Data") }}', toggle)
+		self.assertIn('{{ __("Image") }}', toggle)
+
+	def test_one_key_switches_and_it_is_shown_beside_the_toggle_and_in_the_overview(self):
+		keys = (BUNDLE / "keyboard.js").read_text(encoding="utf-8")
+		taken = re.findall(r'shortcuts: \[("[^\]]+)\]', keys)
+		letters = [item.strip('"') for entry in taken for item in entry.split(", ")]
+		self.assertEqual(len(letters), len(set(letters)), "a key is bound twice")
+		self.assertIn('shortcuts: ["m"]', keys)
+		self.assertIn("page.view()", keys)
+		self.assertIn('<kbd class="bankbote-key"', self.component("DocumentView.vue"))
+		self.assertRegex(self.component("DocumentView.vue"), r">m</kbd>")
+		self.assertIn("view() {", (BUNDLE / "Workbench.vue").read_text(encoding="utf-8"))
+
+	def test_the_large_view_has_the_same_toggle(self):
+		self.assertIn("<DocumentView large", self.component("DocumentFocus.vue"))
+
+	def test_the_choice_is_remembered_per_person_in_the_browser_and_survives_a_failing_storage(self):
+		store = (BUNDLE / "store.js").read_text(encoding="utf-8")
+		self.assertIn("document_view: view", store)
+		self.assertIn("saved_layout().document_view", store)
+		function = store[
+			store.index("function remember_layout") : store.index("// The one state of the page")
+		]
+		self.assertIn("try {", function)
+		self.assertIn("catch (error)", function)
+		self.assertIn("...saved_layout()", function)
+		self.assertIn("frappe.session.user", store[store.index("function layout_key") :][:120])
+
+	def test_the_data_is_the_default_only_for_an_e_invoice(self):
+		module = (BUNDLE / "data_view.js").read_text(encoding="utf-8")
+		self.assertIn('owner.data.source === "e_invoice"', module)
+
+	def test_every_table_of_the_sheet_has_a_caption_and_column_headings(self):
+		sheet = self.component("DocumentSheet.vue")
+		tables = sheet.count("<table")
+		self.assertEqual(tables, 3)
+		self.assertEqual(sheet.count("<caption"), tables)
+		self.assertEqual(sheet.count("<thead>"), tables)
+		self.assertEqual(len(re.findall(r'<th scope="col"', sheet)), len(re.findall(r"<th\b", sheet)))
+
+	def test_numbers_are_right_aligned_in_tabular_figures_and_never_cut(self):
+		sheet = self.component("DocumentSheet.vue")
+		css = sheet[sheet.index("<style>") :]
+		rule = css[css.index(".bankbote-sheet-table .bankbote-sheet-num") :][:300]
+		for declaration in ("text-align: right", "white-space: nowrap", "font-variant-numeric: tabular-nums"):
+			self.assertIn(declaration, rule)
+		self.assertNotIn("text-overflow", css)
+		self.assertNotRegex(css, r"overflow:\s*hidden")
+		self.assertIn("overflow-wrap: anywhere", css)
+
+	def test_the_sheet_uses_the_colours_of_the_page_and_none_of_its_own(self):
+		sheet = self.component("DocumentSheet.vue")
+		css = sheet[sheet.index("<style>") :]
+		self.assertNotRegex(css, r"#[0-9a-fA-F]{3,8}\b")
+		self.assertNotRegex(css, r"\brgba?\(")
+		self.assertIn("var(--border-color)", css)
+
+	def test_empty_parts_are_left_out_not_shown_as_not_available(self):
+		sheet = self.component("DocumentSheet.vue")
+		self.assertNotRegex(sheet, r"n/a|N/A|not available", "no placeholder for what is missing")
+		self.assertIn("pairs.filter((pair) => pair.value)", sheet)
+
+	def test_the_pane_says_where_the_data_comes_from_and_where_the_posted_document_differs(self):
+		view = self.component("DocumentView.vue")
+		self.assertIn("bankbote-data-source", view)
+		self.assertIn("Data of the posted document", view)
+		self.assertIn("bankbote-data-differs", view)
+		self.assertIn('role="status"', view)
+		self.assertEqual(views.NESTED["document_data"]["differences"], "data_difference")
+
+	def test_a_candidate_with_an_e_invoice_says_so(self):
+		self.assertIn("candidate.data", self.component("RowDetail.vue"))
+		self.assertIn("voucher.data", self.component("RowFacts.vue"))
+
+	def test_the_data_models_are_named_apart_from_every_other_map(self):
+		declared_names = [*declared("VIEW_KEYS"), *declared("RESULT_KEYS"), *declared("PROVIDER_KEYS")]
+		for name in views.KEYS:
+			if name.startswith("data_") or name == "document_data":
+				self.assertEqual(declared_names.count(name), 1, name)
+				self.assertEqual(sorted(set(views.KEYS[name]) - set(declared("VIEW_KEYS")[name])), [], name)
+				self.assertEqual(sorted(set(declared("VIEW_KEYS")[name]) - set(views.KEYS[name])), [], name)
+
+
+class SheetWordsTest(TestCase):
+	"""The sheet speaks in words, keeps long texts readable and never clamps a number."""
+
+	def sheet(self) -> str:
+		return (BUNDLE / "components" / "DocumentSheet.vue").read_text(encoding="utf-8")
+
+	def test_a_country_shows_by_its_name_with_the_code_as_a_tooltip(self):
+		sheet = self.sheet()
+		self.assertIn("data_party.country_name", sheet)
+		self.assertIn("Country code {0}", sheet)
+		self.assertEqual({"country", "country_name"} - set(declared("VIEW_KEYS")["data_party"]), set())
+
+	def test_the_standard_category_is_not_shown_and_the_others_by_their_word(self):
+		sheet = self.sheet()
+		self.assertIn("shows_category(data_line.vat_category)", sheet)
+		self.assertIn("data_line.vat_category_word", sheet)
+		self.assertIn("data_adjustment.vat_category_word", sheet)
+
+	def test_a_scheme_is_never_shown_as_a_bare_code(self):
+		sheet = self.sheet()
+		self.assertIn("split_scheme(", sheet)
+		self.assertIn("scheme_word(", sheet)
+
+	def test_notes_terms_and_descriptions_are_clamped_with_show_all_and_numbers_never(self):
+		sheet = self.sheet()
+		self.assertEqual(sheet.count("<ClampedText"), 3)
+		clamped = (BUNDLE / "components" / "ClampedText.vue").read_text(encoding="utf-8")
+		self.assertIn("-webkit-line-clamp", clamped)
+		self.assertIn(":aria-expanded", clamped)
+		self.assertNotRegex(sheet, r"<ClampedText[^>]*(money|quantity_text|percent)\(")
+
+	def test_the_head_names_the_number_and_the_date_and_a_posted_document_its_outstanding_amount(self):
+		sheet = self.sheet()
+		self.assertIn("bankbote-sheet-date", sheet)
+		self.assertIn('__("Outstanding amount")', sheet)
+		self.assertIn('document_data.source === "posted_document"', sheet)
+
+	def test_the_image_opens_on_the_file_the_data_was_read_from(self):
+		store = (BUNDLE / "store.js").read_text(encoding="utf-8")
+		self.assertIn("file_index(this.documents, this.document_data.file)", store)
