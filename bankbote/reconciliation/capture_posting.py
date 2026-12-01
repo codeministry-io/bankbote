@@ -449,13 +449,18 @@ def _summary(invoice_id: str, doc) -> dict:
 
 def _effective_rate(doc, tax) -> str:
 	"""The rate a tax account takes on the invoice: the rate of its row, or, where the rate comes from Item Tax
-	Templates, the rate all lines agree on for the account; empty where the lines differ."""
+	Templates, the rate all lines agree on for the account; empty where the lines differ. An account a line's
+	template does not rate counts as no rate for that line."""
 	if money.to_decimal(tax.rate or 0):
 		return money.text(tax.rate)
 	rates = set()
 	for item in doc.items:
 		mapped = frappe.parse_json(item.item_tax_rate or "{}")
-		rates.add(money.to_decimal(mapped.get(tax.account_head, 0)))
+		try:
+			rates.add(money.to_decimal(mapped.get(tax.account_head, 0)))
+		except money.AmountError:
+			# ERPNext writes "N/A" for an account the item's tax template does not rate.
+			continue
 	rates.discard(money.ZERO)
 	return money.text(rates.pop()) if len(rates) == 1 else (money.text(0) if not rates else "")
 

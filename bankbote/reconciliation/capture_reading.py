@@ -254,7 +254,8 @@ def template_rows_in_full(template: str) -> list[dict]:
 
 
 def item_tax_templates(company: str) -> list[dict]:
-	"""The enabled Item Tax Templates of the company with the rate each carries (the sum of its rows that apply)
+	"""The enabled Item Tax Templates of the company with the rate each carries (the highest of its rows that apply: a chart rates the input tax account and the
+	account of the reverse charge with the same rate)
 	and the tax accounts it names: where a chart keeps the rates of its tax templates."""
 	found = frappe.get_all(
 		"Item Tax Template", filters={"company": company, "disabled": 0}, pluck="name", order_by="name asc"
@@ -271,7 +272,10 @@ def item_tax_templates(company: str) -> list[dict]:
 	return [
 		{
 			"name": name,
-			"rate": money.total(row.tax_rate or 0 for row in rows[name] if not row.not_applicable),
+			"rate": max(
+				(money.to_decimal(row.tax_rate or 0) for row in rows[name] if not row.not_applicable),
+				default=money.ZERO,
+			),
 			"accounts": frozenset(row.tax_type for row in rows[name] if not row.not_applicable),
 		}
 		for name in found

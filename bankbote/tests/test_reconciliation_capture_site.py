@@ -712,7 +712,9 @@ class ItemRateTest(CaptureCase):
 				}
 			).insert(ignore_permissions=True)
 		cls.item_templates = {}
-		for title, rate19, rate7 in (("19 %", 19, 0), ("7 %", 0, 7), ("0 %", 0, 0)):
+		# As the standard chart has them: an account the template does not rate is "not applicable", which ERPNext
+		# writes as "N/A" into the item tax rate; the template of rate 0 rates both accounts with 0.
+		for title, rate19, rate7 in (("19 %", 19, None), ("7 %", None, 7), ("0 %", 0, 0)):
 			name = f"Bankbote {title} - {s.ABBR}"
 			cls.item_templates[title] = name
 			if not frappe.db.exists("Item Tax Template", name):
@@ -722,8 +724,16 @@ class ItemRateTest(CaptureCase):
 						"title": f"Bankbote {title}",
 						"company": COMPANY,
 						"taxes": [
-							{"tax_type": cls.input19, "tax_rate": rate19},
-							{"tax_type": cls.input7, "tax_rate": rate7},
+							{
+								"tax_type": cls.input19,
+								"tax_rate": rate19 or 0,
+								"not_applicable": int(rate19 is None),
+							},
+							{
+								"tax_type": cls.input7,
+								"tax_rate": rate7 or 0,
+								"not_applicable": int(rate7 is None),
+							},
 						],
 					}
 				).insert(ignore_permissions=True)
