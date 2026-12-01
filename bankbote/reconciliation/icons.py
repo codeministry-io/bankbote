@@ -13,8 +13,8 @@ own accounts, of the company); a brand from the alias table (brands.py); the ico
 initials of the counterparty's name. An own bank account: the image attached to its bank, the generic bank icon,
 its initials. Everything a chain needs is read for a whole page at once (``Lookups``), never per row."""
 
-import hashlib
 import re
+import zlib
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 
@@ -106,8 +106,7 @@ def site_file(url: object) -> str:
 
 def colour_key(text: str) -> str:
 	"""A colour of the palette that stays the same for the same name."""
-	digest = hashlib.md5(" ".join(text.split()).casefold().encode(), usedforsecurity=False).digest()
-	return PALETTE[digest[0] % len(PALETTE)]
+	return PALETTE[zlib.crc32(" ".join(text.split()).casefold().encode()) % len(PALETTE)]
 
 
 def initials(text: str) -> str:

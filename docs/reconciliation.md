@@ -289,7 +289,7 @@ The header of the page. No parameters.
             "name": "Giro Nord - Bankbote Testbank",
             "label": "Giro Nord",
             "iban": "DE33 1234 5678 0000 0001 01",
-            "icon": {"kind": "icon", "url": "", "name": "landmark", "text": "GN", "color": "cyan"}
+            "icon": {"kind": "icon", "url": "", "name": "landmark", "text": "GN", "color": "pink"}
           }
         ]
       }

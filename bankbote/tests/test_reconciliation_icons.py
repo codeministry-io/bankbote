@@ -11,6 +11,7 @@ from bankbote.reconciliation.facts import UNKNOWN
 from bankbote.tests import reconciliation_data as data
 
 DESK_SYMBOLS = Path(__file__).with_name("desk_symbols.txt")
+EXPECTED_COLOURS = ["red", "orange", "pink"]
 LOGO = "/files/logo-example-customer.png"
 OWN_LOGO = "/files/own-company.png"
 ALIASES = brands.parse(
@@ -93,6 +94,18 @@ class ColourAndInitialsTest(TestCase):
 
 	def test_the_colour_ignores_case_and_surrounding_space(self):
 		self.assertEqual(icons.colour_key(" EXAMPLE customer "), icons.colour_key("example Customer"))
+
+	def test_the_colour_is_no_secret_so_no_cryptographic_hash_is_involved(self):
+		source = Path(icons.__file__).read_text(encoding="utf-8")
+		self.assertNotIn("hashlib", source)
+		self.assertNotIn("md5", source.lower())
+
+	def test_the_colours_of_known_names_never_change(self):
+		"""A name keeps its colour from one release to the next."""
+		self.assertEqual(
+			[icons.colour_key(name) for name in ("Example Customer", "Example Supplier", "landmark")],
+			EXPECTED_COLOURS,
+		)
 
 	def test_the_palette_is_used_widely(self):
 		used = {icons.colour_key(f"Name {number}") for number in range(200)}
