@@ -879,8 +879,9 @@ class HeaderTest(TestCase):
 		dates = dates[: dates.index("</span>\n\t\t\t<DeskControl")]
 		self.assertIn('<span class="bankbote-label bankbote-dates-label">{{ __("Bank date") }}</span>', dates)
 		self.assertLess(dates.index("bankbote-dates-label"), dates.index("from_date"))
-		self.assertIn("align-items: center", rule(self.view, ".bankbote-dates"))
-		self.assertIn("white-space: nowrap", rule(self.view, ".bankbote-dates-label"))
+		label = rule(self.view, ".bankbote-dates-label")
+		self.assertIn("white-space: nowrap", label)
+		self.assertIn("line-height: 28px", label)
 
 	def test_the_transit_account_stands_at_the_end_of_the_row_of_filters(self):
 		filters = self.template[self.template.index('<div class="bankbote-filters">') :]
