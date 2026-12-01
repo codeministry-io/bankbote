@@ -15,6 +15,7 @@
 					:model-value="store.bank_account"
 					@update:model-value="(value) => store.set_filter('bank_account', value)"
 				/>
+				<OpenLink v-if="account" class="bankbote-account-open" doctype="Bank Account" :name="account.name" />
 			</div>
 			<DeskControl
 				class="bankbote-field bankbote-datefield"
@@ -57,6 +58,7 @@ import { useStore } from "../store.js";
 import { money, sentence_text } from "../format.js";
 import BrandIcon from "./BrandIcon.vue";
 import DeskControl from "./DeskControl.vue";
+import OpenLink from "./OpenLink.vue";
 
 const store = useStore();
 const search = ref(null);
@@ -118,6 +120,11 @@ defineExpose({ focus_search: () => search.value?.focus() });
 	display: flex;
 	gap: var(--margin-xs);
 	align-items: flex-end;
+}
+
+.bankbote-account-open {
+	align-self: flex-end;
+	padding-bottom: var(--padding-xs);
 }
 
 .bankbote-account-control {

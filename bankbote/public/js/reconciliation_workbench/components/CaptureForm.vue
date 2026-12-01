@@ -14,6 +14,7 @@
 				<BrandIcon :icon="store.detail.row.icon" />
 				<span class="bankbote-muted">{{ fact_text(store.detail.row.counterparty) }}</span>
 			</span>
+			<CopyRowButton :row="store.detail.row" />
 			<button type="button" class="btn btn-default btn-xs" @click="store.close_capture()">
 				<kbd class="bankbote-key">Esc</kbd> {{ __("Close") }}
 			</button>
@@ -288,6 +289,7 @@ import { NAMES, origin_label } from "../capture_names.js";
 import { add_line, edit_field, edit_line as edit_line_of, full_form_route, missing, remove_line, set_tax_included, signature } from "../form_rules.js";
 import { date_text, fact_text, is_zero, money, percent, sentence_text, shortened } from "../format.js";
 import BrandIcon from "./BrandIcon.vue";
+import CopyRowButton from "./CopyRowButton.vue";
 import DeskControl from "./DeskControl.vue";
 
 const store = useStore();

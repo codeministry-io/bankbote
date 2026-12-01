@@ -537,6 +537,15 @@ Choose it to see the voucher with its debit and credit lines.,"Ihn wählen, um d
 Confirm and post,Bestätigen und buchen
 Back to 100 %,Zurück auf 100 %
 Counterparty,Gegenseite
+Included line discounts,Darin enthaltene Positionsrabatte
+Included line charges,Darin enthaltene Positionszuschläge
+Copy,Kopieren
+Copy {0},{0} kopieren
+Copied,Kopiert
+Copy row,Zeile kopieren
+Copy the bank transaction,Banktransaktion kopieren
+Selected. Press Ctrl+C to copy.,Markiert. Mit Strg+C kopieren.
+Open {0} in a new tab,{0} in neuem Tab öffnen
 "Document, large","Dokument, groß"
 Large,Groß
 Larger,Größer

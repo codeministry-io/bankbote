@@ -130,9 +130,15 @@
 								<kbd v-if="index < 9" class="bankbote-key">{{ index + 1 }}</kbd>
 							</span>
 							<span class="bankbote-candidate-main">
-								<a :href="link(candidate)" target="_blank" rel="noopener" @click.stop>{{ candidate.name }}</a>
+								<OpenLink :doctype="candidate.doctype" :name="candidate.name" :text="candidate.name" @click.stop />
 								<BrandIcon class="bankbote-party-icon" :icon="candidate.icon" />
 								<span class="bankbote-party" :title="__('Party: {0}', [party_of(candidate)])">{{ party_of(candidate) }}</span>
+								<OpenLink
+									v-if="candidate.party_type && candidate.party"
+									:doctype="candidate.party_type"
+									:name="candidate.party"
+									@click.stop
+								/>
 							</span>
 							<span class="number bankbote-amount">{{ money(candidate.amount, detail.row.currency) }}</span>
 							<span class="bankbote-candidate-meta">
@@ -254,6 +260,7 @@ import { NAMES } from "../capture_names.js";
 import BrandIcon from "./BrandIcon.vue";
 import DeskControl from "./DeskControl.vue";
 import DropTarget from "./DropTarget.vue";
+import OpenLink from "./OpenLink.vue";
 import ProposalView from "./ProposalView.vue";
 import RowActions from "./RowActions.vue";
 import RowFacts from "./RowFacts.vue";
@@ -269,10 +276,6 @@ const can_post = computed(() => store.allows.includes("post"));
 function is_chosen(candidate) {
 	if (candidate.kind === "invoice") return store.invoices.some((invoice) => invoice.name === candidate.name);
 	return store.choice?.key === candidate.name;
-}
-
-function link(candidate) {
-	return frappe.utils.get_form_link(candidate.doctype, candidate.name);
 }
 
 function party_of(candidate) {

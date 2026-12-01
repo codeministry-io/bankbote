@@ -2,7 +2,9 @@
 	<section class="bankbote-pane bankbote-document" :class="{ large }" :aria-label="__('Document')">
 		<div class="bankbote-document-head">
 			<h4>{{ __("Document") }}</h4>
-			<span v-if="owner" class="bankbote-muted">{{ __(owner.doctype) }} {{ owner.name }}</span>
+			<span v-if="owner" class="bankbote-muted">
+				<OpenLink :doctype="owner.doctype" :name="owner.name" :text="`${__(owner.doctype)} ${owner.name}`" />
+			</span>
 			<span v-if="owner" class="bankbote-view-toggle" role="group" :aria-label="__('Show the document as')">
 				<button
 					type="button"
@@ -113,7 +115,7 @@
 				<span class="bankbote-muted">{{ current.file_name }}</span>
 				<span v-if="!names_document(current)" class="bankbote-muted">{{ __("for {0}", [owner.name]) }}</span>
 				<span class="bankbote-muted">{{ size_text(current) }}</span>
-				<a :href="current.url" target="_blank" rel="noopener">{{ __("Open in a new tab") }}</a>
+				<a v-if="file_link(current.url)" :href="file_link(current.url)" target="_blank" rel="noopener">{{ __("Open in a new tab") }}</a>
 			</p>
 			<dl
 				v-if="facts_of(current).length"
@@ -162,7 +164,9 @@ import { computed, watch } from "vue";
 import { useStore } from "../store.js";
 import { date_text, fact_text, is_known, money } from "../format.js";
 import { frame_style, viewer_url } from "../zoom.js";
+import { file_link } from "../links.js";
 import DocumentSheet from "./DocumentSheet.vue";
+import OpenLink from "./OpenLink.vue";
 
 const store = useStore();
 

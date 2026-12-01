@@ -4,42 +4,55 @@
 			<span class="bankbote-direction" :class="row.direction">
 				{{ row.direction === "in" ? __("Money in") : __("Money out") }}
 			</span>
-			<strong class="bankbote-amount bankbote-big" :class="row.direction">
-				{{ signed_money(row.amount, row.currency, row.direction) }}
-			</strong>
-			<span class="bankbote-date">{{ date_text(row.date) }}</span>
+			<span class="bankbote-copyable">
+				<strong class="bankbote-amount bankbote-big" :class="row.direction">
+					{{ signed_money(row.amount, row.currency, row.direction) }}
+				</strong>
+				<CopyButton :value="entry('amount')" :label="__('Amount')" />
+			</span>
+			<span class="bankbote-copyable">
+				<span class="bankbote-date">{{ date_text(row.date) }}</span>
+				<CopyButton :value="entry('date')" :label="__('Bank date')" />
+			</span>
 			<BrandIcon class="bankbote-facts-icon" :icon="row.icon" size="lg" />
-			<strong v-if="is_known(row.counterparty)">
-				<component :is="piece.hit ? 'mark' : 'span'" v-for="(piece, index) in name_pieces(row.counterparty.value)" :key="index">{{ piece.text }}</component>
-			</strong>
-			<strong v-else>{{ fact_text(row.counterparty) }}</strong>
+			<span class="bankbote-copyable">
+				<strong v-if="is_known(row.counterparty)">
+					<component :is="piece.hit ? 'mark' : 'span'" v-for="(piece, index) in name_pieces(row.counterparty.value)" :key="index">{{ piece.text }}</component>
+				</strong>
+				<strong v-else>{{ fact_text(row.counterparty) }}</strong>
+				<CopyButton :value="entry('counterparty')" :label="__('Counterparty')" />
+			</span>
 			<span class="bankbote-chip">{{ __(row.state_label) }}</span>
 			<span v-if="row.possible_duplicate" class="bankbote-chip danger">{{ __("Possible duplicate") }}</span>
 			<span v-if="row.payment_service" class="bankbote-chip">{{ __("Payment service") }}</span>
-			<a class="bankbote-open" :href="link" target="_blank" rel="noopener">{{ row.name }}</a>
+			<CopyRowButton :row="row" />
+			<OpenLink class="bankbote-open" doctype="Bank Transaction" :name="row.name" :text="row.name" />
 		</div>
 		<dl class="bankbote-fact-list">
-			<dt>{{ __("Description") }}</dt>
+			<dt>{{ __("Description") }}<CopyButton :value="entry('description')" :label="__('Description')" /></dt>
 			<dd :class="{ unknown: !is_known(row.description) }">
 				<template v-if="is_known(row.description)">
 					<component :is="piece.hit ? 'mark' : 'span'" v-for="(piece, index) in pieces(row.description.value)" :key="index">{{ piece.text }}</component>
 				</template>
 				<template v-else>{{ fact_text(row.description) }}</template>
 			</dd>
-			<dt>{{ __("Reference") }}</dt>
+			<dt>{{ __("Reference") }}<CopyButton :value="entry('reference')" :label="__('Reference')" /></dt>
 			<dd :class="{ unknown: !is_known(row.reference) }">
 				<template v-if="is_known(row.reference)">
 					<component :is="piece.hit ? 'mark' : 'span'" v-for="(piece, index) in pieces(row.reference.value)" :key="index">{{ piece.text }}</component>
 				</template>
 				<template v-else>{{ fact_text(row.reference) }}</template>
 			</dd>
-			<dt>{{ __("IBAN") }}</dt>
+			<dt>{{ __("IBAN") }}<CopyButton :value="entry('iban')" :label="__('IBAN')" /></dt>
 			<dd class="bankbote-iban" :class="{ unknown: !is_known(row.iban) }">
 				<mark v-if="iban_found && is_known(row.iban)">{{ row.iban.value }}</mark>
 				<template v-else>{{ fact_text(row.iban) }}</template>
 			</dd>
-			<dt>{{ __("Bank Account") }}</dt>
-			<dd>{{ row.bank_account }}</dd>
+			<dt>{{ __("Bank Account") }}<CopyButton :value="entry('bank_account')" :label="__('Bank Account')" /></dt>
+			<dd>
+				{{ row.bank_account }}
+				<OpenLink v-if="row.bank_account" doctype="Bank Account" :name="row.bank_account" />
+			</dd>
 			<template v-if="row.state === 'partly'">
 				<dt>{{ __("Reconciled so far") }}</dt>
 				<dd>{{ money(row.allocated, row.currency) }}</dd>
@@ -49,6 +62,11 @@
 			<dt>{{ __("Party suggested by ERPNext") }}</dt>
 			<dd :class="{ unknown: !is_known(row.suggested_party) }">
 				{{ suggested_party }}
+				<OpenLink
+					v-if="is_known(row.suggested_party) && is_known(row.suggested_party_type)"
+					:doctype="row.suggested_party_type.value"
+					:name="row.suggested_party.value"
+				/>
 				<span v-if="is_known(row.suggested_party)" class="bankbote-muted">
 					{{ __("(shown only, never a reason)") }}
 				</span>
@@ -65,9 +83,7 @@
 				<dt>{{ __("Vouchers") }}</dt>
 				<dd>
 					<div v-for="voucher in detail.vouchers" :key="voucher.doctype + voucher.name">
-						<a :href="frappe.utils.get_form_link(voucher.doctype, voucher.name)" target="_blank" rel="noopener">
-							{{ __(voucher.doctype) }} {{ voucher.name }}
-						</a>
+						<OpenLink :doctype="voucher.doctype" :name="voucher.name" :text="`${__(voucher.doctype)} ${voucher.name}`" />
 						{{ money(voucher.amount, row.currency) }}
 						<span v-if="voucher.created_here" class="bankbote-muted">{{ __("created here") }}</span>
 						<span v-if="voucher.data && voucher.data.source === 'e_invoice'" class="bankbote-chip">
@@ -88,12 +104,12 @@
 		<details class="bankbote-bank-data">
 			<summary>{{ __("Bank data") }}</summary>
 			<dl class="bankbote-fact-list">
-				<dt>{{ __("Transaction ID") }}</dt>
+				<dt>{{ __("Transaction ID") }}<CopyButton :value="entry('transaction_id')" :label="__('Transaction ID')" /></dt>
 				<dd :class="{ unknown: !is_known(row.transaction_id) }">{{ fact_text(row.transaction_id) }}</dd>
 				<dt>{{ __("Transaction type") }}</dt>
 				<dd :class="{ unknown: !is_known(row.transaction_type) }">{{ fact_text(row.transaction_type) }}</dd>
 				<template v-for="field in row.fields" :key="field.fieldname">
-					<dt>{{ __(field.label) }}</dt>
+					<dt>{{ __(field.label) }}<CopyButton :value="entry(field.fieldname)" :label="__(field.label)" /></dt>
 					<dd :class="{ unknown: !is_known(field.value) }">
 						{{ field.kind === "amount" && is_known(field.value) ? money(field.value.value, row.currency) : fact_text(field.value) }}
 					</dd>
@@ -108,7 +124,12 @@ import { computed } from "vue";
 import { useStore } from "../store.js";
 import { found_texts, marked_pieces, names_iban } from "../evidence.js";
 import { date_text, fact_text, is_known, money, signed_money } from "../format.js";
+import { entries_of } from "../copying.js";
+import { entry_of } from "../copy.js";
 import BrandIcon from "./BrandIcon.vue";
+import CopyButton from "./CopyButton.vue";
+import CopyRowButton from "./CopyRowButton.vue";
+import OpenLink from "./OpenLink.vue";
 
 const props = defineProps({ detail: { type: Object, required: true } });
 
@@ -142,7 +163,13 @@ function name_pieces(text) {
 function pieces(text) {
 	return marked_pieces(text, needles.value);
 }
-const link = computed(() => frappe.utils.get_form_link("Bank Transaction", props.detail.row.name));
+// What the controls copy: the values of the row as the server gave them, in the order of the whole row.
+const entries = computed(() => entries_of(props.detail.row));
+
+function entry(key) {
+	return entry_of(entries.value, key)?.value || "";
+}
+
 const suggested_party = computed(() => party_text(props.detail.row));
 
 function party_text(row) {
@@ -197,6 +224,12 @@ function party_text(row) {
 	border-radius: 3px;
 	background: var(--alert-bg-warning);
 	color: var(--alert-text-warning);
+}
+
+.bankbote-copyable {
+	display: inline-flex;
+	gap: 2px;
+	align-items: baseline;
 }
 
 .bankbote-open {

@@ -85,6 +85,7 @@ import { onBeforeUnmount, onMounted, ref } from "vue";
 import { useStore, BULK_LIMIT } from "./store.js";
 import { bind_keys } from "./keyboard.js";
 import { bulk_confirm } from "./bulk.js";
+import { copy_row } from "./copying.js";
 import { carries_files } from "./capture_drop.js";
 import SetupState from "./components/SetupState.vue";
 import WorkbenchHeader from "./components/WorkbenchHeader.vue";
@@ -179,6 +180,11 @@ const actions = {
 	search() {
 		header.value?.focus_search();
 	},
+	copy_row() {
+		const row = store.detail?.row.name === store.selected ? store.detail.row : store.rows.find((entry) => entry.name === store.selected);
+		if (!row) return false;
+		copy_row(row);
+	},
 	back() {
 		if (store.document_focus) return void store.toggle_document_focus();
 		if (store.capture_open) return void store.close_capture();
@@ -197,7 +203,7 @@ function keep_the_page(event) {
 // would press it again; the keys go back to the list or the row instead. Forms and fields keep their focus.
 function return_focus(event) {
 	const target = event.target.closest?.("button, a, summary, input[type=checkbox], input[type=radio]");
-	if (!target || target.closest(".bankbote-form, .bankbote-header, .modal")) return;
+	if (!target || target.closest(".bankbote-form, .bankbote-header, .modal, .bankbote-copy")) return;
 	if (!target.closest(".bankbote-panes, .bankbote-bulkbar")) return;
 	if (store.selected && target.closest(".bankbote-detail, .bankbote-right, .bankbote-document")) store.focus = "detail";
 	if (target.closest(".bankbote-list")) store.focus = "list";

@@ -31,11 +31,12 @@
 				<h5 class="bankbote-heading">{{ __("Candidate in view") }}</h5>
 				<dl class="bankbote-fact-list">
 					<dt>{{ __(candidate.doctype) }}</dt>
-					<dd>{{ candidate.name }}</dd>
+					<dd><OpenLink :doctype="candidate.doctype" :name="candidate.name" :text="candidate.name" /></dd>
 					<dt>{{ __("Party") }}</dt>
 					<dd class="bankbote-with-icon">
 						<BrandIcon :icon="candidate.icon" />
 						<span>{{ candidate.party_name || candidate.party }}</span>
+						<OpenLink v-if="candidate.party_type" :doctype="candidate.party_type" :name="candidate.party" />
 					</dd>
 					<dt>{{ __("Dates") }}</dt>
 					<dd>{{ candidate_dates(candidate) }}</dd>
@@ -54,6 +55,7 @@ import { useStore } from "../store.js";
 import { candidate_dates, date_text, fact_text, money, signed_money } from "../format.js";
 import BrandIcon from "./BrandIcon.vue";
 import DocumentView from "./DocumentView.vue";
+import OpenLink from "./OpenLink.vue";
 
 const store = useStore();
 const layer = ref(null);
