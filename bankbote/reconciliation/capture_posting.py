@@ -329,6 +329,8 @@ def make_invoice(values: dict, invoice: capture.Invoice, plan: capture.TaxPlan):
 	doc.update(
 		{
 			"company": company,
+			"currency": frappe.get_cached_value("Company", company, "default_currency"),
+			"conversion_rate": 1,
 			"supplier": invoice.supplier,
 			"posting_date": invoice.bill_date,
 			"set_posting_time": 1,
