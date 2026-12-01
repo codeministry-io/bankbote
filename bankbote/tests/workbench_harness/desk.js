@@ -138,7 +138,13 @@
 	const LOCALE = GERMAN ? "de-DE" : "en-US";
 	const SYMBOLS = { EUR: "€", USD: "$", GBP: "£", CHF: "CHF" };
 
+	window.get_number_format = () => (GERMAN ? "#.###,##" : "#,###.##");
 	window.get_number_format_info = () => ({ decimal_str: GERMAN ? "," : ".", group_sep: GERMAN ? "." : ",", precision: 2 });
+	window.strip_number_groups = function (text) {
+		const info = window.get_number_format_info();
+		const ungrouped = text.split(info.group_sep).join("");
+		return info.decimal_str === "." ? ungrouped : ungrouped.split(info.decimal_str).join(".");
+	};
 	window.format_number = function (value, format, decimals) {
 		const places = decimals === null || decimals === undefined ? 2 : decimals;
 		return new Intl.NumberFormat(LOCALE, { minimumFractionDigits: places, maximumFractionDigits: places }).format(value);

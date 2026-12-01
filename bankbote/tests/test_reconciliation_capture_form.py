@@ -385,7 +385,9 @@ class AmountInputTest(TestCase):
 
 	def test_an_amount_is_shown_in_the_persons_number_format_with_its_decimal_places(self):
 		self.assertEqual(
-			german('["9.46", "1234.5", "1234567.89", "0.005", "12", ""].map((text) => amount_input_text(text, "EUR"))'),
+			german(
+				'["9.46", "1234.5", "1234567.89", "0.005", "12", ""].map((text) => amount_input_text(text, "EUR"))'
+			),
 			["9,46", "1.234,5", "1.234.567,89", "0,005", "12", ""],
 		)
 
@@ -394,16 +396,23 @@ class AmountInputTest(TestCase):
 
 	def test_a_typed_amount_becomes_the_exact_decimal_text_the_server_reads(self):
 		self.assertEqual(
-			german('["9,46", "1.234,56", " 12 ", "0,005", "-3,5", ""].map((text) => canonical_amount(text, "EUR"))'),
+			german(
+				'["9,46", "1.234,56", " 12 ", "0,005", "-3,5", ""].map((text) => canonical_amount(text, "EUR"))'
+			),
 			["9.46", "1234.56", "12", "0.005", "-3.5", ""],
 		)
 
 	def test_a_typed_text_that_is_no_amount_stays_as_it_is_so_the_form_names_it_missing(self):
-		self.assertEqual(german('["12,3x", "abc", "1,2,3"].map((text) => canonical_amount(text, "EUR"))'), ["12,3x", "abc", "1,2,3"])
+		self.assertEqual(
+			german('["12,3x", "abc", "1,2,3"].map((text) => canonical_amount(text, "EUR"))'),
+			["12,3x", "abc", "1,2,3"],
+		)
 
 	def test_what_is_shown_reads_back_as_the_same_amount(self):
 		self.assertEqual(
-			german('["9.46", "1234.50", "0.005", "100"].map((text) => canonical_amount(amount_input_text(text, "EUR"), "EUR"))'),
+			german(
+				'["9.46", "1234.50", "0.005", "100"].map((text) => canonical_amount(amount_input_text(text, "EUR"), "EUR"))'
+			),
 			["9.46", "1234.50", "0.005", "100"],
 		)
 
@@ -430,7 +439,11 @@ class RateOptionsTest(TestCase):
 	def test_two_templates_of_one_rate_are_told_apart_by_their_names(self):
 		self.assertEqual(
 			self.options(
-				[{"name": "19 % - EX", "rate": "19"}, {"name": "EU 19 % - EX", "rate": "19.00"}, {"name": "0 % - EX", "rate": "0"}]
+				[
+					{"name": "19 % - EX", "rate": "19"},
+					{"name": "EU 19 % - EX", "rate": "19.00"},
+					{"name": "0 % - EX", "rate": "0"},
+				]
 			),
 			[
 				{"label": "19 % · 19 % - EX", "value": "19 % - EX"},

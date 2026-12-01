@@ -19,6 +19,7 @@
 				<OpenLink v-if="account" class="bankbote-account-open" doctype="Bank Account" :name="account.name" />
 			</div>
 			<span class="bankbote-dates">
+				<span class="bankbote-label bankbote-dates-label">{{ __("Bank date") }}</span>
 				<DeskControl
 					class="bankbote-datefield"
 					:df="{ fieldtype: 'Date', placeholder: __('First bank date'), fieldname: 'from_date' }"
@@ -145,11 +146,13 @@ the search takes what is left. */
 	display: flex;
 	flex: none;
 	gap: 4px;
-	align-items: flex-start;
+	align-items: center;
 }
 
-.bankbote-dates > .bankbote-muted {
-	line-height: 28px;
+/* A filled date shows no placeholder: the pair says what it limits beside it, in the same row. */
+.bankbote-dates-label {
+	font-size: var(--text-sm);
+	white-space: nowrap;
 }
 
 .bankbote-datefield {

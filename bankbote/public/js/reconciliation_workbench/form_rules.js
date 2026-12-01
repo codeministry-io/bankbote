@@ -58,6 +58,19 @@ export function takes_item_rate(form, entry) {
 	return form.item_mode.includes(entry.tax_template.value);
 }
 
+// The choices of a line's tax rate: each named by its rate, whole; the template's name is added only where two
+// templates of the company carry the same rate.
+export function rate_options(item_templates, percent_text) {
+	const count = (rate) => item_templates.filter((other) => Number(other.rate) === Number(rate)).length;
+	return item_templates.map((capture_item_template) => ({
+		label:
+			count(capture_item_template.rate) > 1
+				? `${percent_text(capture_item_template.rate)} · ${capture_item_template.name}`
+				: percent_text(capture_item_template.rate),
+		value: capture_item_template.name,
+	}));
+}
+
 const DECIMAL = /^-?\d+(\.\d+)?$/;
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
 

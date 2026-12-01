@@ -964,8 +964,10 @@ class CaptureLayoutTest(TestCase):
 
 	def test_the_rate_takes_the_room_of_its_rate_and_the_account_more_than_the_template(self):
 		wide = self.view[self.view.index("@container (min-width: 34rem)") :]
-		columns = rule(wide, ".bankbote-capture-line")
-		self.assertIn("grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) minmax(6.5rem, 0.5fr) 1.5rem", columns)
+		columns = wide[wide.index(".bankbote-capture-line {") : wide.index("}")]
+		self.assertIn(
+			"grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) minmax(6.5rem, 0.5fr) 1.5rem", columns
+		)
 
 	def test_where_a_value_came_from_is_one_muted_line(self):
 		origin = rule(self.view, ".bankbote-origin")
