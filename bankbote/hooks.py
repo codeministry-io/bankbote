@@ -24,3 +24,7 @@ after_uninstall = ["bankbote.install.after_uninstall"]
 
 # The connections of a Bank Account list its Bank Statements next to what ERPNext shows there.
 override_doctype_dashboards = {"Bank Account": "bankbote.dashboard.bank_account_dashboard"}
+
+# The one job of the app: it caches the logos of the logo provider an operator switched on, and does nothing
+# without one (bankbote.reconciliation.logo_job).
+scheduler_events = {"hourly_long": ["bankbote.reconciliation.logo_job.run"]}

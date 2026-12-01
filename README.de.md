@@ -15,6 +15,39 @@ Das Wichtigste:
 - **Keine Dubletten, nichts Vorgemerktes:** Jeder Umsatz bekommt eine feste `transaction_id`; was ERPNext schon hat, wird übersprungen. Vorgemerkte Umsätze werden nie geliefert.
 - **Zwei Teile, eine Version:** der Dienst Bankbote Connector als Image `ghcr.io/encircle360-oss/bankbote-connector`, als Jar oder natives Programm, und die optionale Frappe-App `bankbote` für Kontoauszüge als eigene Dokumente und strukturierte Bankdaten. Die Oberfläche der App gibt es auf Deutsch und Englisch.
 
+## Einblick
+
+Die Bilder stammen aus dem [Schaukasten des Bankabgleichs](bankbote/tests/workbench_harness/README.md) und zeigen die Seite der App mit ihren erfundenen Daten: Unternehmen, Namen, IBANs, Rechnungsnummern und Beträge sind Beispielwerte. Ein Klick auf ein Bild öffnet es in voller Größe.
+
+<table>
+  <tr>
+    <td align="center" valign="top">
+      <a href="docs/bilder/abgleich-ein-kandidat.png"><img src="docs/bilder/abgleich-ein-kandidat.png" width="400" alt="Der Bankabgleich mit der Liste der Banktransaktionen nach Fundlage gruppiert, ein Zahlungseingang über 1.190,00 € mit markierter Rechnungsnummer im Text und markierter IBAN, ein Kandidat, die Ausgangsrechnung RE-2027-0003 mit bestätigter Nummer, Betrag, IBAN, Frist und Name, daneben der Druck dieser Rechnung"></a><br>
+      Liste, Buchung und Beleg nebeneinander: ein Kandidat mit allen Belegen seiner Passung, Rechnungsnummer und IBAN in der Banktransaktion markiert, die Rechnung daneben.
+    </td>
+    <td align="center" valign="top">
+      <a href="docs/bilder/abgleich-zwei-rechnungen.png"><img src="docs/bilder/abgleich-zwei-rechnungen.png" width="400" alt="Eine Zahlung über 952,00 € an einen Bürobedarfshändler mit zwei Kandidaten, Eingangsrechnungen über 595,00 € und 357,00 €, beide gewählt mit ihren Gründen; die gewählten Rechnungen ergeben den Betrag mit Unterschied 0; daneben die Daten der E-Rechnung der ersten Rechnung"></a><br>
+      Eine Zahlung für zwei Rechnungen: beide gewählt, jede mit den Gründen, warum sie passt, und die Summe, die den Bankbetrag trifft.
+    </td>
+  </tr>
+  <tr>
+    <td align="center" valign="top">
+      <a href="docs/bilder/abgleich-beleg-erfassen.png"><img src="docs/bilder/abgleich-beleg-erfassen.png" width="400" alt="Eingangsrechnung aus einem wartenden Beleg erfassen: Lieferant, Rechnungsnummer und -datum, drei Zeilen mit Beschreibung, Bruttobetrag, Aufwandskonto und Steuersatz 7 % oder 19 %, darunter die Eingangsrechnung, die gebucht würde; daneben das PDF des Belegs"></a><br>
+      Ein wartender Beleg wird neben seinem PDF zur Eingangsrechnung: eine Zeile je Position, jede mit ihrem Steuersatz, und was gebucht würde.
+    </td>
+    <td align="center" valign="top">
+      <a href="docs/bilder/abgleich-e-rechnung.png"><img src="docs/bilder/abgleich-e-rechnung.png" width="400" alt="Die Daten einer E-Rechnung in der großen Ansicht: Verkäufer und Käufer mit USt-IdNr., drei Positionen mit Menge, Einzelpreis, Steuersatz und Nettobetrag, die Aufschlüsselung der Umsatzsteuer zu 19 % und 7 %, die Summen, Zahlungsbedingungen und das Konto für die Zahlung; links die Banktransaktion und der Kandidat im Blick"></a><br>
+      Die Daten einer angehängten E-Rechnung, groß: Beteiligte, Positionen, die Umsatzsteuer je Satz und die Summen, neben der Banktransaktion.
+    </td>
+  </tr>
+  <tr>
+    <td align="center" valign="top" colspan="2">
+      <a href="docs/bilder/abgleich-ohne-kandidat.png"><img src="docs/bilder/abgleich-ohne-kandidat.png" width="400" alt="Die Gruppe der Banktransaktionen ohne Kandidat, jede mit dem Marken- oder Branchenzeichen ihrer Gegenseite; eine Kontoführungsgebühr der Bank, mit einer Taste als Bankgebühr gewählt, mit dem Buchungssatz, der gebucht würde, und den bestandenen Prüfungen"></a><br>
+      Ohne Kandidat: die Gegenseiten an ihren Zeichen, und eine Bankgebühr, mit einer Taste gewählt und vor dem Buchen gezeigt.
+    </td>
+  </tr>
+</table>
+
 ## Dokumentation
 
 Die Dokumentation ist englisch:

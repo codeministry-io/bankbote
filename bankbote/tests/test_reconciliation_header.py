@@ -2,7 +2,7 @@
 
 from unittest import TestCase
 
-from bankbote.reconciliation import header
+from bankbote.reconciliation import header, icons
 
 NORTH = "Bankbote Nord GmbH"
 SOUTH = "Bankbote Süd GmbH"
@@ -43,8 +43,14 @@ class HeaderTest(TestCase):
 								"name": "Giro Nord - Testbank",
 								"label": "Giro Nord",
 								"iban": "DE33 1234 5678 0000 0001 01",
+								"icon": icons.account_icon("Giro Nord", has_bank=False, image_url=""),
 							},
-							{"name": "Tagesgeld - Testbank", "label": "Tagesgeld", "iban": None},
+							{
+								"name": "Tagesgeld - Testbank",
+								"label": "Tagesgeld",
+								"iban": None,
+								"icon": icons.account_icon("Tagesgeld", has_bank=False, image_url=""),
+							},
 						],
 					},
 					{
@@ -54,6 +60,7 @@ class HeaderTest(TestCase):
 								"name": "Giro Süd - Testbank",
 								"label": "Giro Süd",
 								"iban": "DE22 1234 5678 0000 0002 02",
+								"icon": icons.account_icon("Giro Süd", has_bank=False, image_url=""),
 							},
 						],
 					},
@@ -121,3 +128,54 @@ class HeaderTest(TestCase):
 			can_set_up=False,
 		)
 		self.assertNotIn("0000000101", repr(built))
+
+
+class IconTest(TestCase):
+	def accounts(self) -> list[dict]:
+		return [
+			{
+				"name": "A - Testbank",
+				"account_name": "Giro",
+				"company": NORTH,
+				"iban": NORTH_IBAN,
+				"bank": "Testbank",
+			},
+			{"name": "B - Other", "account_name": "Kasse", "company": NORTH, "iban": None, "bank": "Other"},
+			{"name": "C", "account_name": "Konto", "company": NORTH, "iban": None, "bank": None},
+		]
+
+	def built(self, images: dict[str, str] | None = None) -> dict[str, dict]:
+		found = header.build([{"company": NORTH}], self.accounts(), can_set_up=False, bank_images=images)
+		return {account["name"]: account["icon"] for account in found["companies"][0]["bank_accounts"]}
+
+	def test_the_image_of_the_bank_then_the_bank_icon_then_the_initials(self):
+		found = self.built({"Testbank": "/files/testbank.png"})
+		self.assertEqual(
+			(found["A - Testbank"]["kind"], found["A - Testbank"]["url"]), ("image", "/files/testbank.png")
+		)
+		self.assertEqual((found["B - Other"]["kind"], found["B - Other"]["name"]), ("icon", icons.BANK_ICON))
+		self.assertEqual((found["C"]["kind"], found["C"]["text"]), ("initials", "K"))
+
+	def test_the_cached_logo_of_an_account_s_bank_comes_after_the_file_of_the_operator(self):
+		found = header.build(
+			[{"company": NORTH}],
+			self.accounts(),
+			can_set_up=False,
+			bank_images={"Testbank": "/files/testbank.png"},
+			bank_logos={"A - Testbank": "/private/files/a.png", "B - Other": "/private/files/b.png"},
+		)
+		icons_by_account = {a["name"]: a["icon"] for a in found["companies"][0]["bank_accounts"]}
+		self.assertEqual(icons_by_account["A - Testbank"]["url"], "/files/testbank.png")
+		self.assertEqual(
+			(icons_by_account["B - Other"]["kind"], icons_by_account["B - Other"]["url"]),
+			("image", "/private/files/b.png"),
+		)
+		self.assertEqual(icons_by_account["C"]["kind"], "initials")
+
+	def test_without_images_every_account_still_has_an_icon(self):
+		self.assertEqual([icon["kind"] for icon in self.built().values()], ["icon", "icon", "initials"])
+
+	def test_the_bank_is_not_in_the_answer(self):
+		found = header.build([{"company": NORTH}], self.accounts(), can_set_up=False)
+		for account in found["companies"][0]["bank_accounts"]:
+			self.assertEqual(tuple(account), ("name", "label", "iban", "icon"))

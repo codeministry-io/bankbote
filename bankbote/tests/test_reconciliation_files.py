@@ -7,7 +7,7 @@ import re
 from pathlib import Path
 from unittest import TestCase
 
-from bankbote.reconciliation import settings
+from bankbote.reconciliation import logos, settings
 
 APP = Path(__file__).resolve().parents[1]
 ROOT = APP.parent
@@ -28,6 +28,8 @@ FIELDS = {
 	"propose_discount_accounts": ("Button", None),
 	"discount_accounts": ("Table", "Reconciliation Discount Account"),
 	"cash_accounting": ("Check", None),
+	"logo_provider": ("Select", "\nLogo.dev"),
+	"logo_provider_key": ("Password", None),
 }
 DISCOUNT_FIELDS = {
 	"side": ("Select", "Granted to customers\nReceived from suppliers"),
@@ -86,6 +88,7 @@ PAGE_KEYS = {
 	"f",
 	"i",
 	"m",
+	"y",
 }
 
 
@@ -312,6 +315,63 @@ class DiscountAccountDefinitionTest(TestCase):
 		)
 
 
+class LogoFieldsTest(TestCase):
+	"""The two fields of the logo provider: opt-in, and plain about what is sent."""
+
+	def setUp(self):
+		definition = json.loads((SETTINGS / "reconciliation_settings.json").read_text(encoding="utf-8"))
+		self.fields = {field["fieldname"]: field for field in definition["fields"]}
+
+	def test_names_and_labels_are_the_approved_ones(self):
+		self.assertEqual(self.fields["logo_provider"]["label"], "Logo Provider")
+		self.assertEqual(self.fields["logo_provider_key"]["label"], "Logo Provider Key")
+
+	def test_no_provider_is_the_default(self):
+		self.assertNotIn("default", self.fields["logo_provider"])
+		self.assertTrue(self.fields["logo_provider"]["options"].startswith("\n"))
+		self.assertEqual(self.fields["logo_provider"]["options"].split("\n")[1:], list(logos.PROVIDERS))
+
+	def test_the_key_is_asked_for_only_with_a_provider_and_is_a_password(self):
+		key = self.fields["logo_provider_key"]
+		self.assertEqual(key["fieldtype"], "Password")
+		self.assertEqual(key["depends_on"], "eval:doc.logo_provider")
+		self.assertEqual(key["mandatory_depends_on"], "eval:doc.logo_provider")
+
+	def test_the_description_says_what_is_sent_to_whom_where_it_is_stored_and_whose_duty_the_terms_are(self):
+		text = self.fields["logo_provider"]["description"]
+		for words in (
+			"no request to any outside service",
+			"Logo.dev",
+			"Only a domain",
+			"never a name, account number, amount or description",
+			"background job",
+			"private files of this site",
+			"terms of Logo.dev",
+			"visible link",
+			"your responsibility",
+		):
+			with self.subTest(words=words):
+				self.assertIn(words, text)
+
+	def test_the_key_description_says_it_stays_on_the_server(self):
+		text = self.fields["logo_provider_key"]["description"]
+		for words in ("sk_", "encrypted", "background job", "never sent to a browser", "log"):
+			with self.subTest(words=words):
+				self.assertIn(words, text)
+
+	def test_the_two_fields_sit_under_a_heading_of_their_own_that_stores_nothing(self):
+		order = list(self.fields)
+		self.assertEqual(self.fields["section_logos"]["fieldtype"], "Section Break")
+		self.assertEqual(self.fields["section_logos"]["label"], "Logos from an outside service")
+		self.assertEqual(order.index("logo_provider"), order.index("section_logos") + 1)
+		self.assertEqual(order.index("logo_provider_key"), order.index("logo_provider") + 1)
+
+	def test_the_form_shows_the_status_of_the_cache(self):
+		script = (SETTINGS / "reconciliation_settings.js").read_text(encoding="utf-8")
+		self.assertIn("logo_status", script)
+		self.assertIn("escape_html", script)
+
+
 class DiscountSectionTest(TestCase):
 	def setUp(self):
 		self.definition = read_json(SETTINGS / "reconciliation_settings.json")
@@ -481,10 +541,11 @@ class BundleTest(TestCase):
 			with self.subTest(use=use):
 				self.assertRegex(store, r"try \{\s*(return )?(JSON\.parse\()?window\.localStorage\.")
 
-	def test_the_bar_of_bulk_confirm_keeps_its_place_when_rows_are_marked(self):
+	def test_the_bar_of_bulk_confirm_moves_nothing_when_rows_are_marked(self):
+		"""It floats over the foot of the panes while rows are marked, so the panes keep their place."""
 		workbench = self.sources()["Workbench.vue"]
-		self.assertNotRegex(workbench, r'<div\s+v-if="store\.marked\.length"\s+class="bankbote-bulkbar"')
-		self.assertIn("min-height", re.search(r"\.bankbote-bulkbar \{[^}]*\}", workbench)[0])
+		self.assertRegex(workbench, r'<div\s+v-if="store\.marked\.length"\s+class="bankbote-bulkbar"')
+		self.assertIn("position: fixed", re.search(r"\.bankbote-bulkbar \{[^}]*\}", workbench)[0])
 
 	def test_the_dropdown_of_a_link_overlays_the_scrolling_panes(self):
 		self.assertIn("awesomplete-open", self.sources()["components/DeskControl.vue"])
@@ -522,10 +583,10 @@ class BundleTest(TestCase):
 
 	def test_the_embedded_viewer_fits_the_width_without_its_toolbar(self):
 		"""Chrome reads toolbar, navpanes and view, Firefox's viewer zoom; each ignores what it does not know."""
-		view = self.sources()["components/DocumentView.vue"]
+		zoom = self.sources()["zoom.js"]
 		for parameter in ("toolbar=0", "navpanes=0", "view=FitH", "zoom=page-width"):
 			with self.subTest(parameter=parameter):
-				self.assertIn(parameter, view)
+				self.assertIn(parameter, zoom)
 
 	def test_the_document_has_a_focus_mode_with_zoom_and_the_facts_of_the_row(self):
 		focus = self.sources()["components/DocumentFocus.vue"]
@@ -538,8 +599,10 @@ class BundleTest(TestCase):
 		self.assertIn("document_focus", self.sources()["store.js"])
 
 	def test_the_width_of_the_document_is_remembered_in_the_browser(self):
+		"""Under the name it always had, among the widths of the panes (test_reconciliation_layout.py)."""
 		store = self.sources()["store.js"]
-		self.assertIn("document_width", store)
+		self.assertIn('key: "document_width"', self.sources()["layout.js"])
+		self.assertIn("remember_layout({ [SEPARATORS[name].key]: share })", store)
 		self.assertRegex(store, r"try \{\s*window\.localStorage\.setItem\(layout_key\(\)")
 
 	def test_a_proposal_has_one_primary_action_that_says_whether_it_posts(self):

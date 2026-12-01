@@ -12,7 +12,7 @@ from frappe.desk.doctype.tag.tag import DocTags
 from frappe.desk.form import assign_to
 from frappe.tests import IntegrationTestCase
 
-from bankbote.reconciliation import api, reading, views
+from bankbote.reconciliation import api, icons, reading, views
 from bankbote.tests import helpers
 from bankbote.tests import reconciliation_data as data
 from bankbote.tests import reconciliation_site as s
@@ -223,6 +223,83 @@ class ListTest(ReadingCase):
 			s.sales_invoice(100.0 + index)
 		self.assertEqual(queries(), few)
 		self.assertLessEqual(few, 20)
+
+
+class IconTest(ReadingCase):
+	LOGO = "/files/bankbote-example-customer.png"
+
+	def test_every_row_has_an_icon_and_its_keys_are_the_documented_ones(self):
+		s.bank_row(self.site.giro, -49.0, description="Example SaaS", name="Example SaaS GmbH")
+		(row,) = self.rows()["rows"]
+		self.assertEqual(tuple(row["icon"]), icons.KEYS)
+		self.assertEqual((row["icon"]["kind"], row["icon"]["text"]), ("initials", "ES"))
+
+	def test_a_row_shows_the_image_of_its_party_and_the_image_of_the_party_of_its_iban(self):
+		frappe.db.set_value("Customer", s.CUSTOMER, "image", self.LOGO)
+		s.bank_row(
+			self.site.giro,
+			50.0,
+			name="Other Name",
+			party_type="Customer",
+			party=s.CUSTOMER,
+			transaction_id="i-1",
+		)
+		s.bank_row(self.site.giro, 60.0, name="Other Name", iban=data.CUSTOMER_IBAN, transaction_id="i-2")
+		s.bank_row(self.site.giro, 70.0, name="Other Name", transaction_id="i-3")
+		found = {row["amount"]: row["icon"] for row in self.rows(group="nothing_found")["rows"]}
+		self.assertEqual((found["50.00"]["kind"], found["50.00"]["url"]), ("image", self.LOGO))
+		self.assertEqual((found["60.00"]["kind"], found["60.00"]["url"]), ("image", self.LOGO))
+		self.assertEqual(found["70.00"]["kind"], "initials")
+
+	def test_an_image_that_is_not_a_file_of_the_site_is_never_sent(self):
+		frappe.db.set_value("Customer", s.CUSTOMER, "image", "https://example.com/logo.png")
+		s.bank_row(self.site.giro, 50.0, name="Other Name", party_type="Customer", party=s.CUSTOMER)
+		(row,) = self.rows()["rows"]
+		self.assertEqual(row["icon"]["kind"], "initials")
+		self.assertNotIn("example.com", json.dumps(self.rows()))
+
+	def test_a_transfer_between_own_accounts_has_its_icon(self):
+		s.bank_row(self.site.giro, -100.0, name="Own account", iban=data.SAVINGS_IBAN)
+		(row,) = self.rows()["rows"]
+		self.assertEqual((row["icon"]["kind"], row["icon"]["name"]), ("icon", "arrow-left-right"))
+
+	def test_the_detail_shows_the_images_of_the_row_and_of_its_candidates(self):
+		frappe.db.set_value("Customer", s.CUSTOMER, "image", self.LOGO)
+		invoice = s.sales_invoice(1190.0)
+		name = s.bank_row(
+			self.site.giro, 1190.0, description=f"Invoice {invoice}", party_type="Customer", party=s.CUSTOMER
+		)
+		detail = self.detail(name)
+		self.assertEqual(detail["row"]["icon"]["url"], self.LOGO)
+		self.assertEqual(detail["candidates"][0]["icon"]["url"], self.LOGO)
+
+	def test_the_party_images_of_a_list_cost_the_same_queries_for_few_and_for_many_rows(self):
+		frappe.db.set_value("Customer", s.CUSTOMER, "image", self.LOGO)
+
+		def queries() -> int:
+			self.rows(group="nothing_found")
+			with mock.patch.object(frappe.db, "sql", wraps=frappe.db.sql) as sql:
+				self.rows(group="nothing_found")
+			return sql.call_count
+
+		for index in range(2):
+			s.bank_row(
+				self.site.giro,
+				10.0 + index,
+				party_type="Customer",
+				party=s.CUSTOMER,
+				transaction_id=f"q-{index}",
+			)
+		few = queries()
+		for index in range(30):
+			s.bank_row(
+				self.site.giro,
+				100.0 + index,
+				party_type="Customer",
+				party=s.CUSTOMER,
+				transaction_id=f"r-{index}",
+			)
+		self.assertEqual(queries(), few)
 
 
 class StateTest(ReadingCase):

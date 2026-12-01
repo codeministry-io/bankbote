@@ -16,7 +16,10 @@
 				<dt>{{ __("Bank date") }}</dt>
 				<dd>{{ date_text(row.date) }}</dd>
 				<dt>{{ __("Counterparty") }}</dt>
-				<dd>{{ fact_text(row.counterparty) }}</dd>
+				<dd class="bankbote-with-icon">
+					<BrandIcon :icon="row.icon" />
+					<span>{{ fact_text(row.counterparty) }}</span>
+				</dd>
 				<dt>{{ __("IBAN") }}</dt>
 				<dd class="bankbote-iban">{{ fact_text(row.iban) }}</dd>
 				<dt>{{ __("Reference") }}</dt>
@@ -28,9 +31,13 @@
 				<h5 class="bankbote-heading">{{ __("Candidate in view") }}</h5>
 				<dl class="bankbote-fact-list">
 					<dt>{{ __(candidate.doctype) }}</dt>
-					<dd>{{ candidate.name }}</dd>
+					<dd><OpenLink :doctype="candidate.doctype" :name="candidate.name" :text="candidate.name" /></dd>
 					<dt>{{ __("Party") }}</dt>
-					<dd>{{ candidate.party_name || candidate.party }}</dd>
+					<dd class="bankbote-with-icon">
+						<BrandIcon :icon="candidate.icon" />
+						<span>{{ candidate.party_name || candidate.party }}</span>
+						<OpenLink v-if="candidate.party_type" :doctype="candidate.party_type" :name="candidate.party" />
+					</dd>
 					<dt>{{ __("Dates") }}</dt>
 					<dd>{{ candidate_dates(candidate) }}</dd>
 					<dt>{{ __("Amount") }}</dt>
@@ -46,7 +53,9 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from "vue";
 import { useStore } from "../store.js";
 import { candidate_dates, date_text, fact_text, money, signed_money } from "../format.js";
+import BrandIcon from "./BrandIcon.vue";
 import DocumentView from "./DocumentView.vue";
+import OpenLink from "./OpenLink.vue";
 
 const store = useStore();
 const layer = ref(null);
@@ -69,7 +78,7 @@ onBeforeUnmount(() => before?.focus?.({ preventScroll: true }));
 	inset: 1rem;
 	z-index: 1030;
 	display: grid;
-	grid-template-columns: minmax(14rem, 20rem) minmax(0, 1fr);
+	grid-template-columns: minmax(14rem, 22rem) minmax(0, 1fr);
 	gap: var(--margin-md);
 	padding: var(--padding-md);
 	border: 1px solid var(--border-color);
@@ -82,6 +91,16 @@ onBeforeUnmount(() => before?.focus?.({ preventScroll: true }));
 .bankbote-focus-facts {
 	overflow-y: auto;
 	font-size: var(--text-sm);
+}
+
+.bankbote-focus-facts .bankbote-iban {
+	white-space: nowrap;
+}
+
+.bankbote-focus-facts .bankbote-with-icon {
+	display: flex;
+	gap: var(--margin-xs);
+	align-items: center;
 }
 
 .bankbote-focus-facts .bankbote-fact-list {

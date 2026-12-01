@@ -47,6 +47,23 @@ export function money(text, currency) {
 	return format_currency(Number(text), currency, decimals);
 }
 
+const DECIMAL = /^-?\d+(\.\d+)?$/;
+
+// An amount of a form as the person reads and types it: in their number format, with every decimal place the
+// exact text has. A text that is no amount yet is shown as it was typed.
+export function amount_input_text(text, currency) {
+	if (!DECIMAL.test(String(text ?? ""))) return text ?? "";
+	return format_number(Number(text), get_number_format(currency), places(text));
+}
+
+// What the person typed, read with the desk's own rule for their number format, as the exact decimal text the
+// server reads. A text that is no amount stays as it was, so that the form names the amount as missing.
+export function canonical_amount(text, currency) {
+	const typed = String(text ?? "").trim();
+	const read = strip_number_groups(typed, get_number_format(currency));
+	return DECIMAL.test(read) ? read : typed;
+}
+
 // A quantity as the document gives it, with its decimal places: "2.500" stays "2.500".
 export function quantity_text(text) {
 	if (text === null || text === undefined || text === "") return "";
@@ -75,6 +92,15 @@ export function candidate_dates(candidate) {
 	const parts = [];
 	if (candidate.invoice_date) parts.push(__("invoice of {0}", [date_text(candidate.invoice_date)]));
 	else parts.push(__("posted {0}", [date_text(candidate.posting_date)]));
+	if (candidate.due_date) parts.push(__("due {0}", [date_text(candidate.due_date)]));
+	return parts.join(" · ");
+}
+
+// The same dates for the line of a candidate, where the room is short: the first date without its label,
+// which the tooltip gives, and the date it is due.
+export function candidate_dates_short(candidate) {
+	if (candidate.opening) return [__("Opening item"), date_text(candidate.posting_date)].join(" · ");
+	const parts = [date_text(candidate.invoice_date || candidate.posting_date)];
 	if (candidate.due_date) parts.push(__("due {0}", [date_text(candidate.due_date)]));
 	return parts.join(" · ");
 }

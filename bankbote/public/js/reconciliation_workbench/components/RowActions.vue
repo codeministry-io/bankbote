@@ -1,5 +1,5 @@
 <template>
-	<div v-if="buttons.length || duplicate" class="bankbote-actions">
+	<div v-if="buttons.length || duplicate" class="bankbote-actions" :class="{ duplicate }">
 		<template v-if="duplicate">
 			<span class="bankbote-muted">
 				{{ __("Another bank transaction of this account has the same transaction ID. Settle it before reconciling.") }}
@@ -59,5 +59,10 @@ const buttons = computed(() => {
 	align-items: center;
 	margin-top: var(--margin-sm);
 	font-size: var(--text-sm);
+}
+
+/* The sentence about a possible duplicate takes a row of its own. */
+.bankbote-actions.duplicate {
+	flex-basis: 100%;
 }
 </style>

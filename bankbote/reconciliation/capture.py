@@ -1,0 +1,593 @@
+"""The capture of a document at a bank transaction, without Frappe (docs/reconciliation.md, "Capturing a document
+at the bank transaction"): what the form is pre-filled with and where each value comes from, what a form must
+hold before it is booked, the tax rows of an invoice with several tax templates, what the invoices total against
+the bank transaction, and the digest of what was shown.
+
+A value of the form is `{"value", "origin"}`. The origin says where the value came from (capture_names) and is
+empty for a value nobody gave; the person's own edits are marked "typed" by the page. Amounts are exact decimals
+(money.py), never rounded here."""
+
+import dataclasses
+import hashlib
+import json
+from collections.abc import Collection, Mapping, Sequence
+from dataclasses import dataclass
+from datetime import date
+from decimal import ROUND_HALF_UP, Decimal
+
+from bankbote.reconciliation import capture_names as names
+from bankbote.reconciliation import money
+from bankbote.reconciliation.capture_names import sentence
+from bankbote.reconciliation.facts import IN, ON_NET_TOTAL, OUT
+
+MAX_LINES = 200
+MAX_DESCRIBED = 3
+MAX_DESCRIPTION = 140
+CREDIT_NOTE_CODES = frozenset({"381", "261"})
+ADD = "Add"
+CENT = Decimal("0.01")
+
+INVOICE = "invoice"
+ATTACH_INVOICE = "attach_invoice"
+VOUCHER = "voucher"
+
+
+@dataclass(frozen=True)
+class Line:
+	description: str
+	account: str
+	amount: Decimal
+	tax_template: str
+	item_tax_template: str = ""
+
+
+@dataclass(frozen=True)
+class Invoice:
+	"""A purchase invoice as the form asks for it. ``amount`` of a line is net, or gross when ``tax_included``;
+	``expected_gross`` is what the document itself says the invoice totals, when it says, and ``expected_taxes``
+	the tax amounts of its VAT breakdown, each rate once. ``item_tax_template`` of a line is the Item Tax Template
+	that carries the rate where the tax template of the line has rows without a rate."""
+
+	supplier: str
+	bill_no: str
+	bill_date: date
+	due_date: date | None
+	tax_included: bool
+	cost_center: str
+	lines: tuple[Line, ...]
+	expected_gross: Decimal | None
+	files: tuple[str, ...]
+	expected_taxes: tuple[Decimal, ...] = ()
+
+
+@dataclass(frozen=True)
+class TaxPlan:
+	"""The tax rows of an invoice: the templates it uses and the rows. ``actual`` says that the rows are given as
+	fixed amounts (``tax_amount`` on each row, to the cent) because the lines do not all take the rows of one
+	template as they are."""
+
+	templates: tuple[str, ...]
+	rows: tuple[dict, ...]
+	actual: bool = False
+	problem: dict | None = None
+
+
+def value(text: object, origin: str) -> dict:
+	"""A value of the form; a value nobody gave has no origin."""
+	text = "" if text is None else text
+	return {"value": text, "origin": origin if text != "" else ""}
+
+
+def _decimal(text: object) -> Decimal | None:
+	try:
+		return money.to_decimal(text) if text not in ("", None) else None
+	except money.AmountError:
+		return None
+
+
+def _party(data: Mapping | None, role: str) -> Mapping:
+	return ((data or {}).get(role)) or {}
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# Pre-filling the form
+
+
+def _describe(data: Mapping, rate: Decimal | None) -> str:
+	"""The items of the lines taxed at this rate, the first few; the number of the invoice for a line that
+	names none."""
+	items = [
+		str(line.get("item") or line.get("description") or "").strip()
+		for line in data.get("lines") or []
+		if rate is None or _decimal(line.get("vat_rate")) == rate
+	]
+	items = [item for item in items if item]
+	text = "; ".join(items[:MAX_DESCRIBED]) + (" …" if len(items) > MAX_DESCRIBED else "")
+	return (text or str(data.get("number") or ""))[:MAX_DESCRIPTION]
+
+
+def _einvoice_groups(data: Mapping) -> list[tuple[Decimal | None, Decimal]]:
+	"""(rate, net amount) per row of the VAT breakdown; one group without a rate when the breakdown is missing."""
+	groups = [
+		(_decimal(row.get("rate")), net)
+		for row in data.get("vat") or []
+		if (net := _decimal(row.get("taxable_amount"))) is not None
+	]
+	if groups:
+		return groups
+	totals = data.get("totals") or {}
+	net = _decimal(totals.get("net"))
+	net = net if net is not None else _decimal(totals.get("lines_net"))
+	return [(None, net)] if net is not None else []
+
+
+def _expected_taxes(data: Mapping) -> list[Decimal]:
+	"""The tax amounts of the VAT breakdown of the document, without the rows that carry no tax."""
+	taxes = [_decimal(row.get("tax_amount")) for row in data.get("vat") or []]
+	return [tax for tax in taxes if tax]
+
+
+def _expected_gross(data: Mapping) -> Decimal | None:
+	gross = _decimal((data.get("totals") or {}).get("gross"))
+	if gross is not None:
+		return gross
+	rows = [
+		(_decimal(row.get("taxable_amount")), _decimal(row.get("tax_amount")))
+		for row in data.get("vat") or []
+	]
+	if rows and all(net is not None and tax is not None for net, tax in rows):
+		return sum((net + tax for net, tax in rows), money.ZERO)
+	return None
+
+
+def _item_mode_names(templates: Sequence[Mapping]) -> list[str]:
+	return [template["name"] for template in templates if template.get("item_mode")]
+
+
+def pick_template(
+	rate: Decimal | None,
+	last_invoice: Mapping | None,
+	templates: Sequence[Mapping],
+) -> tuple[str, str]:
+	"""The tax template for a line and where the choice came from: the one of the supplier's last invoice when
+	it fits the line's rate (a template whose rows carry no rate, because Item Tax Templates do, fits any rate),
+	else the only template of the company with this rate, else the only template that takes its rates from Item
+	Tax Templates, else none."""
+	own = {template["name"]: template.get("rate") for template in templates if not template.get("item_mode")}
+	item_mode = _item_mode_names(templates)
+	last = (last_invoice or {}).get("taxes_and_charges") or ""
+	if last in item_mode or (last in own and (rate is None or own[last] == rate)):
+		return last, names.FROM_LAST_INVOICE
+	if rate is not None:
+		matching = [name for name, template_rate in own.items() if template_rate == rate]
+		if len(matching) == 1:
+			return matching[0], names.FROM_E_INVOICE
+		if not matching and len(item_mode) == 1:
+			return item_mode[0], names.FROM_E_INVOICE
+	return "", ""
+
+
+def pick_item_template(
+	rate: Decimal | None, last_invoice: Mapping | None, item_templates: Sequence[Mapping]
+) -> tuple[str, str]:
+	"""The Item Tax Template for a line of a tax template that takes its rates from them: the only one with the
+	line's rate, else (for a line without a rate) the one the supplier's last invoice used, else none. Never a
+	guess: a line without a template is not booked."""
+	if rate is not None:
+		matching = [item["name"] for item in item_templates if item.get("rate") == rate]
+		return (matching[0], names.FROM_E_INVOICE) if len(matching) == 1 else ("", "")
+	last = (last_invoice or {}).get("item_tax_template") or ""
+	if last in {item["name"] for item in item_templates}:
+		return last, names.FROM_LAST_INVOICE
+	return "", ""
+
+
+def _line(
+	description: dict,
+	account: dict,
+	amount: dict,
+	template: dict,
+	rate: Decimal | None,
+	item_template: dict | None = None,
+) -> dict:
+	return {
+		"description": description,
+		"account": account,
+		"amount": amount,
+		"tax_template": template,
+		"item_tax_template": item_template or value("", ""),
+		"rate": "" if rate is None else f"{rate:f}",
+	}
+
+
+def _stop(data: Mapping | None, company_currency: str) -> dict | None:
+	if not data:
+		return None
+	currency = str(data.get("currency") or "")
+	if currency and currency != company_currency:
+		return sentence(names.FOREIGN_CURRENCY, currency=currency, company_currency=company_currency)
+	gross = _decimal((data.get("totals") or {}).get("gross"))
+	if data.get("type_code") in CREDIT_NOTE_CODES or (gross is not None and gross < 0):
+		return sentence(names.CREDIT_NOTE)
+	return None
+
+
+def prefill(
+	*,
+	row: Mapping,
+	document: Mapping,
+	company_currency: str,
+	suppliers: Mapping,
+	last_invoice: Mapping | None,
+	templates: Sequence[Mapping],
+	item_templates: Sequence[Mapping] = (),
+) -> dict:
+	"""The form of one document, filled only with what is known without a model: the bank transaction (its
+	open amount as the one line, the supplier it is matched with), the e-invoice of the document when it has
+	one (number, dates, supplier, a line per rate of the VAT breakdown) and the last invoice of the supplier
+	(account, cost center, tax template). Every value says where it came from; what is not known stays empty.
+
+	``row`` holds ``amount`` (the open amount, a Decimal), ``supplier`` ... as the reading found them in
+	``suppliers`` ("row" and "e_invoice": a Supplier or ""); ``document`` holds ``id``, ``title``, ``files``,
+	``data`` (the data of the e-invoice or None) and ``notes``. ``templates`` are the tax templates of the company
+	(``name``, ``rate``, and ``item_mode`` where the rows carry no rate and Item Tax Templates do),
+	``item_templates`` the Item Tax Templates of the company (``name``, ``rate``)."""
+	data = document.get("data")
+	last_invoice = last_invoice or {}
+	notes = list(document.get("notes") or [])
+	from_row, from_document = suppliers.get("row") or "", suppliers.get("e_invoice") or ""
+	if from_row:
+		supplier = value(from_row, names.FROM_ROW)
+		if from_document and from_document != from_row:
+			seller = str(_party(data, "seller").get("name") or from_document)
+			notes.append(sentence(names.SUPPLIER_DIFFERS, seller=seller, party=from_row))
+	else:
+		supplier = value(from_document, names.FROM_E_INVOICE)
+	account = value(last_invoice.get("expense_account") or "", names.FROM_LAST_INVOICE)
+	item_mode = _item_mode_names(templates)
+	missing_rate = ""
+	if data:
+		payment = data.get("payment") or {}
+		lines = []
+		for rate, net in _einvoice_groups(data):
+			template, origin = pick_template(rate, last_invoice, templates)
+			item_template = value("", "")
+			if template in item_mode:
+				item_template = value(*pick_item_template(rate, last_invoice, item_templates))
+				if not item_template["value"] and rate is not None:
+					missing_rate = missing_rate or f"{rate:f}"
+			lines.append(
+				_line(
+					value(_describe(data, rate), names.FROM_E_INVOICE),
+					account,
+					value(money.text(net), names.FROM_E_INVOICE),
+					value(template, origin),
+					rate,
+					item_template,
+				)
+			)
+		bill_no = value(data.get("number") or "", names.FROM_E_INVOICE)
+		bill_date = value(data.get("issue_date") or "", names.FROM_E_INVOICE)
+		due_date = value(payment.get("due_date") or "", names.FROM_E_INVOICE)
+		expected = _expected_gross(data)
+		tax_included = False
+	else:
+		template, origin = pick_template(None, last_invoice, templates)
+		item_template = value("", "")
+		if template in item_mode:
+			item_template = value(*pick_item_template(None, last_invoice, item_templates))
+		lines = [
+			_line(
+				value("", ""),
+				account,
+				value(money.text(row["amount"]), names.FROM_ROW),
+				value(template, origin),
+				None,
+				item_template,
+			)
+		]
+		bill_no = bill_date = due_date = value("", "")
+		expected = None
+		tax_included = True
+	return {
+		"id": document["id"],
+		"title": document.get("title") or document["id"],
+		"files": list(document.get("files") or []),
+		"fields": {
+			"supplier": supplier,
+			"bill_no": bill_no,
+			"bill_date": bill_date,
+			"due_date": due_date,
+			"cost_center": value(last_invoice.get("cost_center") or "", names.FROM_LAST_INVOICE),
+		},
+		"tax_included": tax_included,
+		"lines": lines,
+		"expected_gross": None if expected is None else money.text(expected),
+		"expected_taxes": [money.text(tax) for tax in _expected_taxes(data)] if data else [],
+		"item_mode": item_mode,
+		"item_templates": [
+			{"name": item["name"], "rate": money.text(item["rate"])} for item in item_templates
+		],
+		"notes": notes,
+		"stop": _stop(data, company_currency)
+		or (sentence(names.ITEM_TEMPLATE_FOR_RATE_MISSING, rate=missing_rate) if missing_rate else None),
+	}
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# What a form must hold
+
+
+def _date(text: object) -> date | None:
+	try:
+		return date.fromisoformat(text) if isinstance(text, str) else None
+	except ValueError:
+		return None
+
+
+def _text(source: Mapping, key: str) -> str:
+	found = source.get(key)
+	return found.strip() if isinstance(found, str) else ""
+
+
+def _list(found: object) -> list:
+	return found if isinstance(found, list) else []
+
+
+def parse(values: Mapping) -> tuple[Invoice | None, list[dict]]:
+	"""The invoice a form asks for, or None and the sentences that say what is missing or wrong, in the order
+	of the form."""
+	problems: list[dict] = []
+	supplier, bill_no = _text(values, "supplier"), _text(values, "bill_no")
+	if not supplier:
+		problems.append(sentence(names.SUPPLIER_MISSING))
+	if not bill_no:
+		problems.append(sentence(names.BILL_NO_MISSING))
+	bill_date = _date(values.get("bill_date"))
+	if not _text(values, "bill_date"):
+		problems.append(sentence(names.BILL_DATE_MISSING))
+	elif bill_date is None:
+		problems.append(sentence(names.BILL_DATE_INVALID))
+	due_date = _date(values.get("due_date"))
+	if _text(values, "due_date") and due_date is None:
+		problems.append(sentence(names.DUE_DATE_INVALID))
+	raw = values.get("lines")
+	raw = raw if isinstance(raw, list) else []
+	if not raw:
+		problems.append(sentence(names.LINES_MISSING))
+	elif len(raw) > MAX_LINES:
+		problems.append(sentence(names.TOO_MANY_LINES, limit=str(MAX_LINES)))
+	lines = []
+	for position, item in enumerate(raw[:MAX_LINES], start=1):
+		item = item if isinstance(item, Mapping) else {}
+		line_account = _text(item, "account")
+		if not line_account:
+			problems.append(sentence(names.LINE_ACCOUNT_MISSING, position=str(position)))
+		amount = _decimal(_text(item, "amount"))
+		if amount is None:
+			problems.append(sentence(names.LINE_AMOUNT_INVALID, position=str(position)))
+		elif amount <= 0:
+			problems.append(sentence(names.LINE_AMOUNT_NOT_POSITIVE, position=str(position)))
+		lines.append(
+			Line(
+				_text(item, "description")[:MAX_DESCRIPTION],
+				line_account,
+				amount or money.ZERO,
+				_text(item, "tax_template"),
+				_text(item, "item_tax_template"),
+			)
+		)
+	if problems:
+		return None, problems
+	files = values.get("files")
+	return (
+		Invoice(
+			supplier=supplier,
+			bill_no=bill_no,
+			bill_date=bill_date,
+			due_date=due_date,
+			tax_included=bool(values.get("tax_included")),
+			cost_center=_text(values, "cost_center"),
+			lines=tuple(lines),
+			expected_gross=_decimal(_text(values, "expected_gross")),
+			files=tuple(str(name) for name in files) if isinstance(files, list) else (),
+			expected_taxes=tuple(
+				tax
+				for tax in (_decimal(_text({"x": item}, "x")) for item in _list(values.get("expected_taxes")))
+				if tax
+			),
+		),
+		[],
+	)
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# Tax rows
+
+
+def template_rate(rows: Sequence[Mapping]) -> Decimal | None:
+	"""The rate a tax template takes from the net total, the sum of its rows; None when a row is of another kind
+	or the template has none."""
+	if not rows or any(row.get("charge_type") != ON_NET_TOTAL or _adds(row) is False for row in rows):
+		return None
+	rates = [_decimal(row.get("rate")) for row in rows]
+	return None if None in rates else sum(rates, money.ZERO)
+
+
+def carries_no_rate(rows: Sequence[Mapping]) -> bool:
+	"""Whether the rows of a tax template are all calculated on the net total with the rate 0, adding or deducting:
+	the template names tax accounts and leaves the rates to the Item Tax Templates of the lines (a reverse charge
+	adds the input tax and deducts the tax owed, so it has both kinds of row)."""
+	return bool(rows) and all(
+		row.get("charge_type") == ON_NET_TOTAL and _decimal(row.get("rate")) == 0 for row in rows
+	)
+
+
+def has_deduction(rows: Sequence[Mapping]) -> bool:
+	return any(not _adds(row) for row in rows)
+
+
+def _adds(row: Mapping) -> bool:
+	return (row.get("add_deduct_tax") or ADD) == ADD
+
+
+def tax_plan(
+	lines: Sequence[Line],
+	template_rows: Mapping[str, Sequence[Mapping]],
+	tax_included: bool = False,
+	item_mode: Collection[str] = (),
+) -> TaxPlan:
+	"""The tax rows of an invoice. With one template for every line the invoice takes the template's rows as
+	they are. With several templates, or lines that have none, ERPNext cannot give a line its own rates through
+	one template, so the rows become fixed amounts: for each tax account the tax of the lines that use a
+	template that names it, rounded to the cent once per account. That works only for net amounts, and only where
+	every row is calculated on the net total."""
+	used = tuple(dict.fromkeys(line.tax_template for line in lines if line.tax_template))
+	if not used:
+		return TaxPlan((), ())
+	if len(used) == 1 and all(line.tax_template for line in lines):
+		return TaxPlan(used, tuple(dict(row) for row in template_rows[used[0]]))
+	if any(name in item_mode for name in used):
+		return TaxPlan(used, (), problem=sentence(names.ITEM_MODE_ONE_TEMPLATE))
+	if tax_included:
+		return TaxPlan(used, (), problem=sentence(names.TAX_INCLUDED_ONE_TEMPLATE))
+	if any(
+		row.get("charge_type") != ON_NET_TOTAL or not _adds(row)
+		for name in used
+		for row in template_rows[name]
+	):
+		return TaxPlan(used, (), problem=sentence(names.TEMPLATES_NOT_COMBINABLE))
+	amounts: dict[str, list] = {}
+	for line in lines:
+		for row in template_rows[line.tax_template] if line.tax_template else ():
+			entry = amounts.setdefault(row["account_head"], [dict(row), money.ZERO])
+			entry[1] += line.amount * (_decimal(row.get("rate")) or money.ZERO) / 100
+	rows = tuple(
+		{**row, "tax_amount": total.quantize(CENT, rounding=ROUND_HALF_UP)} for row, total in amounts.values()
+	)
+	return TaxPlan(used, rows, actual=True)
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# Against the bank transaction
+
+
+def missing_rates(lines: Sequence[Line], item_mode: Collection[str], offered: Collection[str]) -> list[dict]:
+	"""What a line of a tax template that takes its rates from Item Tax Templates lacks: the Item Tax Template
+	that carries the rate, which is never assumed to be none; and one the company does not offer."""
+	found = []
+	for position, line in enumerate(lines, start=1):
+		if line.tax_template not in item_mode:
+			continue
+		if not line.item_tax_template:
+			found.append(sentence(names.ITEM_TAX_TEMPLATE_MISSING, position=str(position)))
+		elif line.item_tax_template not in offered:
+			found.append(
+				sentence(
+					names.ITEM_TAX_TEMPLATE_NOT_OFFERED,
+					template=line.item_tax_template,
+					position=str(position),
+				)
+			)
+	return found
+
+
+def tax_problems(
+	invoice: Invoice,
+	tax_amounts: Sequence[object],
+	gross: object,
+	item_rates: Mapping[str, Decimal],
+	item_mode: Collection[str],
+) -> list[dict]:
+	"""What the tax ERPNext computed says against the form, for one invoice: a tax of nothing where tax rows
+	exist and nobody chose a zero rate (an Item Tax Template of rate 0, or a template without tax rows), and a
+	breakdown that is not the document's own. ``item_rates`` are the rates of the Item Tax Templates by name."""
+	amounts = [money.to_decimal(amount) for amount in tax_amounts]
+	chosen = [line.item_tax_template for line in invoice.lines if line.tax_template in item_mode]
+	explicit_zero = bool(chosen) and all(item_rates.get(name) == 0 for name in chosen)
+	if amounts and not any(amounts) and not explicit_zero:
+		return [sentence(names.TAX_IS_ZERO)]
+	if (
+		invoice.expected_taxes
+		and invoice.expected_gross is not None
+		and money.to_decimal(gross) == invoice.expected_gross
+	):
+		computed = sorted(amount for amount in amounts if amount)
+		if computed != sorted(invoice.expected_taxes):
+			return [
+				sentence(
+					names.TAX_BREAKDOWN_DIFFERS,
+					computed=", ".join(money.text(amount) for amount in computed) or money.text(0),
+					expected=", ".join(money.text(amount) for amount in sorted(invoice.expected_taxes)),
+				)
+			]
+	return []
+
+
+def difference(total: object, open_amount: object) -> dict | None:
+	"""How far the invoices total from the open amount of the bank transaction: None when they agree, otherwise
+	the signed difference (invoices minus bank transaction) and the sentence that says what happens."""
+	gap = money.to_decimal(total) - money.to_decimal(open_amount)
+	if gap == 0:
+		return None
+	text = money.text(abs(gap))
+	code = names.TOTAL_ABOVE_ROW if gap > 0 else names.TOTAL_BELOW_ROW
+	return {"signed": money.text(gap), "sentence": sentence(code, amount=text)}
+
+
+def accepts(gap: Mapping | None, accepted: object) -> bool:
+	"""Whether the person accepted exactly this difference: none to accept, or the signed amount they were shown."""
+	if gap is None:
+		return True
+	try:
+		return money.to_decimal(accepted) == money.to_decimal(gap["signed"])
+	except money.AmountError:
+		return False
+
+
+def mode(direction: str, unallocated: object) -> str:
+	"""What a document dropped on a row is for: an invoice of the supplier for money out that is still open, an
+	existing sales invoice for money in that is still open, otherwise the voucher that books the row."""
+	if money.to_decimal(unallocated) <= 0:
+		return VOUCHER
+	return INVOICE if direction == OUT else ATTACH_INVOICE if direction == IN else VOUCHER
+
+
+def pending(count: int) -> dict | None:
+	"""The sentence that says how many documents wait on a row, None when none does."""
+	if count <= 0:
+		return None
+	if count == 1:
+		return sentence(names.DOCUMENTS_TO_CAPTURE_ONE)
+	return sentence(names.DOCUMENTS_TO_CAPTURE, count=str(count))
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# What was shown
+
+
+def _canonical(shown: object, tokens: Mapping[str, str]) -> object:
+	if isinstance(shown, str):
+		return tokens.get(shown, shown)
+	if isinstance(shown, Mapping):
+		return {key: _canonical(item, tokens) for key, item in shown.items()}
+	if isinstance(shown, Sequence):
+		return [_canonical(item, tokens) for item in shown]
+	return shown
+
+
+def digest(invoices: Sequence[Invoice], payment: Mapping, invoice_names: Sequence[str]) -> str:
+	"""The SHA-256 of what a person was shown before they confirm: the invoices as the form asks for them and the
+	payment as previewed, with the names of the invoices (which ERPNext gives only when it creates them) replaced
+	by their place in the list, so the same document and the same payment have the same digest."""
+	tokens = {name: f"#{index}" for index, name in enumerate(invoice_names)}
+	shown = {
+		"invoices": [dataclasses.asdict(invoice) for invoice in invoices],
+		"payment": _canonical({key: item for key, item in payment.items() if key not in _UNSIGNED}, tokens),
+	}
+	return hashlib.sha256(
+		json.dumps(shown, sort_keys=True, separators=(",", ":"), default=str).encode()
+	).hexdigest()
+
+
+_UNSIGNED = ("checks", "preview_digest", "voucher_name")

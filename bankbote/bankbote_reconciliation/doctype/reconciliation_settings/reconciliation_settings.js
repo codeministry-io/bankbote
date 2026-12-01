@@ -1,6 +1,8 @@
 // The account fields offer only what the server accepts (bankbote/reconciliation/settings.py).
 const PROPOSE =
 	"bankbote.bankbote_reconciliation.doctype.reconciliation_settings.reconciliation_settings.propose_discount_accounts";
+const LOGO_STATUS =
+	"bankbote.bankbote_reconciliation.doctype.reconciliation_settings.reconciliation_settings.logo_status";
 const TAX_ACCOUNT = "Tax Account";
 const RECEIVED = "Received from suppliers";
 // The kinds of account the server refuses as transit account (NOT_A_TRANSIT_ACCOUNT in settings.py).
@@ -85,6 +87,13 @@ frappe.ui.form.on("Reconciliation Settings", {
 		button?.attr("title", __("Propose discount accounts"));
 		button?.attr("aria-label", __("Propose discount accounts"));
 		describe_filters(frm);
+		show_logo_status(frm);
+	},
+
+	logo_provider(frm) {
+		if (!frm.doc.logo_provider) {
+			frm.set_value("logo_provider_key", null);
+		}
 	},
 
 	company(frm) {
@@ -126,6 +135,35 @@ frappe.ui.form.on("Reconciliation Discount Account", {
 		}
 	},
 });
+
+// The note about the logo cache is optional: it is read with a plain GET, as the method allows, and a failure
+// shows nothing (frappe.call would open a dialog for a refusal).
+async function show_logo_status(frm) {
+	frm.dashboard.clear_headline();
+	if (frm.is_new() || !frm.doc.logo_provider) return;
+	const company = frm.doc.company;
+	try {
+		const response = await fetch(`/api/method/${LOGO_STATUS}?company=${encodeURIComponent(company)}`, {
+			method: "GET",
+			headers: { Accept: "application/json" },
+		});
+		if (!response.ok) return;
+		const status = (await response.json()).message;
+		if (!status || frm.doc.company !== company) return;
+		const when = status.last_run ? frappe.datetime.str_to_user(status.last_run) : __("not yet");
+		frm.dashboard.set_headline(
+			frappe.utils.escape_html(
+				__("{0} logos are cached on this site, {1} domains have none. The job last ran: {2}.", [
+					status.cached,
+					status.missed,
+					when,
+				])
+			)
+		);
+	} catch (error) {
+		// Nothing to show: the note is a convenience.
+	}
+}
 
 function describe_filters(frm) {
 	const company = frm.doc.company || __("the company");

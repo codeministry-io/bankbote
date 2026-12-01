@@ -17,14 +17,20 @@ PURE = (
 	"views",
 	"settings",
 	"header",
+	"icons",
+	"logos",
+	"brands",
 	"provider_contract",
 	"document_data",
 	"einvoice",
+	"capture",
+	"capture_names",
+	"capture_bundle",
 )
 # The only module outside the reconciliation that its pure modules may import: the names of the app's fields.
 ALLOWED = {"bankbote.bank_transaction_fields"}
-# The PDF library of Frappe 16, for the XML an e-invoice carries inside a PDF.
-EXTRA = {"einvoice": {"pypdf"}}
+# The PDF library of Frappe 16, for the XML an e-invoice carries inside a PDF and the text of a PDF.
+EXTRA = {"einvoice": {"pypdf"}, "capture_bundle": {"pypdf"}}
 
 
 def imports(path: Path) -> set[str]:

@@ -27,6 +27,7 @@ from bankbote.reconciliation import (
 	discount,
 	document_sources,
 	facts,
+	icon_reading,
 	money,
 	ranking,
 	transfers,
@@ -1185,6 +1186,10 @@ def list_rows(
 		group = next((item["code"] for item in counts if item["count"]), None)
 	page = [row for row, code in placed if code == group][max(start, 0) : max(start, 0) + PAGE_SIZE]
 
+	lookups = icon_reading.lookups(
+		company, site.accounts, site.parties, [*page, *([chosen] if chosen is not None else [])]
+	)
+
 	def view(row: BankRow) -> dict:
 		return views.row_view(
 			row,
@@ -1192,6 +1197,7 @@ def list_rows(
 			proposal=row.name in found.proposals,
 			duplicate=row.name in found.duplicates,
 			has_candidates=strong[row.name],
+			lookups=lookups,
 		)
 
 	return views.list_view(
@@ -1225,6 +1231,16 @@ def detail_of(values: dict, proposals: Proposals = NO_PROPOSALS) -> dict:
 		for item in ranked[: views.SHOWN_CANDIDATES + views.MORE_CANDIDATES]
 	]
 	found_files = files(documents)
+	lookups = icon_reading.lookups(
+		values.company,
+		site.accounts,
+		site.parties,
+		[row],
+		{
+			(item.candidate.party_type, item.candidate.party)
+			for item in ranked[: views.SHOWN_CANDIDATES + views.MORE_CANDIDATES]
+		},
+	)
 	detail = views.detail_view(
 		row,
 		account=site.account(row.bank_account),
@@ -1238,6 +1254,7 @@ def detail_of(values: dict, proposals: Proposals = NO_PROPOSALS) -> dict:
 		files=found_files,
 		documents=printed_documents(documents, found_files),
 		data=document_sources.read(documents, found_files),
+		lookups=lookups,
 	)
 	return detail | {"notes": [*site.notes, *detail["notes"]]}
 
@@ -1329,12 +1346,13 @@ REFERENCE_FIELD = {PAYMENT_ENTRY: "reference_no", JOURNAL_ENTRY: "cheque_no"}
 REMARK_FIELD = {PAYMENT_ENTRY: "remarks", JOURNAL_ENTRY: "user_remark"}
 
 
-def _remark_beginnings(bank_transaction: str) -> set[str]:
-	"""The remark of the workbench in English and in every language the app translates, the person's and the
-	site's included: a voucher made by another person in another language is still recognised."""
+def _remark_beginnings(bank_transaction: str, template: str | None = None) -> set[str]:
+	"""The remark of the workbench (or ``template``, a remark of the same kind) in English and in every language
+	the app translates, the person's and the site's included: a voucher made by another person in another
+	language is still recognised."""
 	from frappe.translate import get_full_dict
 
-	template = views.TEMPLATES[views.REMARK]
+	template = template or views.TEMPLATES[views.REMARK]
 	languages = {"en", frappe.local.lang, frappe.db.get_default("lang") or "en"}
 	languages |= {
 		path.stem for path in (Path(frappe.get_app_path("bankbote")) / "translations").glob("*.csv")

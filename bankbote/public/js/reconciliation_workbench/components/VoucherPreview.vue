@@ -2,9 +2,11 @@
 	<section class="bankbote-pane bankbote-preview" :aria-label="__('Preview')">
 		<div v-if="store.last_posted" class="bankbote-posted">
 			<span>{{ __("Posted last") }}</span>
-			<a :href="voucher_link(store.last_posted.voucher)" target="_blank" rel="noopener">
-				{{ store.last_posted.voucher.name }}
-			</a>
+			<OpenLink
+				:doctype="store.last_posted.voucher.doctype"
+				:name="store.last_posted.voucher.name"
+				:text="store.last_posted.voucher.name"
+			/>
 			<button class="btn btn-default btn-xs" @click="store.undo_last_posted()">{{ __("Undo") }}</button>
 		</div>
 
@@ -27,7 +29,10 @@
 		<div v-else-if="!preview && in_view" class="bankbote-in-view">
 			<p>
 				<span class="bankbote-muted">{{ __("Candidate in view") }}</span>
-				<strong>{{ in_view.name }}</strong>
+				<strong>
+					<OpenLink :doctype="in_view.doctype" :name="in_view.name" :text="in_view.name" />
+				</strong>
+				<BrandIcon :icon="in_view.icon" />
 				{{ in_view.party_name || in_view.party }}
 				<strong class="bankbote-amount">{{ money(in_view.amount, currency) }}</strong>
 			</p>
@@ -88,7 +93,9 @@
 					</thead>
 					<tbody>
 						<tr v-for="allocation in preview.allocations" :key="allocation.invoice">
-							<td>{{ allocation.invoice }}</td>
+							<td>
+								<OpenLink :doctype="allocation.doctype" :name="allocation.invoice" :text="allocation.invoice" />
+							</td>
 							<td class="number">{{ money(allocation.outstanding, currency) }}</td>
 							<td class="number">{{ money(allocation.allocated, currency) }}</td>
 							<td class="number">{{ money(allocation.remainder, currency) }}</td>
@@ -193,6 +200,8 @@ import { computed } from "vue";
 import { useStore } from "../store.js";
 import { date_text, is_zero, money, percent, sentence_text } from "../format.js";
 import ActionForm from "./ActionForm.vue";
+import BrandIcon from "./BrandIcon.vue";
+import OpenLink from "./OpenLink.vue";
 
 const store = useStore();
 
@@ -209,10 +218,6 @@ const failed_check = computed(() => store.preview.checks.some((check) => !check.
 const can_post = computed(
 	() => store.allows.includes("post") && store.preview.balanced && !failed_check.value
 );
-
-function voucher_link(voucher) {
-	return frappe.utils.get_form_link(voucher.doctype, voucher.name);
-}
 
 function retry() {
 	const choice = store.choice;

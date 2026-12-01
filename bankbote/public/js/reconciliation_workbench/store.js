@@ -1,5 +1,15 @@
 import { reactive } from "vue";
 import { can_switch, effective_view, file_index, other_view, valid_choice } from "./data_view.js";
+import {
+	accepted_difference,
+	all_complete,
+	can_confirm,
+	copy_form,
+	payload,
+	signature,
+} from "./form_rules.js";
+import { SEPARATORS, clamped_share, limited_share, saved_shares } from "./layout.js";
+import { ZOOM_RESET, stepped_zoom } from "./zoom.js";
 
 const API = "bankbote.reconciliation.api.";
 const PROVIDER = "bankbote.reconciliation.provider_api.";
@@ -119,8 +129,8 @@ function saved_layout() {
 	}
 }
 
-// What the person arranged on the page: the width of the document and the view it opens in. One value is
-// changed without losing the other.
+// What the person arranged on the page: the widths of the panes and the view a document opens in. One value
+// is changed without losing the others.
 function remember_layout(values) {
 	try {
 		window.localStorage.setItem(layout_key(), JSON.stringify({ ...saved_layout(), ...values }));
@@ -128,6 +138,25 @@ function remember_layout(values) {
 		return false;
 	}
 	return true;
+}
+
+// A file of the person goes to Frappe's own upload as a private file in the folder of the bank transaction,
+// attached to no document, so it can be moved and deleted whatever the site protects; the server then takes it
+// as a document to capture.
+async function upload_file(file, folder) {
+	const body = new FormData();
+	body.append("file", file, file.name);
+	body.append("file_name", file.name);
+	body.append("is_private", "1");
+	body.append("folder", folder);
+	const response = await fetch("/api/method/upload_file", {
+		method: "POST",
+		headers: { Accept: "application/json", "X-Frappe-CSRF-Token": frappe.csrf_token },
+		body,
+	});
+	const answer = await response.json().catch(() => ({}));
+	if (!response.ok || !answer.message) throw answer;
+	return answer.message.name;
 }
 
 // The one state of the page. The header writes the selection; the list, the detail and the preview read it.
@@ -171,13 +200,27 @@ const store = reactive({
 	last_posted: null,
 	requested: null,
 
+	// The documents waiting at the open row (bankbote.reconciliation.api.capture_options), the working copy of
+	// each one's form, which one is shown, the preview of what would be booked and whether the person accepted
+	// the difference it names.
+	capture: null,
+	capture_forms: [],
+	capture_open: false,
+	capture_tab: 0,
+	capture_preview: null,
+	capture_state: "idle",
+	capture_accepted: false,
+	capture_target: null,
+
 	show_more: false,
 	focused_candidate: null,
 	document_index: 0,
 	document_focus: false,
 	proposal_checks_open: false,
-	document_zoom: 100,
-	document_width: saved_layout().document_width || 46,
+	document_zoom: ZOOM_RESET,
+	// The share of the page each separator gives its pane, in percent (layout.js), and whether one is dragged.
+	pane_widths: saved_shares(saved_layout()),
+	resizing: false,
 	// "data" or "image" once the person has chosen; until then the document decides (data_view.js).
 	document_view_choice: valid_choice(saved_layout().document_view),
 
@@ -239,6 +282,7 @@ const store = reactive({
 	// first such voucher.
 	get document_owner() {
 		if (!this.detail) return null;
+		if (this.capture_open && this.capture_document) return this.capture_document;
 		const voucher = this.detail.vouchers.find((voucher) => voucher.name === this.focused_candidate);
 		if (voucher) return voucher;
 		return this.candidate_in_view || this.detail.vouchers[0] || null;
@@ -248,6 +292,19 @@ const store = reactive({
 		return this.document_owner ? this.document_owner.attachments : [];
 	},
 
+	// The document of the drop the form is open on, as the document pane takes it.
+	get capture_document() {
+		const documents = this.capture ? this.capture.documents : [];
+		const capture_document = documents[Math.min(this.capture_tab, documents.length - 1)];
+		return capture_document
+			? { doctype: "Document", name: capture_document.title, attachments: capture_document.attachments, data: capture_document.data }
+			: null;
+	},
+
+	get capture_waiting() {
+		return this.capture ? this.capture.documents.length : 0;
+	},
+
 	// The data of the document in view, when the server read some, and the view the pane shows.
 	get document_data() {
 		return this.document_owner ? this.document_owner.data : null;
@@ -255,6 +312,11 @@ const store = reactive({
 
 	get document_view() {
 		return effective_view(this.document_owner, this.document_view_choice);
+	},
+
+	// A file in the image view: the data sheet has no zoom.
+	get can_zoom_document() {
+		return this.documents.length > 0 && this.document_view === "image";
 	},
 
 	get can_switch_view() {
@@ -434,18 +496,26 @@ const store = reactive({
 	toggle_document_focus() {
 		if (!this.document_focus && !this.documents.length) return false;
 		this.document_focus = !this.document_focus;
-		this.document_zoom = 100;
+		this.document_zoom = ZOOM_RESET;
 	},
 
 	zoom_document(step) {
-		if (!this.document_focus) return false;
-		this.document_zoom = Math.min(300, Math.max(50, this.document_zoom + step));
+		if (!this.can_zoom_document) return false;
+		this.document_zoom = stepped_zoom(this.document_zoom, step);
 	},
 
-	// The share of the page the document takes beside the booking, in percent, remembered in this browser.
-	set_document_width(percent) {
-		this.document_width = Math.round(Math.min(65, Math.max(30, percent)));
-		remember_layout({ document_width: this.document_width });
+	reset_zoom() {
+		this.document_zoom = ZOOM_RESET;
+	},
+
+	// The share a separator gives its pane, remembered in this browser. `page` is the width of the panes and
+	// their separators as they stand; with it no pane gets narrower than it can be read.
+	set_pane_width(name, percent, page = null) {
+		const share = page
+			? limited_share(name, percent, { ...page, shares: this.pane_widths })
+			: clamped_share(name, percent);
+		this.pane_widths[name] = share;
+		remember_layout({ [SEPARATORS[name].key]: share });
 	},
 
 	// The person's choice of view, remembered in this browser; it holds for every document that has data.
@@ -501,6 +571,7 @@ const store = reactive({
 	},
 
 	clear_detail() {
+		this.forget_capture();
 		this.selected = null;
 		this.detail = null;
 		this.detail_state = "idle";
@@ -525,6 +596,7 @@ const store = reactive({
 		this.show_more = false;
 		this.focused_candidate = null;
 		this.document_index = 0;
+		this.forget_capture();
 		this.detail_state = "loading";
 		try {
 			const detail = await read("row", { bank_transaction: name });
@@ -533,6 +605,7 @@ const store = reactive({
 			this.detail_state = "ready";
 			if (detail.row.state === "proposal" && this.provider.available) this.load_proposal(name);
 			this.preview_suggestion();
+			this.load_capture(name);
 		} catch (error) {
 			if (this.selected === name) this.detail_state = "failed";
 		}
@@ -646,6 +719,7 @@ const store = reactive({
 	},
 
 	async ask_preview(kind, choice, key) {
+		this.capture_open = false;
 		this.choice = { kind, choice, key };
 		this.preview = null;
 		this.refusal = null;
@@ -842,13 +916,14 @@ const store = reactive({
 		});
 	},
 
-	async undo(voucher, mode, reason, name = this.selected) {
+	async undo(voucher, mode, reason, name = this.selected, cancel_invoices = false) {
 		const result = await this.call_write("undo", {
 			bank_transaction: name,
 			voucher_doctype: voucher.doctype,
 			voucher_name: voucher.name,
 			mode,
 			reason,
+			cancel_invoices: cancel_invoices ? 1 : 0,
 		});
 		if (!result) return null;
 		frappe.show_alert({ message: __("Undone. The bank transaction is open again."), indicator: "blue" });
@@ -905,6 +980,165 @@ const store = reactive({
 			frappe.show_alert({ message: __("The proposal is rejected."), indicator: "blue" });
 			this.load_rows({ start: 0, keep: name });
 		}
+	},
+
+	// ---- Capturing a document at the open row (docs/reconciliation.md, "Capturing a document at the bank
+	// transaction"). The server reads the files, pairs them and pre-fills the form; the page keeps the person's
+	// edits, asks what would be booked and confirms exactly that.
+
+	forget_capture() {
+		this.capture = null;
+		this.capture_forms = [];
+		this.capture_open = false;
+		this.capture_tab = 0;
+		this.capture_preview = null;
+		this.capture_state = "idle";
+		this.capture_accepted = false;
+		this.capture_target = null;
+	},
+
+	// The documents waiting at the row; the working copy of a form the person already edited is kept.
+	take_capture(answer) {
+		const edited = new Map(this.capture_forms.map((form) => [form.id, form]));
+		this.capture = answer;
+		this.capture_forms = answer.documents
+			.filter((capture_document) => capture_document.form)
+			.map((capture_document) => edited.get(capture_document.form.id) || copy_form(capture_document.form));
+		this.capture_tab = Math.min(this.capture_tab, Math.max(0, answer.documents.length - 1));
+		this.capture_preview = null;
+		this.capture_accepted = false;
+		this.capture_target = null;
+		if (!answer.documents.length) this.capture_open = false;
+		this.ask_capture_preview();
+	},
+
+	async load_capture(name) {
+		try {
+			const answer = await read("capture_options", { bank_transaction: name });
+			if (this.selected !== name || !answer.ok) return;
+			this.take_capture(answer);
+		} catch (error) {
+			this.capture = null;
+		}
+	},
+
+	// Files dropped on a row, or chosen with the button: the row is opened, the files are uploaded to it as
+	// private files of Frappe, and the server takes them as documents to capture.
+	async drop_files(files, name = this.selected) {
+		if (!files.length || !name) return;
+		if (name !== this.selected) await this.open(name, { focus: "detail" });
+		this.capture_state = "uploading";
+		this.refusal = null;
+		try {
+			const prepared = await this.call_write("prepare_drop", { bank_transaction: name });
+			if (!prepared) return;
+			const uploaded = [];
+			for (const file of files) uploaded.push(await upload_file(file, prepared.folder));
+			const answer = await this.call_write("drop_file", { bank_transaction: name, files: JSON.stringify(uploaded) });
+			if (answer && this.selected === name) {
+				for (const refused of answer.refused) {
+					frappe.show_alert({ message: refused.message, indicator: "orange" }, 10);
+				}
+				this.take_capture(answer);
+				this.capture_open = answer.documents.length > 0;
+			}
+		} catch (error) {
+			this.refusal = { ok: false, reason: "failed", message: server_sentence(error) || __("The file could not be uploaded.") };
+		} finally {
+			this.capture_state = "idle";
+		}
+	},
+
+	open_capture() {
+		if (this.capture && this.capture.documents.length) this.capture_open = true;
+	},
+
+	close_capture() {
+		this.capture_open = false;
+		this.refusal = null;
+	},
+
+	set_capture_tab(index) {
+		this.capture_tab = index;
+	},
+
+	// What would be booked, asked again only when the forms ask the server something new.
+	async ask_capture_preview() {
+		const forms = this.capture_forms;
+		if (!this.capture || this.capture.mode !== "invoice" || !all_complete(forms)) {
+			this.capture_preview = null;
+			this.capture_state = "idle";
+			return;
+		}
+		const asked = signature(forms);
+		if (this.capture_preview && this.capture_preview.signature === asked) return;
+		const name = this.selected;
+		this.capture_state = "previewing";
+		this.capture_accepted = false;
+		try {
+			const answer = await write("capture_preview", { bank_transaction: name, documents: JSON.stringify(forms.map(payload)) });
+			if (this.selected !== name || signature(this.capture_forms) !== asked) return;
+			this.capture_preview = { ...answer, signature: asked };
+		} catch (error) {
+			if (this.selected === name) this.capture_preview = { ok: false, reason: "failed", message: server_sentence(error) || __("The preview could not be built.") };
+		} finally {
+			if (this.selected === name) this.capture_state = "idle";
+		}
+	},
+
+	// Confirming is possible only on the preview of the forms as they are now.
+	get capture_can_confirm() {
+		const current = this.capture_preview && this.capture_preview.signature === signature(this.capture_forms);
+		return Boolean(current) && can_confirm(this.capture_forms, this.capture_preview, this.capture_accepted);
+	},
+
+	async confirm_capture() {
+		if (!this.capture_can_confirm || this.capture_state === "posting") return;
+		const name = this.selected;
+		this.capture_state = "posting";
+		const result = await this.call_write("capture_post", {
+			bank_transaction: name,
+			documents: JSON.stringify(this.capture_forms.map(payload)),
+			capture_digest: this.capture_preview.capture_digest,
+			row_version: this.detail.row_version,
+			accept_difference: accepted_difference(this.capture_preview, this.capture_accepted),
+		});
+		if (!result) {
+			this.capture_state = "idle";
+			return;
+		}
+		this.last_posted = { bank_transaction: name, voucher: result.voucher, invoices: result.invoices };
+		frappe.show_alert({ message: __("Posted {0}.", [result.voucher.name]), indicator: "green" });
+		this.forget_capture();
+		this.after_done(name);
+	},
+
+	// A document dropped by mistake: its files are deleted again; nothing was created for it.
+	async remove_document(document) {
+		const name = this.selected;
+		const answer = await this.call_write("remove_file", {
+			bank_transaction: name,
+			files: JSON.stringify(document.files.map((file) => file.name)),
+		});
+		if (answer && this.selected === name) this.take_capture(answer);
+	},
+
+	// The waiting files become the original of an invoice or the evidence of a voucher. For money in, the invoice
+	// is chosen afterwards, so the payment shows in the preview and one key posts it.
+	async attach_to(target) {
+		const name = this.selected;
+		const files = this.capture.documents.map((document) => document.files.map((file) => file.name)).flat();
+		const answer = await this.call_write("attach_document", {
+			bank_transaction: name,
+			files: JSON.stringify(files),
+			doctype: target.doctype,
+			name: target.name,
+		});
+		if (!answer) return;
+		frappe.show_alert({ message: __("Attached to {0}.", [target.name]), indicator: "green" });
+		await this.open(name, { focus: "detail" });
+		const candidate = this.detail && this.detail.candidates.find((found) => found.name === target.name);
+		if (candidate) this.choose_candidate(candidate);
 	},
 
 	bulk_previews(kind, choice) {

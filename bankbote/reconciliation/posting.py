@@ -21,7 +21,7 @@ from frappe.desk.doctype.tag.tag import DocTags
 from frappe.desk.form import assign_to
 from frappe.utils import getdate, strip_html
 
-from bankbote.reconciliation import discount, money, providers, reading, views
+from bankbote.reconciliation import capture_reading, discount, money, providers, reading, views
 from bankbote.reconciliation import provider_contract as contract
 from bankbote.reconciliation.allocation import Allocation, by_terms
 from bankbote.reconciliation.facts import BANK_TRANSACTION, JOURNAL_ENTRY, OUT, PAYMENT_ENTRY
@@ -465,6 +465,13 @@ def _post(
 	plan = reading.plan(values, kind, choice, proposals)
 	if plan.preview["preview_digest"] != preview_digest:
 		raise refuse("preview_changed", PREVIEW_CHANGED)
+	return book(values, plan, kind, choice, proposals)
+
+
+def book(values: dict, plan: Plan, kind: str, choice: object, proposals: Proposals) -> dict:
+	"""Book a plan whose preview the person has confirmed: the voucher built and submitted, reconciled with the
+	row, read back and recorded with the provider of rule proposals. Raises Refused; the caller holds the
+	savepoint."""
 	failed = views.failed(plan.preview)
 	if failed:
 		sentence = failed[0]["sentence"]
@@ -627,10 +634,13 @@ def undo_options(values: dict, doctype: str, name: str) -> dict:
 		"modes": modes,
 		"reversal_date": reversal_date(doctype, name).isoformat(),
 		"created_here": here,
+		"invoices": capture_reading.captured_invoices(values.name, name) if doctype == PAYMENT_ENTRY else [],
 	}
 
 
-def _undo(name: str, doctype: str, voucher_name: str, mode: str, reason: str) -> dict:
+def _undo(
+	name: str, doctype: str, voucher_name: str, mode: str, reason: str, cancel_invoices: bool = False
+) -> dict:
 	values = lock(name)
 	reason = (reason or "").strip() if isinstance(reason, str) else ""
 	if not reason:
@@ -648,6 +658,10 @@ def _undo(name: str, doctype: str, voucher_name: str, mode: str, reason: str) ->
 		doc = frappe.get_doc(doctype, voucher_name)
 		doc.cancel()
 		doc.add_comment("Comment", _(UNDONE_CANCELLED).format(name, reason))
+		for invoice in options["invoices"] if cancel_invoices else []:
+			captured = frappe.get_doc(invoice["doctype"], invoice["name"])
+			captured.cancel()
+			captured.add_comment("Comment", _(UNDONE_CANCELLED).format(name, reason))
 	else:
 		row, entry = _link(values, doctype, voucher_name)
 		row.remove_payment_entry(entry)
@@ -672,8 +686,12 @@ def undo(
 	mode: str,
 	reason: str,
 	proposals: Proposals = reading.NO_PROPOSALS,
+	cancel_invoices: bool = False,
 ) -> dict:
-	answer = _guarded("bankbote_undo", lambda: {"undone": _undo(name, doctype, voucher_name, mode, reason)})
+	answer = _guarded(
+		"bankbote_undo",
+		lambda: {"undone": _undo(name, doctype, voucher_name, mode, reason, cancel_invoices)},
+	)
 	if "undone" not in answer:
 		return answer
 	values = reading.find_row(name)

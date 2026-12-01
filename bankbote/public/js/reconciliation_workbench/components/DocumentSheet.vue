@@ -56,7 +56,8 @@
 						</tr>
 					</thead>
 					<tbody>
-						<tr v-for="(data_line, index) in document_data.lines" :key="index">
+						<template v-for="(data_line, index) in document_data.lines" :key="index">
+						<tr>
 							<td class="bankbote-sheet-pos">{{ data_line.position || index + 1 }}</td>
 							<td class="bankbote-sheet-item">
 								<span class="bankbote-sheet-strong">{{ data_line.item || data_line.description || "–" }}</span>
@@ -70,9 +71,6 @@
 									{{ __("Your article no. {0}", [data_line.buyer_item_id]) }}
 								</span>
 								<span v-if="data_line.note" class="bankbote-sheet-sub">{{ data_line.note }}</span>
-								<span v-for="(data_adjustment, at) in data_line.adjustments" :key="at" class="bankbote-sheet-sub">
-									{{ adjustment_text(data_adjustment) }}
-								</span>
 							</td>
 							<td class="bankbote-sheet-num">
 								{{ quantity_text(data_line.quantity) }}
@@ -94,6 +92,19 @@
 							</td>
 							<td class="bankbote-sheet-num bankbote-sheet-strong">{{ money(data_line.line_net, document_data.currency) }}</td>
 						</tr>
+						<tr
+							v-if="data_line.adjustments.length"
+							class="bankbote-sheet-adjustment"
+						>
+							<td></td>
+							<td colspan="5">
+								<span v-for="(data_adjustment, at) in data_line.adjustments" :key="at" class="bankbote-sheet-adjust-line">
+									<span>{{ adjustment_text(data_adjustment) }}</span>
+									<span class="bankbote-sheet-num">{{ signed(data_adjustment) }}</span>
+								</span>
+							</td>
+						</tr>
+						</template>
 					</tbody>
 				</table>
 			</div>
@@ -157,8 +168,8 @@
 			</div>
 			<dl v-if="totals.length" class="bankbote-sheet-totals">
 				<template v-for="total in totals" :key="total.label">
-					<dt :class="{ strong: total.strong }">{{ total.label }}</dt>
-					<dd class="bankbote-sheet-num" :class="{ strong: total.strong }">{{ total.value }}</dd>
+					<dt :class="{ strong: total.strong, 'bankbote-sheet-included': total.included }">{{ total.label }}</dt>
+					<dd class="bankbote-sheet-num" :class="{ strong: total.strong, 'bankbote-sheet-included': total.included }">{{ total.value }}</dd>
 				</template>
 			</dl>
 		</div>
@@ -309,6 +320,9 @@ const totals = computed(() => {
 		{ label: __("Allowances"), value: shown(data_totals.allowances) },
 		{ label: __("Charges"), value: shown(data_totals.charges) },
 		{ label: __("Net amount"), value: shown(data_totals.net) },
+		// Already inside the net amount, so they are shown as information and never subtracted again.
+		{ label: __("Included line discounts"), value: shown(data_totals.line_allowances), included: true },
+		{ label: __("Included line charges"), value: shown(data_totals.line_charges), included: true },
 		{ label: __("VAT"), value: shown(data_totals.vat) },
 		{ label: __("Rounding"), value: shown(data_totals.rounding) },
 		{ label: __("Gross amount"), value: shown(data_totals.gross), strong: true },
@@ -385,6 +399,7 @@ function discount_text(data_discount) {
 <style>
 /* A sheet in the colours of the page: a card with a quiet border, numbers right-aligned in tabular figures. */
 .bankbote-sheet {
+	container-type: inline-size;
 	display: flex;
 	flex-direction: column;
 	gap: var(--margin-md);
@@ -519,6 +534,7 @@ function discount_text(data_discount) {
 	color: var(--text-muted);
 	font-weight: var(--weight-regular);
 	white-space: normal;
+	hyphens: auto;
 }
 
 .bankbote-sheet-table .bankbote-sheet-num,
@@ -540,6 +556,28 @@ function discount_text(data_discount) {
 .bankbote-sheet-item > span,
 .bankbote-sheet-table td > span.bankbote-sheet-sub {
 	display: block;
+}
+
+.bankbote-sheet-table tr:has(+ .bankbote-sheet-adjustment) td {
+	border-bottom: 0;
+}
+
+.bankbote-sheet-adjustment td {
+	padding-top: 0;
+	color: var(--text-muted);
+	font-size: var(--text-sm);
+}
+
+.bankbote-sheet-adjust-line {
+	display: flex;
+	justify-content: space-between;
+	gap: var(--margin-md);
+}
+
+.bankbote-sheet-totals .bankbote-sheet-included {
+	color: var(--text-muted);
+	font-size: var(--text-sm);
+	font-style: italic;
 }
 
 .bankbote-sheet-strong {
@@ -565,17 +603,27 @@ function discount_text(data_discount) {
 	font-size: var(--text-xs);
 }
 
+/* The breakdown of the VAT beside the totals where both fit whole, otherwise the totals below it: an amount
+is never cut. */
 .bankbote-sheet-summary {
-	display: grid;
-	grid-template-columns: minmax(0, 1fr) minmax(15rem, max-content);
+	display: flex;
+	flex-wrap: wrap;
 	gap: var(--margin-md);
-	align-items: start;
+	align-items: flex-start;
+}
+
+.bankbote-sheet-summary > .bankbote-sheet-scroll {
+	flex: 1 1 26rem;
+	min-width: 0;
+}
+
+.bankbote-sheet-summary > .bankbote-sheet-totals {
+	flex: 1 0 15rem;
 }
 
 .bankbote-sheet-totals {
 	display: grid;
-	grid-template-columns: max-content max-content;
-	justify-content: end;
+	grid-template-columns: minmax(0, 1fr) max-content;
 	gap: 3px var(--margin-md);
 	margin: 0;
 	padding: var(--padding-sm);
@@ -602,20 +650,32 @@ function discount_text(data_discount) {
 	margin-top: var(--margin-xs);
 }
 
+/* In a narrow pane the tables leave out the number of the line, which their order gives, put the unit below
+its figure and set their headings smaller, so that the description keeps room to be read. */
+@container (max-width: 30rem) {
+	.bankbote-sheet-table .bankbote-sheet-pos {
+		display: none;
+	}
+
+	.bankbote-sheet-table .bankbote-sheet-unit {
+		display: block;
+		margin-left: 0;
+	}
+
+	.bankbote-sheet-table thead th {
+		font-size: var(--text-xs);
+	}
+
+	.bankbote-sheet-table th,
+	.bankbote-sheet-table td {
+		padding-right: 4px;
+		padding-left: 4px;
+	}
+}
+
 .bankbote-sheet-note {
 	margin: 0 0 var(--margin-xs);
 	white-space: pre-line;
 	overflow-wrap: anywhere;
-}
-
-@media (max-width: 900px) {
-	.bankbote-sheet-summary {
-		grid-template-columns: minmax(0, 1fr);
-	}
-
-	.bankbote-sheet-totals {
-		justify-content: stretch;
-		grid-template-columns: 1fr max-content;
-	}
 }
 </style>

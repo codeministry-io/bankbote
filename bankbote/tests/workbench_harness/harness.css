@@ -1,0 +1,74 @@
+/* What only the harness draws: the place of the desk's sidebar, its messages and its dialogs. */
+.harness-sidebar {
+	display: flex;
+	flex-direction: column;
+	gap: 14px;
+	padding: 64px 16px;
+}
+
+.harness-sidebar span {
+	height: 10px;
+	border-radius: 5px;
+	background: var(--subtle-fg, #ededed);
+}
+
+.harness-sidebar span:nth-child(odd) {
+	width: 70%;
+}
+
+#harness-alerts {
+	position: fixed;
+	right: 16px;
+	bottom: 16px;
+	z-index: 2000;
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+}
+
+.harness-alert {
+	padding: 8px 12px;
+	border: 1px solid var(--border-color, #ededed);
+	border-radius: 8px;
+	background: var(--fg-color, #fff);
+	box-shadow: 0 4px 16px rgba(0, 0, 0, 0.12);
+	font-size: 13px;
+}
+
+.harness-dialog {
+	position: fixed;
+	inset: 0;
+	z-index: 1500;
+	display: flex;
+	align-items: flex-start;
+	justify-content: center;
+	padding-top: 8vh;
+	background: rgba(0, 0, 0, 0.3);
+}
+
+.harness-dialog-box {
+	width: min(56rem, 92vw);
+	max-height: 80vh;
+	overflow: auto;
+	padding: 20px;
+	border-radius: 12px;
+	background: var(--fg-color, #fff);
+}
+
+.harness-dialog-actions {
+	display: flex;
+	gap: 8px;
+	justify-content: flex-end;
+	margin-top: 16px;
+}
+
+.harness-keys td {
+	padding: 2px 12px 2px 0;
+	font-size: 13px;
+}
+
+/* The desk's date field is a text field with a calendar that opens on focus; the browser's own date field draws a
+button inside that would take the room of the date. */
+input[type="date"]::-webkit-calendar-picker-indicator {
+	display: none;
+}

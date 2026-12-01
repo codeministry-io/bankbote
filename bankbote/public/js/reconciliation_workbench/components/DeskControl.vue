@@ -38,6 +38,10 @@ onMounted(() => {
 		if (event.key === "Enter" && !event.shiftKey) emit("enter", value_of());
 	});
 	if (props.df.placeholder) control.$input?.attr("placeholder", props.df.placeholder);
+	// A field without a label above it names itself, to the eye on hover and to assistive technology.
+	if (!props.df.label && props.df.placeholder) {
+		control.$input?.attr({ "aria-label": props.df.placeholder, title: props.df.placeholder });
+	}
 	if (control.awesomplete) overlay(control);
 });
 

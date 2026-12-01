@@ -478,7 +478,14 @@ class UndoTest(PostingCase):
 		voucher = self.assert_posted(self.post(name, "bank_fee"))["name"]
 		options = self.as_user(s.ACCOUNTANT, api.undo_options, name, "Journal Entry", voucher)
 		self.assertEqual(
-			options, {"ok": True, "modes": ["cancel"], "reversal_date": str(s.day(4)), "created_here": True}
+			options,
+			{
+				"ok": True,
+				"modes": ["cancel"],
+				"reversal_date": str(s.day(4)),
+				"created_here": True,
+				"invoices": [],
+			},
 		)
 		self.assert_refused(
 			self.as_user(s.ACCOUNTANT, api.undo, name, "Journal Entry", voucher, "unlink", "x"),

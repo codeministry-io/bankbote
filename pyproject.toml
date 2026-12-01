@@ -67,6 +67,7 @@ testpaths = [
     "bankbote/tests/test_menu.py",
     "bankbote/tests/test_translations.py",
     "bankbote/tests/test_bank_transaction_fields.py",
+    "bankbote/tests/test_reconciliation_sheet_adjustments.py",
     "bankbote/tests/test_reconciliation_money.py",
     "bankbote/tests/test_reconciliation_facts.py",
     "bankbote/tests/test_reconciliation_ranking.py",
@@ -74,9 +75,12 @@ testpaths = [
     "bankbote/tests/test_reconciliation_allocation.py",
     "bankbote/tests/test_reconciliation_discount.py",
     "bankbote/tests/test_reconciliation_views.py",
+    "bankbote/tests/test_reconciliation_brands.py",
+    "bankbote/tests/test_reconciliation_icons.py",
     "bankbote/tests/test_reconciliation_boundary.py",
     "bankbote/tests/test_reconciliation_settings_rules.py",
     "bankbote/tests/test_reconciliation_header.py",
+    "bankbote/tests/test_reconciliation_copy_and_links.py",
     "bankbote/tests/test_reconciliation_files.py",
     "bankbote/tests/test_reconciliation_provider_contract.py",
     "bankbote/tests/test_reconciliation_document_data.py",
@@ -84,6 +88,14 @@ testpaths = [
     "bankbote/tests/test_reconciliation_einvoice.py",
     "bankbote/tests/test_reconciliation_data_view.py",
     "bankbote/tests/test_reconciliation_page_contract.py",
+    "bankbote/tests/test_reconciliation_icon_view.py",
+    "bankbote/tests/test_reconciliation_logos.py",
+    "bankbote/tests/test_whitelisted_verbs.py",
+    "bankbote/tests/test_reconciliation_capture.py",
+    "bankbote/tests/test_reconciliation_capture_bundle.py",
+    "bankbote/tests/test_reconciliation_capture_form.py",
+    "bankbote/tests/test_reconciliation_layout.py",
+    "bankbote/tests/test_workbench_harness.py",
 ]
 addopts = "--strict-markers"
 
@@ -101,11 +113,17 @@ source = [
     "bankbote.reconciliation.allocation",
     "bankbote.reconciliation.discount",
     "bankbote.reconciliation.views",
+    "bankbote.reconciliation.brands",
+    "bankbote.reconciliation.icons",
+    "bankbote.reconciliation.logos",
     "bankbote.reconciliation.settings",
     "bankbote.reconciliation.header",
     "bankbote.reconciliation.provider_contract",
     "bankbote.reconciliation.document_data",
     "bankbote.reconciliation.einvoice",
+    "bankbote.reconciliation.capture",
+    "bankbote.reconciliation.capture_names",
+    "bankbote.reconciliation.capture_bundle",
 ]
 branch = true
 

@@ -6,7 +6,7 @@ from frappe.tests import IntegrationTestCase
 
 from bankbote.reconciliation import settings
 from bankbote.tests import helpers
-from bankbote.tests.helpers import NORTH, SOUTH
+from bankbote.tests.helpers import NORTH, SOUTH, request
 
 DOCTYPE = "Reconciliation Settings"
 
@@ -325,3 +325,61 @@ class ReconciliationDiscountAccountsTest(IntegrationTestCase):
 		frappe.set_user(helpers.READER)
 		with self.assertRaises(frappe.PermissionError):
 			frappe.call(PROPOSE, company=NORTH, existing="[]")
+
+
+LOGO_STATUS = (
+	"/api/method/bankbote.bankbote_reconciliation.doctype.reconciliation_settings"
+	".reconciliation_settings.logo_status"
+)
+
+
+class LogoSettingsTest(IntegrationTestCase):
+	"""The logo fields as a person uses them: the form reads the status note with a GET over HTTP, the key is kept
+	with the provider and goes with it."""
+
+	@classmethod
+	def setUpClass(cls):
+		super().setUpClass()
+		helpers.make_reconciliation_accounts()
+		helpers.make_settings(NORTH)
+		cls.manager = helpers.api_token(helpers.MANAGER)
+		cls.reader = helpers.api_token(helpers.READER)
+
+	def tearDown(self):
+		frappe.set_user("Administrator")
+		frappe.db.rollback()
+		super().tearDown()
+
+	def settings(self):
+		return frappe.get_doc(DOCTYPE, NORTH)
+
+	def test_the_status_is_read_with_a_get_as_the_form_does(self):
+		response = request("GET", f"{LOGO_STATUS}?company={NORTH}", self.manager)
+		self.assertEqual(response.status, 200, response.text)
+		self.assertEqual(sorted(response.message), ["cached", "last_run", "missed"])
+		self.assertEqual((response.message["cached"], response.message["missed"]), (0, 0))
+
+	def test_before_the_first_run_there_is_no_date(self):
+		response = request("GET", f"{LOGO_STATUS}?company={NORTH}", self.manager)
+		self.assertEqual(response.message["last_run"], "")
+
+	def test_a_post_is_refused_by_frappe(self):
+		response = request("POST", LOGO_STATUS, self.manager, data={"company": NORTH})
+		self.assertIn(response.status, (403, 405), response.text)
+
+	def test_a_reader_may_read_the_status(self):
+		response = request("GET", f"{LOGO_STATUS}?company={NORTH}", self.reader)
+		self.assertEqual(response.status, 200, response.text)
+
+	def test_the_key_is_kept_with_the_provider_and_goes_when_the_provider_goes(self):
+		doc = self.settings()
+		doc.logo_provider = "Logo.dev"
+		doc.logo_provider_key = "sk_invented_key_for_tests"
+		doc.save()
+		self.assertEqual(self.settings().get_password("logo_provider_key"), "sk_invented_key_for_tests")
+		again = self.settings()
+		again.save()
+		self.assertEqual(again.get_password("logo_provider_key"), "sk_invented_key_for_tests")
+		again.logo_provider = ""
+		again.save()
+		self.assertIsNone(self.settings().get_password("logo_provider_key", raise_exception=False))

@@ -1,0 +1,20 @@
+/* Beside the desk's own style sheet: the sidebar and the page side by side, as the desk's scripts place them. */
+body {
+	display: flex;
+	min-height: 100vh;
+}
+
+.body-sidebar {
+	min-height: 100vh;
+}
+
+.main-section {
+	flex: 1 1 auto;
+	min-width: 0;
+}
+
+/* What the desk takes beside a page on a site, the scroll bar of the window included: with it the panes are as
+wide as on a site, 1505 pixels in a window of 1800. */
+.main-section {
+	padding-right: 47px;
+}

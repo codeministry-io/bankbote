@@ -4,8 +4,9 @@ import json
 import frappe
 from frappe import _
 from frappe.model.document import Document
+from frappe.utils.password import remove_encrypted_password
 
-from bankbote.reconciliation import facts, settings
+from bankbote.reconciliation import facts, logo_job, settings
 
 DOCTYPE = "Reconciliation Settings"
 ACCOUNT_VALUES = (
@@ -37,11 +38,18 @@ class ReconciliationSettings(Document):
 		discount_accounts: DF.Table[ReconciliationDiscountAccount]
 		enabled: DF.Check
 		fee_account: DF.Link | None
+		logo_provider: DF.Literal["", "Logo.dev"]
+		logo_provider_key: DF.Password | None
 		purchase_invoice_pattern: DF.Data | None
 		sales_invoice_pattern: DF.Data | None
 		transfer_window_days: DF.Int
 		transit_account: DF.Link | None
 	# end: auto-generated types
+
+	def on_update(self):
+		"""Without a provider no key is kept: clearing the provider clears the key."""
+		if not self.logo_provider:
+			remove_encrypted_password(DOCTYPE, self.name, "logo_provider_key")
 
 	def validate(self):
 		# Frappe puts the company back to the name after this method, so the rules must see that one.
@@ -129,6 +137,14 @@ def propose_discount_accounts(company: str, existing: str = "[]") -> dict:
 		"rows": [dataclasses.asdict(row) for row in proposal.rows],
 		"missing": [dataclasses.asdict(item) for item in proposal.missing],
 	}
+
+
+@frappe.whitelist(methods=["GET"])
+def logo_status(company: str) -> dict:
+	"""How many logos the provider job has cached for the company, how many domains it found no logo for and when
+	the job last ran; for the note on the settings form."""
+	frappe.has_permission(DOCTYPE, "read", doc=company, throw=True)
+	return logo_job.status(company)
 
 
 def _whole_number(value: object) -> object:
