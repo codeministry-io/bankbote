@@ -170,8 +170,9 @@ const actions = {
 		if (!store.proposal) return false;
 		store.proposal_checks_open = !store.proposal_checks_open;
 	},
-	zooming: () => store.document_focus,
+	zooming: () => store.document_focus && store.can_zoom_document,
 	zoom: (step) => store.zoom_document(step),
+	zoom_reset: () => store.reset_zoom(),
 	next_file() {
 		return store.next_document();
 	},
