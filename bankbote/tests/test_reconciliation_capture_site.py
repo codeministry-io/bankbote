@@ -756,11 +756,12 @@ class ItemRateTest(CaptureCase):
 	def test_the_mode_is_read_from_the_data_of_the_company(self):
 		_row, document = self.row_and_form(-119.0)
 		form = document["form"]
-		self.assertEqual(form["item_mode"], [self.domestic])
-		self.assertEqual(
-			{item["name"]: item["rate"] for item in form["item_templates"]},
-			dict(zip(self.item_templates.values(), ("19.00", "7.00", "0.00"), strict=True)),
-		)
+		# The chart of the test company may bring templates of its own that work the same way.
+		self.assertIn(self.domestic, form["item_mode"])
+		self.assertNotIn(self.vat19, form["item_mode"])
+		rates = {item["name"]: item["rate"] for item in form["item_templates"]}
+		for name, rate in zip(self.item_templates.values(), ("19.00", "7.00", "0.00"), strict=True):
+			self.assertEqual(rates[name], rate)
 		self.assertEqual(form["lines"][0]["item_tax_template"], {"value": "", "origin": ""})
 
 	def test_one_rate_with_the_tax_in_the_amount(self):
@@ -801,7 +802,12 @@ class ItemRateTest(CaptureCase):
 		self.assertEqual(invoice.grand_total, 226.0)
 
 	def test_an_e_invoice_with_two_rates_takes_the_item_template_of_each_rate(self):
-		for template in (self.vat19, self.vat7):
+		# Only the template of this test is left, so the form can choose it by itself.
+		for template in frappe.get_all(
+			"Purchase Taxes and Charges Template",
+			filters={"company": COMPANY, "name": ["!=", self.domestic]},
+			pluck="name",
+		):
 			frappe.db.set_value("Purchase Taxes and Charges Template", template, "disabled", 1)
 		row, document = self.row_and_form(-1178.0, xml_on())
 		form = document["form"]
