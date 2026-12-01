@@ -4,11 +4,11 @@ digest of what was shown: capture.py, without Frappe, with an invented e-invoice
 
 from datetime import date
 from decimal import Decimal
+from typing import ClassVar
 from unittest import TestCase
 
-from bankbote.reconciliation import capture
+from bankbote.reconciliation import capture, einvoice
 from bankbote.reconciliation import capture_names as names
-from bankbote.reconciliation import einvoice
 from bankbote.reconciliation.capture import Invoice, Line
 from bankbote.tests import einvoice_samples as samples
 
@@ -487,7 +487,7 @@ class DigestTest(TestCase):
 	invoice = Invoice(
 		"S", "R-1", date(2027, 1, 15), None, False, "", (Line("", "X", Decimal("10.00"), ""),), None, ()
 	)
-	payment = {
+	payment: ClassVar[dict] = {
 		"lines": [{"account": "Bank", "debit": "0.00", "credit": "10.00"}],
 		"allocations": [{"invoice": "ACC-PINV-1", "outstanding": "10.00"}],
 		"checks": [1],

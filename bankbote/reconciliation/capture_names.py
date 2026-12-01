@@ -45,6 +45,7 @@ CREDIT_NOTE = "credit_note"
 INVOICE_TOTAL_DIFFERS = "invoice_total_differs"
 TOTAL_BELOW_ROW = "total_below_row"
 TOTAL_ABOVE_ROW = "total_above_row"
+CAPTURE_REMARK = "capture_remark"
 DOCUMENTS_TO_CAPTURE_ONE = "documents_to_capture_one"
 DOCUMENTS_TO_CAPTURE = "documents_to_capture"
 
@@ -95,6 +96,7 @@ TEMPLATES = {
 		"The invoices total {amount} more than the bank transaction. If you go on, this is a partial payment "
 		"and {amount} stays outstanding on the invoices."
 	),
+	CAPTURE_REMARK: "Captured in the Reconciliation Workbench from bank transaction {bank_transaction}",
 	DOCUMENTS_TO_CAPTURE_ONE: "1 document to capture",
 	DOCUMENTS_TO_CAPTURE: "{count} documents to capture",
 }

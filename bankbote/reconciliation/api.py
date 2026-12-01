@@ -5,7 +5,7 @@ import frappe
 from frappe import _
 from frappe.utils import getdate
 
-from bankbote.reconciliation import header, icon_reading, posting, providers, reading
+from bankbote.reconciliation import capture_posting, header, icon_reading, posting, providers, reading
 
 SETTINGS = "Reconciliation Settings"
 # The roles the page is open to. The role Bankbote of the connector holds rights on Bank Transaction too, so the
@@ -150,10 +150,20 @@ def undo_options(bank_transaction: str, voucher_doctype: str, voucher_name: str)
 
 
 @frappe.whitelist(methods=["POST"])
-def undo(bank_transaction: str, voucher_doctype: str, voucher_name: str, mode: str, reason: str) -> dict:
-	"""Cancel a voucher or unlink it from the row, with the reason as a comment on the voucher."""
+def undo(
+	bank_transaction: str,
+	voucher_doctype: str,
+	voucher_name: str,
+	mode: str,
+	reason: str,
+	cancel_invoices: int = 0,
+) -> dict:
+	"""Cancel a voucher or unlink it from the row, with the reason as a comment on the voucher; with
+	``cancel_invoices`` also the invoices the workbench captured for the payment."""
 	values = _row(bank_transaction, "write")
-	return posting.undo(values.name, voucher_doctype, voucher_name, mode, reason, proposals())
+	return posting.undo(
+		values.name, voucher_doctype, voucher_name, mode, reason, proposals(), bool(int(cancel_invoices or 0))
+	)
 
 
 @frappe.whitelist(methods=["POST"])
@@ -188,3 +198,52 @@ def settle_duplicate(bank_transaction: str, decision: str, reason: str | None = 
 def duplicate_options(bank_transaction: str) -> dict:
 	"""What settling a possible duplicate will do, in words, before the page asks the person."""
 	return posting.duplicate_options(_row(bank_transaction, "read"))
+
+
+@frappe.whitelist(methods=["GET"])
+def capture_options(bank_transaction: str) -> dict:
+	"""The documents waiting at the row with their files, their e-invoices and, for money out, the invoice form
+	pre-filled with what is known without a model (docs/reconciliation.md)."""
+	return capture_posting.state(_row(bank_transaction, "read"))
+
+
+@frappe.whitelist(methods=["POST"])
+def drop_file(bank_transaction: str, files: str | list) -> dict:
+	"""Take the files the page uploaded to the row as documents to capture; a file that cannot be captured is
+	deleted again with the sentence that says why."""
+	return capture_posting.drop(_row(bank_transaction, "write"), files)
+
+
+@frappe.whitelist(methods=["POST"])
+def remove_file(bank_transaction: str, files: str | list) -> dict:
+	"""Remove files that wait at the row; nothing was created for them."""
+	return capture_posting.remove(_row(bank_transaction, "write"), files)
+
+
+@frappe.whitelist(methods=["POST"])
+def capture_preview(bank_transaction: str, documents: str | list) -> dict:
+	"""The invoices as ERPNext computes them and the payment against them, with the difference to the row. A
+	POST because it creates the documents to read them, and rolls them back."""
+	return capture_posting.preview(_row(bank_transaction, "write"), documents, proposals())
+
+
+@frappe.whitelist(methods=["POST"])
+def capture_post(
+	bank_transaction: str,
+	documents: str | list,
+	capture_digest: str,
+	row_version: str,
+	accept_difference: str | None = None,
+) -> dict:
+	"""Create the invoices with their documents, book the payment and reconcile the row, in one step."""
+	values = _row(bank_transaction, "write")
+	return capture_posting.post(
+		values.name, documents, capture_digest, row_version, accept_difference, proposals()
+	)
+
+
+@frappe.whitelist(methods=["POST"])
+def attach_document(bank_transaction: str, files: str | list, doctype: str, name: str) -> dict:
+	"""Attach the waiting files to an invoice or voucher of the row's company."""
+	values = _row(bank_transaction, "write")
+	return capture_posting.attach(values.name, files, doctype, name, proposals())
