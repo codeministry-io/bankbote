@@ -1,0 +1,539 @@
+"""What the capture form is pre-filled with and where each value comes from, what a form must hold before it is
+booked, the tax rows of an invoice with several tax templates, the difference to the bank transaction and the
+digest of what was shown: capture.py, without Frappe, with an invented e-invoice."""
+
+from datetime import date
+from decimal import Decimal
+from unittest import TestCase
+
+from bankbote.reconciliation import capture
+from bankbote.reconciliation import capture_names as names
+from bankbote.reconciliation import einvoice
+from bankbote.reconciliation.capture import Invoice, Line
+from bankbote.tests import einvoice_samples as samples
+
+ROW = {"amount": Decimal("1100.00")}
+NOTHING = {"row": "", "e_invoice": ""}
+LAST = {"expense_account": "6300 - Software - EX", "cost_center": "Main - EX", "taxes_and_charges": "VAT 19"}
+TEMPLATES = [
+	{"name": "VAT 19", "rate": Decimal("19")},
+	{"name": "VAT 7", "rate": Decimal("7")},
+	{"name": "VAT 0", "rate": Decimal("0")},
+]
+
+
+def data(content: bytes | None = None) -> dict:
+	return einvoice.read(content or samples.cii()).data
+
+
+def document(**changes) -> dict:
+	return {
+		"id": "f1",
+		"title": "invoice.pdf",
+		"files": [{"name": "f1"}],
+		"data": None,
+		"notes": [],
+	} | changes
+
+
+def form(**changes) -> dict:
+	values = {
+		"document": document(),
+		"row": ROW,
+		"company_currency": "EUR",
+		"suppliers": NOTHING,
+		"last_invoice": None,
+		"templates": TEMPLATES,
+	}
+	return capture.prefill(**(values | changes))
+
+
+def origins(fields: dict) -> dict:
+	return {name: field["origin"] for name, field in fields.items()}
+
+
+class ValueTest(TestCase):
+	def test_a_value_nobody_gave_has_no_origin(self):
+		self.assertEqual(capture.value("", names.FROM_ROW), {"value": "", "origin": ""})
+		self.assertEqual(capture.value(None, names.FROM_ROW), {"value": "", "origin": ""})
+		self.assertEqual(capture.value("x", names.FROM_ROW), {"value": "x", "origin": "row"})
+
+
+class PrefillFromTheRowTest(TestCase):
+	def test_without_an_e_invoice_the_row_gives_the_amount_as_the_one_line_with_tax_in_it(self):
+		result = form()
+		self.assertEqual(result["tax_included"], True)
+		self.assertEqual(len(result["lines"]), 1)
+		line = result["lines"][0]
+		self.assertEqual(line["amount"], {"value": "1100.00", "origin": "row"})
+		self.assertEqual(
+			(line["description"], line["account"]), (capture.value("", ""), capture.value("", ""))
+		)
+		self.assertEqual(result["expected_gross"], None)
+		self.assertEqual(result["stop"], None)
+		self.assertEqual(origins(result["fields"]), dict.fromkeys(result["fields"], ""))
+
+	def test_the_supplier_the_row_is_matched_with_comes_from_the_row(self):
+		result = form(suppliers={"row": "Muster Supplier", "e_invoice": ""})
+		self.assertEqual(result["fields"]["supplier"], {"value": "Muster Supplier", "origin": "row"})
+
+	def test_the_last_invoice_of_the_supplier_gives_account_cost_center_and_tax_template(self):
+		result = form(last_invoice=LAST)
+		line = result["lines"][0]
+		self.assertEqual(line["account"], {"value": "6300 - Software - EX", "origin": "last_invoice"})
+		self.assertEqual(line["tax_template"], {"value": "VAT 19", "origin": "last_invoice"})
+		self.assertEqual(result["fields"]["cost_center"], {"value": "Main - EX", "origin": "last_invoice"})
+
+	def test_a_template_of_the_last_invoice_the_company_no_longer_offers_is_not_used(self):
+		result = form(last_invoice=LAST | {"taxes_and_charges": "VAT 16"})
+		self.assertEqual(result["lines"][0]["tax_template"], capture.value("", ""))
+
+	def test_the_document_carries_its_files_and_title(self):
+		result = form(document=document(files=[{"name": "f1"}, {"name": "f2"}]))
+		self.assertEqual((result["id"], result["title"], len(result["files"])), ("f1", "invoice.pdf", 2))
+		self.assertEqual(form(document={"id": "f9", "data": None})["title"], "f9")
+
+
+class PrefillFromTheEInvoiceTest(TestCase):
+	def setUp(self):
+		self.result = form(
+			document=document(data=data()),
+			suppliers={"row": "", "e_invoice": "Muster Software"},
+			last_invoice=LAST,
+		)
+
+	def test_number_dates_and_supplier_come_from_the_e_invoice(self):
+		fields = self.result["fields"]
+		self.assertEqual(fields["bill_no"], {"value": "R-2027-0042", "origin": "e_invoice"})
+		self.assertEqual(fields["bill_date"], {"value": "2027-01-15", "origin": "e_invoice"})
+		self.assertEqual(fields["due_date"], {"value": "2027-02-14", "origin": "e_invoice"})
+		self.assertEqual(fields["supplier"], {"value": "Muster Software", "origin": "e_invoice"})
+
+	def test_a_line_per_rate_of_the_vat_breakdown_with_its_net_amount_and_what_it_names(self):
+		lines = self.result["lines"]
+		self.assertEqual(
+			[(line["amount"]["value"], line["rate"], line["description"]["value"]) for line in lines],
+			[("900.00", "19.00", "Consulting"), ("100.00", "7", "Handbook")],
+		)
+		self.assertEqual([line["amount"]["origin"] for line in lines], ["e_invoice", "e_invoice"])
+		self.assertEqual(self.result["tax_included"], False)
+		self.assertEqual(self.result["expected_gross"], "1178.00")
+
+	def test_the_template_is_the_last_invoices_where_it_fits_the_rate_and_the_one_of_that_rate_otherwise(
+		self,
+	):
+		self.assertEqual(
+			[line["tax_template"] for line in self.result["lines"]],
+			[
+				{"value": "VAT 19", "origin": "last_invoice"},
+				{"value": "VAT 7", "origin": "e_invoice"},
+			],
+		)
+
+	def test_the_account_is_the_last_invoices_on_every_line(self):
+		self.assertEqual(
+			[line["account"] for line in self.result["lines"]],
+			[{"value": "6300 - Software - EX", "origin": "last_invoice"}] * 2,
+		)
+
+	def test_a_new_supplier_has_no_account_yet(self):
+		result = form(document=document(data=data()), last_invoice=None)
+		self.assertEqual(result["lines"][0]["account"], capture.value("", ""))
+		self.assertEqual(result["fields"]["cost_center"], capture.value("", ""))
+
+	def test_the_supplier_of_the_row_wins_over_the_e_invoices_and_the_difference_is_said(self):
+		result = form(
+			document=document(data=data()), suppliers={"row": "Paid Supplier", "e_invoice": "Muster Software"}
+		)
+		self.assertEqual(result["fields"]["supplier"], {"value": "Paid Supplier", "origin": "row"})
+		self.assertEqual([note["code"] for note in result["notes"]], [names.SUPPLIER_DIFFERS])
+		self.assertEqual(
+			result["notes"][0]["params"], {"seller": "Muster Software GmbH", "party": "Paid Supplier"}
+		)
+
+	def test_the_same_supplier_from_row_and_e_invoice_is_no_difference(self):
+		result = form(
+			document=document(data=data()),
+			suppliers={"row": "Muster Software", "e_invoice": "Muster Software"},
+		)
+		self.assertEqual(result["notes"], [])
+		self.assertEqual(result["fields"]["supplier"]["origin"], "row")
+
+	def test_a_supplier_of_the_row_and_an_unknown_seller_is_no_difference(self):
+		result = form(document=document(data=data()), suppliers={"row": "Paid Supplier", "e_invoice": ""})
+		self.assertEqual(result["notes"], [])
+
+	def test_the_notes_of_the_bundle_stay(self):
+		note = {"code": "x", "template": "t", "params": {}}
+		self.assertEqual(form(document=document(data=data(), notes=[note]))["notes"][0], note)
+
+	def test_an_invoice_without_a_vat_breakdown_is_one_line_with_its_net_total(self):
+		bare = {"number": "N-1", "totals": {"net": "80.00", "gross": "95.20"}, "lines": [], "vat": []}
+		result = form(document=document(data=bare))
+		self.assertEqual(
+			[
+				(line["amount"]["value"], line["description"]["value"], line["rate"])
+				for line in result["lines"]
+			],
+			[("80.00", "N-1", "")],
+		)
+		self.assertEqual(result["expected_gross"], "95.20")
+
+	def test_the_net_of_the_lines_is_the_net_when_the_totals_name_no_net(self):
+		bare = {"number": "N-1", "totals": {"lines_net": "70.00"}, "lines": [], "vat": []}
+		self.assertEqual(form(document=document(data=bare))["lines"][0]["amount"]["value"], "70.00")
+
+	def test_an_invoice_that_names_no_amount_has_no_line_and_no_expected_total(self):
+		bare = {"number": "N-1", "totals": None, "lines": [], "vat": []}
+		result = form(document=document(data=bare))
+		self.assertEqual((result["lines"], result["expected_gross"]), ([], None))
+
+	def test_the_expected_total_is_the_sum_of_the_breakdown_when_the_totals_give_none(self):
+		bare = {
+			"number": "N-1",
+			"totals": {},
+			"vat": [
+				{"rate": "19", "taxable_amount": "100.00", "tax_amount": "19.00"},
+				{"rate": "7", "taxable_amount": "10.00", "tax_amount": "0.70"},
+			],
+			"lines": [],
+		}
+		self.assertEqual(form(document=document(data=bare))["expected_gross"], "129.70")
+		bare["vat"][1]["tax_amount"] = ""
+		self.assertEqual(form(document=document(data=bare))["expected_gross"], None)
+
+	def test_a_line_that_names_nothing_is_described_by_the_number_and_a_long_list_is_cut(self):
+		many = {
+			"number": "N-1",
+			"vat": [{"rate": "19", "taxable_amount": "10.00", "tax_amount": "1.90"}],
+			"totals": {},
+			"lines": [{"item": f"Item {number}", "vat_rate": "19"} for number in range(5)]
+			+ [{"item": "", "description": "", "vat_rate": "19"}],
+		}
+		self.assertEqual(
+			form(document=document(data=many))["lines"][0]["description"]["value"], "Item 0; Item 1; Item 2 …"
+		)
+		many["lines"] = [{"item": "", "vat_rate": "19"}]
+		self.assertEqual(form(document=document(data=many))["lines"][0]["description"]["value"], "N-1")
+
+	def test_a_rate_the_document_leaves_open_matches_no_template_by_rate(self):
+		bare = {"number": "N-1", "vat": [], "totals": {"net": "10.00"}, "lines": []}
+		result = form(document=document(data=bare), last_invoice=None)
+		self.assertEqual(result["lines"][0]["tax_template"], capture.value("", ""))
+
+
+class PickTemplateTest(TestCase):
+	def test_the_last_template_for_a_row_without_a_rate(self):
+		self.assertEqual(capture.pick_template(None, LAST, TEMPLATES), ("VAT 19", "last_invoice"))
+
+	def test_no_template_for_a_row_without_a_rate_and_without_a_last_invoice(self):
+		self.assertEqual(capture.pick_template(None, None, TEMPLATES), ("", ""))
+
+	def test_two_templates_of_one_rate_decide_nothing(self):
+		templates = [*TEMPLATES, {"name": "VAT 19 b", "rate": Decimal("19")}]
+		self.assertEqual(capture.pick_template(Decimal("19"), None, templates), ("", ""))
+
+	def test_a_rate_without_a_template_decides_nothing(self):
+		self.assertEqual(capture.pick_template(Decimal("16"), None, TEMPLATES), ("", ""))
+
+	def test_zero_rate_finds_its_template(self):
+		self.assertEqual(capture.pick_template(Decimal("0"), LAST, TEMPLATES), ("VAT 0", "e_invoice"))
+
+
+class StopTest(TestCase):
+	def test_a_document_in_another_currency_is_for_the_full_form(self):
+		result = form(document=document(data=data() | {"currency": "USD"}))
+		self.assertEqual(result["stop"]["code"], names.FOREIGN_CURRENCY)
+		self.assertEqual(result["stop"]["params"], {"currency": "USD", "company_currency": "EUR"})
+
+	def test_a_credit_note_is_for_the_full_form(self):
+		for changes in ({"type_code": "381"}, {"type_code": "261"}, {"totals": {"gross": "-5.00"}}):
+			with self.subTest(changes=changes):
+				result = form(document=document(data=data() | changes))
+				self.assertEqual(result["stop"]["code"], names.CREDIT_NOTE)
+
+	def test_an_invoice_in_the_currency_of_the_company_is_none(self):
+		self.assertEqual(form(document=document(data=data()))["stop"], None)
+
+	def test_a_document_without_a_currency_or_a_total_is_none(self):
+		self.assertEqual(form(document=document(data={"number": "N", "totals": None}))["stop"], None)
+
+
+def values(**changes) -> dict:
+	return {
+		"supplier": "Muster Software",
+		"bill_no": "R-1",
+		"bill_date": "2027-01-15",
+		"due_date": "2027-02-14",
+		"tax_included": False,
+		"cost_center": "Main - EX",
+		"expected_gross": "119.00",
+		"files": ["f1"],
+		"lines": [
+			{"description": "Work", "account": "6300 - EX", "amount": "100.00", "tax_template": "VAT 19"}
+		],
+	} | changes
+
+
+class ParseTest(TestCase):
+	def test_a_complete_form_is_an_invoice_with_exact_amounts(self):
+		invoice, problems = capture.parse(values())
+		self.assertEqual(problems, [])
+		self.assertEqual(
+			invoice,
+			Invoice(
+				supplier="Muster Software",
+				bill_no="R-1",
+				bill_date=date(2027, 1, 15),
+				due_date=date(2027, 2, 14),
+				tax_included=False,
+				cost_center="Main - EX",
+				lines=(Line("Work", "6300 - EX", Decimal("100.00"), "VAT 19"),),
+				expected_gross=Decimal("119.00"),
+				files=("f1",),
+			),
+		)
+
+	def test_the_due_date_the_cost_center_and_the_expected_total_may_be_left_out(self):
+		invoice, problems = capture.parse(
+			values(due_date="", cost_center=None, expected_gross=None, files="x", tax_included=1)
+		)
+		self.assertEqual(problems, [])
+		self.assertEqual(
+			(
+				invoice.due_date,
+				invoice.cost_center,
+				invoice.expected_gross,
+				invoice.files,
+				invoice.tax_included,
+			),
+			(None, "", None, (), True),
+		)
+
+	def test_an_empty_form_says_everything_that_is_missing_in_the_order_of_the_form(self):
+		invoice, problems = capture.parse({})
+		self.assertEqual(invoice, None)
+		self.assertEqual(
+			[problem["code"] for problem in problems],
+			[names.SUPPLIER_MISSING, names.BILL_NO_MISSING, names.BILL_DATE_MISSING, names.LINES_MISSING],
+		)
+
+	def test_a_date_that_is_none_is_refused(self):
+		_, problems = capture.parse(values(bill_date="15.01.2027", due_date="soon"))
+		self.assertEqual(
+			[problem["code"] for problem in problems], [names.BILL_DATE_INVALID, names.DUE_DATE_INVALID]
+		)
+		_, problems = capture.parse(values(bill_date=20270115))
+		self.assertEqual([problem["code"] for problem in problems], [names.BILL_DATE_MISSING])
+
+	def test_a_line_needs_an_account_and_a_positive_amount_and_says_which_line(self):
+		lines = [
+			{"description": "a", "account": "", "amount": "10.00"},
+			{"description": "b", "account": "X", "amount": "ten"},
+			{"description": "c", "account": "X", "amount": "0"},
+			{"description": "d", "account": "X", "amount": "-5.00"},
+			{"description": "e", "account": "X", "amount": ""},
+			"not a line",
+		]
+		_, problems = capture.parse(values(lines=lines))
+		self.assertEqual(
+			[(problem["code"], problem["params"]["position"]) for problem in problems],
+			[
+				(names.LINE_ACCOUNT_MISSING, "1"),
+				(names.LINE_AMOUNT_INVALID, "2"),
+				(names.LINE_AMOUNT_NOT_POSITIVE, "3"),
+				(names.LINE_AMOUNT_NOT_POSITIVE, "4"),
+				(names.LINE_AMOUNT_INVALID, "5"),
+				(names.LINE_ACCOUNT_MISSING, "6"),
+				(names.LINE_AMOUNT_INVALID, "6"),
+			],
+		)
+
+	def test_too_many_lines_are_refused(self):
+		lines = [{"account": "X", "amount": "1.00"}] * (capture.MAX_LINES + 1)
+		_, problems = capture.parse(values(lines=lines))
+		self.assertEqual([problem["code"] for problem in problems], [names.TOO_MANY_LINES])
+
+	def test_lines_that_are_no_list_are_no_lines(self):
+		_, problems = capture.parse(values(lines="x"))
+		self.assertEqual([problem["code"] for problem in problems], [names.LINES_MISSING])
+
+	def test_the_description_is_cut_where_the_field_ends(self):
+		invoice, _ = capture.parse(values(lines=[{"description": "x" * 300, "account": "X", "amount": "1"}]))
+		self.assertEqual(len(invoice.lines[0].description), capture.MAX_DESCRIPTION)
+
+
+ACCOUNT_19 = {"account_head": "Input 19", "charge_type": "On Net Total", "rate": 19, "add_deduct_tax": "Add"}
+ACCOUNT_7 = {"account_head": "Input 7", "charge_type": "On Net Total", "rate": 7, "add_deduct_tax": "Add"}
+ROWS = {"VAT 19": [ACCOUNT_19], "VAT 7": [ACCOUNT_7]}
+
+
+def line(template: str = "", amount: str = "10.00") -> Line:
+	return Line("", "X", Decimal(amount), template)
+
+
+class TemplateRateTest(TestCase):
+	def test_the_rate_is_the_sum_of_the_rows_on_the_net_total(self):
+		self.assertEqual(capture.template_rate([ACCOUNT_19]), Decimal("19"))
+		self.assertEqual(capture.template_rate([ACCOUNT_19, ACCOUNT_7]), Decimal("26"))
+
+	def test_a_row_of_another_kind_a_deduction_a_missing_rate_or_no_row_is_no_rate(self):
+		self.assertEqual(capture.template_rate([]), None)
+		self.assertEqual(capture.template_rate([ACCOUNT_19 | {"charge_type": "On Previous Row Total"}]), None)
+		self.assertEqual(capture.template_rate([ACCOUNT_19 | {"add_deduct_tax": "Deduct"}]), None)
+		self.assertEqual(capture.template_rate([ACCOUNT_19 | {"rate": None}]), None)
+		self.assertEqual(capture.template_rate([{"charge_type": "On Net Total", "rate": 5}]), Decimal("5"))
+
+
+class TaxPlanTest(TestCase):
+	def test_no_template_no_tax_rows(self):
+		plan = capture.tax_plan([line(), line()], ROWS)
+		self.assertEqual(
+			(plan.templates, plan.rows, plan.item_rates, plan.problem), ((), (), (None, None), None)
+		)
+
+	def test_one_template_the_invoice_takes_its_rows_as_they_are(self):
+		plan = capture.tax_plan([line("VAT 19"), line("VAT 19")], ROWS)
+		self.assertEqual(
+			(plan.templates, plan.rows, plan.item_rates), (("VAT 19",), (ACCOUNT_19,), (None, None))
+		)
+
+	def test_a_line_without_a_template_next_to_one_with_takes_no_tax(self):
+		plan = capture.tax_plan([line("VAT 19"), line()], ROWS)
+		self.assertEqual(plan.item_rates, (None, {"Input 19": Decimal("0")}))
+
+	def test_several_templates_are_merged_by_account_and_each_line_takes_its_own_rate(self):
+		plan = capture.tax_plan([line("VAT 19"), line("VAT 7"), line()], ROWS)
+		self.assertEqual(plan.templates, ("VAT 19", "VAT 7"))
+		self.assertEqual(plan.rows, (ACCOUNT_19, ACCOUNT_7))
+		self.assertEqual(
+			plan.item_rates,
+			(
+				{"Input 19": Decimal("19"), "Input 7": Decimal("0")},
+				{"Input 19": Decimal("0"), "Input 7": Decimal("7")},
+				{"Input 19": Decimal("0"), "Input 7": Decimal("0")},
+			),
+		)
+
+	def test_two_templates_on_one_account_keep_one_row_and_give_each_line_its_rate(self):
+		rows = {"A": [ACCOUNT_19], "B": [ACCOUNT_19 | {"rate": 7}]}
+		plan = capture.tax_plan([line("A"), line("B")], rows)
+		self.assertEqual(len(plan.rows), 1)
+		self.assertEqual([item["Input 19"] for item in plan.item_rates], [Decimal("19"), Decimal("7")])
+
+	def test_templates_with_a_row_that_is_not_on_the_net_total_cannot_be_combined(self):
+		for odd in ({"charge_type": "On Previous Row Total"}, {"add_deduct_tax": "Deduct"}):
+			with self.subTest(odd=odd):
+				rows = {"VAT 19": [ACCOUNT_19], "VAT 7": [ACCOUNT_7 | odd]}
+				plan = capture.tax_plan([line("VAT 19"), line("VAT 7")], rows)
+				self.assertEqual(plan.problem["code"], names.TEMPLATES_NOT_COMBINABLE)
+
+	def test_a_template_row_without_the_deduct_flag_adds(self):
+		rows = {"A": [{"account_head": "H", "charge_type": "On Net Total", "rate": 1}], "B": [ACCOUNT_7]}
+		self.assertEqual(capture.tax_plan([line("A"), line("B")], rows).problem, None)
+
+	def test_one_template_of_any_kind_is_taken_as_it_is(self):
+		rows = {"X": [ACCOUNT_19 | {"charge_type": "Actual"}]}
+		self.assertEqual(capture.tax_plan([line("X")], rows).problem, None)
+
+
+class DifferenceTest(TestCase):
+	def test_agreeing_amounts_need_no_decision(self):
+		self.assertEqual(capture.difference("1190.00", Decimal("1190")), None)
+		self.assertTrue(capture.accepts(None, None))
+
+	def test_invoices_below_the_row_leave_the_rest_unallocated(self):
+		gap = capture.difference("1100.00", "1190.00")
+		self.assertEqual(gap["signed"], "-90.00")
+		self.assertEqual(gap["sentence"]["code"], names.TOTAL_BELOW_ROW)
+		self.assertEqual(gap["sentence"]["params"], {"amount": "90.00"})
+
+	def test_invoices_above_the_row_are_a_partial_payment(self):
+		gap = capture.difference("1250.50", "1190.00")
+		self.assertEqual((gap["signed"], gap["sentence"]["code"]), ("60.50", names.TOTAL_ABOVE_ROW))
+
+	def test_a_difference_is_accepted_only_as_the_signed_amount_that_was_shown(self):
+		gap = capture.difference("1100.00", "1190.00")
+		self.assertTrue(capture.accepts(gap, "-90.00"))
+		self.assertTrue(capture.accepts(gap, "-90"))
+		for wrong in ("90.00", "-89.99", "", None, "much", True):
+			with self.subTest(accepted=wrong):
+				self.assertFalse(capture.accepts(gap, wrong))
+
+
+class ModeTest(TestCase):
+	def test_money_out_that_is_open_is_an_invoice_of_the_supplier(self):
+		self.assertEqual(capture.mode("out", "10.00"), capture.INVOICE)
+
+	def test_money_in_that_is_open_is_attached_to_a_sales_invoice(self):
+		self.assertEqual(capture.mode("in", "10.00"), capture.ATTACH_INVOICE)
+
+	def test_a_row_with_nothing_open_is_evidence_for_its_voucher(self):
+		self.assertEqual(capture.mode("out", "0.00"), capture.VOUCHER)
+		self.assertEqual(capture.mode("in", 0), capture.VOUCHER)
+
+	def test_an_unknown_direction_is_evidence_for_the_voucher(self):
+		self.assertEqual(capture.mode("sideways", "5.00"), capture.VOUCHER)
+
+
+class PendingTest(TestCase):
+	def test_the_sentence_for_the_waiting_documents(self):
+		self.assertEqual(capture.pending(0), None)
+		self.assertEqual(capture.pending(1)["template"], "1 document to capture")
+		self.assertEqual(capture.pending(3)["params"], {"count": "3"})
+
+
+class DigestTest(TestCase):
+	invoice = Invoice(
+		"S", "R-1", date(2027, 1, 15), None, False, "", (Line("", "X", Decimal("10.00"), ""),), None, ()
+	)
+	payment = {
+		"lines": [{"account": "Bank", "debit": "0.00", "credit": "10.00"}],
+		"allocations": [{"invoice": "ACC-PINV-1", "outstanding": "10.00"}],
+		"checks": [1],
+		"preview_digest": "x",
+		"voucher_name": "",
+		"balanced": True,
+	}
+
+	def test_the_same_document_and_payment_have_the_same_digest_whatever_the_invoices_are_called(self):
+		other = {**self.payment, "allocations": [{"invoice": "ACC-PINV-9", "outstanding": "10.00"}]}
+		self.assertEqual(
+			capture.digest([self.invoice], self.payment, ["ACC-PINV-1"]),
+			capture.digest([self.invoice], other, ["ACC-PINV-9"]),
+		)
+
+	def test_the_checks_and_the_digest_of_the_payment_are_not_part_of_it(self):
+		other = {**self.payment, "checks": [2], "preview_digest": "y"}
+		self.assertEqual(
+			capture.digest([self.invoice], self.payment, ["ACC-PINV-1"]),
+			capture.digest([self.invoice], other, ["ACC-PINV-1"]),
+		)
+
+	def test_another_amount_or_another_form_is_another_digest(self):
+		changed = {**self.payment, "lines": [{"account": "Bank", "debit": "0.00", "credit": "11.00"}]}
+		first = capture.digest([self.invoice], self.payment, ["ACC-PINV-1"])
+		self.assertNotEqual(first, capture.digest([self.invoice], changed, ["ACC-PINV-1"]))
+		bigger = Invoice(
+			"S", "R-1", date(2027, 1, 15), None, False, "", (Line("", "X", Decimal("11.00"), ""),), None, ()
+		)
+		self.assertNotEqual(first, capture.digest([bigger], self.payment, ["ACC-PINV-1"]))
+
+	def test_the_digest_is_a_sha256(self):
+		self.assertRegex(capture.digest([self.invoice], self.payment, []), r"^[0-9a-f]{64}$")
+
+
+class NamesTest(TestCase):
+	def test_every_sentence_names_exactly_the_values_of_its_template(self):
+		with self.assertRaises(ValueError):
+			names.sentence(names.FOREIGN_CURRENCY, currency="USD")
+
+	def test_every_origin_the_form_gives_has_a_label(self):
+		self.assertEqual(
+			set(names.ORIGIN_LABELS),
+			{names.FROM_ROW, names.FROM_E_INVOICE, names.FROM_LAST_INVOICE, names.TYPED},
+		)
+
+	def test_the_texts_hold_each_label_and_template_once(self):
+		self.assertEqual(len(names.TEXTS), len(set(names.TEXTS)))
+		self.assertIn("From the e-invoice", names.TEXTS)
