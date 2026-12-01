@@ -938,7 +938,9 @@ class DocumentFocusTest(TestCase):
 		view = source("components/DocumentFocus.vue")
 		self.assertIn('<dd class="bankbote-iban">', view)
 		self.assertIn("white-space: nowrap", rule(view, ".bankbote-focus-facts .bankbote-iban"))
-		self.assertIn("grid-template-columns: minmax(14rem, 22rem) minmax(0, 1fr)", rule(view, ".bankbote-focus"))
+		self.assertIn(
+			"grid-template-columns: minmax(14rem, 22rem) minmax(0, 1fr)", rule(view, ".bankbote-focus")
+		)
 
 
 class CaptureLayoutTest(TestCase):
