@@ -136,28 +136,33 @@ frappe.ui.form.on("Reconciliation Discount Account", {
 	},
 });
 
-// The note about the logo cache is read when the form opens; it costs two small queries.
-function show_logo_status(frm) {
+// The note about the logo cache is optional: it is read with a plain GET, as the method allows, and a failure
+// shows nothing (frappe.call would open a dialog for a refusal).
+async function show_logo_status(frm) {
 	frm.dashboard.clear_headline();
 	if (frm.is_new() || !frm.doc.logo_provider) return;
 	const company = frm.doc.company;
-	frappe.call({
-		method: LOGO_STATUS,
-		args: { company },
-		callback: (r) => {
-			const status = r.message;
-			const when = status.last_run ? frappe.datetime.str_to_user(status.last_run) : __("not yet");
-			frm.dashboard.set_headline(
-				frappe.utils.escape_html(
-					__("{0} logos are cached on this site, {1} domains have none. The job last ran: {2}.", [
-						status.cached,
-						status.missed,
-						when,
-					])
-				)
-			);
-		},
-	});
+	try {
+		const response = await fetch(`/api/method/${LOGO_STATUS}?company=${encodeURIComponent(company)}`, {
+			method: "GET",
+			headers: { Accept: "application/json" },
+		});
+		if (!response.ok) return;
+		const status = (await response.json()).message;
+		if (!status || frm.doc.company !== company) return;
+		const when = status.last_run ? frappe.datetime.str_to_user(status.last_run) : __("not yet");
+		frm.dashboard.set_headline(
+			frappe.utils.escape_html(
+				__("{0} logos are cached on this site, {1} domains have none. The job last ran: {2}.", [
+					status.cached,
+					status.missed,
+					when,
+				])
+			)
+		);
+	} catch (error) {
+		// Nothing to show: the note is a convenience.
+	}
 }
 
 function describe_filters(frm) {

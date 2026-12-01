@@ -4,6 +4,7 @@ import json
 import frappe
 from frappe import _
 from frappe.model.document import Document
+from frappe.utils.password import remove_encrypted_password
 
 from bankbote.reconciliation import facts, logo_job, settings
 
@@ -44,6 +45,11 @@ class ReconciliationSettings(Document):
 		transfer_window_days: DF.Int
 		transit_account: DF.Link | None
 	# end: auto-generated types
+
+	def on_update(self):
+		"""Without a provider no key is kept: clearing the provider clears the key."""
+		if not self.logo_provider:
+			remove_encrypted_password(DOCTYPE, self.name, "logo_provider_key")
 
 	def validate(self):
 		# Frappe puts the company back to the name after this method, so the rules must see that one.
