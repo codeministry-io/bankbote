@@ -95,6 +95,7 @@ class RequestTest(TestCase):
 			"https://localhost/a",
 			"https://user:pw@files.example.com/a",
 			"https://files.example.com:8443/a",
+			"https://files.example.com:notaport/a",
 			"ftp://files.example.com/a",
 			"//files.example.com/a",
 			"",
@@ -293,7 +294,7 @@ class FetchTest(TestCase):
 		fetcher = provider(client, clock)
 		for domain in ("a.example", "b.example", "c.example"):
 			fetcher.fetch(domain)
-		starts = [seconds for seconds in clock.slept]
+		starts = list(clock.slept)
 		self.assertEqual(len(starts), 2)
 		self.assertGreaterEqual(min(starts), logos.MIN_INTERVAL - 0.001)
 		self.assertLessEqual(60 / logos.MIN_INTERVAL, 60)
@@ -364,7 +365,7 @@ class BatchTest(TestCase):
 		self.assertEqual((store.saved, store.missed), ([], []))
 
 	def test_a_failing_store_is_counted_and_the_batch_goes_on(self):
-		summary, store = self.run_batch(FakeClient(), ["a.example", "b.example"], Store(fail_on="a.example"))
+		summary, _store = self.run_batch(FakeClient(), ["a.example", "b.example"], Store(fail_on="a.example"))
 		self.assertEqual((summary.saved, summary.failed), (1, 1))
 		not_found = logos.Response(404, {}, b"{}")
 		summary, _store = self.run_batch(FakeClient(api=not_found), ["a.example"], Store(fail_on="a.example"))

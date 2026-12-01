@@ -87,6 +87,7 @@ testpaths = [
     "bankbote/tests/test_reconciliation_data_view.py",
     "bankbote/tests/test_reconciliation_page_contract.py",
     "bankbote/tests/test_reconciliation_icon_view.py",
+    "bankbote/tests/test_reconciliation_logos.py",
 ]
 addopts = "--strict-markers"
 
@@ -106,6 +107,7 @@ source = [
     "bankbote.reconciliation.views",
     "bankbote.reconciliation.brands",
     "bankbote.reconciliation.icons",
+    "bankbote.reconciliation.logos",
     "bankbote.reconciliation.settings",
     "bankbote.reconciliation.header",
     "bankbote.reconciliation.provider_contract",
