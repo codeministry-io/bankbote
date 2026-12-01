@@ -27,9 +27,10 @@
 					<span class="bankbote-count">{{ group.count }}</span>
 				</button>
 				<ul v-if="is_open(group)" class="bankbote-rows" role="listbox" :aria-label="__(group.label)">
-					<li
+					<DropTarget
 						v-for="row in store.rows"
 						:key="row.name"
+						tag="li"
 						:ref="(element) => remember(row.name, element)"
 						class="bankbote-row"
 						:class="{ selected: row.name === store.selected, marked: store.marked.includes(row.name) }"
@@ -38,6 +39,7 @@
 						:tabindex="row.name === store.selected ? 0 : -1"
 						@click="store.open(row.name, { focus: 'list' })"
 						@dblclick="store.open(row.name, { focus: 'detail' })"
+						@files="(files) => store.drop_files(files, row.name)"
 					>
 						<input
 							type="checkbox"
@@ -65,7 +67,7 @@
 							</span>
 						</span>
 						<span class="bankbote-text">{{ shortened(text_of(row), 70) }}</span>
-					</li>
+					</DropTarget>
 				</ul>
 				<div v-if="is_open(group) && store.has_more" class="bankbote-more">
 					<button class="btn btn-default btn-xs" @click="store.load_more()">
@@ -83,6 +85,7 @@ import { computed, ref, watch, nextTick } from "vue";
 import { useStore } from "../store.js";
 import { date_text, fact_text, is_known, sentence_text, shortened, signed_money } from "../format.js";
 import BrandIcon from "./BrandIcon.vue";
+import DropTarget from "./DropTarget.vue";
 
 const store = useStore();
 const pane = ref(null);
@@ -102,8 +105,10 @@ function toggle(group) {
 	store.open_group(group.code);
 }
 
+// A row is a drop target, a component, whose root element is the row.
 function remember(name, element) {
-	if (element) elements[name] = element;
+	const node = element && element.$el ? element.$el : element;
+	if (node) elements[name] = node;
 	else delete elements[name];
 }
 

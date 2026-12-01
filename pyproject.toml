@@ -88,6 +88,9 @@ testpaths = [
     "bankbote/tests/test_reconciliation_page_contract.py",
     "bankbote/tests/test_reconciliation_icon_view.py",
     "bankbote/tests/test_reconciliation_logos.py",
+    "bankbote/tests/test_reconciliation_capture.py",
+    "bankbote/tests/test_reconciliation_capture_bundle.py",
+    "bankbote/tests/test_reconciliation_capture_form.py",
 ]
 addopts = "--strict-markers"
 
@@ -113,6 +116,9 @@ source = [
     "bankbote.reconciliation.provider_contract",
     "bankbote.reconciliation.document_data",
     "bankbote.reconciliation.einvoice",
+    "bankbote.reconciliation.capture",
+    "bankbote.reconciliation.capture_names",
+    "bankbote.reconciliation.capture_bundle",
 ]
 branch = true
 

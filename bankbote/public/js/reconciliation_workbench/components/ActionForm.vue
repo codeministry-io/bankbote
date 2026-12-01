@@ -25,6 +25,10 @@
 					</label>
 				</div>
 				<p v-else class="bankbote-line">{{ MODE_LABELS[options.modes[0]] }}</p>
+				<label v-if="options.modes.includes('cancel') && options.invoices.length && mode !== 'unlink'" class="bankbote-line">
+					<input v-model="cancel_invoices" type="checkbox" />
+					{{ __("Cancel the invoice made with the document as well: {0}", [options.invoices.map((invoice) => invoice.name).join(", ")]) }}
+				</label>
 				<p v-if="options.modes.includes('cancel')" class="bankbote-line">
 					<span class="bankbote-muted">{{ __("Reversal date") }}</span>
 					{{ date_text(options.reversal_date) }}
@@ -72,6 +76,7 @@ const value = ref("");
 const mode = ref("");
 const busy = ref(false);
 const missing = ref("");
+const cancel_invoices = ref(false);
 
 const MODE_LABELS = { cancel: __("Cancel voucher"), unlink: __("Unlink only") };
 
@@ -128,6 +133,7 @@ watch(
 	() => store.form?.options,
 	(options) => {
 		mode.value = options && options.modes.length === 1 ? options.modes[0] : "";
+		cancel_invoices.value = false;
 	}
 );
 
@@ -152,7 +158,7 @@ async function submit_with(entered) {
 	try {
 		if (store.form.type === "hold") await store.hold(reason);
 		if (store.form.type === "reject") await store.reject_proposal(reason);
-		if (store.form.type === "undo") await store.undo(store.form.voucher, mode.value, reason);
+		if (store.form.type === "undo") await store.undo(store.form.voucher, mode.value, reason, store.selected, cancel_invoices.value && mode.value === "cancel");
 		if (store.form.type === "duplicate") await store.settle_duplicate("is_duplicate", reason);
 	} finally {
 		busy.value = false;

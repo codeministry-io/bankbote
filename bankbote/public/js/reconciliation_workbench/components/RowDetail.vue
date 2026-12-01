@@ -16,8 +16,42 @@
 		<p v-else-if="!detail || store.detail_state === 'loading'" class="bankbote-empty">
 			{{ __("Loading the bank transaction…") }}
 		</p>
-		<template v-else>
+		<DropTarget v-else class="bankbote-detail-drop" @files="(files) => store.drop_files(files)">
 			<RowFacts :detail="detail" />
+
+			<div class="bankbote-documents">
+				<input
+					ref="picker"
+					type="file"
+					multiple
+					class="sr-only"
+					tabindex="-1"
+					:aria-label="__('Choose files')"
+					@change="picked"
+				/>
+				<button
+					type="button"
+					class="btn btn-default btn-xs"
+					:disabled="store.capture_state === 'uploading'"
+					@click="picker.click()"
+				>
+					<span v-html="ADD_ICON"></span>
+					{{ NAMES.add_document }}
+				</button>
+				<span class="bankbote-muted">{{ NAMES.drop_hint }}</span>
+				<span v-if="store.capture_state === 'uploading'" class="bankbote-muted" role="status">{{ __("Uploading…") }}</span>
+				<template v-if="store.capture && store.capture.pending">
+					<span class="bankbote-chip warning">{{ sentence_text(store.capture.pending) }}</span>
+					<button
+						v-if="!store.capture_open"
+						type="button"
+						class="btn btn-link btn-xs"
+						@click="store.open_capture()"
+					>
+						{{ capture_label }}
+					</button>
+				</template>
+			</div>
 
 			<div v-if="other_notes.length" class="bankbote-notes" role="note">
 				<p v-for="sentence in other_notes" :key="sentence.code">{{ sentence_text(sentence) }}</p>
@@ -204,7 +238,7 @@
 					/>
 				</div>
 			</template>
-		</template>
+		</DropTarget>
 	</section>
 </template>
 
@@ -216,8 +250,10 @@ import { counter_account_df } from "../store.js";
 import { add_amounts, compare_amounts, date_text, money, sentence_text, subtract_amounts } from "../format.js";
 import { NOTHING_FOUND_NOTES, dated_after_payment, evidence_legend, evidence_marks } from "../evidence.js";
 import { candidate_dates } from "../format.js";
+import { NAMES } from "../capture_names.js";
 import BrandIcon from "./BrandIcon.vue";
 import DeskControl from "./DeskControl.vue";
+import DropTarget from "./DropTarget.vue";
 import ProposalView from "./ProposalView.vue";
 import RowActions from "./RowActions.vue";
 import RowFacts from "./RowFacts.vue";
@@ -277,6 +313,19 @@ function days_text(days) {
 }
 
 const FILE_ICON = frappe.utils.icon("file", "sm");
+const ADD_ICON = frappe.utils.icon("file-plus", "sm");
+
+const picker = ref(null);
+// The button is the way to a file for the keyboard and for touch, where there is nothing to drag.
+function picked(event) {
+	const files = Array.from(event.target.files || []);
+	event.target.value = "";
+	store.drop_files(files);
+}
+
+const capture_label = computed(() =>
+	store.capture.mode === "invoice" ? NAMES.capture_title : store.capture.mode === "voucher" ? NAMES.attach_voucher : NAMES.attach_invoice
+);
 
 function show_document(candidate) {
 	store.point_at(candidate);
@@ -335,6 +384,18 @@ defineExpose({ focus_account: () => account_control.value?.focus() });
 
 .bankbote-detail.focused {
 	border-color: var(--primary-color);
+}
+
+.bankbote-documents {
+	display: flex;
+	flex-wrap: wrap;
+	gap: var(--margin-xs) var(--margin-sm);
+	align-items: center;
+	margin-top: var(--margin-sm);
+	padding: var(--padding-xs) var(--padding-sm);
+	border: 1px dashed var(--border-color);
+	border-radius: var(--border-radius-sm);
+	font-size: var(--text-sm);
 }
 
 .bankbote-heading {

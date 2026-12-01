@@ -1346,12 +1346,13 @@ REFERENCE_FIELD = {PAYMENT_ENTRY: "reference_no", JOURNAL_ENTRY: "cheque_no"}
 REMARK_FIELD = {PAYMENT_ENTRY: "remarks", JOURNAL_ENTRY: "user_remark"}
 
 
-def _remark_beginnings(bank_transaction: str) -> set[str]:
-	"""The remark of the workbench in English and in every language the app translates, the person's and the
-	site's included: a voucher made by another person in another language is still recognised."""
+def _remark_beginnings(bank_transaction: str, template: str | None = None) -> set[str]:
+	"""The remark of the workbench (or ``template``, a remark of the same kind) in English and in every language
+	the app translates, the person's and the site's included: a voucher made by another person in another
+	language is still recognised."""
 	from frappe.translate import get_full_dict
 
-	template = views.TEMPLATES[views.REMARK]
+	template = template or views.TEMPLATES[views.REMARK]
 	languages = {"en", frappe.local.lang, frappe.db.get_default("lang") or "en"}
 	languages |= {
 		path.stem for path in (Path(frappe.get_app_path("bankbote")) / "translations").glob("*.csv")
