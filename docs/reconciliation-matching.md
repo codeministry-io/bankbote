@@ -264,6 +264,7 @@ Every view model is a dict that `json.dumps` accepts. Dates are ISO texts (`"202
 | `actions` | list of action codes, see the table of states |
 | `group` | the group of the list the row is in, by its state and whether it has a strong candidate; `null` when it is reconciled |
 | `has_proposal` | whether the provider of rule proposals has an open proposal for the row, also when the row is held, reserved or a possible duplicate and so in another group |
+| `icon` | an icon, the reference to what the page draws beside the counterparty ([Icons](reconciliation.md#icons)) |
 
 **candidate**:
 
@@ -282,9 +283,12 @@ Every view model is a dict that `json.dumps` accepts. Dates are ISO texts (`"202
 | `reasons` | list of sentence, in the order of their tiers |
 | `weak` | `true` when the candidate is weak (only the party's IBAN and a date) |
 | `name_words` | the words of the row's counterparty name, as the row writes them, that a name reason matched, for the page to mark; `[]` without a name reason |
+| `icon` | an icon for the party of the candidate: its image where it has one, else its initials ([Icons](reconciliation.md#icons)) |
 | `closeness` | days between the bank date and the document, as described under [Ranking](#ranking); 0 is as close as can be; a hint for the person, no reason and no score |
 | `attachments` | list of attachment for an invoice, Payment Entry or Journal Entry, empty for a bank row |
 | `data` | the data of the document of the candidate (`document_data`, see [The data of a document](reconciliation.md#the-data-of-a-document)), or `null` |
+
+**icon**: `kind` (`image`, `icon` or `initials`), `url`, `name`, `text`, `color`; see [Icons](reconciliation.md#icons).
 
 **kind**: `code`, `label`, `available` (boolean), `suggested` (boolean), `reason` (sentence why it is not available, or `null`).
 

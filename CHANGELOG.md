@@ -2,6 +2,12 @@
 
 All notable changes to Bankbote are documented in this file. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/). Each release gets a section `## [X.Y.Z] - YYYY-MM-DD`; the Release workflow copies it into the release notes.
 
+## [Unreleased]
+
+### Added
+
+- **Reconciliation Workbench: an icon beside every bank transaction and every bank account.** A long list is easier to scan with a small icon in front of each counterparty. The server resolves it in a few queries per page and sends it as the key `icon` of a row, of a candidate and of an account in the header: for a counterparty the image of the matched party (the `image` of the customer or supplier, or of the one whose Bank Account carries the counterparty IBAN; the logo of the company for a transfer between own accounts), then a brand from an alias table, then an icon for the kind of row (transfer between own accounts, fee, interest, payroll, tax, card payment, return debit, payment service), then coloured initials; for an own bank account the first image attached to its Bank, then the generic bank icon, then initials. The page shows it in the list, in the head of the open transaction, beside the party of a candidate, in the large view of a document and beside the bank account in the header; a row keeps its height, a broken image falls back to the initials, and nothing but files of the site is ever loaded. The brand step is mechanism only: the normaliser and matcher are in the app, the table of aliases (`bankbote/reconciliation/brand_aliases.json`) ships empty. The app ships no artwork, adds no field and no dependency and makes no outside request. See [Icons](docs/reconciliation.md#icons).
+
 ## [0.8.3] - 2026-12-01
 
 ### Added

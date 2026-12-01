@@ -97,6 +97,7 @@
 							</span>
 							<span class="bankbote-candidate-main">
 								<a :href="link(candidate)" target="_blank" rel="noopener" @click.stop>{{ candidate.name }}</a>
+								<BrandIcon class="bankbote-party-icon" :icon="candidate.icon" />
 								<span class="bankbote-party" :title="__('Party: {0}', [party_of(candidate)])">{{ party_of(candidate) }}</span>
 							</span>
 							<span class="number bankbote-amount">{{ money(candidate.amount, detail.row.currency) }}</span>
@@ -215,6 +216,7 @@ import { counter_account_df } from "../store.js";
 import { add_amounts, compare_amounts, date_text, money, sentence_text, subtract_amounts } from "../format.js";
 import { NOTHING_FOUND_NOTES, dated_after_payment, evidence_legend, evidence_marks } from "../evidence.js";
 import { candidate_dates } from "../format.js";
+import BrandIcon from "./BrandIcon.vue";
 import DeskControl from "./DeskControl.vue";
 import ProposalView from "./ProposalView.vue";
 import RowActions from "./RowActions.vue";
@@ -418,6 +420,10 @@ defineExpose({ focus_account: () => account_control.value?.focus() });
 	gap: 0 var(--margin-sm);
 	min-width: 0;
 	align-items: baseline;
+}
+
+.bankbote-candidate-main .bankbote-party-icon {
+	align-self: center;
 }
 
 /* The party wraps instead of being cut: its name is one of the first things looked for. */

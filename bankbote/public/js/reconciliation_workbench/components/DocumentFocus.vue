@@ -16,7 +16,10 @@
 				<dt>{{ __("Bank date") }}</dt>
 				<dd>{{ date_text(row.date) }}</dd>
 				<dt>{{ __("Counterparty") }}</dt>
-				<dd>{{ fact_text(row.counterparty) }}</dd>
+				<dd class="bankbote-with-icon">
+					<BrandIcon :icon="row.icon" />
+					<span>{{ fact_text(row.counterparty) }}</span>
+				</dd>
 				<dt>{{ __("IBAN") }}</dt>
 				<dd class="bankbote-iban">{{ fact_text(row.iban) }}</dd>
 				<dt>{{ __("Reference") }}</dt>
@@ -30,7 +33,10 @@
 					<dt>{{ __(candidate.doctype) }}</dt>
 					<dd>{{ candidate.name }}</dd>
 					<dt>{{ __("Party") }}</dt>
-					<dd>{{ candidate.party_name || candidate.party }}</dd>
+					<dd class="bankbote-with-icon">
+						<BrandIcon :icon="candidate.icon" />
+						<span>{{ candidate.party_name || candidate.party }}</span>
+					</dd>
 					<dt>{{ __("Dates") }}</dt>
 					<dd>{{ candidate_dates(candidate) }}</dd>
 					<dt>{{ __("Amount") }}</dt>
@@ -46,6 +52,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from "vue";
 import { useStore } from "../store.js";
 import { candidate_dates, date_text, fact_text, money, signed_money } from "../format.js";
+import BrandIcon from "./BrandIcon.vue";
 import DocumentView from "./DocumentView.vue";
 
 const store = useStore();
@@ -82,6 +89,12 @@ onBeforeUnmount(() => before?.focus?.({ preventScroll: true }));
 .bankbote-focus-facts {
 	overflow-y: auto;
 	font-size: var(--text-sm);
+}
+
+.bankbote-focus-facts .bankbote-with-icon {
+	display: flex;
+	gap: var(--margin-xs);
+	align-items: center;
 }
 
 .bankbote-focus-facts .bankbote-fact-list {
