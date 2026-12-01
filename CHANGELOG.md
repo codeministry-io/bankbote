@@ -2,17 +2,17 @@
 
 All notable changes to Bankbote are documented in this file. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/). Each release gets a section `## [X.Y.Z] - YYYY-MM-DD`; the Release workflow copies it into the release notes.
 
-## [Unreleased]
+## [0.10.0] - 2026-12-01
+
+### Added
+
+- **A visual harness of the Reconciliation Workbench for development.** `bankbote/tests/workbench_harness/` shows the page in a browser without a bench, with the real components against invented data, takes screenshots in German and English at three window sizes and measures how far the page moves between bank transactions. It is not part of the app or its bundle. See [Development](docs/development.md#the-harness-of-the-workbench).
 
 ### Changed
 
 - **Reconciliation Workbench: a calmer layout that does not jump between bank transactions.** Every row of the list is the same two lines beside a larger tile of its icon: the counterparty and the amount, below them the bank date and the text. The head of the open transaction has the icon beside the name it belongs to and the amount at the right, with one line below for the direction, the date, the state, the bank transaction as a link and **Copy row**; it never wraps. The facts have short labels in a narrow column ("Suggested party" instead of "Party suggested by ERPNext", the rest in its tooltip), the IBAN, the reference and the bank account on one line each, and the description on two lines with **more** and **less**; the highlighting works in both states, and a marked fragment in the part that is not shown is announced on the control. Adding a document and setting the row aside share one row. Every candidate is the same three lines: number key, document, party and amount; the evidence and the kind of document; the dates and what the candidate says about itself. The candidates therefore start at the same height for every row of the same kind. While the detail of the next row loads, its head and facts are already drawn from the list instead of the pane going empty. See [Working with the page](docs/reconciliation.md#working-with-the-page).
 
 - **Reconciliation Workbench: the panes are resized with the mouse or the keyboard.** A separator stands between the list and the booking and between the booking and the document (or the preview, in a window narrower than 1,600 pixels): drag it, double-click it for the default, or focus it and use the arrow keys, Home, End and Enter. No pane gets narrower than it can be read. The widths are remembered per person in the browser, as the width of the document already was; that value is kept.
-
-### Added
-
-- **A visual harness of the Reconciliation Workbench for development.** `bankbote/tests/workbench_harness/` shows the page in a browser without a bench, with the real components against invented data, takes screenshots in German and English at three window sizes and measures how far the page moves between bank transactions. It is not part of the app or its bundle. See [Development](docs/development.md#the-harness-of-the-workbench).
 
 ## [0.9.1] - 2026-12-01
 
