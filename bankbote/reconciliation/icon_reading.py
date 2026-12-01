@@ -129,6 +129,7 @@ def _parties(wanted: Collection[tuple[str, str]]) -> tuple[dict[tuple[str, str],
 			limit_page_length=0,
 		):
 			images[(party_type, values.name)] = values.get("image")
+			websites[(party_type, values.name)] = values.get("website")
 			if values.get(kind_field) == INDIVIDUAL:
 				individuals.add((party_type, values.name))
 	return icons.safe_images(images), frozenset(individuals), websites

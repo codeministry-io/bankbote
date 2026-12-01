@@ -289,11 +289,11 @@ class IconsTest(LogoCase):
 	def test_the_logo_of_the_party_website_is_shown_for_a_company_only(self):
 		self.switch_on()
 		url = self.cache("firma.example")
-		frappe.db.set_value("Supplier", s.SUPPLIER, {"supplier_type": "Company", "website": "firma.example"})
-		s.bank_row(self.site.giro, -60.0, name="Anything", party_type="Supplier", party=s.SUPPLIER)
+		frappe.db.set_value("Customer", s.CUSTOMER, {"customer_type": "Company", "website": "firma.example"})
+		s.bank_row(self.site.giro, 60.0, name="Anything", party_type="Customer", party=s.CUSTOMER)
 		(row,) = self.rows()
 		self.assertEqual(row["icon"]["url"], url)
-		frappe.db.set_value("Supplier", s.SUPPLIER, "supplier_type", "Individual")
+		frappe.db.set_value("Customer", s.CUSTOMER, "customer_type", "Individual")
 		(row,) = self.rows()
 		self.assertEqual(row["icon"]["kind"], "initials")
 
