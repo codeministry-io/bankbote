@@ -358,6 +358,13 @@ class LogoFieldsTest(TestCase):
 			with self.subTest(words=words):
 				self.assertIn(words, text)
 
+	def test_the_two_fields_sit_under_a_heading_of_their_own_that_stores_nothing(self):
+		order = list(self.fields)
+		self.assertEqual(self.fields["section_logos"]["fieldtype"], "Section Break")
+		self.assertEqual(self.fields["section_logos"]["label"], "Logos from an outside service")
+		self.assertEqual(order.index("logo_provider"), order.index("section_logos") + 1)
+		self.assertEqual(order.index("logo_provider_key"), order.index("logo_provider") + 1)
+
 	def test_the_form_shows_the_status_of_the_cache(self):
 		script = (SETTINGS / "reconciliation_settings.js").read_text(encoding="utf-8")
 		self.assertIn("logo_status", script)

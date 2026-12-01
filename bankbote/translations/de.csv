@@ -704,3 +704,4 @@ Logo Provider Key,Schlüssel des Logo-Anbieters
 "The secret key of your Logo.dev account, which starts with sk_. It is stored encrypted, used only by the background job on the server and never sent to a browser or written to a log. A publishable key (pk_) does not work here.","Der geheime Schlüssel Ihres Logo.dev-Kontos, der mit sk_ beginnt. Er wird verschlüsselt gespeichert, nur vom Hintergrundjob auf dem Server verwendet und weder an einen Browser gesendet noch in ein Protokoll geschrieben. Ein veröffentlichbarer Schlüssel (pk_) funktioniert hier nicht."
 "{0} logos are cached on this site, {1} domains have none. The job last ran: {2}.","Auf dieser Site sind {0} Logos gespeichert, für {1} Domains gibt es keines. Der Job lief zuletzt: {2}."
 not yet,noch nie
+Logos from an outside service,Logos von einem externen Dienst
