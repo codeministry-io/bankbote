@@ -486,6 +486,15 @@ class ShippedTableTest(TestCase):
 			"1Password AgileBits": "1password",
 			"DIGISTORE24 Inc.": "digistore24",
 			"H&M Hennes & Mauritz": "hm",
+			"OPENAI *CHATGPT SUBSCR": "openai",
+			"ANTHROPIC, PBC": "anthropic",
+			"GOOGLE *GSUITE_example": "google",
+			"GOOGLE *CLOUD_0123AB": "google",
+			"GOOGLE *ADS1234567890": "google",
+			"PROTONMAIL": "proton",
+			"DROPBOX*ABC123XYZ": "dropbox",
+			"SHOPIFY * 123456789": "shopify",
+			"GODADDY.COM DNH *4711": "godaddy",
 		}
 		for text, brand in cases.items():
 			with self.subTest(text=text):

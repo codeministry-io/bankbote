@@ -432,7 +432,7 @@ The images are the operator's own: the logo of a customer or supplier and a file
 
 ### The table of brand aliases
 
-The step 2 above needs a table of aliases, which the app reads from the data file `bankbote/reconciliation/brand_aliases.json`. It holds about 225 brands that a German business meets in its bank texts: food retailers and discounters, drugstores, DIY and electronics chains, online shops and marketplaces, payment services, parcel, rail, telecom and energy companies, fuel stations, insurers, the large banks and the savings-bank and cooperative groups, and software and cloud subscriptions. It is **data only**: real brand names, the text patterns under which they appear in a bank text, and the brand's official domain. The repository ships no logo and no other artwork of any brand. Public authorities are not in it; they get a category icon. A table that is not valid is refused as a whole by `brands.parse`, and the tests load the shipped file.
+The step 2 above needs a table of aliases, which the app reads from the data file `bankbote/reconciliation/brand_aliases.json`. It holds about 230 brands that a German business meets in its bank texts: food retailers and discounters, drugstores, DIY and electronics chains, online shops and marketplaces, payment services, parcel, rail, telecom and energy companies, fuel stations, insurers, the large banks and the savings-bank and cooperative groups, and software and cloud subscriptions. It is **data only**: real brand names, the text patterns under which they appear in a bank text, and the brand's official domain. The repository ships no logo and no other artwork of any brand. Public authorities are not in it; they get a category icon. A table that is not valid is refused as a whole by `brands.parse`, and the tests load the shipped file.
 
 ```json
 {
@@ -455,7 +455,7 @@ Keep names short and specific: a name of one common word matches every text that
 
 **A payment service and its merchant.** A row paid through a payment service names the service, often followed by the merchant, such as `PAYPAL *LIEFERANDO`. Brands of the category `payment_service` count only when no other brand is found in the text: the merchant's brand wins over the service's. Two merchants in one text are still ambiguous and match nothing.
 
-**Data from the brand's own site.** Each domain was checked against the brand's own website on 1 December 2026: the domain answers over HTTPS and its page, after redirects, carries the brand's name (a brand whose domain now redirects to another company's site was left out). Nobody should add a domain from memory; look at the site. A brand renames, merges or sells its domain over time, so the list needs a look now and then.
+**Data from the brand's own site.** Each domain was checked against the brand's own website on 1 December 2026: the domain answers over HTTPS and its page, after redirects, carries the brand's name (a brand whose domain now redirects to another company's site was left out). Nobody should add a domain from memory; look at the site. The statement texts of a few vendors come from their own help pages (Google Pay and Workspace help for `GOOGLE *GSUITE_…`, `GOOGLE *CLOUD_…` and `GOOGLE *ADS…`, the Dropbox, GoDaddy, Shopify and Proton help pages); most vendors publish none, and their entries then carry the company name only, which is what a card text starts with. A brand renames, merges or sells its domain over time, so the list needs a look now and then.
 
 ### Logos from an outside service
 

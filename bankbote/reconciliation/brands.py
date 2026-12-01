@@ -138,7 +138,9 @@ def parse(table: object, categories: Collection[str]) -> tuple[Alias, ...]:
 		if not isinstance(names, list) or not names or not all(isinstance(item, str) for item in names):
 			raise ValueError(f"the brand {brand} needs a list of names")
 		declared = [
-			item for item in dict.fromkeys(literal_view(item) for item in names) if any(map(is_literal, item))
+			item
+			for item in dict.fromkeys(literal_view(item) for item in names)
+			if any(is_literal(word) for word in item)
 		]
 		plain = [normalise(item) for item in names if literal_view(item) not in declared]
 		words = tuple(dict.fromkeys(plain))
