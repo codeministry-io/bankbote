@@ -47,6 +47,7 @@ NESTED = {
 	("item", "voucher"): "voucher",
 	("context", "companies"): "company",
 	("company", "bank_accounts"): "account",
+	("account", "icon"): "icon",
 	("proposal", "rule"): "rule",
 	("proposal", "voucher"): "proposal_voucher",
 	("proposal", "checks"): "proposal_checks",

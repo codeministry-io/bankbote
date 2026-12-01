@@ -28,6 +28,7 @@
 			<p>
 				<span class="bankbote-muted">{{ __("Candidate in view") }}</span>
 				<strong>{{ in_view.name }}</strong>
+				<BrandIcon :icon="in_view.icon" />
 				{{ in_view.party_name || in_view.party }}
 				<strong class="bankbote-amount">{{ money(in_view.amount, currency) }}</strong>
 			</p>
@@ -193,6 +194,7 @@ import { computed } from "vue";
 import { useStore } from "../store.js";
 import { date_text, is_zero, money, percent, sentence_text } from "../format.js";
 import ActionForm from "./ActionForm.vue";
+import BrandIcon from "./BrandIcon.vue";
 
 const store = useStore();
 

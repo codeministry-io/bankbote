@@ -8,6 +8,7 @@
 				{{ signed_money(row.amount, row.currency, row.direction) }}
 			</strong>
 			<span class="bankbote-date">{{ date_text(row.date) }}</span>
+			<BrandIcon class="bankbote-facts-icon" :icon="row.icon" size="lg" />
 			<strong v-if="is_known(row.counterparty)">
 				<component :is="piece.hit ? 'mark' : 'span'" v-for="(piece, index) in name_pieces(row.counterparty.value)" :key="index">{{ piece.text }}</component>
 			</strong>
@@ -107,6 +108,7 @@ import { computed } from "vue";
 import { useStore } from "../store.js";
 import { found_texts, marked_pieces, names_iban } from "../evidence.js";
 import { date_text, fact_text, is_known, money, signed_money } from "../format.js";
+import BrandIcon from "./BrandIcon.vue";
 
 const props = defineProps({ detail: { type: Object, required: true } });
 
@@ -151,6 +153,10 @@ function party_text(row) {
 </script>
 
 <style>
+.bankbote-facts-icon {
+	align-self: center;
+}
+
 .bankbote-facts-head {
 	display: flex;
 	flex-wrap: wrap;

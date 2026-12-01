@@ -32,9 +32,9 @@ Below the header are the three panes: the bank transactions that are not reconci
 
 ## Working with the page
 
-The header holds the company, the bank account ("All bank accounts" or one), the first and last bank date and the search, all as fields of the desk; changing one loads the list again. The page remembers the company, bank account and dates per person in the browser and offers them again the next time, as long as the company is still offered; without the browser's storage it starts with the default company and the last month. The header wraps at every width. On the right it shows the balance of the transit account per currency and the number of open transfer legs, and a notice when the provider of rule proposals cannot be used or failed during the request (then the group "Proposal of a rule" counts 0 and the rows can be posted by hand), and the notes of the transit account. Balance and legs are read again after every posting, undo, hold, release, settling of a duplicate and bulk confirm.
+The header holds the company, the bank account ("All bank accounts" or one, with the icon of the account beside it), the first and last bank date and the search, all as fields of the desk; changing one loads the list again. The page remembers the company, bank account and dates per person in the browser and offers them again the next time, as long as the company is still offered; without the browser's storage it starts with the default company and the last month. The header wraps at every width. On the right it shows the balance of the transit account per currency and the number of open transfer legs, and a notice when the provider of rule proposals cannot be used or failed during the request (then the group "Proposal of a rule" counts 0 and the rows can be posted by hand), and the notes of the transit account. Balance and legs are read again after every posting, undo, hold, release, settling of a duplicate and bulk confirm.
 
-**The list** on the left shows the bank transactions that are not reconciled, in groups, each with its count, also when it is 0. One group is open at a time; a click on another group opens it. A row shows the bank date, the amount with its direction (+ received, − paid), a symbol of its state, the counterparty and the start of the text; an unknown counterparty reads "Not known". The list shows 50 rows at a time, and "Show the next 50" or moving past the last row with the keyboard loads the next ones.
+**The list** on the left shows the bank transactions that are not reconciled, in groups, each with its count, also when it is 0. One group is open at a time; a click on another group opens it. A row shows the bank date, the amount with its direction (+ received, − paid), a symbol of its state, the counterparty with a small [icon](#icons) and the start of the text; an unknown counterparty reads "Not known". The list shows 50 rows at a time, and "Show the next 50" or moving past the last row with the keyboard loads the next ones.
 
 | Group | What is in it |
 |---|---|
@@ -285,7 +285,12 @@ The header of the page. No parameters.
       {
         "name": "Bankbote Nord GmbH",
         "bank_accounts": [
-          {"name": "Giro Nord - Bankbote Testbank", "label": "Giro Nord", "iban": "DE33 1234 5678 0000 0001 01"}
+          {
+            "name": "Giro Nord - Bankbote Testbank",
+            "label": "Giro Nord",
+            "iban": "DE33 1234 5678 0000 0001 01",
+            "icon": {"kind": "icon", "url": "", "name": "landmark", "text": "GN", "color": "pink"}
+          }
         ]
       }
     ],
@@ -294,7 +299,7 @@ The header of the page. No parameters.
 }
 ```
 
-`companies` is sorted by name, `bank_accounts` by label; `iban` is `null` for an account without one. `can_set_up` is true when the person may create settings. A person without a role of the page gets 403 with the message that says which roles it is open to.
+`companies` is sorted by name, `bank_accounts` by label; `iban` is `null` for an account without one; `icon` is the reference to the icon beside the account ([Icons](#icons)). `can_set_up` is true when the person may create settings. A person without a role of the page gets 403 with the message that says which roles it is open to.
 
 ## What the workbench reads
 
@@ -315,6 +320,7 @@ A company is read only when its settings are enabled; otherwise the methods refu
 | open invoices | submitted Sales and Purchase Invoices of the company with an outstanding amount above 0, no credit notes, oldest first, at most 2,000 of each (note `too_many_invoices`) |
 | posted vouchers | submitted Payment Entries and Journal Entries of the company without a clearance date that book on the ledger account of an own bank account, posted up to 60 days before or after, at most 200 of each (note `too_many_vouchers`) |
 | data of the documents | for the documents of a detail only: e-invoices among their files (at most 15 files of the first 12 documents), the answers of a provider of document data, and the fields, lines and tax rows of the invoices ([The data of a document](#the-data-of-a-document)) |
+| icons | per page, in a few queries and with the person's permissions: the `image` and the kind of person (`customer_type`, `supplier_type`) of the parties that appear on the page, the first image file attached to each bank of an own account, and the logo of the company; see [Icons](#icons) |
 | IBANs of the payment service | learnt from the data: the counterparty IBANs of bank rows of the last 400 days paired with a service row by its bank reference, at most 2,000 rows; no query when the company has no account at a payment service ([details](reconciliation-matching.md#how-candidates-are-found)) |
 | reserved | a draft Journal Entry whose reference number (`cheque_no`) or a draft Payment Entry whose `reference_no` is the name of the row; or, where the site has it, a field `reserved_voucher` another app may add to Bank Transaction |
 | on hold | an open ToDo (Frappe's own assignment) on the row; its description is the note |
@@ -374,6 +380,71 @@ Each method costs a fixed number of database queries, whatever the number of row
 The table of discount accounts costs one query in every method (the settings are read with it). The details of any number of invoices cost the same five queries per kind of invoice (`test_reconciliation_discount_site.py` checks that the list costs the same for 2 and for 12 rows paying an invoice less its discount).
 
 The candidates are compared in memory, each row only with the invoices the index gives it. On a test site with 1,500 open rows and 1,500 open invoices, the list took about 0.15 s for two months (226 rows) and 0.36 s for 400 days (1,500 rows), and a detail about 0.05 s; before the index, the same list for 400 days took about 4.2 s.
+
+## Icons
+
+A small icon stands beside every bank transaction and every own bank account, so that a long list can be scanned: in the list, in the head of the open transaction, beside the party of a candidate and in the large view of a document, and beside the bank account in the header. The server decides what it is and sends it as the key `icon` of a row, of a candidate and of an account of the header; the page draws it and decides nothing. An icon is decoration: the name stays in the text beside it, so it is hidden from screen readers and is no stop of the keyboard, and it is 16 pixels (24 in the head of a transaction) so that a row keeps its height.
+
+### The reference
+
+| Key | Value |
+|---|---|
+| `kind` | `image`, `icon` or `initials` |
+| `url` | for an image, a file of the site (`/files/…` or `/private/files/…`); `""` otherwise. Nothing else is ever sent, so the page makes no request to any other address |
+| `name` | for an icon, the symbol of the desk's own icon set, drawn like any desk icon; `""` otherwise |
+| `text` | up to two letters, the first letters of the first two words of the name; `""` without a name. An image carries them too, for the page to fall back to when the file does not load |
+| `color` | a stable key from the name: `blue`, `green`, `yellow`, `orange`, `red`, `purple`, `pink` or `cyan`; the page gives the initials the desk's colour of that name |
+
+### Where it comes from
+
+For the counterparty of a row, the first hit wins:
+
+1. **The image of the party.** The party ERPNext's own matching set on the row (`party_type`, `party`) or, without one, the one customer or supplier whose Bank Account carries the counterparty IBAN: its `image`. For a transfer between own accounts (the counterparty IBAN is that of an own account), the logo of the company.
+2. **A brand.** The text of the counterparty is normalised and looked up in the table of brand aliases ([below](#the-table-of-brand-aliases)). A brand with a category shows the icon of that category, a brand without one the initials and colour of its display name. A party that is a natural person (customer or supplier of the type Individual) is never looked up.
+3. **The category of the row**, where it has a kind without a brand:
+
+| Category | Icon | Recognised by |
+|---|---|---|
+| `transfer` | `arrow-left-right` | the counterparty IBAN is that of an own account |
+| `fee` | `receipt-cent` | the fee row of a payment service; or the word Entgelt, Gebühr, Gebühren, fee or fees in the transaction type |
+| `payroll` | `banknote` | purpose code `SALA` |
+| `tax` | `landmark` | purpose code `TAXS` |
+| `interest` | `percent` | purpose code `INTE`; or the word Zins, Zinsen or interest in the transaction type |
+| `debit_return` | `undo-2` | the word Rücklastschrift, or "return" and "debit", in the transaction type |
+| `card` | `credit-card` | the word Kartenzahlung, girocard, Debitkarte or Kreditkarte in the transaction type |
+| `payment_service` | `wallet` | any other row on the balance at a payment service |
+
+   The first signal in this order decides. The words are those a bank writes in its own name for the kind of transaction (`transaction_type`); they are compared whole, in lower case with umlauts spelled out. The business transaction codes of the banks (GVC) are not used, because the app has no list of them checked against a bank's documentation; a code can be added to `icons.py` with its source.
+4. **Initials** of the counterparty's name (of the party's name when the bank gave none), on a colour that is the same for the same name. A row without any name shows the neutral icon `building-2`.
+
+A candidate shows the image of its party, else the initials of its name. The brand and the category are not looked up for candidates.
+
+For an own bank account: the first image file attached to the account's ERPNext `Bank` (a File with `attached_to_doctype` Bank, in the order they were attached, no new field), else the generic bank icon `landmark` when the account names a bank, else the initials of the account.
+
+All of it is read once per page and not per row: two queries (customers and suppliers) when a party appears, one for the files of the banks, and the logo of the company. The number of queries does not depend on the number of rows (`test_reconciliation_reading.py`). Every read goes through `frappe.get_list`: a person who may not read a party gets its initials and never its image. An image the page cannot load is replaced by the initials.
+
+The images are the operator's own: the logo of a customer or supplier and a file attached to a Bank are what the operator uploaded, and the operator is responsible for the right to use them. The app ships no artwork and makes no request to any outside service.
+
+### The table of brand aliases
+
+The step 2 above needs a table of aliases, which the app reads from the data file `bankbote/reconciliation/brand_aliases.json`. **It ships empty**: `{"aliases": []}`. With an empty table the step finds nothing and rows fall through to their category or their initials. What belongs in the table is a decision of whoever maintains the app, not of the code.
+
+To fill it, add entries; a table that is not valid is refused as a whole by `brands.parse`, and the tests load the shipped file:
+
+```json
+{
+  "aliases": [
+    {"brand": "examplemarkt", "name": "Examplemarkt", "category": "retail", "names": ["Examplemarkt", "Example Markt"]}
+  ]
+}
+```
+
+- `brand`: a unique key of lower-case letters, digits and single hyphens; it also fixes the colour of the initials, so that the spellings of one brand look alike.
+- `name`: the display name, whose initials are drawn for a brand without category.
+- `category`: `null`, a category of the table above, or `retail` (`shopping-cart`), `delivery` (`truck`) or `utility` (`zap`).
+- `names`: one to four words each. A name matches where its words follow each other in the counterparty text after normalising; the longest name wins, and two brands whose names of the same length both match give no match at all.
+
+Normalising lower-cases the text, spells umlauts out, removes accents and punctuation, and drops every word with a digit (store and terminal numbers) and the words of the noise list in `brands.py` (such as Kartenzahlung, Lastschrift, "sagt danke", Filiale and the prefix of a payment service). Keep names short and specific: a name of one common word matches every text that contains it.
 
 ## Rule proposals
 
@@ -807,8 +878,8 @@ Every answer of `post`, `post_many` and `undo` carries `transit_changed`: true w
 | Child DocType Reconciliation Discount Account | `bankbote/bankbote_reconciliation/doctype/reconciliation_discount_account/`: the rows of the discount accounts |
 | Page `reconciliation-workbench` | `bankbote/bankbote_reconciliation/page/reconciliation_workbench/`; it loads the bundle with `frappe.require` |
 | Rule proposals | `provider_contract.py` without a Frappe import (which provider, the shapes of interface 1, `shown`), `providers.py` (the hook, the calls, `after_post`, `proposal_lookup`) and `provider_api.py` (the methods of the page), see [Rule proposals](#rule-proposals) |
-| Logic | the Python package `bankbote/reconciliation/`: `settings.py` (the rules, the discount accounts and their proposal), `discount.py` (the early payment discount) and `header.py` (the header, with the IBAN grouping of `facts.py`) and the matching modules without a Frappe import and covered to 100% by the tests without a bench; `reading.py` reads the site, `posting.py` books; `api.py` with `check_access` and the methods of the page |
-| Vue components | `bankbote/public/js/reconciliation_workbench/`: `reconciliation_workbench.bundle.js` mounts `Workbench.vue`; the header, the list (`RowList.vue`), the detail (`RowDetail.vue` with `RowFacts.vue`, `RowActions.vue` and `ProposalView.vue`) and the preview (`VoucherPreview.vue` with `ActionForm.vue`) are components of their own that read one store (`store.js`), which alone calls the server. `DeskControl.vue` puts the desk's own controls into a component, `keyboard.js` binds the keys as page shortcuts of the desk, `bulk.js` holds bulk confirm, `format.js` the formatting of sentences, amounts and dates, and `view_keys.js` every key the page reads from what the server sends |
+| Logic | the Python package `bankbote/reconciliation/`: `settings.py` (the rules, the discount accounts and their proposal), `discount.py` (the early payment discount) and `header.py` (the header, with the IBAN grouping of `facts.py`), `icons.py` and `brands.py` (the icon of a row, a party and an account, and the brand aliases) and the matching modules without a Frappe import and covered to 100% by the tests without a bench; `reading.py` reads the site (the icons' lookups in `icon_reading.py`), `posting.py` books; `api.py` with `check_access` and the methods of the page |
+| Vue components | `bankbote/public/js/reconciliation_workbench/`: `reconciliation_workbench.bundle.js` mounts `Workbench.vue`; the header, the list (`RowList.vue`), the detail (`RowDetail.vue` with `RowFacts.vue`, `RowActions.vue` and `ProposalView.vue`) and the preview (`VoucherPreview.vue` with `ActionForm.vue`) are components of their own that read one store (`store.js`), which alone calls the server. `DeskControl.vue` puts the desk's own controls into a component, `keyboard.js` binds the keys as page shortcuts of the desk, `BrandIcon.vue` draws an icon reference (the rules in `icon_view.js`), `bulk.js` holds bulk confirm, `format.js` the formatting of sentences, amounts and dates, and `view_keys.js` every key the page reads from what the server sends |
 
 The components are Vue 3 single-file components that Frappe's own build compiles into an app bundle, as it does for its form and workflow builders: `bench build --app bankbote` writes `sites/assets/bankbote/dist/js/reconciliation_workbench.bundle.<hash>.js` with the styles of the components in front. Vue comes with Frappe; the app has no `package.json` and adds no dependency. After updating the app, `bench build --app bankbote` (which `bench update` runs) brings the new bundle; `bench migrate` alone does not.
 
@@ -838,9 +909,12 @@ The module adds no field to an ERPNext document, no hook on ERPNext documents, n
 | Every kind of voucher with date, reference, remark (also in German), lines and allocations; capping and unallocated credit; partial payment; an invoice with a discount term but no discount account paid without a discount; transfer legs on their own dates; a partly reconciled row; every refusal; two people on one row; ERPNext's own guard; a voucher other than the preview rolled back; the hook after posting; the rights of the voucher's DocType; `post_many`; undo by cancelling and unlinking, with an immutable ledger, in a closed period, with a link stored as "Matched"; the vouchers of a row; drafts, holds and duplicates | `test_reconciliation_posting.py` in a site |
 | Every key the page reads is a key of its view model in `views.KEYS`, is declared in `view_keys.js` and is read; the page calls only whitelisted methods | `test_reconciliation_page_contract.py` without a bench |
 | The keys of the page, and that they leave the desk's shortcuts free | `test_reconciliation_files.py` without a bench |
+| Icons: the shape of the reference, the chain of a row, of a candidate and of an account, the categories and their desk icons, the files of the site as the only images, the brand normaliser and matcher (with invented brands), the empty shipped table | `test_reconciliation_icons.py`, `test_reconciliation_brands.py`, `test_reconciliation_header.py` without a bench (`icons.py`, `brands.py`, covered to 100%) |
+| Icons in a site: party images of the row and of its candidates, the party of an IBAN, an image that is no file of the site, a transfer between own accounts, the image attached to a bank, the number of queries for few and for many rows | `test_reconciliation_reading.py`, `test_reconciliation_api.py` |
+| The component: what is drawn for each kind, the fallback of a broken image, the palette; lazy loading and fixed size of the image; hidden from assistive technology; where it is used | `test_reconciliation_icon_view.py` (runs `icon_view.js` with Node), `test_reconciliation_page_contract.py` |
 | The data of a document: the structure, what a provider's answer may be and what is refused of it, the posted document, the differences, the order of the sources; the table of this page equals the structure | `test_reconciliation_document_data.py`, `test_reconciliation_document_data_contract.py` without a bench (`document_data.py`, covered to 100%) |
 | Reading e-invoices: both syntaxes, a credit note, a direct debit, an allowance, two VAT rates, XML in a PDF, every input that is none, and hostile XML (entities, DOCTYPE) | `test_reconciliation_einvoice.py` with invented invoices (`einvoice_samples.py`) without a bench (`einvoice.py`, covered to 100%) |
 | The data of the documents of a detail in a site: e-invoice, provider, posted document, their order, a file that is gone, a provider that fails, the budgets, the queries | `test_reconciliation_document_data_site.py` with a fake provider (`document_data_fake_provider.py`) |
 | Which view the page shows and what it remembers; the toggle, the key, the sheet's tables and colours | `test_reconciliation_data_view.py` (runs `data_view.js` with Node), `test_reconciliation_page_contract.py` |
 
-What no test checks yet: how the page and the proposal of discount accounts look and behave in a browser; there is no browser test in the CI, and adding one would be a new dependency. The VAT return of a company is not checked against the discounts booked: that needs the app that makes it. `python -m bankbote.tests.workbench_samples` writes sample view models of every state, built by `views.py` from the invented test data, for looking at the built bundle without a bench.
+What no test checks yet: how the page, the icons and the proposal of discount accounts look and behave in a browser; there is no browser test in the CI, and adding one would be a new dependency. The VAT return of a company is not checked against the discounts booked: that needs the app that makes it. `python -m bankbote.tests.workbench_samples` writes sample view models of every state, built by `views.py` from the invented test data, for looking at the built bundle without a bench.

@@ -17,6 +17,8 @@ PURE = (
 	"views",
 	"settings",
 	"header",
+	"icons",
+	"brands",
 	"provider_contract",
 	"document_data",
 	"einvoice",

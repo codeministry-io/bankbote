@@ -35,7 +35,9 @@ export const VIEW_KEYS = {
 		"actions",
 		"group",
 		"has_proposal",
+		"icon",
 	],
+	icon: ["kind", "url", "name", "text", "color"],
 	fact: ["known", "value"],
 	field: ["fieldname", "label", "value", "kind"],
 	sentence: ["code", "template", "params"],
@@ -56,6 +58,7 @@ export const VIEW_KEYS = {
 		"weak",
 		"closeness",
 		"name_words",
+		"icon",
 		"attachments",
 		"data",
 	],
@@ -163,7 +166,7 @@ export const RESULT_KEYS = {
 	options: ["ok", "message", "modes", "reversal_date"],
 	context: ["companies", "can_set_up"],
 	company: ["name", "bank_accounts"],
-	account: ["name", "label", "iban"],
+	account: ["name", "label", "iban", "icon"],
 };
 
 // What bankbote.reconciliation.provider_api passes through from the provider of rule proposals, interface 1.

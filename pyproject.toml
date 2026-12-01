@@ -74,6 +74,8 @@ testpaths = [
     "bankbote/tests/test_reconciliation_allocation.py",
     "bankbote/tests/test_reconciliation_discount.py",
     "bankbote/tests/test_reconciliation_views.py",
+    "bankbote/tests/test_reconciliation_brands.py",
+    "bankbote/tests/test_reconciliation_icons.py",
     "bankbote/tests/test_reconciliation_boundary.py",
     "bankbote/tests/test_reconciliation_settings_rules.py",
     "bankbote/tests/test_reconciliation_header.py",
@@ -84,6 +86,7 @@ testpaths = [
     "bankbote/tests/test_reconciliation_einvoice.py",
     "bankbote/tests/test_reconciliation_data_view.py",
     "bankbote/tests/test_reconciliation_page_contract.py",
+    "bankbote/tests/test_reconciliation_icon_view.py",
 ]
 addopts = "--strict-markers"
 
@@ -101,6 +104,8 @@ source = [
     "bankbote.reconciliation.allocation",
     "bankbote.reconciliation.discount",
     "bankbote.reconciliation.views",
+    "bankbote.reconciliation.brands",
+    "bankbote.reconciliation.icons",
     "bankbote.reconciliation.settings",
     "bankbote.reconciliation.header",
     "bankbote.reconciliation.provider_contract",

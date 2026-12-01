@@ -7,12 +7,15 @@
 				:model-value="store.company"
 				@update:model-value="(value) => store.select_company(value)"
 			/>
-			<DeskControl
-				class="bankbote-field"
-				:df="{ fieldtype: 'Select', label: __('Bank Account'), fieldname: 'bank_account', options: account_options }"
-				:model-value="store.bank_account"
-				@update:model-value="(value) => store.set_filter('bank_account', value)"
-			/>
+			<div class="bankbote-field bankbote-account-field">
+				<BrandIcon v-if="account" class="bankbote-account-icon" :icon="account.icon" size="md" />
+				<DeskControl
+					class="bankbote-account-control"
+					:df="{ fieldtype: 'Select', label: __('Bank Account'), fieldname: 'bank_account', options: account_options }"
+					:model-value="store.bank_account"
+					@update:model-value="(value) => store.set_filter('bank_account', value)"
+				/>
+			</div>
 			<DeskControl
 				class="bankbote-field bankbote-datefield"
 				:df="{ fieldtype: 'Date', label: __('First bank date'), fieldname: 'from_date' }"
@@ -52,6 +55,7 @@
 import { computed, ref } from "vue";
 import { useStore } from "../store.js";
 import { money, sentence_text } from "../format.js";
+import BrandIcon from "./BrandIcon.vue";
 import DeskControl from "./DeskControl.vue";
 
 const store = useStore();
@@ -60,6 +64,8 @@ const search = ref(null);
 const company_options = computed(() =>
 	store.companies.map((company) => ({ label: company.name, value: company.name }))
 );
+// The account the list is limited to; with "All bank accounts" there is none and no icon.
+const account = computed(() => store.bank_accounts.find((entry) => entry.name === store.bank_account));
 const account_options = computed(() => [
 	{ label: __("All bank accounts"), value: "" },
 	...store.bank_accounts.map((account) => ({
@@ -106,6 +112,21 @@ defineExpose({ focus_search: () => search.value?.focus() });
 	flex: 1 1 11rem;
 	min-width: 9rem;
 	max-width: 16rem;
+}
+
+.bankbote-account-field {
+	display: flex;
+	gap: var(--margin-xs);
+	align-items: flex-end;
+}
+
+.bankbote-account-control {
+	flex: 1 1 auto;
+	min-width: 0;
+}
+
+.bankbote-account-icon {
+	margin-bottom: 4px;
 }
 
 .bankbote-datefield {

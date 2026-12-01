@@ -7,7 +7,7 @@ from typing import ClassVar
 from unittest import TestCase
 
 from bankbote import bank_transaction_fields
-from bankbote.reconciliation import allocation, discount, facts, ranking, transfers, views
+from bankbote.reconciliation import allocation, discount, facts, icons, ranking, transfers, views
 from bankbote.reconciliation.facts import UNKNOWN, Settings
 from bankbote.tests import discount_data as d
 from bankbote.tests import reconciliation_data as data
@@ -48,6 +48,7 @@ class KeysTest(TestCase):
 				"leg",
 				"voucher",
 				"attachment",
+				"icon",
 				"discount",
 				"discount_part",
 				"document_data",
@@ -1478,3 +1479,85 @@ class WalkThroughViewTest(TestCase):
 		row = views.row_view(data.row(), account=data.GIRO, proposal=False, duplicate=False)
 		self.assertEqual(views.list_view([], [], selected=row)["selected"], row)
 		self.assertIsNone(views.list_view([], [])["selected"])
+
+
+class IconTest(TestCase):
+	"""Every row and every candidate carries an ``icon``, the reference the page draws."""
+
+	LOGO = "/files/example-customer.png"
+
+	def lookups(self, **values) -> icons.Lookups:
+		return icons.Lookups(party_images={("Customer", "10001"): self.LOGO}, **values)
+
+	def test_the_keys_of_the_icon_and_where_it_sits(self):
+		self.assertEqual(views.KEYS["icon"], ("kind", "url", "name", "text", "color"))
+		self.assertEqual(views.NESTED["row"]["icon"], "icon")
+		self.assertEqual(views.NESTED["candidate"]["icon"], "icon")
+		self.assertEqual(views.KEYS["row"][-1], "icon")
+		self.assertEqual(views.KEYS["candidate"][-3:], ("icon", "attachments", "data"))
+
+	def test_a_row_has_an_icon_without_any_lookup(self):
+		value = views.row_view(data.row(), account=data.GIRO, proposal=False, duplicate=False)
+		keys_of("row", value, self)
+		self.assertEqual((value["icon"]["kind"], value["icon"]["text"]), ("initials", "EC"))
+		json.dumps(value)
+
+	def test_a_row_takes_the_icon_from_the_lookups(self):
+		row = data.row(party_type="Customer", party="10001")
+		value = views.row_view(
+			row, account=data.GIRO, proposal=False, duplicate=False, lookups=self.lookups()
+		)
+		self.assertEqual((value["icon"]["kind"], value["icon"]["url"]), ("image", self.LOGO))
+
+	def test_the_fee_of_a_payment_service_has_the_fee_icon(self):
+		row = data.row(
+			bank_account=data.SERVICE.name,
+			counterparty_iban=UNKNOWN,
+			counterparty_name=UNKNOWN,
+			transaction_type="T0006-fee",
+			deposit=0.0,
+			withdrawal=3.5,
+			unallocated=3.5,
+		)
+		value = views.row_view(row, account=data.SERVICE, proposal=False, duplicate=False)
+		self.assertEqual((value["service_fee"], value["icon"]["name"]), (True, "receipt-cent"))
+
+	def ranked(self):
+		return ranking.candidates(
+			data.row(), invoices=[data.sales_invoice()], vouchers=[], parties=data.PARTIES, settings=SETTINGS
+		)
+
+	def test_the_detail_has_the_icon_of_the_row_and_of_each_candidate(self):
+		ranked = self.ranked()
+		value = views.detail_view(
+			data.row(party_type="Customer", party="10001"),
+			account=data.GIRO,
+			ranked=ranked,
+			notes=(),
+			settings=SETTINGS,
+			proposal=False,
+			duplicate=False,
+			lookups=self.lookups(),
+		)
+		keys_of("detail", value, self)
+		self.assertEqual(value["row"]["icon"]["url"], self.LOGO)
+		party = ranked[0].candidate.party
+		self.assertEqual(
+			value["candidates"][0]["icon"],
+			icons.party_icon(
+				ranked[0].candidate.party_type, party, ranked[0].candidate.party_name, self.lookups()
+			),
+		)
+
+	def test_a_detail_without_lookups_still_has_every_icon(self):
+		value = views.detail_view(
+			data.row(),
+			account=data.GIRO,
+			ranked=self.ranked(),
+			notes=(),
+			settings=SETTINGS,
+			proposal=False,
+			duplicate=False,
+		)
+		keys_of("detail", value, self)
+		self.assertTrue(all(item["icon"]["kind"] for item in value["candidates"]))

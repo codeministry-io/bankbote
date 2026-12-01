@@ -20,7 +20,7 @@ from dataclasses import dataclass
 from decimal import Decimal
 
 from bankbote import bank_transaction_fields
-from bankbote.reconciliation import discount, money
+from bankbote.reconciliation import discount, icons, money
 from bankbote.reconciliation import document_data as dd
 from bankbote.reconciliation.allocation import Allocation
 from bankbote.reconciliation.facts import (
@@ -287,6 +287,7 @@ class RowView:
 	actions: list[str]
 	group: str | None
 	has_proposal: bool
+	icon: icons.IconView
 
 
 @dataclass(frozen=True)
@@ -321,6 +322,7 @@ class CandidateView:
 	weak: bool
 	closeness: int
 	name_words: list[str]
+	icon: icons.IconView
 	attachments: list[dict]
 	data: dict | None
 
@@ -497,6 +499,7 @@ MODELS = {
 	"discount": DiscountView,
 	"discount_part": DiscountPartView,
 	"attachment": AttachmentView,
+	"icon": icons.IconView,
 	"document_data": dd.DocumentData,
 	"data_party": dd.PartyData,
 	"data_adjustment": dd.AdjustmentData,
@@ -648,6 +651,7 @@ def _row(
 	proposal: bool,
 	duplicate: bool,
 	has_candidates: bool = False,
+	lookups: icons.Lookups = icons.NO_LOOKUPS,
 ) -> RowView:
 	state = row_state(row, proposal=proposal)
 	iban = row.counterparty_iban
@@ -685,6 +689,7 @@ def _row(
 		actions=actions(state, duplicate=duplicate),
 		group=row_group(state, has_candidates=has_candidates),
 		has_proposal=proposal,
+		icon=icons.row_icon(row, account, lookups, service_fee=is_service_fee(row, account)),
 	)
 
 
@@ -695,12 +700,23 @@ def row_view(
 	proposal: bool,
 	duplicate: bool,
 	has_candidates: bool = False,
+	lookups: icons.Lookups = icons.NO_LOOKUPS,
 ) -> dict:
 	"""A row as the list and the detail show it. ``suggested_party`` is the party ERPNext's own matching set; it is
 	shown, never a reason. ``group`` is the group of the list the row is in (by its state and whether it has a
 	strong candidate), ``has_proposal`` whether the provider has an open proposal for it, also when it is held or
-	reserved and so in another group."""
-	return _plain(_row(row, account, proposal=proposal, duplicate=duplicate, has_candidates=has_candidates))
+	reserved and so in another group. ``icon`` is the reference to what the page draws beside the counterparty
+	(icons.py); ``lookups`` holds what its chain needs, read once for the whole page."""
+	return _plain(
+		_row(
+			row,
+			account,
+			proposal=proposal,
+			duplicate=duplicate,
+			has_candidates=has_candidates,
+			lookups=lookups,
+		)
+	)
 
 
 def list_view(
@@ -854,6 +870,7 @@ def _candidate(
 	files: Mapping | None = None,
 	documents: Mapping | None = None,
 	data: Mapping | None = None,
+	lookups: icons.Lookups = icons.NO_LOOKUPS,
 ) -> CandidateView:
 	candidate = item.candidate
 	return CandidateView(
@@ -875,6 +892,7 @@ def _candidate(
 		weak=item.weak,
 		closeness=candidate.closeness,
 		name_words=list(candidate.name_words),
+		icon=icons.party_icon(candidate.party_type, candidate.party, candidate.party_name, lookups),
 		attachments=attachments(
 			candidate.doctype,
 			candidate.name,
@@ -941,22 +959,26 @@ def detail_view(
 	files: Mapping[tuple[str, str], Sequence[tuple[str, str, str, int | None]]] | None = None,
 	documents: Mapping[tuple[str, str], Mapping[str, object]] | None = None,
 	data: Mapping[tuple[str, str], dict] | None = None,
+	lookups: icons.Lookups = icons.NO_LOOKUPS,
 ) -> dict:
 	"""A row with its ranked candidates, the kinds of voucher that need no candidate, and its notes.
 	``row_version`` is the version of the row it was built from, which a posting must present again;
 	``vouchers`` are (doctype, name, allocated amount, created here) of the vouchers reconciled with the row;
 	``files`` the files of the documents by (doctype, name), newest first; ``documents`` the fields read of those
 	without a file, for the facts of their print; ``data`` the data of the documents (document_data) by the same
-	key."""
+	key; ``lookups`` what the icons of the row and of the parties of the candidates need."""
 	strong = [item for item in ranked if not item.weak]
-	view = _row(row, account, proposal=proposal, duplicate=duplicate, has_candidates=bool(strong))
+	view = _row(
+		row, account, proposal=proposal, duplicate=duplicate, has_candidates=bool(strong), lookups=lookups
+	)
 	ranked = [*strong, *(item for item in ranked if item.weak)]
 	shown = min(len(strong), SHOWN_CANDIDATES)
 	return _plain(
 		DetailView(
 			row=view,
 			candidates=[
-				_candidate(item, files, documents, data) for item in ranked[: shown + MORE_CANDIDATES]
+				_candidate(item, files, documents, data, lookups)
+				for item in ranked[: shown + MORE_CANDIDATES]
 			],
 			shown_count=shown,
 			more_count=len(ranked) - shown,

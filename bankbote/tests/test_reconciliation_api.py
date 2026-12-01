@@ -1,22 +1,30 @@
 """The methods of the Reconciliation Workbench in a site: what the header gets, for whom, and who is refused."""
 
+import base64
+
 import frappe
 from frappe.tests import IntegrationTestCase
 
-from bankbote.reconciliation import api
+from bankbote.reconciliation import api, icons
 from bankbote.tests import helpers
 from bankbote.tests.helpers import NORTH, SOUTH, request
 
+# A PNG of one pixel.
+PNG = base64.b64decode(
+	"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
+)
 CONTEXT = "/api/method/bankbote.reconciliation.api.context"
 NORTH_ACCOUNT = {
 	"name": f"Giro Nord - {helpers.BANK}",
 	"label": "Giro Nord",
 	"iban": "DE33 1234 5678 0000 0001 01",
+	"icon": icons.account_icon("Giro Nord", has_bank=True, image_url=""),
 }
 SOUTH_ACCOUNT = {
 	"name": f"Giro Süd - {helpers.BANK}",
 	"label": "Giro Süd",
 	"iban": "DE22 1234 5678 0000 0002 02",
+	"icon": icons.account_icon("Giro Süd", has_bank=True, image_url=""),
 }
 
 
@@ -73,6 +81,34 @@ class ContextTest(IntegrationTestCase):
 			},
 		)
 		self.assertNotIn(helpers.SUPPLIER_IBAN, response.text)
+
+	def test_a_bank_account_shows_the_first_image_attached_to_its_bank(self):
+		first = frappe.get_doc(
+			{
+				"doctype": "File",
+				"file_name": "bankbote-test-bank-a.png",
+				"attached_to_doctype": "Bank",
+				"attached_to_name": helpers.BANK,
+				"content": PNG,
+			}
+		).insert(ignore_permissions=True)
+		second = frappe.get_doc(
+			{
+				"doctype": "File",
+				"file_name": "bankbote-test-bank-b.png",
+				"attached_to_doctype": "Bank",
+				"attached_to_name": helpers.BANK,
+				"content": PNG,
+			}
+		).insert(ignore_permissions=True)
+		try:
+			(north, _south) = self.context_as(helpers.READER)["companies"]
+			icon = north["bank_accounts"][0]["icon"]
+			self.assertEqual((icon["kind"], icon["url"]), ("image", first.file_url))
+			self.assertEqual(icon["text"], "GN")
+		finally:
+			first.delete(ignore_permissions=True)
+			second.delete(ignore_permissions=True)
 
 	def test_a_user_permission_on_a_company_leaves_only_that_company(self):
 		response = request("GET", CONTEXT, self.reader_north)

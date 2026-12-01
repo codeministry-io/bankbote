@@ -58,8 +58,11 @@
 							<span v-if="moved_to(row)" class="bankbote-chip">{{ moved_to(row) }}</span>
 							<span v-if="row.has_proposal && row.state !== 'proposal'" class="bankbote-chip">● {{ __("Proposal waiting") }}</span>
 						</span>
-						<span class="bankbote-counterparty" :title="__('Counterparty: {0}', [fact_text(row.counterparty)])">
-							{{ fact_text(row.counterparty) }}
+						<span class="bankbote-name">
+							<BrandIcon class="bankbote-row-icon" :icon="row.icon" />
+							<span class="bankbote-counterparty" :title="__('Counterparty: {0}', [fact_text(row.counterparty)])">
+								{{ fact_text(row.counterparty) }}
+							</span>
 						</span>
 						<span class="bankbote-text">{{ shortened(text_of(row), 70) }}</span>
 					</li>
@@ -79,6 +82,7 @@
 import { computed, ref, watch, nextTick } from "vue";
 import { useStore } from "../store.js";
 import { date_text, fact_text, is_known, sentence_text, shortened, signed_money } from "../format.js";
+import BrandIcon from "./BrandIcon.vue";
 
 const store = useStore();
 const pane = ref(null);
@@ -272,8 +276,22 @@ function is_typing() {
 	gap: 2px var(--margin-xs);
 }
 
-.bankbote-counterparty {
+/* The icon is no taller than a line of text, so a row keeps its height. */
+.bankbote-name {
 	grid-area: name;
+	display: flex;
+	gap: var(--margin-xs);
+	align-items: flex-start;
+	min-width: 0;
+}
+
+.bankbote-row-icon {
+	margin-top: 1px;
+}
+
+.bankbote-counterparty {
+	flex: 1 1 auto;
+	min-width: 0;
 	display: -webkit-box;
 	-webkit-line-clamp: 2;
 	-webkit-box-orient: vertical;
