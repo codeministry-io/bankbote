@@ -84,12 +84,16 @@ ROW = {
 	],
 }
 LABEL = "(key, field) => field ? field.label : key"
+# The formats of the desk: the decimal separator of the site and the date in the user's format (here dd.mm.yyyy).
+FORMATS = '{ separator: SEP, date: (iso) => iso.split("-").reverse().join(".") }'
+COMMA = FORMATS.replace("SEP", '","')
 
 
 @skipUnless(NODE, "Node is not installed")
 class CopyEntriesTest(TestCase):
 	def entries(self, row: dict = ROW, separator: str = ",") -> dict:
-		found = run(f"row_entries({json.dumps(row)}, {LABEL}, {json.dumps(separator)})", "copy.js")
+		formats = FORMATS.replace("SEP", json.dumps(separator))
+		found = run(f"row_entries({json.dumps(row)}, {LABEL}, {formats})", "copy.js")
 		return {entry["key"]: entry for entry in found}
 
 	def test_every_value_is_copied_as_it_is_stored(self):
@@ -100,7 +104,11 @@ class CopyEntriesTest(TestCase):
 		self.assertEqual(entries["transaction_id"]["value"], "TX-9001")
 		self.assertEqual(entries["bank_account"]["value"], "Example Bank Account - EX")
 		self.assertEqual(entries["bank_transaction"]["value"], "ACC-BTN-2027-00007")
-		self.assertEqual(entries["date"]["value"], "2027-01-16")
+		self.assertEqual(entries["date"]["value"], "16.01.2027")
+
+	def test_the_date_is_copied_the_way_the_person_sees_it(self):
+		self.assertEqual(self.entries()["date"]["value"], "16.01.2027")
+		self.assertEqual(self.entries()["date"]["text"], "16.01.2027")
 
 	def test_the_iban_is_copied_without_the_blanks_of_its_groups(self):
 		self.assertEqual(self.entries()["iban"]["value"], "DE33123456780000000101")
@@ -125,9 +133,9 @@ class CopyEntriesTest(TestCase):
 		self.assertIn("reference", entries)
 
 	def test_the_row_as_a_few_labelled_lines(self):
-		text = run(f"row_text(row_entries({json.dumps(ROW)}, {LABEL}, ','))", "copy.js")
+		text = run(f"row_text(row_entries({json.dumps(ROW)}, {LABEL}, {COMMA}))", "copy.js")
 		lines = text.split("\n")
-		self.assertIn("date: 2027-01-16", lines)
+		self.assertIn("date: 16.01.2027", lines)
 		self.assertIn("amount: -1234,50 EUR", lines)
 		self.assertIn("counterparty: Muster Handel GmbH", lines)
 		self.assertIn("iban: DE33123456780000000101", lines)
@@ -136,7 +144,7 @@ class CopyEntriesTest(TestCase):
 
 	def test_money_in_has_no_sign_in_the_lines(self):
 		row = {**ROW, "direction": "in"}
-		text = run(f"row_text(row_entries({json.dumps(row)}, {LABEL}, ','))", "copy.js")
+		text = run(f"row_text(row_entries({json.dumps(row)}, {LABEL}, {COMMA}))", "copy.js")
 		self.assertIn("amount: 1234,50 EUR", text.split("\n"))
 
 	def test_a_highlighted_field_is_copied_as_plain_text_without_markup(self):
@@ -145,7 +153,7 @@ class CopyEntriesTest(TestCase):
 		for entry in entries.values():
 			with self.subTest(key=entry["key"]):
 				self.assertNotRegex(entry["value"], r"</?(mark|span)")
-		text = run(f"row_text(row_entries({json.dumps(ROW)}, {LABEL}, ','))", "copy.js")
+		text = run(f"row_text(row_entries({json.dumps(ROW)}, {LABEL}, {COMMA}))", "copy.js")
 		self.assertNotIn("<mark", text)
 		self.assertIn("Zahlung RE-2027-0042 und 0043 vielen Dank", text)
 
