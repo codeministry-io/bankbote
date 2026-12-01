@@ -731,7 +731,7 @@ Attach to,Anhängen an
 Attach to Invoice,An Rechnung anhängen
 Attach to Voucher,An Buchung anhängen
 Attached to {0}.,An {0} angehängt.
-"Cancel the invoice made with the document as well: {0}. The document stays attached to the cancelled invoice; drop it again to capture it anew.","Die mit dem Beleg angelegte Rechnung ebenfalls stornieren: {0}. Der Beleg bleibt an der stornierten Rechnung; legen Sie ihn erneut ab, um ihn neu zu erfassen."
+Cancel the invoice made with the document as well: {0}. The document stays attached to the cancelled invoice; drop it again to capture it anew.,"Die mit dem Beleg angelegte Rechnung ebenfalls stornieren: {0}. Der Beleg bleibt an der stornierten Rechnung; legen Sie ihn erneut ab, um ihn neu zu erfassen."
 Capture Purchase Invoice,Eingangsrechnung erfassen
 Capture a document,Beleg erfassen
 Captured in the Reconciliation Workbench from bank transaction {bank_transaction},Im Bankabgleich aus der Banktransaktion {bank_transaction} erfasst
@@ -821,3 +821,13 @@ A marked fragment is in the part that is not shown,Im nicht gezeigten Teil steht
 Show the whole description,Die ganze Beschreibung zeigen
 Dates: {0},Daten: {0}
 Show the first lines of the description,Die ersten Zeilen der Beschreibung zeigen
+"The tax rate of this tax template comes from Item Tax Templates, which one invoice can combine only under one tax template for all lines. Use one tax template, or open the document in the full form.","Der Steuersatz dieser Steuervorlage kommt aus Artikelsteuervorlagen, die eine Rechnung nur unter einer Steuervorlage für alle Zeilen verbinden kann. Nehmen Sie eine Steuervorlage oder öffnen Sie den Beleg im vollen Formular."
+"Choose the tax rate of line {position}: the tax template of the line takes its rates from Item Tax Templates, and without one no tax would be booked.","Wählen Sie den Steuersatz von Zeile {position}: Die Steuervorlage der Zeile nimmt ihre Sätze aus Artikelsteuervorlagen, und ohne eine würde keine Steuer gebucht."
+The Item Tax Template {template} of line {position} is not offered for this company.,Die Artikelsteuervorlage {template} von Zeile {position} wird für diese Firma nicht angeboten.
+"The document has a VAT rate of {rate} %, and the company has no Item Tax Template with that rate. Open it in the full form.","Der Beleg hat einen Steuersatz von {rate} %, und die Firma hat keine Artikelsteuervorlage mit diesem Satz. Öffnen Sie ihn im vollen Formular."
+"The invoice would carry no tax, because no rate was chosen. Choose the Item Tax Template that carries the rate (a zero rate on purpose is a template of rate 0), or a tax template without tax rows.","Die Rechnung hätte keine Steuer, weil kein Satz gewählt wurde. Wählen Sie die Artikelsteuervorlage mit dem Satz (ein Satz von 0 mit Absicht ist eine Vorlage mit Satz 0) oder eine Steuervorlage ohne Steuerzeilen."
+"The tax of the invoice, {computed}, is not the tax of the document's own breakdown, {expected}. Check the tax rate of each line.","Die Steuer der Rechnung, {computed}, ist nicht die Steuer der eigenen Aufteilung des Belegs, {expected}. Prüfen Sie den Steuersatz jeder Zeile."
+Choose the rate: without it no tax is booked.,Wählen Sie den Satz: Ohne ihn wird keine Steuer gebucht.
+the tax rate of line {0},den Steuersatz von Zeile {0}
+The document's tax,Die Steuer des Belegs
+This chart takes the tax rates from Item Tax Templates: choose the rate of each line.,Dieser Kontenrahmen nimmt die Steuersätze aus Artikelsteuervorlagen: Wählen Sie den Satz jeder Zeile.

@@ -10,7 +10,7 @@ empty for a value nobody gave; the person's own edits are marked "typed" by the 
 import dataclasses
 import hashlib
 import json
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date
 from decimal import ROUND_HALF_UP, Decimal
@@ -38,12 +38,15 @@ class Line:
 	account: str
 	amount: Decimal
 	tax_template: str
+	item_tax_template: str = ""
 
 
 @dataclass(frozen=True)
 class Invoice:
 	"""A purchase invoice as the form asks for it. ``amount`` of a line is net, or gross when ``tax_included``;
-	``expected_gross`` is what the document itself says the invoice totals, when it says."""
+	``expected_gross`` is what the document itself says the invoice totals, when it says, and ``expected_taxes``
+	the tax amounts of its VAT breakdown, each rate once. ``item_tax_template`` of a line is the Item Tax Template
+	that carries the rate where the tax template of the line has rows without a rate."""
 
 	supplier: str
 	bill_no: str
@@ -54,6 +57,7 @@ class Invoice:
 	lines: tuple[Line, ...]
 	expected_gross: Decimal | None
 	files: tuple[str, ...]
+	expected_taxes: tuple[Decimal, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -117,6 +121,12 @@ def _einvoice_groups(data: Mapping) -> list[tuple[Decimal | None, Decimal]]:
 	return [(None, net)] if net is not None else []
 
 
+def _expected_taxes(data: Mapping) -> list[Decimal]:
+	"""The tax amounts of the VAT breakdown of the document, without the rows that carry no tax."""
+	taxes = [_decimal(row.get("tax_amount")) for row in data.get("vat") or []]
+	return [tax for tax in taxes if tax]
+
+
 def _expected_gross(data: Mapping) -> Decimal | None:
 	gross = _decimal((data.get("totals") or {}).get("gross"))
 	if gross is not None:
@@ -130,28 +140,62 @@ def _expected_gross(data: Mapping) -> Decimal | None:
 	return None
 
 
+def _item_mode_names(templates: Sequence[Mapping]) -> list[str]:
+	return [template["name"] for template in templates if template.get("item_mode")]
+
+
 def pick_template(
-	rate: Decimal | None, last_invoice: Mapping | None, templates: Sequence[Mapping]
+	rate: Decimal | None,
+	last_invoice: Mapping | None,
+	templates: Sequence[Mapping],
 ) -> tuple[str, str]:
-	"""The tax template for a line and where the choice came from: the one of the supplier's last invoice when it
-	fits the line's rate, else the only template of the company with this rate, else none."""
-	rates = {template["name"]: template.get("rate") for template in templates}
+	"""The tax template for a line and where the choice came from: the one of the supplier's last invoice when
+	it fits the line's rate (a template whose rows carry no rate, because Item Tax Templates do, fits any rate),
+	else the only template of the company with this rate, else the only template that takes its rates from Item
+	Tax Templates, else none."""
+	own = {template["name"]: template.get("rate") for template in templates if not template.get("item_mode")}
+	item_mode = _item_mode_names(templates)
 	last = (last_invoice or {}).get("taxes_and_charges") or ""
-	if last in rates and (rate is None or rates[last] == rate):
+	if last in item_mode or (last in own and (rate is None or own[last] == rate)):
 		return last, names.FROM_LAST_INVOICE
 	if rate is not None:
-		matching = [name for name, template_rate in rates.items() if template_rate == rate]
+		matching = [name for name, template_rate in own.items() if template_rate == rate]
 		if len(matching) == 1:
 			return matching[0], names.FROM_E_INVOICE
+		if not matching and len(item_mode) == 1:
+			return item_mode[0], names.FROM_E_INVOICE
 	return "", ""
 
 
-def _line(description: dict, account: dict, amount: dict, template: dict, rate: Decimal | None) -> dict:
+def pick_item_template(
+	rate: Decimal | None, last_invoice: Mapping | None, item_templates: Sequence[Mapping]
+) -> tuple[str, str]:
+	"""The Item Tax Template for a line of a tax template that takes its rates from them: the only one with the
+	line's rate, else (for a line without a rate) the one the supplier's last invoice used, else none. Never a
+	guess: a line without a template is not booked."""
+	if rate is not None:
+		matching = [item["name"] for item in item_templates if item.get("rate") == rate]
+		return (matching[0], names.FROM_E_INVOICE) if len(matching) == 1 else ("", "")
+	last = (last_invoice or {}).get("item_tax_template") or ""
+	if last in {item["name"] for item in item_templates}:
+		return last, names.FROM_LAST_INVOICE
+	return "", ""
+
+
+def _line(
+	description: dict,
+	account: dict,
+	amount: dict,
+	template: dict,
+	rate: Decimal | None,
+	item_template: dict | None = None,
+) -> dict:
 	return {
 		"description": description,
 		"account": account,
 		"amount": amount,
 		"tax_template": template,
+		"item_tax_template": item_template or value("", ""),
 		"rate": "" if rate is None else f"{rate:f}",
 	}
 
@@ -176,6 +220,7 @@ def prefill(
 	suppliers: Mapping,
 	last_invoice: Mapping | None,
 	templates: Sequence[Mapping],
+	item_templates: Sequence[Mapping] = (),
 ) -> dict:
 	"""The form of one document, filled only with what is known without a model: the bank transaction (its
 	open amount as the one line, the supplier it is matched with), the e-invoice of the document when it has
@@ -184,7 +229,9 @@ def prefill(
 
 	``row`` holds ``amount`` (the open amount, a Decimal), ``supplier`` ... as the reading found them in
 	``suppliers`` ("row" and "e_invoice": a Supplier or ""); ``document`` holds ``id``, ``title``, ``files``,
-	``data`` (the data of the e-invoice or None) and ``notes``."""
+	``data`` (the data of the e-invoice or None) and ``notes``. ``templates`` are the tax templates of the company
+	(``name``, ``rate``, and ``item_mode`` where the rows carry no rate and Item Tax Templates do),
+	``item_templates`` the Item Tax Templates of the company (``name``, ``rate``)."""
 	data = document.get("data")
 	last_invoice = last_invoice or {}
 	notes = list(document.get("notes") or [])
@@ -197,11 +244,18 @@ def prefill(
 	else:
 		supplier = value(from_document, names.FROM_E_INVOICE)
 	account = value(last_invoice.get("expense_account") or "", names.FROM_LAST_INVOICE)
+	item_mode = _item_mode_names(templates)
+	missing_rate = ""
 	if data:
 		payment = data.get("payment") or {}
 		lines = []
 		for rate, net in _einvoice_groups(data):
 			template, origin = pick_template(rate, last_invoice, templates)
+			item_template = value("", "")
+			if template in item_mode:
+				item_template = value(*pick_item_template(rate, last_invoice, item_templates))
+				if not item_template["value"] and rate is not None:
+					missing_rate = missing_rate or f"{rate:f}"
 			lines.append(
 				_line(
 					value(_describe(data, rate), names.FROM_E_INVOICE),
@@ -209,6 +263,7 @@ def prefill(
 					value(money.text(net), names.FROM_E_INVOICE),
 					value(template, origin),
 					rate,
+					item_template,
 				)
 			)
 		bill_no = value(data.get("number") or "", names.FROM_E_INVOICE)
@@ -218,6 +273,9 @@ def prefill(
 		tax_included = False
 	else:
 		template, origin = pick_template(None, last_invoice, templates)
+		item_template = value("", "")
+		if template in item_mode:
+			item_template = value(*pick_item_template(None, last_invoice, item_templates))
 		lines = [
 			_line(
 				value("", ""),
@@ -225,6 +283,7 @@ def prefill(
 				value(money.text(row["amount"]), names.FROM_ROW),
 				value(template, origin),
 				None,
+				item_template,
 			)
 		]
 		bill_no = bill_date = due_date = value("", "")
@@ -244,8 +303,14 @@ def prefill(
 		"tax_included": tax_included,
 		"lines": lines,
 		"expected_gross": None if expected is None else money.text(expected),
+		"expected_taxes": [money.text(tax) for tax in _expected_taxes(data)] if data else [],
+		"item_mode": item_mode,
+		"item_templates": [
+			{"name": item["name"], "rate": money.text(item["rate"])} for item in item_templates
+		],
 		"notes": notes,
-		"stop": _stop(data, company_currency),
+		"stop": _stop(data, company_currency)
+		or (sentence(names.ITEM_TEMPLATE_FOR_RATE_MISSING, rate=missing_rate) if missing_rate else None),
 	}
 
 
@@ -263,6 +328,10 @@ def _date(text: object) -> date | None:
 def _text(source: Mapping, key: str) -> str:
 	found = source.get(key)
 	return found.strip() if isinstance(found, str) else ""
+
+
+def _list(found: object) -> list:
+	return found if isinstance(found, list) else []
 
 
 def parse(values: Mapping) -> tuple[Invoice | None, list[dict]]:
@@ -305,6 +374,7 @@ def parse(values: Mapping) -> tuple[Invoice | None, list[dict]]:
 				line_account,
 				amount or money.ZERO,
 				_text(item, "tax_template"),
+				_text(item, "item_tax_template"),
 			)
 		)
 	if problems:
@@ -321,6 +391,11 @@ def parse(values: Mapping) -> tuple[Invoice | None, list[dict]]:
 			lines=tuple(lines),
 			expected_gross=_decimal(_text(values, "expected_gross")),
 			files=tuple(str(name) for name in files) if isinstance(files, list) else (),
+			expected_taxes=tuple(
+				tax
+				for tax in (_decimal(_text({"x": item}, "x")) for item in _list(values.get("expected_taxes")))
+				if tax
+			),
 		),
 		[],
 	)
@@ -339,12 +414,28 @@ def template_rate(rows: Sequence[Mapping]) -> Decimal | None:
 	return None if None in rates else sum(rates, money.ZERO)
 
 
+def carries_no_rate(rows: Sequence[Mapping]) -> bool:
+	"""Whether the rows of a tax template are all calculated on the net total with the rate 0, adding or deducting:
+	the template names tax accounts and leaves the rates to the Item Tax Templates of the lines (a reverse charge
+	adds the input tax and deducts the tax owed, so it has both kinds of row)."""
+	return bool(rows) and all(
+		row.get("charge_type") == ON_NET_TOTAL and _decimal(row.get("rate")) == 0 for row in rows
+	)
+
+
+def has_deduction(rows: Sequence[Mapping]) -> bool:
+	return any(not _adds(row) for row in rows)
+
+
 def _adds(row: Mapping) -> bool:
 	return (row.get("add_deduct_tax") or ADD) == ADD
 
 
 def tax_plan(
-	lines: Sequence[Line], template_rows: Mapping[str, Sequence[Mapping]], tax_included: bool = False
+	lines: Sequence[Line],
+	template_rows: Mapping[str, Sequence[Mapping]],
+	tax_included: bool = False,
+	item_mode: Collection[str] = (),
 ) -> TaxPlan:
 	"""The tax rows of an invoice. With one template for every line the invoice takes the template's rows as
 	they are. With several templates, or lines that have none, ERPNext cannot give a line its own rates through
@@ -356,6 +447,8 @@ def tax_plan(
 		return TaxPlan((), ())
 	if len(used) == 1 and all(line.tax_template for line in lines):
 		return TaxPlan(used, tuple(dict(row) for row in template_rows[used[0]]))
+	if any(name in item_mode for name in used):
+		return TaxPlan(used, (), problem=sentence(names.ITEM_MODE_ONE_TEMPLATE))
 	if tax_included:
 		return TaxPlan(used, (), problem=sentence(names.TAX_INCLUDED_ONE_TEMPLATE))
 	if any(
@@ -377,6 +470,58 @@ def tax_plan(
 
 # ---------------------------------------------------------------------------------------------------------------
 # Against the bank transaction
+
+
+def missing_rates(lines: Sequence[Line], item_mode: Collection[str], offered: Collection[str]) -> list[dict]:
+	"""What a line of a tax template that takes its rates from Item Tax Templates lacks: the Item Tax Template
+	that carries the rate, which is never assumed to be none; and one the company does not offer."""
+	found = []
+	for position, line in enumerate(lines, start=1):
+		if line.tax_template not in item_mode:
+			continue
+		if not line.item_tax_template:
+			found.append(sentence(names.ITEM_TAX_TEMPLATE_MISSING, position=str(position)))
+		elif line.item_tax_template not in offered:
+			found.append(
+				sentence(
+					names.ITEM_TAX_TEMPLATE_NOT_OFFERED,
+					template=line.item_tax_template,
+					position=str(position),
+				)
+			)
+	return found
+
+
+def tax_problems(
+	invoice: Invoice,
+	tax_amounts: Sequence[object],
+	gross: object,
+	item_rates: Mapping[str, Decimal],
+	item_mode: Collection[str],
+) -> list[dict]:
+	"""What the tax ERPNext computed says against the form, for one invoice: a tax of nothing where tax rows
+	exist and nobody chose a zero rate (an Item Tax Template of rate 0, or a template without tax rows), and a
+	breakdown that is not the document's own. ``item_rates`` are the rates of the Item Tax Templates by name."""
+	amounts = [money.to_decimal(amount) for amount in tax_amounts]
+	chosen = [line.item_tax_template for line in invoice.lines if line.tax_template in item_mode]
+	explicit_zero = bool(chosen) and all(item_rates.get(name) == 0 for name in chosen)
+	if amounts and not any(amounts) and not explicit_zero:
+		return [sentence(names.TAX_IS_ZERO)]
+	if (
+		invoice.expected_taxes
+		and invoice.expected_gross is not None
+		and money.to_decimal(gross) == invoice.expected_gross
+	):
+		computed = sorted(amount for amount in amounts if amount)
+		if computed != sorted(invoice.expected_taxes):
+			return [
+				sentence(
+					names.TAX_BREAKDOWN_DIFFERS,
+					computed=", ".join(money.text(amount) for amount in computed) or money.text(0),
+					expected=", ".join(money.text(amount) for amount in sorted(invoice.expected_taxes)),
+				)
+			]
+	return []
 
 
 def difference(total: object, open_amount: object) -> dict | None:

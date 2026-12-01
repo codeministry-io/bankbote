@@ -2,6 +2,12 @@
 
 All notable changes to Bankbote are documented in this file. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/). Each release gets a section `## [X.Y.Z] - YYYY-MM-DD`; the Release workflow copies it into the release notes.
 
+## [Unreleased]
+
+### Fixed
+
+- **Reconciliation Workbench: the capture books the input tax on a chart that keeps its rates in Item Tax Templates.** On the German standard chart the purchase tax template holds the tax accounts with rate 0 and the rate comes from an Item Tax Template on each item row; the form offered only the tax template, so the invoice was posted with no tax at all. The capture now reads from the data of the company which kind of template it has. For a template whose rates come from Item Tax Templates the form asks, per line, the tax rate as a select of the company's Item Tax Templates with their rates (the supplier's last invoice, or for an e-invoice the template with the rate of each XML line, is the default; otherwise nothing is chosen) and books `item_tax_template` on the item row, so ERPNext computes the tax. A line without a chosen rate is never booked; a zero rate on purpose is the Item Tax Template of rate 0. When the computed tax is 0.00 on every tax row without such a choice, the preview stops and says which choice is missing, and with an e-invoice the computed tax must equal the document's own breakdown. See [Where the tax rates live](docs/reconciliation.md#where-the-tax-rates-live-two-kinds-of-chart).
+
 ## [0.10.0] - 2026-12-01
 
 ### Added

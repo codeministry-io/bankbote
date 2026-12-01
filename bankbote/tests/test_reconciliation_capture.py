@@ -549,3 +549,205 @@ class NamesTest(TestCase):
 	def test_the_texts_hold_each_label_and_template_once(self):
 		self.assertEqual(len(names.TEXTS), len(set(names.TEXTS)))
 		self.assertIn("From the e-invoice", names.TEXTS)
+
+
+ITEM_TEMPLATES = [
+	{"name": "19 %", "rate": Decimal("19")},
+	{"name": "7 %", "rate": Decimal("7")},
+	{"name": "0 %", "rate": Decimal("0")},
+]
+ITEM_MODE_TEMPLATES = [{"name": "Domestic", "rate": Decimal("0"), "item_mode": True}, *TEMPLATES]
+ITEM_LAST = {
+	"expense_account": "6300 - Software - EX",
+	"taxes_and_charges": "Domestic",
+	"item_tax_template": "7 %",
+}
+
+
+def item_form(**changes) -> dict:
+	return form(**({"templates": ITEM_MODE_TEMPLATES, "item_templates": ITEM_TEMPLATES} | changes))
+
+
+class ItemTaxTemplateFormTest(TestCase):
+	def test_the_form_says_which_templates_take_their_rates_from_item_tax_templates(self):
+		result = item_form()
+		self.assertEqual(result["item_mode"], ["Domestic"])
+		self.assertEqual(
+			result["item_templates"],
+			[
+				{"name": "19 %", "rate": "19.00"},
+				{"name": "7 %", "rate": "7.00"},
+				{"name": "0 %", "rate": "0.00"},
+			],
+		)
+
+	def test_a_row_without_a_last_invoice_chooses_no_rate(self):
+		line = item_form()["lines"][0]
+		self.assertEqual(line["item_tax_template"], capture.value("", ""))
+
+	def test_the_last_invoice_gives_the_template_and_its_item_template(self):
+		line = item_form(last_invoice=ITEM_LAST)["lines"][0]
+		self.assertEqual(line["tax_template"], {"value": "Domestic", "origin": "last_invoice"})
+		self.assertEqual(line["item_tax_template"], {"value": "7 %", "origin": "last_invoice"})
+
+	def test_a_last_item_template_the_company_no_longer_offers_is_not_used(self):
+		line = item_form(last_invoice=ITEM_LAST | {"item_tax_template": "16 %"})["lines"][0]
+		self.assertEqual(line["item_tax_template"], capture.value("", ""))
+
+	def test_each_rate_of_an_e_invoice_takes_the_item_template_with_that_rate(self):
+		result = item_form(
+			document=document(data=data()),
+			templates=[ITEM_MODE_TEMPLATES[0]],
+			last_invoice=ITEM_LAST | {"item_tax_template": ""},
+		)
+		self.assertEqual(
+			[(line["tax_template"]["value"], line["item_tax_template"]) for line in result["lines"]],
+			[
+				("Domestic", {"value": "19 %", "origin": "e_invoice"}),
+				("Domestic", {"value": "7 %", "origin": "e_invoice"}),
+			],
+		)
+		self.assertIsNone(result["stop"])
+		self.assertEqual(result["expected_taxes"], ["171.00", "7.00"])
+
+	def test_the_only_template_with_item_rates_is_chosen_for_an_e_invoice_when_no_template_has_the_rate(self):
+		result = item_form(document=document(data=data()), templates=[ITEM_MODE_TEMPLATES[0]])
+		self.assertEqual(result["lines"][0]["tax_template"], {"value": "Domestic", "origin": "e_invoice"})
+
+	def test_a_rate_the_company_has_no_item_template_for_stops_the_form(self):
+		result = item_form(
+			document=document(data=data()),
+			templates=[ITEM_MODE_TEMPLATES[0]],
+			item_templates=[{"name": "19 %", "rate": Decimal("19")}],
+		)
+		self.assertEqual(result["stop"]["code"], names.ITEM_TEMPLATE_FOR_RATE_MISSING)
+		self.assertEqual(result["stop"]["params"], {"rate": "7"})
+		self.assertEqual(result["lines"][1]["item_tax_template"], capture.value("", ""))
+
+	def test_two_templates_that_take_item_rates_choose_none_for_a_new_supplier(self):
+		two = [ITEM_MODE_TEMPLATES[0], {"name": "EU", "rate": Decimal("0"), "item_mode": True}]
+		result = form(document=document(data=data()), templates=two, item_templates=ITEM_TEMPLATES)
+		self.assertEqual(result["lines"][0]["tax_template"], capture.value("", ""))
+
+	def test_a_document_in_the_ordinary_mode_has_no_item_template(self):
+		result = form(document=document(data=data()), last_invoice=LAST, item_templates=ITEM_TEMPLATES)
+		self.assertEqual(result["item_mode"], [])
+		self.assertEqual(result["lines"][0]["item_tax_template"], capture.value("", ""))
+
+	def test_the_breakdown_of_a_document_without_tax_rows_is_empty(self):
+		self.assertEqual(form()["expected_taxes"], [])
+
+
+class ItemRatesTest(TestCase):
+	def test_a_line_of_such_a_template_needs_its_item_template_and_one_the_company_offers(self):
+		lines = [
+			Line("a", "X", Decimal("1"), "Domestic", ""),
+			Line("b", "X", Decimal("1"), "Domestic", "16 %"),
+			Line("c", "X", Decimal("1"), "Domestic", "19 %"),
+			Line("d", "X", Decimal("1"), "VAT 19", ""),
+		]
+		found = capture.missing_rates(lines, {"Domestic"}, {"19 %", "7 %"})
+		self.assertEqual(
+			[(item["code"], item["params"]["position"]) for item in found],
+			[(names.ITEM_TAX_TEMPLATE_MISSING, "1"), (names.ITEM_TAX_TEMPLATE_NOT_OFFERED, "2")],
+		)
+
+	def test_the_item_template_and_expected_taxes_are_read_from_the_form(self):
+		invoice, problems = capture.parse(
+			values(
+				expected_taxes=["19.00", "", "0", "x", 7],
+				lines=[{"account": "X", "amount": "5", "tax_template": "D", "item_tax_template": "19 %"}],
+			)
+		)
+		self.assertEqual(problems, [])
+		self.assertEqual(invoice.lines[0].item_tax_template, "19 %")
+		self.assertEqual(invoice.expected_taxes, (Decimal("19.00"),))
+		self.assertEqual(capture.parse(values(expected_taxes="x"))[0].expected_taxes, ())
+
+
+def an_invoice(*items: str, taxes=(), gross="119.00") -> capture.Invoice:
+	return Invoice(
+		"S",
+		"R-1",
+		date(2027, 1, 15),
+		None,
+		False,
+		"",
+		tuple(Line("", "X", Decimal("100.00"), "Domestic", item) for item in items),
+		Decimal(gross) if gross else None,
+		(),
+		tuple(Decimal(tax) for tax in taxes),
+	)
+
+
+RATES = {"19 %": Decimal("19"), "7 %": Decimal("7"), "0 %": Decimal("0")}
+
+
+class TaxProblemsTest(TestCase):
+	def problems(self, invoice, amounts, gross="119.00"):
+		return [item["code"] for item in capture.tax_problems(invoice, amounts, gross, RATES, {"Domestic"})]
+
+	def test_tax_that_is_computed_is_no_problem(self):
+		self.assertEqual(self.problems(an_invoice("19 %", gross=None), ["19.00", "0.00"]), [])
+
+	def test_no_tax_at_all_where_tax_rows_exist_stops_the_invoice(self):
+		self.assertEqual(self.problems(an_invoice("", gross=None), ["0.00", "0.00"]), [names.TAX_IS_ZERO])
+
+	def test_a_zero_rate_chosen_on_purpose_is_no_problem(self):
+		self.assertEqual(self.problems(an_invoice("0 %", gross=None), ["0.00"]), [])
+		self.assertEqual(self.problems(an_invoice("0 %", "", gross=None), ["0.00"]), [names.TAX_IS_ZERO])
+
+	def test_a_template_without_tax_rows_is_no_problem(self):
+		self.assertEqual(self.problems(an_invoice("", gross=None), []), [])
+
+	def test_the_breakdown_must_be_the_documents_own_where_the_totals_agree(self):
+		invoice = an_invoice("19 %", taxes=["19.00", "7.00"], gross="126.00")
+		self.assertEqual(self.problems(invoice, ["7.00", "19.00"], "126.00"), [])
+		self.assertEqual(self.problems(invoice, ["26.00", "0.00"], "126.00"), [names.TAX_BREAKDOWN_DIFFERS])
+		self.assertEqual(self.problems(invoice, ["26.00"], "125.00"), [])
+
+	def test_the_sentence_names_both_breakdowns(self):
+		invoice = an_invoice("19 %", taxes=["19.00"], gross="119.00")
+		(found,) = capture.tax_problems(invoice, ["0", "7.00"], "119.00", RATES, {"Domestic"})
+		self.assertEqual(found["params"], {"computed": "7.00", "expected": "19.00"})
+
+
+class ItemModePlanTest(TestCase):
+	def test_one_template_for_every_line_takes_its_rows_as_they_are(self):
+		rows = {"Domestic": [ACCOUNT_19 | {"rate": 0}, ACCOUNT_7 | {"rate": 0}]}
+		plan = capture.tax_plan(
+			[Line("", "X", Decimal("1"), "Domestic", "19 %"), Line("", "X", Decimal("1"), "Domestic", "7 %")],
+			rows,
+			True,
+			{"Domestic"},
+		)
+		self.assertEqual((plan.actual, plan.problem, len(plan.rows)), (False, None, 2))
+
+	def test_another_template_or_a_line_without_one_cannot_be_combined_with_it(self):
+		rows = {"Domestic": [ACCOUNT_19 | {"rate": 0}], "VAT 7": [ACCOUNT_7]}
+		for other in ("VAT 7", ""):
+			with self.subTest(other=other):
+				plan = capture.tax_plan(
+					[Line("", "X", Decimal("1"), "Domestic", "19 %"), Line("", "X", Decimal("1"), other)],
+					rows,
+					False,
+					{"Domestic"},
+				)
+				self.assertEqual(plan.problem["code"], names.ITEM_MODE_ONE_TEMPLATE)
+
+
+class CarriesNoRateTest(TestCase):
+	def test_rows_on_the_net_total_without_a_rate_carry_none_adding_or_deducting(self):
+		zero = ACCOUNT_19 | {"rate": 0}
+		self.assertTrue(capture.carries_no_rate([zero, ACCOUNT_7 | {"rate": 0.0}]))
+		self.assertTrue(capture.carries_no_rate([zero, zero | {"add_deduct_tax": "Deduct"}]))
+
+	def test_a_rate_a_row_of_another_kind_or_no_row_is_not_that(self):
+		self.assertFalse(capture.carries_no_rate([]))
+		self.assertFalse(capture.carries_no_rate([ACCOUNT_19]))
+		self.assertFalse(capture.carries_no_rate([ACCOUNT_19 | {"rate": 0, "charge_type": "Actual"}]))
+		self.assertFalse(capture.carries_no_rate([ACCOUNT_19 | {"rate": None}]))
+
+	def test_whether_a_template_deducts(self):
+		self.assertTrue(capture.has_deduction([ACCOUNT_19, ACCOUNT_7 | {"add_deduct_tax": "Deduct"}]))
+		self.assertFalse(capture.has_deduction([ACCOUNT_19]))

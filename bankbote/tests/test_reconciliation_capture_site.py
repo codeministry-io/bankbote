@@ -127,9 +127,13 @@ class CaptureCase(ReadingCase):
 			"cost_center": form["fields"]["cost_center"]["value"],
 			"tax_included": form["tax_included"],
 			"expected_gross": form["expected_gross"],
+			"expected_taxes": form["expected_taxes"],
 			"files": [file["name"] for file in form["files"]],
 			"lines": [
-				{key: line[key]["value"] for key in ("description", "account", "amount", "tax_template")}
+				{
+					key: line[key]["value"]
+					for key in ("description", "account", "amount", "tax_template", "item_tax_template")
+				}
 				for line in form["lines"]
 			],
 		}
@@ -678,6 +682,207 @@ class PendingFilesTest(CaptureCase):
 		self.assertEqual(self.options(row)["documents"], [])
 
 
+class ItemRateTest(CaptureCase):
+	"""A chart that keeps the rates in Item Tax Templates: the purchase tax template has the tax accounts with
+	rate 0, and each line names the Item Tax Template that carries its rate."""
+
+	@classmethod
+	def setUpClass(cls):
+		super().setUpClass()
+		cls.input19 = s._account("Vorsteuer 19 Test", "Duties and Taxes", "Liability", "Tax")
+		cls.input7 = s._account("Vorsteuer 7 Test", "Duties and Taxes", "Liability", "Tax")
+		cls.domestic = f"Bankbote Inland - {s.ABBR}"
+		if not frappe.db.exists("Purchase Taxes and Charges Template", cls.domestic):
+			frappe.get_doc(
+				{
+					"doctype": "Purchase Taxes and Charges Template",
+					"title": "Bankbote Inland",
+					"company": COMPANY,
+					"taxes": [
+						{
+							"category": "Total",
+							"add_deduct_tax": "Add",
+							"charge_type": "On Net Total",
+							"account_head": account,
+							"description": account,
+							"rate": 0,
+						}
+						for account in (cls.input19, cls.input7)
+					],
+				}
+			).insert(ignore_permissions=True)
+		cls.item_templates = {}
+		# As the standard chart has them: an account the template does not rate is "not applicable", which ERPNext
+		# writes as "N/A" into the item tax rate; the template of rate 0 rates both accounts with 0.
+		for title, rate19, rate7 in (("19 %", 19, None), ("7 %", None, 7), ("0 %", 0, 0)):
+			name = f"Bankbote {title} - {s.ABBR}"
+			cls.item_templates[title] = name
+			if not frappe.db.exists("Item Tax Template", name):
+				frappe.get_doc(
+					{
+						"doctype": "Item Tax Template",
+						"title": f"Bankbote {title}",
+						"company": COMPANY,
+						"taxes": [
+							{
+								"tax_type": cls.input19,
+								"tax_rate": rate19 or 0,
+								"not_applicable": int(rate19 is None),
+							},
+							{
+								"tax_type": cls.input7,
+								"tax_rate": rate7 or 0,
+								"not_applicable": int(rate7 is None),
+							},
+						],
+					}
+				).insert(ignore_permissions=True)
+		frappe.db.commit()  # nosemgrep: frappe-manual-commit -- the master data the tests share
+
+	def row_and_form(self, amount: float, content: bytes | None = None):
+		frappe.db.set_value("Supplier", s.SUPPLIER, "tax_id", SELLER_VAT)
+		row = self.supplier_row(amount)
+		self.add_file(row, "scan.pdf" if content is None else "invoice.xml", content or helpers.make_pdf())
+		(document,) = self.options(row)["documents"]
+		return row, document
+
+	def values_of(self, document: dict, *lines: tuple[str, str, str]) -> dict:
+		"""The form of a document with one line each of (amount, document template, item template)."""
+		values = self.complete(document) | {"bill_no": "T-1", "bill_date": str(s.day(10))}
+		template = {"description": "Work", "account": self.site.rent, "amount": "", "tax_template": ""}
+		values["lines"] = [
+			template | {"amount": amount, "tax_template": tax, "item_tax_template": item}
+			for amount, tax, item in lines
+		]
+		return values
+
+	def booked(self, row: str, values: dict):
+		preview = self.preview(row, [values])
+		self.assertTrue(preview["ok"], preview)
+		answer = self.capture(row, [values], preview)
+		self.assertTrue(answer["ok"], answer)
+		return preview, frappe.get_doc("Purchase Invoice", answer["invoices"][0])
+
+	def test_the_mode_is_read_from_the_data_of_the_company(self):
+		_row, document = self.row_and_form(-119.0)
+		form = document["form"]
+		# The chart of the test company may bring templates of its own that work the same way.
+		self.assertIn(self.domestic, form["item_mode"])
+		self.assertNotIn(self.vat19, form["item_mode"])
+		rates = {item["name"]: item["rate"] for item in form["item_templates"]}
+		for name, rate in zip(self.item_templates.values(), ("19.00", "7.00", "0.00"), strict=True):
+			self.assertEqual(rates[name], rate)
+		self.assertEqual(form["lines"][0]["item_tax_template"], {"value": "", "origin": ""})
+
+	def test_one_rate_with_the_tax_in_the_amount(self):
+		row, document = self.row_and_form(-119.0)
+		values = self.values_of(document, ("119.00", self.domestic, self.item_templates["19 %"]))
+		values["tax_included"] = True
+		preview, invoice = self.booked(row, values)
+		self.assertEqual(
+			(invoice.net_total, invoice.total_taxes_and_charges, invoice.grand_total), (100.0, 19.0, 119.0)
+		)
+		self.assertEqual(invoice.items[0].item_tax_template, self.item_templates["19 %"])
+		self.assertEqual(
+			{tax["account"]: (tax["rate"], tax["amount"]) for tax in preview["invoices"][0]["taxes"]},
+			{self.input19: ("19.00", "19.00"), self.input7: ("0.00", "0.00")},
+		)
+
+	def test_the_other_rate_with_the_tax_not_in_the_amount(self):
+		row, document = self.row_and_form(-107.0)
+		values = self.values_of(document, ("100.00", self.domestic, self.item_templates["7 %"]))
+		values["tax_included"] = False
+		_preview, invoice = self.booked(row, values)
+		self.assertEqual((invoice.net_total, invoice.total_taxes_and_charges), (100.0, 7.0))
+		self.assertEqual({tax.account_head: tax.tax_amount for tax in invoice.taxes}[self.input7], 7.0)
+
+	def test_two_rates_in_one_invoice_each_line_with_its_own(self):
+		row, document = self.row_and_form(-226.0)
+		values = self.values_of(
+			document,
+			("100.00", self.domestic, self.item_templates["19 %"]),
+			("100.00", self.domestic, self.item_templates["7 %"]),
+		)
+		values["tax_included"] = False
+		_preview, invoice = self.booked(row, values)
+		self.assertEqual(
+			{tax.account_head: tax.tax_amount for tax in invoice.taxes},
+			{self.input19: 19.0, self.input7: 7.0},
+		)
+		self.assertEqual(invoice.grand_total, 226.0)
+
+	def test_an_e_invoice_with_two_rates_takes_the_item_template_of_each_rate(self):
+		# Only the template of this test is left, so the form can choose it by itself.
+		for template in frappe.get_all(
+			"Purchase Taxes and Charges Template",
+			filters={"company": COMPANY, "name": ["!=", self.domestic]},
+			pluck="name",
+		):
+			frappe.db.set_value("Purchase Taxes and Charges Template", template, "disabled", 1)
+		# And only the rates of this test, since two templates with one rate are no choice for the form.
+		for template in frappe.get_all(
+			"Item Tax Template",
+			filters={"company": COMPANY, "name": ["not in", list(self.item_templates.values())]},
+			pluck="name",
+		):
+			frappe.db.set_value("Item Tax Template", template, "disabled", 1)
+		row, document = self.row_and_form(-1178.0, xml_on())
+		form = document["form"]
+		self.assertEqual(
+			[(line["tax_template"]["value"], line["item_tax_template"]["value"]) for line in form["lines"]],
+			[(self.domestic, self.item_templates["19 %"]), (self.domestic, self.item_templates["7 %"])],
+		)
+		self.assertEqual(form["expected_taxes"], ["171.00", "7.00"])
+		values = self.complete(document)
+		preview, invoice = self.booked(row, values)
+		self.assertEqual(preview["problems"], [])
+		self.assertEqual(
+			{tax.account_head: tax.tax_amount for tax in invoice.taxes},
+			{self.input19: 171.0, self.input7: 7.0},
+		)
+		self.assertEqual((invoice.net_total, invoice.grand_total), (1000.0, 1178.0))
+
+	def test_a_zero_rate_chosen_on_purpose_is_booked_without_tax(self):
+		row, document = self.row_and_form(-100.0)
+		values = self.values_of(document, ("100.00", self.domestic, self.item_templates["0 %"]))
+		values["tax_included"] = False
+		preview, invoice = self.booked(row, values)
+		self.assertEqual(preview["problems"], [])
+		self.assertEqual((invoice.total_taxes_and_charges, invoice.grand_total), (0.0, 100.0))
+
+	def test_without_a_chosen_rate_nothing_is_booked(self):
+		row, document = self.row_and_form(-119.0)
+		values = self.values_of(document, ("119.00", self.domestic, ""))
+		before = self.counts()
+		answer = self.preview(row, [values])
+		self.assertEqual((answer["ok"], answer["reason"]), (False, "item_tax_template_missing"))
+		self.assertIn("Choose the tax rate of line 1", answer["message"])
+		refused = self.as_user(
+			s.ACCOUNTANT,
+			api.capture_post,
+			bank_transaction=row,
+			documents=json.dumps([values]),
+			capture_digest="0" * 64,
+			row_version=self.detail(row)["row_version"],
+		)
+		self.assertEqual(refused["reason"], "item_tax_template_missing")
+		self.assertEqual(self.counts(), before)
+
+	def test_an_item_template_the_company_does_not_offer_is_refused(self):
+		row, document = self.row_and_form(-119.0)
+		values = self.values_of(document, ("119.00", self.domestic, "No such template"))
+		self.assertEqual(self.preview(row, [values])["reason"], "item_tax_template_not_offered")
+
+	def test_item_rates_cannot_be_mixed_with_another_tax_template(self):
+		row, document = self.row_and_form(-238.0)
+		values = self.values_of(
+			document,
+			("119.00", self.domestic, self.item_templates["19 %"]),
+			("119.00", self.vat7, ""),
+		)
+		self.assertEqual(self.preview(row, [values])["reason"], names.ITEM_MODE_ONE_TEMPLATE)
+
+
 PROTECTED = ("Bank Transaction", "Purchase Invoice", "Sales Invoice", "Payment Entry", "Journal Entry")
 
 
@@ -718,5 +923,5 @@ class ProtectedFiles:
 
 
 # Every test of the capture runs again on a site that protects attached files.
-for _case in (OptionsTest, PreviewTest, PostTest, UndoTest, FilesTest, PendingFilesTest):
+for _case in (OptionsTest, PreviewTest, PostTest, UndoTest, FilesTest, PendingFilesTest, ItemRateTest):
 	globals()[f"Protected{_case.__name__}"] = type(f"Protected{_case.__name__}", (ProtectedFiles, _case), {})
