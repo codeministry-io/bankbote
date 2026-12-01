@@ -267,3 +267,19 @@ class ProviderTest(DocumentDataCase):
 		fake.PROVIDER.answers[invoice] = fake.answer()
 		with self.hook(fake.ENTRY):
 			json.dumps(self.detail(row))
+
+
+class CountryNamesTest(DocumentDataCase):
+	def test_a_country_code_becomes_the_name_in_the_language_of_the_person_once(self):
+		row, invoice = self.purchase()
+		attach("Purchase Invoice", invoice, "invoice.xml", samples.cii())
+		with mock.patch.object(frappe, "get_all", wraps=frappe.get_all) as get_all:
+			found = candidate(self.fresh(row), invoice)["data"]
+		countries = [call for call in get_all.call_args_list if call.args and call.args[0] == "Country"]
+		self.assertEqual(len(countries), 1)
+		self.assertEqual(found["seller"]["country"], "DE")
+		self.assertEqual(found["seller"]["country_name"], frappe._("Germany"))
+
+	def test_a_code_the_site_does_not_know_has_no_name(self):
+		self.assertEqual(document_sources.country_names({"ZZ"}), {})
+		self.assertEqual(document_sources.country_names(set()), {})
