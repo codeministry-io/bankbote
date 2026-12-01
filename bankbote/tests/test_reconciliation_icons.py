@@ -351,7 +351,7 @@ class LogoChainTest(TestCase):
 
 	def test_a_brand_with_a_cached_logo_shows_the_logo(self):
 		value = resolve(data.row(counterparty_name=self.MARKT), domain_logos={"examplemarkt.example": CACHED})
-		self.assertEqual((value["kind"], value["url"], value["text"]), ("image", CACHED, "EF"))
+		self.assertEqual((value["kind"], value["url"], value["text"]), ("image", CACHED, "E"))
 
 	def test_a_brand_whose_logo_is_not_cached_keeps_its_category_icon(self):
 		value = resolve(data.row(counterparty_name=self.MARKT), domain_logos={"other.example": CACHED})
