@@ -462,6 +462,10 @@ A document shown beside the booking has two views, which the person switches: it
 
 The sheet shows what the source gives, and leaves out what it does not give: the head (type, number, dates, references, the invoices it refers to), the seller, the buyer and, when there is one, the payee with their identifiers, the lines as a table (position, item, quantity and unit, unit price, VAT, net amount), the allowances and charges, the VAT breakdown per rate beside the totals (net, VAT, gross, prepaid, amount due), the payment (means, reference, terms, due date, early payment discounts, the account to pay to with IBAN in groups of four, BIC and holder, or the mandate, creditor identifier and debited account of a direct debit) and the notes. Amounts are right-aligned in the currency of the document, long item descriptions wrap, and no number or IBAN is cut. A line above the sheet says where the data comes from, and for the data of an e-invoice also where the posted document says something else.
 
+### Words, not codes
+
+The sheet shows the country by its name in the person's language ("Deutschland"), resolved once per request with one query on the site's `Country` documents (a Country is named by its English name and carries its `code` in lower case, `frappe/geo/doctype/country/country.json`; the name is translated like any desk text), with the code as the tooltip. The VAT category is shown by its word only where it is not the standard rate (reverse charge, exempt, intra-community supply, zero rate, not subject …), never for the standard rate; in the VAT breakdown the row says "Standard rate" and no letter. An identifier given as "scheme: value" (`legal_id`, `identifiers`) is shown without its scheme prefix, which stays in the data and is the tooltip; the schemes `0088` (GLN), `0060` (DUNS) and `0204` (Leitweg-ID), whose names need no translation, label the value with that name instead of "Identifier". The endpoint of an electronic address is not shown. Long item descriptions, notes and payment terms show three lines with "Show all"; numbers are never shortened. The head of the sheet names the number and the date of issue beside the type, which for a purchase invoice are the supplier's own invoice number and date, and the totals of a posted document end with the outstanding amount. Switching from the data of an e-invoice to the image opens the file the data was read from.
+
 ### Where the data comes from
 
 | Source | When | Label on the page |
@@ -504,7 +508,7 @@ The detail of a row reads the data of the documents it shows: first its reconcil
 
 ### The structure of the data
 
-The data of a document is one tree of the models below, in the answers of `row` as `data` of every candidate and every voucher (`null` when there is none). Texts are plain texts of at most 2,000 characters. An **amount** is an exact decimal text with two places at least (`"1190.00"`, `"0.125"`), a **decimal** a quantity or rate as an exact text with the places it was given (`"2.500"`, `"19"`), a **date** an ISO text (`"2027-01-15"`), an **iban** an IBAN in groups of four or another account number as it is, an **account** the same for an account that may be either. What a source does not give is `""`, `[]` or `null`, and the page leaves it out. `lines` has at most 1,000 entries, every other list at most 100. The page declares every key in `view_keys.js` and reads it; `views.KEYS` and `views.NESTED` list them, and the contract tests keep the three in step.
+The data of a document is one tree of the models below, in the answers of `row` as `data` of every candidate and every voucher (`null` when there is none). Texts are plain texts of at most 2,000 characters. An **amount** is an exact decimal text with two places at least (`"1190.00"`, `"0.125"`), a **decimal** a quantity or rate as an exact text with the places it was given (`"2.500"`, `"19"`), a **date** an ISO text (`"2027-01-15"`), an **iban** an IBAN in groups of four or another account number as it is, a **country** a two-letter ISO code, an **account** the same for an account that may be either. What a source does not give is `""`, `[]` or `null`, and the page leaves it out. `lines` has at most 1,000 entries, every other list at most 100. The page declares every key in `view_keys.js` and reads it; `views.KEYS` and `views.NESTED` list them, and the contract tests keep the three in step.
 
 **`DocumentData`**
 
@@ -553,7 +557,9 @@ The data of a document is one tree of the models below, in the answers of `row` 
 | `tax_number` | text | yes | the tax registration identifier (BT-32) |
 | `legal_id` | text | yes | the legal registration identifier (BT-30, BT-47), with its scheme as `scheme: value` |
 | `identifiers` | list of text | yes | other identifiers (BT-29, BT-46, BT-60) as `scheme: value` |
-| `address` | list of text | yes | the lines of the address, the last of them the country code |
+| `address` | list of text | yes | the lines of the address, without the country |
+| `country` | country | yes | the ISO 3166 alpha-2 code of the country (two letters, upper case; a provider's lower case is converted) |
+| `country_name` | text | no, Bankbote sets it | the name of the country in the person's language, from the site's `Country` documents by `code`; empty when the site has none |
 | `contact_name` | text | yes | the contact (BT-41, BT-56) |
 | `phone` | text | yes | BT-42, BT-57 |
 | `email` | text | yes | BT-43, BT-58 |
@@ -569,6 +575,7 @@ The data of a document is one tree of the models below, in the answers of `row` 
 | `reason` | text | yes | the reason in words |
 | `reason_code` | text | yes | the reason code |
 | `vat_category` | text | yes | the VAT category code of the document-level adjustment |
+| `vat_category_word` | text | no, Bankbote sets it | the word for the code |
 | `vat_rate` | decimal | yes | its rate |
 
 **`LineData`**
@@ -587,6 +594,7 @@ The data of a document is one tree of the models below, in the answers of `row` 
 | `price_base_quantity` | decimal | yes | the quantity the price is for (BT-149), when it is not one |
 | `line_net` | amount | yes | BT-131 |
 | `vat_category` | text | yes | BT-151 |
+| `vat_category_word` | text | no, Bankbote sets it | the word for the code |
 | `vat_rate` | decimal | yes | BT-152 |
 | `note` | text | yes | BT-127 |
 | `adjustments` | list of AdjustmentData | yes | the allowances and charges of the line (BG-27, BG-28) |

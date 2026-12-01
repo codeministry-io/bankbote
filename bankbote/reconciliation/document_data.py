@@ -104,13 +104,15 @@ TEXTS = tuple(
 )
 
 _ISO_DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
+_COUNTRY = re.compile(r"[A-Za-z]{2}")
 _IBAN = re.compile(r"[A-Z]{2}\d{2}[A-Z0-9]{11,30}")
 
 
 @dataclass(frozen=True)
 class PartyData:
 	"""A party of the document: its names, identifiers (``vat_id``, ``tax_number``, ``legal_id`` and other
-	``identifiers`` as "scheme: value"), its address as lines, the last of them the country, and its contact."""
+	``identifiers`` as "scheme: value"), its address as lines, the ISO code of its ``country``, the ``country_name`` in the person's language
+	and its contact."""
 
 	name: str = field(default="")
 	trade_name: str = field(default="")
@@ -119,6 +121,8 @@ class PartyData:
 	legal_id: str = field(default="")
 	identifiers: list[str] = field(default_factory=list)
 	address: list[str] = field(default_factory=list)
+	country: str = field(default="", metadata={"kind": "country"})
+	country_name: str = field(default="", metadata={"kind": "derived"})
 	contact_name: str = field(default="")
 	phone: str = field(default="")
 	email: str = field(default="")
@@ -135,6 +139,7 @@ class AdjustmentData:
 	reason: str = field(default="")
 	reason_code: str = field(default="")
 	vat_category: str = field(default="")
+	vat_category_word: str = field(default="", metadata={"kind": "derived"})
 	vat_rate: str = field(default="", metadata={"kind": "decimal"})
 
 
@@ -155,6 +160,7 @@ class LineData:
 	price_base_quantity: str = field(default="", metadata={"kind": "decimal"})
 	line_net: str = field(default="", metadata={"kind": "amount"})
 	vat_category: str = field(default="")
+	vat_category_word: str = field(default="", metadata={"kind": "derived"})
 	vat_rate: str = field(default="", metadata={"kind": "decimal"})
 	note: str = field(default="")
 	adjustments: list[AdjustmentData] = field(default_factory=list)
@@ -313,6 +319,10 @@ def is_iban(value: str) -> bool:
 	return bool(_IBAN.fullmatch(normalise_iban(value)))
 
 
+def _adjustment_word(item: AdjustmentData) -> AdjustmentData:
+	return dataclasses.replace(item, vat_category_word=CATEGORY_WORDS.get(item.vat_category, ""))
+
+
 def _words(data: DocumentData) -> DocumentData:
 	"""The words of the codes Bankbote knows, which the page translates."""
 	payment = data.payment
@@ -321,12 +331,48 @@ def _words(data: DocumentData) -> DocumentData:
 	return dataclasses.replace(
 		data,
 		type=TYPE_WORDS.get(data.type_code, ""),
-		lines=[dataclasses.replace(line, unit_word=UNIT_WORDS.get(line.unit, "")) for line in data.lines],
+		lines=[
+			dataclasses.replace(
+				line,
+				unit_word=UNIT_WORDS.get(line.unit, ""),
+				vat_category_word=CATEGORY_WORDS.get(line.vat_category, ""),
+				adjustments=[_adjustment_word(item) for item in line.adjustments],
+			)
+			for line in data.lines
+		],
+		adjustments=[_adjustment_word(item) for item in data.adjustments],
 		vat=[
 			dataclasses.replace(row, category_word=CATEGORY_WORDS.get(row.category, "")) for row in data.vat
 		],
 		payment=payment,
 	)
+
+
+def country(text: str) -> str:
+	"""An ISO 3166 alpha-2 code in upper case, or "" for anything else."""
+	text = text.strip()
+	return text.upper() if _COUNTRY.fullmatch(text) else ""
+
+
+def country_codes(data: Mapping) -> set[str]:
+	"""The country codes the parties of a document name."""
+	return {
+		party["country"]
+		for party in (data.get("seller"), data.get("buyer"), data.get("payee"))
+		if party and party["country"]
+	}
+
+
+def with_country_names(data: dict, names: Mapping[str, str]) -> dict:
+	"""The data with the name of each party's country, as ``names`` gives it by code; a code without a name keeps
+	none. The data given is not changed."""
+	return {
+		**data,
+		**{
+			role: {**data[role], "country_name": names.get(data[role]["country"], "")} if data[role] else None
+			for role in ("seller", "buyer", "payee")
+		},
+	}
 
 
 def finish(data: DocumentData) -> dict:
@@ -388,6 +434,10 @@ def _string(value: object, kind: str, name: str) -> str:
 			return date.fromisoformat(text).isoformat()
 		except ValueError:
 			raise Misfit(name) from None
+	if kind == "country":
+		if not _COUNTRY.fullmatch(text):
+			raise Misfit(name)
+		return text.upper()
 	if kind == "iban":
 		return group_iban(text) if is_iban(text) else text
 	if kind == "account":

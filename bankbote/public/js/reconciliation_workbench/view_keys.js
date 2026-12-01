@@ -119,8 +119,8 @@ export const VIEW_KEYS = {
 		"notes",
 		"differences",
 	],
-	data_party: ["name", "trade_name", "vat_id", "tax_number", "legal_id", "identifiers", "address", "contact_name", "phone", "email"],
-	data_adjustment: ["charge", "amount", "base_amount", "percent", "reason", "reason_code", "vat_category", "vat_rate"],
+	data_party: ["name", "trade_name", "vat_id", "tax_number", "legal_id", "identifiers", "address", "country", "country_name", "contact_name", "phone", "email"],
+	data_adjustment: ["charge", "amount", "base_amount", "percent", "reason", "reason_code", "vat_category", "vat_category_word", "vat_rate"],
 	data_line: [
 		"position",
 		"item",
@@ -134,6 +134,7 @@ export const VIEW_KEYS = {
 		"price_base_quantity",
 		"line_net",
 		"vat_category",
+		"vat_category_word",
 		"vat_rate",
 		"note",
 		"adjustments",

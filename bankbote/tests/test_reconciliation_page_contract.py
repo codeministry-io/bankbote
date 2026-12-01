@@ -388,7 +388,7 @@ class SheetWordsTest(TestCase):
 	def test_a_country_shows_by_its_name_with_the_code_as_a_tooltip(self):
 		sheet = self.sheet()
 		self.assertIn("data_party.country_name", sheet)
-		self.assertIn(':title="data_party.country"', sheet)
+		self.assertIn("Country code {0}", sheet)
 		self.assertEqual({"country", "country_name"} - set(declared("VIEW_KEYS")["data_party"]), set())
 
 	def test_the_standard_category_is_not_shown_and_the_others_by_their_word(self):

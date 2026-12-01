@@ -4,6 +4,9 @@
 			<h5 class="bankbote-sheet-title">
 				{{ title }}
 				<span v-if="document_data.number" class="bankbote-sheet-number">{{ document_data.number }}</span>
+				<span v-if="document_data.issue_date" class="bankbote-sheet-date">
+					{{ __("of {0}", [date_text(document_data.issue_date)]) }}
+				</span>
 			</h5>
 			<dl v-if="head_facts.length" class="bankbote-sheet-meta">
 				<template v-for="entry in head_facts" :key="entry.label">
@@ -26,10 +29,13 @@
 				<p class="bankbote-sheet-name">{{ data_party.name || "–" }}</p>
 				<p v-if="data_party.trade_name" class="bankbote-sheet-line">{{ data_party.trade_name }}</p>
 				<p v-for="(line, index) in data_party.address" :key="index" class="bankbote-sheet-line">{{ line }}</p>
+				<p v-if="data_party.country" class="bankbote-sheet-line" :title="__('Country code {0}', [data_party.country])">
+					{{ data_party.country_name || data_party.country }}
+				</p>
 				<dl class="bankbote-sheet-ids">
 					<template v-for="id in party_ids(data_party)" :key="id.label + id.value">
 						<dt>{{ id.label }}</dt>
-						<dd>{{ id.value }}</dd>
+						<dd :title="id.scheme ? __('Scheme {0}', [id.scheme]) : ''">{{ id.value }}</dd>
 					</template>
 				</dl>
 			</div>
@@ -54,7 +60,9 @@
 							<td class="bankbote-sheet-pos">{{ data_line.position || index + 1 }}</td>
 							<td class="bankbote-sheet-item">
 								<span class="bankbote-sheet-strong">{{ data_line.item || data_line.description || "–" }}</span>
-								<span v-if="data_line.item && data_line.description" class="bankbote-sheet-sub">{{ data_line.description }}</span>
+								<span v-if="data_line.item && data_line.description" class="bankbote-sheet-sub">
+									<ClampedText :value="data_line.description" />
+								</span>
 								<span v-if="data_line.seller_item_id" class="bankbote-sheet-sub">
 									{{ __("Article no. {0}", [data_line.seller_item_id]) }}
 								</span>
@@ -80,7 +88,9 @@
 							</td>
 							<td class="bankbote-sheet-num">
 								<template v-if="data_line.vat_rate">{{ percent(data_line.vat_rate) }}</template>
-								<span v-if="data_line.vat_category" class="bankbote-sheet-unit">{{ data_line.vat_category }}</span>
+								<span v-if="shows_category(data_line.vat_category)" class="bankbote-sheet-unit bankbote-sheet-category">
+									{{ data_line.vat_category_word ? __(data_line.vat_category_word) : data_line.vat_category }}
+								</span>
 							</td>
 							<td class="bankbote-sheet-num bankbote-sheet-strong">{{ money(data_line.line_net, document_data.currency) }}</td>
 						</tr>
@@ -105,7 +115,9 @@
 							<td>{{ adjustment_text(data_adjustment) }}</td>
 							<td class="bankbote-sheet-num">
 								<template v-if="data_adjustment.vat_rate">{{ percent(data_adjustment.vat_rate) }}</template>
-								<span v-if="data_adjustment.vat_category" class="bankbote-sheet-unit">{{ data_adjustment.vat_category }}</span>
+								<span v-if="shows_category(data_adjustment.vat_category)" class="bankbote-sheet-unit bankbote-sheet-category">
+									{{ data_adjustment.vat_category_word ? __(data_adjustment.vat_category_word) : data_adjustment.vat_category }}
+								</span>
 							</td>
 							<td class="bankbote-sheet-num bankbote-sheet-strong">{{ signed(data_adjustment) }}</td>
 						</tr>
@@ -131,7 +143,7 @@
 							<td>
 								<span v-if="data_vat.category_word">{{ __(data_vat.category_word) }}</span>
 								<span v-else-if="data_vat.description">{{ data_vat.description }}</span>
-								<span v-if="data_vat.category" class="bankbote-sheet-unit">{{ data_vat.category }}</span>
+								<span v-if="data_vat.category && !data_vat.category_word" class="bankbote-sheet-unit">{{ data_vat.category }}</span>
 								<span v-if="data_vat.exemption_reason || data_vat.exemption_code" class="bankbote-sheet-sub">
 									{{ [data_vat.exemption_reason, data_vat.exemption_code].filter(Boolean).join(" · ") }}
 								</span>
@@ -156,7 +168,10 @@
 			<dl class="bankbote-sheet-meta">
 				<template v-for="entry in payment_rows" :key="entry.label">
 					<dt>{{ entry.label }}</dt>
-					<dd :class="{ lines: entry.lines }">{{ entry.value }}</dd>
+					<dd>
+						<ClampedText v-if="entry.lines" :value="entry.value" />
+						<template v-else>{{ entry.value }}</template>
+					</dd>
 				</template>
 				<template v-for="(data_discount, index) in discounts" :key="`discount-${index}`">
 					<dt>{{ __("Early payment discount") }}</dt>
@@ -201,7 +216,9 @@
 
 		<section v-if="document_data.notes.length" class="bankbote-sheet-block">
 			<h6 class="bankbote-sheet-label">{{ __("Notes") }}</h6>
-			<p v-for="(note, index) in document_data.notes" :key="index" class="bankbote-sheet-note">{{ note }}</p>
+			<p v-for="(note, index) in document_data.notes" :key="index" class="bankbote-sheet-note">
+				<ClampedText :value="note" />
+			</p>
 		</section>
 	</article>
 </template>
@@ -209,6 +226,8 @@
 <script setup>
 import { computed } from "vue";
 import { date_text, money, percent, quantity_text } from "../format.js";
+import { scheme_word, shows_category, split_scheme } from "../data_view.js";
+import ClampedText from "./ClampedText.vue";
 
 const props = defineProps({ document_data: { type: Object, required: true } });
 
@@ -233,7 +252,6 @@ const head_facts = computed(() => {
 			? `${date_text(document_data.period_start)} – ${date_text(document_data.period_end)}`
 			: date_text(document_data.period_start || document_data.period_end);
 	return facts([
-		{ label: __("Invoice date"), value: date_text(document_data.issue_date) },
 		{ label: __("Posting date"), value: date_text(document_data.posting_date) },
 		{ label: __("Delivery date"), value: date_text(document_data.delivery_date) },
 		{ label: __("Billing period"), value: period },
@@ -255,13 +273,25 @@ const parties = computed(() => {
 	].filter((party) => party.data_party);
 });
 
+// An identifier without its scheme prefix; the scheme is its tooltip, or a word where the code list names one.
+function scheme_of(text) {
+	const { scheme, value } = split_scheme(text);
+	const word = scheme_word(scheme);
+	return { value, scheme, word };
+}
+
+function identity(label, text) {
+	const { value, scheme, word } = scheme_of(text);
+	return { label: word || label, value, scheme };
+}
+
 function party_ids(data_party) {
 	const identifiers = data_party.identifiers;
 	return facts([
 		{ label: __("VAT ID"), value: data_party.vat_id },
 		{ label: __("Tax number"), value: data_party.tax_number },
-		{ label: __("Registration"), value: data_party.legal_id },
-		...identifiers.map((value) => ({ label: __("Identifier"), value })),
+		identity(__("Registration"), data_party.legal_id),
+		...identifiers.map((text) => identity(__("Identifier"), text)),
 		{ label: __("Contact"), value: data_party.contact_name },
 		{ label: __("Phone"), value: data_party.phone },
 		{ label: __("Email"), value: data_party.email },
@@ -270,7 +300,8 @@ function party_ids(data_party) {
 
 // The totals the document gives; the two amounts that matter in bold.
 const totals = computed(() => {
-	const data_totals = props.document_data.totals;
+	const document_data = props.document_data;
+	const data_totals = document_data.totals;
 	if (!data_totals) return [];
 	const shown = (text) => (text ? money(text, currency.value) : "");
 	return facts([
@@ -282,7 +313,11 @@ const totals = computed(() => {
 		{ label: __("Rounding"), value: shown(data_totals.rounding) },
 		{ label: __("Gross amount"), value: shown(data_totals.gross), strong: true },
 		{ label: __("Prepaid"), value: shown(data_totals.prepaid) },
-		{ label: __("Amount due"), value: shown(data_totals.due), strong: true },
+		{
+			label: document_data.source === "posted_document" ? __("Outstanding amount") : __("Amount due"),
+			value: shown(data_totals.due),
+			strong: true,
+		},
 	]);
 });
 
@@ -376,6 +411,12 @@ function discount_text(data_discount) {
 	margin: 0;
 	font-size: var(--text-xl);
 	color: var(--heading-color);
+}
+
+.bankbote-sheet-date {
+	font-size: var(--text-md);
+	font-weight: var(--weight-regular);
+	color: var(--text-color);
 }
 
 .bankbote-sheet-number {
@@ -508,6 +549,14 @@ function discount_text(data_discount) {
 .bankbote-sheet-sub {
 	color: var(--text-muted);
 	font-size: var(--text-xs);
+}
+
+.bankbote-sheet-category {
+	display: block;
+	max-width: 9rem;
+	margin: 0 0 0 auto;
+	white-space: normal;
+	text-align: right;
 }
 
 .bankbote-sheet-unit {
