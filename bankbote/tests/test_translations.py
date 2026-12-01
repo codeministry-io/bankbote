@@ -13,6 +13,7 @@ from unittest import TestCase
 from bankbote import about, bank_transaction_fields, rules
 from bankbote.reconciliation import (
 	allocation,
+	capture_names,
 	discount,
 	document_data,
 	provider_contract,
@@ -32,6 +33,7 @@ SOURCES_WITH_MESSAGES = (
 	APP / "reconciliation" / "api.py",
 	APP / "reconciliation" / "reading.py",
 	APP / "reconciliation" / "posting.py",
+	APP / "reconciliation" / "capture_posting.py",
 )
 SCRIPTS = (APP / "public" / "js", RECONCILIATION)
 # A text the desk translates in a script: __("…") or __('…'), the way Frappe's own extraction finds it.
@@ -122,7 +124,13 @@ class TranslationsTest(TestCase):
 		self.assertEqual(sorted(texts - self.german.keys()), [])
 
 	def test_every_label_and_sentence_template_of_the_reconciliation(self):
-		texts = set(ranking.TEXTS) | set(allocation.TEXTS) | set(discount.TEXTS) | set(views.TEXTS)
+		texts = (
+			set(ranking.TEXTS)
+			| set(allocation.TEXTS)
+			| set(discount.TEXTS)
+			| set(views.TEXTS)
+			| set(capture_names.TEXTS)
+		)
 		self.assertEqual(sorted(texts - self.german.keys()), [])
 
 	def test_every_word_the_server_names_by_code_in_the_data_of_a_document(self):
