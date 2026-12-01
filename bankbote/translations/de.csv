@@ -795,3 +795,4 @@ the supplier,den Lieferanten
 {0} {1} was not found among the documents of {2} that you may change.,"{0} {1} wurde unter den Belegen von {2}, die Sie ändern dürfen, nicht gefunden."
 {file} belongs to this document by its file name only. Check that it is the same invoice.,"{file} gehört nur nach dem Dateinamen zu diesem Beleg. Prüfen Sie, dass es dieselbe Rechnung ist."
 {file} belongs to this document: its text names the invoice number.,{file} gehört zu diesem Beleg: Der Text nennt die Rechnungsnummer.
+"Amounts that include tax can be captured with one tax template for all lines. Use one template, or enter the amounts without tax.",Beträge mit enthaltener Steuer lassen sich mit einer Steuervorlage für alle Zeilen erfassen. Nehmen Sie eine Vorlage oder geben Sie die Beträge ohne Steuer ein.

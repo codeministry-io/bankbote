@@ -263,7 +263,7 @@ def _prepare(values: dict, documents: object) -> tuple[list[capture.Invoice], di
 		for line in invoice.lines:
 			if line.tax_template and line.tax_template not in offered:
 				raise refuse("template_not_offered", TEMPLATE_NOT_OFFERED, line.tax_template, values.company)
-		plans = capture.tax_plan(invoice.lines, rows)
+		plans = capture.tax_plan(invoice.lines, rows, invoice.tax_included)
 		if plans.problem:
 			raise Refused(plans.problem["code"], _sentence_text(plans.problem))
 	return invoices, rows, templates
@@ -273,9 +273,9 @@ def _uom() -> str:
 	return frappe.db.get_single_value("Stock Settings", "stock_uom") or DEFAULT_UOM
 
 
-def _item(invoice: capture.Invoice, line: capture.Line, rates: dict | None, cost_center: str) -> dict:
+def _item(invoice: capture.Invoice, line: capture.Line, cost_center: str) -> dict:
 	title = (line.description or invoice.bill_no)[: capture.MAX_DESCRIPTION]
-	item = {
+	return {
 		"item_name": title,
 		"description": line.description or invoice.bill_no,
 		"qty": 1,
@@ -285,33 +285,38 @@ def _item(invoice: capture.Invoice, line: capture.Line, rates: dict | None, cost
 		"expense_account": line.account,
 		"cost_center": cost_center,
 	}
-	if rates is not None:
-		item["item_tax_rate"] = frappe.as_json({head: float(rate) for head, rate in rates.items()})
-	return item
 
 
 def _tax_rows(invoice: capture.Invoice, plan: capture.TaxPlan, cost_center: str) -> list[dict]:
-	"""The tax rows as each template holds them, merged as the plan says, with the company's cost center where
-	the template names none and, for amounts that include tax, the flag that tells ERPNext so."""
+	"""The tax rows as the templates hold them, with the company's cost center where a template names none. For
+	amounts that include tax the rows carry the flag that tells ERPNext so; when the plan gives fixed amounts,
+	each row is an Actual row of that amount on the tax account of the template."""
 	full = {template: capturing.template_rows_in_full(template) for template in plan.templates}
+	if not plan.actual:
+		rows = list(full[plan.templates[0]]) if plan.templates else []
+		for row in rows:
+			row["cost_center"] = row.get("cost_center") or cost_center
+			if invoice.tax_included and row.get("charge_type") == "On Net Total":
+				row["included_in_print_rate"] = 1
+		return rows
 	rows = []
-	heads = [row["account_head"] for row in plan.rows]
-	if len(plan.templates) == 1:
-		rows = list(full[plan.templates[0]])
-	else:
-		for head in heads:
-			rows.append(
-				next(
-					row
-					for template in plan.templates
-					for row in full[template]
-					if row["account_head"] == head
-				)
-			)
-	for row in rows:
-		row["cost_center"] = row.get("cost_center") or cost_center
-		if invoice.tax_included and row.get("charge_type") == "On Net Total":
-			row["included_in_print_rate"] = 1
+	for fixed in plan.rows:
+		held = next(
+			row
+			for template in plan.templates
+			for row in full[template]
+			if row["account_head"] == fixed["account_head"]
+		)
+		rows.append(
+			{
+				**held,
+				"charge_type": "Actual",
+				"tax_amount": float(fixed["tax_amount"]),
+				"rate": 0,
+				"row_id": None,
+				"cost_center": held.get("cost_center") or cost_center,
+			}
+		)
 	return rows
 
 
@@ -334,10 +339,10 @@ def make_invoice(values: dict, invoice: capture.Invoice, plan: capture.TaxPlan):
 	)
 	if invoice.due_date and invoice.due_date >= invoice.bill_date:
 		doc.due_date = invoice.due_date
-	if len(plan.templates) == 1:
+	if len(plan.templates) == 1 and not plan.actual:
 		doc.taxes_and_charges = plan.templates[0]
-	for line, rates in zip(invoice.lines, plan.item_rates, strict=True):
-		doc.append("items", _item(invoice, line, rates, cost_center))
+	for line in invoice.lines:
+		doc.append("items", _item(invoice, line, cost_center))
 	for row in _tax_rows(invoice, plan, cost_center):
 		doc.append("taxes", row)
 	if frappe.db.exists(
@@ -384,7 +389,10 @@ def _summary(invoice_id: str, doc) -> dict:
 def _create_all(values: dict, documents: object, proposals: Proposals) -> tuple[list, list, reading.Plan]:
 	"""The invoices of all forms created, and the payment of the row against them as the workbench would book it."""
 	invoices, rows, _templates = _prepare(values, documents)
-	docs = [make_invoice(values, invoice, capture.tax_plan(invoice.lines, rows)) for invoice in invoices]
+	docs = [
+		make_invoice(values, invoice, capture.tax_plan(invoice.lines, rows, invoice.tax_included))
+		for invoice in invoices
+	]
 	choice = {"invoices": [{"doctype": PURCHASE_INVOICE, "name": doc.name} for doc in docs]}
 	plan = reading.plan(values, "pay_invoices", choice, proposals)
 	return invoices, docs, plan

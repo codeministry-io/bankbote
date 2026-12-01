@@ -34,6 +34,7 @@ LINE_ACCOUNT_MISSING = "line_account_missing"
 LINE_AMOUNT_INVALID = "line_amount_invalid"
 LINE_AMOUNT_NOT_POSITIVE = "line_amount_not_positive"
 TEMPLATES_NOT_COMBINABLE = "templates_not_combinable"
+TAX_INCLUDED_ONE_TEMPLATE = "tax_included_one_template"
 SUPPLIER_DIFFERS = "supplier_differs"
 FILES_DIFFER = "files_differ"
 XML_UNREADABLE = "xml_unreadable"
@@ -63,6 +64,10 @@ TEMPLATES = {
 	TEMPLATES_NOT_COMBINABLE: (
 		"The tax templates of the lines cannot be combined in one invoice: every tax row of every template "
 		"must be calculated on the net total. Use one template, or open the document in the full form."
+	),
+	TAX_INCLUDED_ONE_TEMPLATE: (
+		"Amounts that include tax can be captured with one tax template for all lines. Use one template, or "
+		"enter the amounts without tax."
 	),
 	SUPPLIER_DIFFERS: (
 		"The e-invoice names {seller}, the bank transaction is matched with {party}. "

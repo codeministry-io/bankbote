@@ -13,7 +13,7 @@ import json
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 
 from bankbote.reconciliation import capture_names as names
 from bankbote.reconciliation import money
@@ -25,6 +25,7 @@ MAX_DESCRIBED = 3
 MAX_DESCRIPTION = 140
 CREDIT_NOTE_CODES = frozenset({"381", "261"})
 ADD = "Add"
+CENT = Decimal("0.01")
 
 INVOICE = "invoice"
 ATTACH_INVOICE = "attach_invoice"
@@ -57,12 +58,13 @@ class Invoice:
 
 @dataclass(frozen=True)
 class TaxPlan:
-	"""The tax rows of an invoice: the templates it uses, and per line the rate of each tax account where the
-	lines do not all take the rows as they are (None for a line that takes them as they are)."""
+	"""The tax rows of an invoice: the templates it uses and the rows. ``actual`` says that the rows are given as
+	fixed amounts (``tax_amount`` on each row, to the cent) because the lines do not all take the rows of one
+	template as they are."""
 
 	templates: tuple[str, ...]
-	item_rates: tuple[dict[str, Decimal] | None, ...]
 	rows: tuple[dict, ...]
+	actual: bool = False
 	problem: dict | None = None
 
 
@@ -341,41 +343,36 @@ def _adds(row: Mapping) -> bool:
 	return (row.get("add_deduct_tax") or ADD) == ADD
 
 
-def tax_plan(lines: Sequence[Line], template_rows: Mapping[str, Sequence[Mapping]]) -> TaxPlan:
-	"""The tax rows of an invoice. With one template the invoice takes its rows as they are, and a line without
-	a template takes none of them. With several templates the rows are those of the templates merged by tax
-	account, and each line takes the rate of its own template for each account; this works only where every row
-	is calculated on the net total."""
+def tax_plan(
+	lines: Sequence[Line], template_rows: Mapping[str, Sequence[Mapping]], tax_included: bool = False
+) -> TaxPlan:
+	"""The tax rows of an invoice. With one template for every line the invoice takes the template's rows as
+	they are. With several templates, or lines that have none, ERPNext cannot give a line its own rates through
+	one template, so the rows become fixed amounts: for each tax account the tax of the lines that use a
+	template that names it, rounded to the cent once per account. That works only for net amounts, and only where
+	every row is calculated on the net total."""
 	used = tuple(dict.fromkeys(line.tax_template for line in lines if line.tax_template))
 	if not used:
-		return TaxPlan((), (None,) * len(lines), ())
-	if len(used) == 1:
-		rows = tuple(dict(row) for row in template_rows[used[0]])
-		nothing = {row["account_head"]: money.ZERO for row in rows}
-		return TaxPlan(used, tuple(None if line.tax_template else nothing for line in lines), rows)
+		return TaxPlan((), ())
+	if len(used) == 1 and all(line.tax_template for line in lines):
+		return TaxPlan(used, tuple(dict(row) for row in template_rows[used[0]]))
+	if tax_included:
+		return TaxPlan(used, (), problem=sentence(names.TAX_INCLUDED_ONE_TEMPLATE))
 	if any(
 		row.get("charge_type") != ON_NET_TOTAL or not _adds(row)
 		for name in used
 		for row in template_rows[name]
 	):
-		return TaxPlan(used, (), (), sentence(names.TEMPLATES_NOT_COMBINABLE))
-	merged: dict[str, dict] = {}
-	for name in used:
-		for row in template_rows[name]:
-			merged.setdefault(row["account_head"], dict(row))
-	rates = []
+		return TaxPlan(used, (), problem=sentence(names.TEMPLATES_NOT_COMBINABLE))
+	amounts: dict[str, list] = {}
 	for line in lines:
-		own = template_rows[line.tax_template] if line.tax_template else ()
-		rates.append(
-			{
-				head: sum(
-					(_decimal(row.get("rate")) or money.ZERO for row in own if row["account_head"] == head),
-					money.ZERO,
-				)
-				for head in merged
-			}
-		)
-	return TaxPlan(used, tuple(rates), tuple(merged.values()))
+		for row in template_rows[line.tax_template] if line.tax_template else ():
+			entry = amounts.setdefault(row["account_head"], [dict(row), money.ZERO])
+			entry[1] += line.amount * (_decimal(row.get("rate")) or money.ZERO) / 100
+	rows = tuple(
+		{**row, "tax_amount": total.quantize(CENT, rounding=ROUND_HALF_UP)} for row, total in amounts.values()
+	)
+	return TaxPlan(used, rows, actual=True)
 
 
 # ---------------------------------------------------------------------------------------------------------------
