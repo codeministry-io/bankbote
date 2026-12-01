@@ -47,6 +47,12 @@ export function money(text, currency) {
 	return format_currency(Number(text), currency, decimals);
 }
 
+// A quantity as the document gives it, with its decimal places: "2.500" stays "2.500".
+export function quantity_text(text) {
+	if (text === null || text === undefined || text === "") return "";
+	return format_number(Number(text), null, places(text));
+}
+
 export function percent(text) {
 	return `${format_number(Number(text), null, places(text))} %`;
 }

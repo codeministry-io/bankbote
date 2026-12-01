@@ -30,6 +30,7 @@ function keys() {
 		{ shortcuts: ["z"], typed: ["z"], description: __("Put on hold (with a note)"), run: (page) => page.action("hold") },
 		{ shortcuts: ["u"], typed: ["u"], description: __("Undo (with a reason)"), run: (page) => page.action("undo") },
 		{ shortcuts: ["v"], typed: ["v"], description: __("Show the document large beside the facts of the row, or return"), run: (page) => page.document() },
+		{ shortcuts: ["m"], typed: ["m"], description: __("Show the document as its data or as its image"), run: (page) => page.view() },
 		{ shortcuts: ["i"], typed: ["i"], description: __("Show or hide the checks of a proposal"), run: (page) => page.checks() },
 		{ shortcuts: ["f"], typed: ["f"], description: __("Next file of the document"), run: (page) => page.next_file() },
 		{ shortcuts: ["/"], typed: ["/"], description: __("Search"), run: (page) => page.search() },

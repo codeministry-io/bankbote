@@ -69,6 +69,9 @@
 						</a>
 						{{ money(voucher.amount, row.currency) }}
 						<span v-if="voucher.created_here" class="bankbote-muted">{{ __("created here") }}</span>
+						<span v-if="voucher.data && voucher.data.source === 'e_invoice'" class="bankbote-chip">
+							{{ __("E-invoice") }}
+						</span>
 						<button
 							v-if="voucher.attachments.length"
 							type="button"

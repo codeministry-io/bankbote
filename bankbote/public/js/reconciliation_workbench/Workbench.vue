@@ -158,6 +158,9 @@ const actions = {
 		if (!store.detail) return false;
 		return store.toggle_document_focus();
 	},
+	view() {
+		return store.toggle_document_view();
+	},
 	checks() {
 		if (!store.proposal) return false;
 		store.proposal_checks_open = !store.proposal_checks_open;

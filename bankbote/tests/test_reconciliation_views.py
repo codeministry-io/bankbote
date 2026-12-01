@@ -50,6 +50,18 @@ class KeysTest(TestCase):
 				"attachment",
 				"discount",
 				"discount_part",
+				"document_data",
+				"data_party",
+				"data_adjustment",
+				"data_line",
+				"data_vat",
+				"data_totals",
+				"data_account",
+				"data_debit",
+				"data_discount",
+				"data_payment",
+				"data_preceding",
+				"data_difference",
 			},
 		)
 		self.assertEqual(views.KEYS["fact"], ("known", "value"))
@@ -1324,6 +1336,61 @@ class AttachmentsTest(TestCase):
 			duplicate=False,
 		)
 		self.assertEqual(without["candidates"][0]["attachments"][0]["kind"], "print")
+
+
+class DocumentDataViewTest(TestCase):
+	"""The data of a document sits on each candidate and each voucher, beside its attachments."""
+
+	DATA: ClassVar[dict] = {"source": "e_invoice", "number": "R-1"}
+
+	def detail(self, **extra):
+		ranked = ranking.candidates(
+			data.row(), invoices=[data.sales_invoice()], vouchers=[], parties=data.PARTIES, settings=SETTINGS
+		)
+		return views.detail_view(
+			data.row(unallocated=100.0),
+			account=data.GIRO,
+			ranked=ranked,
+			notes=(),
+			settings=SETTINGS,
+			proposal=False,
+			duplicate=False,
+			vouchers=[("Payment Entry", "ACC-PAY-1", 1090.0, False)],
+			**extra,
+		)
+
+	def test_the_keys(self):
+		self.assertEqual(views.KEYS["candidate"][-2:], ("attachments", "data"))
+		self.assertEqual(views.KEYS["voucher"][-2:], ("attachments", "data"))
+		self.assertEqual(views.NESTED["document_data"]["seller"], "data_party")
+		self.assertEqual(views.NESTED["document_data"]["lines"], "data_line")
+		self.assertEqual(views.NESTED["document_data"]["totals"], "data_totals")
+		self.assertEqual(views.NESTED["document_data"]["differences"], "data_difference")
+		self.assertEqual(views.NESTED["data_payment"]["credit_transfers"], "data_account")
+		self.assertEqual(views.NESTED["data_payment"]["direct_debit"], "data_debit")
+
+	def test_a_document_has_the_data_that_was_read_for_it(self):
+		value = self.detail(
+			data={
+				("Sales Invoice", "RE-2027-0003"): self.DATA,
+				("Payment Entry", "ACC-PAY-1"): {"source": "provider"},
+			}
+		)
+		self.assertEqual(value["candidates"][0]["data"], self.DATA)
+		self.assertEqual(value["vouchers"][0]["data"], {"source": "provider"})
+
+	def test_a_document_without_data_has_none(self):
+		for value in (self.detail(), self.detail(data={})):
+			self.assertIsNone(value["candidates"][0]["data"])
+			self.assertIsNone(value["vouchers"][0]["data"])
+		keys_of("detail", self.detail(), self)
+
+	def test_the_data_of_a_whole_document_has_exactly_the_documented_keys(self):
+		from bankbote.reconciliation import einvoice
+		from bankbote.tests import einvoice_samples
+
+		read = einvoice.read(einvoice_samples.cii(debit=True)).data
+		keys_of("document_data", read, self)
 
 
 class NameWordsViewTest(TestCase):
