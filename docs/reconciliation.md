@@ -98,7 +98,7 @@ The keys work when no input field has the focus, only on this page, and act on t
 | `i` | show or hide the checks of a proposal of a rule |
 | `/` | search |
 | `?` | the table of shortcuts |
-| `Esc` | close the form in the preview pane, or go back from the transaction to the list |
+| `Esc` | close the capture form or the form in the preview pane, or go back from the transaction to the list |
 
 The counter account has `c`, not the `k` of the German *Gegenkonto*, because `k` moves up in the list.
 
@@ -834,6 +834,88 @@ An answer, as the contract test checks it:
 
 The e-invoice reader is tested with invented invoices in both syntaxes, a credit note, a direct debit and the same in a PDF, and the invented invoices validate against the schemas of the standard; no real invoice of a supplier was read, so profiles of the hybrid formats that fill other fields than these are not known to show them all. The posted document is read with the field names of ERPNext 16 as its DocTypes define them; the queries and the files run in the tests with a site (`test_reconciliation_document_data_site.py`), which need a bench and run in the CI's site. How the sheet looks in a browser has been looked at only with the stubbed desk of the harness (`bankbote.tests.workbench_samples`), not in a real desk.
 
+## Capturing a document at the bank transaction
+
+A bank transaction that is paid without a document, or whose party has none, is worked on by dropping the document on it: the file is stored at the bank transaction as an ERPNext File, a form opens beside the document with everything filled in that is known without a model, and one confirmation creates and submits the purchase invoice with the original attached, books the payment against it and reconciles the row. Nothing is created before that confirmation, and nothing needs a model: the values come from the row, from an e-invoice among the files, and from the last invoice of the supplier. The setting, the DocTypes and the fields are the ones of the rest of the workbench; the capture adds none.
+
+### What a person does
+
+1. **Drop** one or several files on a row of the list or on the open transaction, or press **Add Document…** (the button is for the keyboard and for touch). The row opens, the files are uploaded to it as private files of Frappe, and the server takes them as documents to capture. A drop elsewhere on the page is ignored, so the browser does not leave the page for the file.
+2. The **form** opens in the place of the preview, beside the document: the file as the page shows any attached document, and, when the files carry an e-invoice, its data as the sheet. Every value says where it came from, in a line below it: *From the bank transaction*, *From the e-invoice*, *Like the last invoice of this supplier*, or *Typed in* once the person changes it; a value nobody knows is empty and has no line.
+3. The page asks the server what would be booked as soon as the form is complete and again a moment after each change. The **preview** shows the invoice as ERPNext computes it (net, tax per account, total) and the payment against it with its checks, exactly as for any other posting.
+4. **Post Invoice and Reconcile** creates the invoice, attaches the original to it and books the payment, in one step.
+
+A person who has the whole picture needs two actions for a supplier who has an earlier invoice and no e-invoice (drop, confirm; the invoice number and the date are typed), two for an e-invoice from a known supplier (drop, confirm; nothing is typed), and about five for a new supplier without an e-invoice (drop, choose the supplier, the expense account and the tax template, confirm; the number and date are typed). The first invoice of a supplier needs one more choice, the expense account; the account chosen for one line fills the other lines that have none.
+
+### What the form is filled with
+
+| Value | Source |
+|---|---|
+| Amount | the open amount of the row, as the one line with tax included; with an e-invoice, a line per rate of its VAT breakdown with its net amount, and the document's total as the figure the invoice must reach |
+| Supplier | the party ERPNext matched to the row, else the one supplier whose bank account carries the counterparty's IBAN, else the one supplier named like the counterparty; with an e-invoice and no such supplier, the one whose VAT id is the seller's, else the one named like the seller. Never a guess among several. When the row and the e-invoice name different suppliers, the row's is used and the form says so |
+| Invoice number, invoice date, due date | the e-invoice |
+| Expense account, cost center, tax template | the last submitted purchase invoice of the supplier; for an e-invoice line, the tax template of that invoice when its rate is the line's, else the only enabled template of the company with that rate |
+
+Each value of the form is `{"value", "origin"}`. The origins are `row`, `e_invoice`, `last_invoice` and `typed`; the form carries the origin as a text and shows one without a label as it is, so an app that pre-captures can add origins of its own, with the values it fills and a word for each, without a change to the form.
+
+### Several files in one drop
+
+The files that come together are a bundle, read by the app's own e-invoice reader (`einvoice.py`), the XML alone included.
+
+| What arrives | What it is |
+|---|---|
+| A PDF with an e-invoice embedded | one document: the XML is the data, the PDF the view |
+| A PDF and a separate XML of the same invoice | one document: the XML is the data and the original, the PDF the view; both are attached. The PDF is paired with the XML when its text names the invoice number, or, for a PDF without text, when the file names agree and no other pairing is possible; the form says which. A PDF that names two invoices, or two PDFs that name one, are not paired, and each says so |
+| An XML alone | one document whose data is the XML |
+| A PDF or an image without an e-invoice | one document, captured by hand |
+| An XML that is no readable e-invoice | never hidden: it is attached to the PDF it came with, when there is exactly one, and named with its reason; the PDF is captured by hand. Without a PDF it is a document of its own, with the reason |
+| The same invoice as a PDF with the XML inside and as a separate XML | one document |
+| Several invoices | one document, and one tab of the form, for each |
+
+A PDF that holds several invoices cannot be told apart without reading it; it is captured as one document, and the person opens it in the full form.
+
+Several documents on one row are confirmed together: their invoices are created and **one** payment is booked against all of them, as for invoices chosen together in the candidates, and the rest of the amount stays unallocated in the preview.
+
+### When the amount is not the amount of the row
+
+A document that totals less or more than the open amount of the row is not refused. The preview names the difference in a sentence (the invoices total X less than the bank transaction: X stays unallocated on the payment; or X more: a partial payment, X stays outstanding on the invoices), and the page asks for an explicit decision, **This is right: go on with this difference**. The person's other ways out are to remove the document (a wrong document) or to confirm it for this row and let the invoice, with its outstanding rest, be a candidate of the next row (a document for several rows). The server posts only when the difference it computes is the one the person accepted, as the signed amount shown.
+
+### Refusals, always with a sentence
+
+| When | What happens |
+|---|---|
+| The same file (by content) is already attached to an invoice or voucher the person may read | the file is deleted again and the sentence names that document |
+| The supplier's invoice number is already booked for that supplier | refused `supplier_invoice_exists`, naming the invoice; the document can be attached to it |
+| The e-invoice is in another currency than the company's, or is a credit note | the form says so and offers **Open in the Full Form**; the file stays at the bank transaction until it is attached to the invoice |
+| The person may not create and submit purchase invoices | the file is deleted again with the sentence |
+| The total ERPNext computes is not the one the document states | the preview names both; nothing is booked |
+| The tax templates of several lines cannot be combined (a row that is not calculated on the net total) | refused with the sentence; use one template or the full form |
+
+### Money in, and rows booked without an invoice
+
+For **money in**, the workbench does not create a sales invoice. The document is attached to an existing sales invoice, chosen among the candidates or by its name (**Attach to Invoice**); afterwards the invoice is chosen and the payment shown in the preview, as for any candidate. For a row that is **booked without an invoice**, such as a fee, an account or a transfer, and for rows already reconciled, the document is attached as evidence to the voucher that books the row (**Attach to Voucher**). A document can also be attached to an existing purchase invoice, from the form.
+
+### Removing a document, and undoing
+
+A file dropped by mistake is removed with **Remove Document** before anything is confirmed: the file is deleted and nothing was created. The form keeps its state only in the browser; a file left at a row stays there and the row says "1 document to capture" until the form is opened and confirmed, or the file removed. Every file attached to the bank transaction counts as a waiting document.
+
+After confirming, the existing **Undo** cancels the payment and offers to cancel the invoice the capture made as well (the invoices whose remark is the capture's and that the payment pays); the original stays attached to the cancelled invoice.
+
+### The server
+
+| Method | What it does |
+|---|---|
+| `GET capture_options(bank_transaction)` | the documents waiting at the row, each with its files and their parts, its attachments and e-invoice data as the document pane takes them, its notes, and for money out the form, pre-filled; `mode` is `invoice`, `attach_invoice` or `voucher`; `can_create` says whether the person may create and submit purchase invoices |
+| `POST drop_file(bank_transaction, files)` | takes the files the page uploaded to the row; a file that cannot be captured is deleted again, each with `{file_name, reason, message}` under `refused` |
+| `POST remove_file(bank_transaction, files)` | deletes files that wait at the row |
+| `POST capture_preview(bank_transaction, documents)` | creates the invoices for real, reads what ERPNext made of them, builds the payment against them and rolls everything back; answers the invoices, the payment preview, the `difference`, the `problems` and the `capture_digest`. A `POST` because it writes inside its savepoint |
+| `POST capture_post(bank_transaction, documents, capture_digest, row_version, accept_difference)` | in one savepoint: creates and submits the invoices, refuses `preview_changed` when the digest differs from the one shown, refuses `difference_not_accepted`, moves the files to their invoices and books the payment with the workbench's own path (`posting.book`: built, submitted, reconciled, read back, recorded with the provider of rule proposals) |
+| `POST attach_document(bank_transaction, files, doctype, name)` | attaches the files to a sales invoice, a purchase invoice, a payment entry or a journal entry of the company that the person may change |
+
+The kinds of booking are named `capture_invoice` and `attach_document` in the answers. The form's values for a document are `supplier`, `bill_no`, `bill_date`, `due_date`, `cost_center`, `tax_included`, `expected_gross`, `files` and `lines` (`description`, `account`, `amount`, `tax_template`); the invoice is dated on the day of the document, its remark is `Captured in the Reconciliation Workbench from bank transaction <row>` (in the person's language), and every amount is an exact decimal. Several tax templates are merged by tax account and each line takes the rate of its own template through ERPNext's own item tax rate, so a document with 19 % and 7 % is one invoice with the right tax on each account; amounts with tax included are given to ERPNext as such (the tax rows are marked as included in the rate).
+
+The rules are in `capture.py`, `capture_bundle.py` and `capture_names.py`, which import no Frappe and are covered to 100 %; `capture_reading.py` reads the site and `capture_posting.py` writes. Every name of the capture, the booking kinds, the labels of the origins and every sentence the server gives, is in `capture_names.py`, and the words of the page are in `capture_names.js`.
+
 ## What the workbench books and how
 
 Every write is a `POST` to `bankbote.reconciliation.api`, runs as the person who is logged in and starts with `check_access("write", company)`: a person who has only the role `Bankbote` is refused everywhere. Beyond that, the rights of the voucher's DocType apply to the person, because the voucher is inserted, submitted and cancelled as the person (create, submit and cancel on Payment Entry or Journal Entry, cancel on Bank Transaction to settle a duplicate). A permission Frappe or ERPNext refuses is an exception (403); every other refusal is a normal answer `{"ok": false, "reason": "<code>", "message": "<translated sentence>"}`. Posting is `bankbote/reconciliation/posting.py`.
@@ -891,7 +973,7 @@ Every answer of `post`, `post_many` and `undo` carries `transit_changed`: true w
 
 ### Undo
 
-`GET undo_options(bank_transaction, voucher_doctype, voucher_name)` → `{"ok": true, "modes", "reversal_date", "created_here"}`; `POST undo(bank_transaction, voucher_doctype, voucher_name, mode, reason)` → `{"ok": true, "row", "reversal_date"}`.
+`GET undo_options(bank_transaction, voucher_doctype, voucher_name)` → `{"ok": true, "modes", "reversal_date", "created_here", "invoices"}`; `POST undo(bank_transaction, voucher_doctype, voucher_name, mode, reason, cancel_invoices)` → `{"ok": true, "row", "reversal_date"}`. `invoices` are the purchase invoices a [capture](#capturing-a-document-at-the-bank-transaction) made that the payment pays and the person may cancel; with `cancel_invoices` they are cancelled after the payment, in the same savepoint, with the same reason.
 
 - **Created here** means: the voucher names the row as its reference and its remark begins with the workbench's remark in English or in a language the app translates. ERPNext's reconciliation type of the link ("Voucher Created" or "Matched") is never relied on, because another app may store every link as "Matched".
 - A voucher created here offers only `cancel`: it is cancelled explicitly with `Document.cancel()`, and ERPNext removes it from the row when it is cancelled (`accounts_controller.py:2301`).
@@ -917,6 +999,7 @@ Every answer of `post`, `post_many` and `undo` carries `transit_changed`: true w
 | Page `reconciliation-workbench` | `bankbote/bankbote_reconciliation/page/reconciliation_workbench/`; it loads the bundle with `frappe.require` |
 | Rule proposals | `provider_contract.py` without a Frappe import (which provider, the shapes of interface 1, `shown`), `providers.py` (the hook, the calls, `after_post`, `proposal_lookup`) and `provider_api.py` (the methods of the page), see [Rule proposals](#rule-proposals) |
 | Logic | the Python package `bankbote/reconciliation/`: `settings.py` (the rules, the discount accounts and their proposal), `discount.py` (the early payment discount) and `header.py` (the header, with the IBAN grouping of `facts.py`), `icons.py` and `brands.py` (the icon of a row, a party and an account, and the brand aliases) and the matching modules without a Frappe import and covered to 100% by the tests without a bench; `reading.py` reads the site (the icons' lookups in `icon_reading.py`), `posting.py` books; `api.py` with `check_access` and the methods of the page |
+| Capture of a document | `capture.py`, `capture_bundle.py`, `capture_names.py` (no Frappe), `capture_reading.py` and `capture_posting.py`; in the page `CaptureForm.vue`, `DropTarget.vue`, `form_rules.js`, `capture_drop.js` and `capture_names.js`, see [Capturing a document](#capturing-a-document-at-the-bank-transaction) |
 | Vue components | `bankbote/public/js/reconciliation_workbench/`: `reconciliation_workbench.bundle.js` mounts `Workbench.vue`; the header, the list (`RowList.vue`), the detail (`RowDetail.vue` with `RowFacts.vue`, `RowActions.vue` and `ProposalView.vue`) and the preview (`VoucherPreview.vue` with `ActionForm.vue`) are components of their own that read one store (`store.js`), which alone calls the server. `DeskControl.vue` puts the desk's own controls into a component, `keyboard.js` binds the keys as page shortcuts of the desk, `BrandIcon.vue` draws an icon reference (the rules in `icon_view.js`), `bulk.js` holds bulk confirm, `format.js` the formatting of sentences, amounts and dates, and `view_keys.js` every key the page reads from what the server sends |
 
 The components are Vue 3 single-file components that Frappe's own build compiles into an app bundle, as it does for its form and workflow builders: `bench build --app bankbote` writes `sites/assets/bankbote/dist/js/reconciliation_workbench.bundle.<hash>.js` with the styles of the components in front. Vue comes with Frappe; the app has no `package.json` and adds no dependency. After updating the app, `bench build --app bankbote` (which `bench update` runs) brings the new bundle; `bench migrate` alone does not.
@@ -945,6 +1028,9 @@ The module adds no field to an ERPNext document, no hook on ERPNext documents, n
 | Rule proposals in a site: no provider, interface 1, an older and a newer interface, two providers, `describe` failing, a call failing or answering without its shape, refusals passed on, a failed write rolled back, `record_manual` rolling the booking back, `record_undo` with the reason, only when the provider offers it and rolling the undo back, several invoices paid sent as the list of their indexes, calls of 200 names, the service user refused | `test_reconciliation_providers.py` with a fake provider (`reconciliation_fake_provider.py`) registered under the hook through `patch_hooks` |
 | The early payment discount in a site: the six worked examples read, shown, booked and read back with their General Ledger lines, invoices fully paid; the payment schedule settled by terms; after the period; after a credit note; a discount on the whole invoice; the same voucher whatever "Book tax loss on early payment discount" says; a discount account changed after the preview; undo restoring invoice and schedule; a discount as an amount on a line without tax; cash accounting; reverse charge on an ordinary expense account; the reason of a candidate; the cost of the details | `test_reconciliation_discount_site.py` |
 | Every kind of voucher with date, reference, remark (also in German), lines and allocations; capping and unallocated credit; partial payment; an invoice with a discount term but no discount account paid without a discount; transfer legs on their own dates; a partly reconciled row; every refusal; two people on one row; ERPNext's own guard; a voucher other than the preview rolled back; the hook after posting; the rights of the voucher's DocType; `post_many`; undo by cancelling and unlinking, with an immutable ledger, in a closed period, with a link stored as "Matched"; the vouchers of a row; drafts, holds and duplicates | `test_reconciliation_posting.py` in a site |
+| Capture: the pre-fill of the form from the row, from an invented e-invoice in both syntaxes and from the last invoice, with the origin of every value; tax plans for one and several templates; the difference and its acceptance; the digest; the pairing of files in every bundle form | `test_reconciliation_capture.py` and `test_reconciliation_capture_bundle.py` without a bench (covered to 100 %) |
+| Capture in a site: the options for each bundle form, a preview that creates nothing, the invoice with its original and its payment booked in one step, the refusals, a difference that needs the decision, two documents on one row, removing a file, attaching, undoing with the invoice | `test_reconciliation_capture_site.py` |
+| Capture on the page: what an edit does to a value and its origin, what the form must hold, what is sent, when the person may confirm, what a drag of files carries | `test_reconciliation_capture_form.py` (the rules run with Node) |
 | Every key the page reads is a key of its view model in `views.KEYS`, is declared in `view_keys.js` and is read; the page calls only whitelisted methods | `test_reconciliation_page_contract.py` without a bench |
 | The keys of the page, and that they leave the desk's shortcuts free | `test_reconciliation_files.py` without a bench |
 | Icons: the shape of the reference, the chain of a row, of a candidate and of an account (with and without a cached logo), the categories and their desk icons, the business transaction codes, the names of authorities, the files of the site as the only images, the brand normaliser and matcher (with invented brands), the merchant behind a payment service | `test_reconciliation_icons.py`, `test_reconciliation_brands.py`, `test_reconciliation_header.py` without a bench (`icons.py`, `brands.py`, covered to 100%) |

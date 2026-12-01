@@ -705,3 +705,93 @@ Logo Provider Key,Schlüssel des Logo-Anbieters
 "{0} logos are cached on this site, {1} domains have none. The job last ran: {2}.","Auf dieser Site sind {0} Logos gespeichert, für {1} Domains gibt es keines. Der Job lief zuletzt: {2}."
 not yet,noch nie
 Logos from an outside service,Logos von einem externen Dienst
+1 document to capture,1 Beleg zu erfassen
+{count} documents to capture,{count} Belege zu erfassen
+"A document can be attached to a sales or purchase invoice, a payment entry or a journal entry.","Ein Beleg kann an eine Ausgangs- oder Eingangsrechnung, eine Zahlung oder eine Buchung angehängt werden."
+A document has at most {limit} lines.,Ein Beleg hat höchstens {limit} Zeilen.
+A file belongs to one document only.,Eine Datei gehört zu nur einem Beleg.
+Add Document…,Beleg hinzufügen…
+Add a document to capture.,Fügen Sie einen Beleg zum Erfassen hinzu.
+Add a line,Zeile hinzufügen
+Add at least one line.,Fügen Sie mindestens eine Zeile hinzu.
+At most {0} documents can be captured at once.,Es können höchstens {0} Belege auf einmal erfasst werden.
+Attach to,Anhängen an
+Attach to Invoice,An Rechnung anhängen
+Attach to Voucher,An Buchung anhängen
+Attached to {0}.,An {0} angehängt.
+Cancel the invoice made with the document as well: {0},Die mit dem Beleg angelegte Rechnung ebenfalls stornieren: {0}
+Capture Purchase Invoice,Eingangsrechnung erfassen
+Capture a document,Beleg erfassen
+Captured in the Reconciliation Workbench from bank transaction {bank_transaction},Im Bankabgleich aus der Banktransaktion {bank_transaction} erfasst
+Choose files,Dateien wählen
+Choose the expense account of line {position}.,Wählen Sie das Aufwandskonto von Zeile {position}.
+Choose the files to attach.,Wählen Sie die Dateien zum Anhängen.
+Choose the supplier.,Wählen Sie den Lieferanten.
+Cost Center,Kostenstelle
+Data and view,Daten und Ansicht
+Documents,Belege
+Drop a document here,Beleg hier ablegen
+Due Date,Fälligkeitsdatum
+Enter the date of the invoice.,Geben Sie das Datum der Rechnung ein.
+Enter the invoice number of the supplier.,Geben Sie die Rechnungsnummer des Lieferanten ein.
+Expense account,Aufwandskonto
+From the bank transaction,Aus der Banktransaktion
+From the e-invoice,Aus der E-Rechnung
+It is not clear which file belongs to {file}. It is captured on its own.,"Es ist nicht klar, welche Datei zu {file} gehört. Sie wird für sich erfasst."
+Like the last invoice of this supplier,Wie die letzte Rechnung dieses Lieferanten
+Nothing to attach it to has been found. Choose a document below.,Es wurde nichts zum Anhängen gefunden. Wählen Sie unten einen Beleg.
+Open in the Full Form,Im vollen Formular öffnen
+Open it in the full form; the file stays at the bank transaction until you attach it to the invoice.,"Öffnen Sie sie im vollen Formular; die Datei bleibt an der Banktransaktion, bis Sie sie an die Rechnung anhängen."
+Payment Entry,Zahlung
+Please check the highlighted fields.,Bitte prüfen Sie die markierten Felder.
+Post Invoice and Reconcile,Rechnung buchen und abgleichen
+Purchase Invoice,Eingangsrechnung
+Remove Document,Beleg entfernen
+Remove the line,Zeile entfernen
+Remove {0}? The file is deleted from the bank transaction.,{0} entfernen? Die Datei wird von der Banktransaktion gelöscht.
+Still missing: {0},Es fehlt noch: {0}
+Supplier Invoice Date,Rechnungsdatum des Lieferanten
+Supplier Invoice No,Rechnungsnummer des Lieferanten
+Tax template,Steuervorlage
+The XML file {file} is not a readable e-invoice ({reason}). The document is captured by hand; both files are attached to it.,Die XML-Datei {file} ist keine lesbare E-Rechnung ({reason}). Der Beleg wird von Hand erfasst; beide Dateien werden an ihn angehängt.
+The amount of line {position} is not a number.,Der Betrag von Zeile {position} ist keine Zahl.
+The amount of line {position} must be more than 0.,Der Betrag von Zeile {position} muss größer als 0 sein.
+The amounts include tax,Die Beträge enthalten die Steuer
+The date of the invoice is not a date.,Das Datum der Rechnung ist kein Datum.
+The document becomes the evidence of the voucher that books this bank transaction.,"Der Beleg wird zum Nachweis der Buchung, die diese Banktransaktion bucht."
+The document becomes the original of the invoice this payment settles. The payment is previewed afterwards.,"Der Beleg wird zum Original der Rechnung, die diese Zahlung begleicht. Danach wird die Zahlung als Vorschau gezeigt."
+The document is a credit note. The workbench captures only invoices.,Der Beleg ist eine Gutschrift. Der Bankabgleich erfasst nur Rechnungen.
+"The document is in {currency}, the company books in {company_currency}. The workbench captures only invoices in the currency of the company.","Der Beleg lautet auf {currency}, die Firma bucht in {company_currency}. Der Bankabgleich erfasst nur Rechnungen in der Währung der Firma."
+The document totals,Der Beleg summiert sich auf
+The due date is not a date.,Das Fälligkeitsdatum ist kein Datum.
+"The e-invoice names {seller}, the bank transaction is matched with {party}. The supplier of the bank transaction is used.","Die E-Rechnung nennt {seller}, die Banktransaktion ist {party} zugeordnet. Es gilt der Lieferant der Banktransaktion."
+The file could not be uploaded.,Die Datei konnte nicht hochgeladen werden.
+The files of this document differ in the date or in the gross amount of the invoice. The first file was used.,Die Dateien dieses Belegs weichen im Datum oder im Bruttobetrag der Rechnung voneinander ab. Es gilt die erste Datei.
+The form is not complete: {0},Das Formular ist nicht vollständig: {0}
+The invoice number {0} of supplier {1} is already booked in {2}. Attach the document to it instead.,Die Rechnungsnummer {0} des Lieferanten {1} ist schon in {2} gebucht. Hängen Sie den Beleg stattdessen daran an.
+"The invoice would total {total}, but the document says {expected}. Check the tax template and the amounts.","Die Rechnung ergäbe {total}, der Beleg nennt aber {expected}. Prüfen Sie die Steuervorlage und die Beträge."
+"The invoices total differently from the bank transaction, and the difference was not accepted. {0}","Die Rechnungen summieren sich anders als die Banktransaktion, und der Unterschied wurde nicht bestätigt. {0}"
+"The invoices total {amount} less than the bank transaction. If you go on, {amount} stays unallocated on the payment.","Die Rechnungen ergeben {amount} weniger als die Banktransaktion. Wenn Sie fortfahren, bleiben {amount} auf der Zahlung nicht zugeordnet."
+"The invoices total {amount} more than the bank transaction. If you go on, this is a partial payment and {amount} stays outstanding on the invoices.","Die Rechnungen ergeben {amount} mehr als die Banktransaktion. Wenn Sie fortfahren, ist das eine Teilzahlung, und {amount} bleiben auf den Rechnungen offen."
+The tax template {0} is not an enabled template of {1}.,Die Steuervorlage {0} ist keine aktive Vorlage von {1}.
+"The tax templates of the lines cannot be combined in one invoice: every tax row of every template must be calculated on the net total. Use one template, or open the document in the full form.",Die Steuervorlagen der Zeilen lassen sich nicht in einer Rechnung verbinden: Jede Steuerzeile jeder Vorlage muss auf die Nettosumme gerechnet werden. Nehmen Sie eine Vorlage oder öffnen Sie den Beleg im vollen Formular.
+This is right: go on with this difference,Das stimmt: mit diesem Unterschied fortfahren
+Typed in,Von Hand eingegeben
+Uploading…,Wird hochgeladen…
+View,Ansicht
+XML that could not be read,"XML, das nicht gelesen werden konnte"
+"You may not create and submit purchase invoices, so a document cannot be captured as one. Attach it to an existing invoice or voucher, or ask an Accounts Manager.","Sie dürfen keine Eingangsrechnungen anlegen und buchen, daher kann ein Beleg nicht als solche erfasst werden. Hängen Sie ihn an eine vorhandene Rechnung oder Buchung an oder fragen Sie einen Accounts Manager."
+You may not create and submit purchase invoices. Attach the document to an existing invoice instead.,Sie dürfen keine Eingangsrechnungen anlegen und buchen. Hängen Sie den Beleg stattdessen an eine vorhandene Rechnung an.
+a line,eine Zeile
+a valid due date,ein gültiges Fälligkeitsdatum
+the amount of line {0},den Betrag von Zeile {0}
+the date of the invoice,das Datum der Rechnung
+the expense account of line {0},das Aufwandskonto von Zeile {0}
+the invoice number of the supplier,die Rechnungsnummer des Lieferanten
+the supplier,den Lieferanten
+{0} The invoice was not created.,{0} Die Rechnung wurde nicht angelegt.
+{0} is not a document waiting at bank transaction {1}. Reload it.,"{0} ist kein Beleg, der an der Banktransaktion {1} wartet. Laden Sie sie neu."
+{0} was not added: the same file is already attached to {1} {2}.,{0} wurde nicht hinzugefügt: Dieselbe Datei hängt schon an {1} {2}.
+{0} {1} was not found among the documents of {2} that you may change.,"{0} {1} wurde unter den Belegen von {2}, die Sie ändern dürfen, nicht gefunden."
+{file} belongs to this document by its file name only. Check that it is the same invoice.,"{file} gehört nur nach dem Dateinamen zu diesem Beleg. Prüfen Sie, dass es dieselbe Rechnung ist."
+{file} belongs to this document: its text names the invoice number.,{file} gehört zu diesem Beleg: Der Text nennt die Rechnungsnummer.
