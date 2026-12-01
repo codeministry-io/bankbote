@@ -79,6 +79,7 @@ testpaths = [
     "bankbote/tests/test_reconciliation_boundary.py",
     "bankbote/tests/test_reconciliation_settings_rules.py",
     "bankbote/tests/test_reconciliation_header.py",
+    "bankbote/tests/test_reconciliation_copy_and_links.py",
     "bankbote/tests/test_reconciliation_files.py",
     "bankbote/tests/test_reconciliation_provider_contract.py",
     "bankbote/tests/test_reconciliation_document_data.py",
