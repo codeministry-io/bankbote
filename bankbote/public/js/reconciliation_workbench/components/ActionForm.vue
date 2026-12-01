@@ -27,7 +27,7 @@
 				<p v-else class="bankbote-line">{{ MODE_LABELS[options.modes[0]] }}</p>
 				<label v-if="options.modes.includes('cancel') && options.invoices.length && mode !== 'unlink'" class="bankbote-line">
 					<input v-model="cancel_invoices" type="checkbox" />
-					{{ __("Cancel the invoice made with the document as well: {0}", [options.invoices.map((invoice) => invoice.name).join(", ")]) }}
+					{{ __("Cancel the invoice made with the document as well: {0}. The document stays attached to the cancelled invoice; drop it again to capture it anew.", [options.invoices.map((invoice) => invoice.name).join(", ")]) }}
 				</label>
 				<p v-if="options.modes.includes('cancel')" class="bankbote-line">
 					<span class="bankbote-muted">{{ __("Reversal date") }}</span>

@@ -15,23 +15,78 @@ MAX_FILES = 20
 TEMPLATE = "Purchase Taxes and Charges Template"
 TEMPLATE_ROW = "Purchase Taxes and Charges"
 NO_CONTENT = "no_content"
-FILE_FIELDS = ("name", "file_name", "file_url", "file_size", "content_hash")
+FILE_FIELDS = ("name", "file_name", "file_url", "file_size", "content_hash", "attached_to_name", "creation")
+FOLDER_ROOT = "Home/Bankbote Capture"
+
+
+def folder_of(bank_transaction: str) -> str:
+	"""The folder of ERPNext's File in which the documents wait that were dropped on a bank transaction."""
+	return f"{FOLDER_ROOT}/{bank_transaction}"
+
+
+def ensure_folder(bank_transaction: str) -> str:
+	"""The folder of a bank transaction, made with its parent when it is not there; the name the page uploads
+	into. A folder is no document of the books, so it is made for the person without their rights on File."""
+	parent = "Home"
+	for title in (FOLDER_ROOT.rsplit("/", 1)[1], bank_transaction):
+		name = f"{parent}/{title}"
+		if not frappe.db.exists("File", name):
+			frappe.get_doc({"doctype": "File", "file_name": title, "is_folder": 1, "folder": parent}).insert(
+				ignore_permissions=True
+			)
+		parent = name
+	return parent
+
+
+def _captured_elsewhere(file: dict) -> bool:
+	"""Whether a file of the same content is attached to an invoice or voucher already: a file left at the bank
+	transaction by an earlier version, which ERPNext will not let the workbench delete, is then done with."""
+	return bool(
+		file.content_hash
+		and frappe.db.exists(
+			"File",
+			{
+				"content_hash": file.content_hash,
+				"name": ["!=", file.name],
+				"attached_to_doctype": ["in", sorted(views.DOCUMENTS)],
+			},
+		)
+	)
 
 
 def pending_files(bank_transaction: str) -> list[dict]:
-	"""The files attached to the row, oldest first: the documents that wait to be captured. A file leaves this
-	list when it is attached to an invoice or a voucher."""
-	return frappe.get_all(
+	"""The documents that wait to be captured at the row, oldest first. A file dropped on the row is an
+	unattached private File of the person who dropped it, in the folder of the bank transaction (folder_of): it
+	hangs on no submitted document, so ERPNext can move and delete it at any time even where the DocType
+	protects its attached files. A file an earlier version attached to the bank transaction itself waits too,
+	until a file of the same content is attached to an invoice or voucher. A file leaves this list when it is
+	attached to an invoice or a voucher."""
+	own = frappe.get_all(
 		"File",
 		filters={
-			"attached_to_doctype": BANK_TRANSACTION,
-			"attached_to_name": bank_transaction,
+			"folder": folder_of(bank_transaction),
+			"owner": frappe.session.user,
 			"is_folder": 0,
+			"attached_to_name": ["is", "not set"],
 		},
 		fields=list(FILE_FIELDS),
-		order_by="creation asc, name asc",
 		limit_page_length=MAX_FILES,
 	)
+	legacy = [
+		file
+		for file in frappe.get_all(
+			"File",
+			filters={
+				"attached_to_doctype": BANK_TRANSACTION,
+				"attached_to_name": bank_transaction,
+				"is_folder": 0,
+			},
+			fields=list(FILE_FIELDS),
+			limit_page_length=MAX_FILES,
+		)
+		if not _captured_elsewhere(file)
+	]
+	return sorted(own + legacy, key=lambda file: (file.creation, file.name))[:MAX_FILES]
 
 
 def read_items(files: list[dict]) -> list[bundle.Item]:

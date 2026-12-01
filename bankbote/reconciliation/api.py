@@ -208,6 +208,12 @@ def capture_options(bank_transaction: str) -> dict:
 
 
 @frappe.whitelist(methods=["POST"])
+def prepare_drop(bank_transaction: str) -> dict:
+	"""The folder the page uploads the dropped files into: private files that hang on no document."""
+	return capture_posting.prepare(_row(bank_transaction, "write"))
+
+
+@frappe.whitelist(methods=["POST"])
 def drop_file(bank_transaction: str, files: str | list) -> dict:
 	"""Take the files the page uploaded to the row as documents to capture; a file that cannot be captured is
 	deleted again with the sentence that says why."""

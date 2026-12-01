@@ -8,6 +8,9 @@ the same invoices in the savepoint of the posting, builds the payment again, ref
 the files from the row to their invoices and books the payment with the workbench's own path (posting.book), so
 that an invoice, its payment and the reconciliation are made together or not at all."""
 
+from collections.abc import Sequence
+from contextlib import suppress
+
 import frappe
 from frappe import _
 from frappe.utils import getdate
@@ -50,6 +53,11 @@ NOT_ATTACHABLE = (
 )
 TARGET_NOT_FOUND = "{0} {1} was not found among the documents of {2} that you may change."
 NO_FILES = "Choose the files to attach."
+FILE_PROTECTED = (
+	"{0} was dropped by an earlier version and hangs on the bank transaction, whose DocType protects its attached "
+	"files, so it cannot be removed here. Capture it, or ask a person who may change the property Protect "
+	"Attached Files."
+)
 MESSAGES = (
 	NOT_WAITING,
 	NO_RIGHT_TO_CREATE,
@@ -65,6 +73,7 @@ MESSAGES = (
 	NOT_ATTACHABLE,
 	TARGET_NOT_FOUND,
 	NO_FILES,
+	FILE_PROTECTED,
 )
 
 
@@ -140,7 +149,14 @@ def _waiting(bank_transaction: str, wanted: object) -> list[dict]:
 
 
 def _delete(file: dict) -> None:
-	frappe.delete_doc("File", file.name)
+	"""Delete a waiting file. Only a file an earlier version attached to the submitted bank transaction can be
+	refused: ERPNext protects the attached files of such a document where its DocType says so, and the
+	protection is never worked around."""
+	try:
+		frappe.delete_doc("File", file.name)
+	except frappe.ValidationError:
+		frappe.clear_last_message()
+		raise refuse("file_protected", FILE_PROTECTED, file.file_name) from None
 
 
 def _drop(values: dict, files: object) -> dict:
@@ -165,6 +181,13 @@ def _drop(values: dict, files: object) -> dict:
 	return {**state(values), "refused": refused}
 
 
+def prepare(values: dict) -> dict:
+	"""The folder of ERPNext's File the page uploads the dropped files into, made when it is not there."""
+	return posting._guarded(
+		"bankbote_prepare", lambda: {"ok": True, "folder": capturing.ensure_folder(values.name)}
+	)
+
+
 def drop(values: dict, files: object) -> dict:
 	"""Take the files the page uploaded to the row. A file that cannot be captured is deleted again with the
 	sentence that says why, never silently; the rest stay and are captured."""
@@ -183,10 +206,21 @@ def remove(values: dict, files: object) -> dict:
 
 
 def _move(files: list[dict], doctype: str, name: str) -> None:
+	"""Attach waiting files to a document, a draft invoice before it is submitted or an existing submitted
+	document. An unattached file moves: ERPNext checks the protection of the document a file leaves, not of the
+	one it comes to. A file an earlier version attached to the bank transaction gets a copy attached to the
+	document, the way ERPNext attaches a file to a second document; the original is deleted where ERPNext
+	allows it and stays where the site protects it, which the pending list tolerates."""
 	for file in files:
 		document = frappe.get_doc("File", file.name)
+		if file.attached_to_name:
+			document.create_attachment_copy(doctype, name)
+			with suppress(Refused):
+				_delete(file)
+			continue
 		document.attached_to_doctype = doctype
 		document.attached_to_name = name
+		document.folder = frappe.db.get_value("File", {"is_attachments_folder": 1})
 		document.save()
 
 
@@ -320,7 +354,7 @@ def _tax_rows(invoice: capture.Invoice, plan: capture.TaxPlan, cost_center: str)
 	return rows
 
 
-def make_invoice(values: dict, invoice: capture.Invoice, plan: capture.TaxPlan):
+def make_invoice(values: dict, invoice: capture.Invoice, plan: capture.TaxPlan, files: Sequence[dict] = ()):
 	"""The purchase invoice the form asks for, inserted and submitted as the person: dated on the day of the
 	document, with the workbench's remark, and with the tax rows of its templates."""
 	company = values.company
@@ -358,6 +392,9 @@ def make_invoice(values: dict, invoice: capture.Invoice, plan: capture.TaxPlan):
 			capturing.invoice_of_supplier(invoice.supplier, invoice.bill_no) or _(PURCHASE_INVOICE),
 		)
 	doc.insert()
+	# The files go onto the draft: ERPNext lets a file of a draft move and refuses it once the document is
+	# submitted, where its DocType protects attached files.
+	_move(list(files), PURCHASE_INVOICE, doc.name)
 	doc.submit()
 	return doc
 
@@ -388,11 +425,18 @@ def _summary(invoice_id: str, doc) -> dict:
 	}
 
 
-def _create_all(values: dict, documents: object, proposals: Proposals) -> tuple[list, list, reading.Plan]:
+def _create_all(
+	values: dict, documents: object, proposals: Proposals, waiting: dict | None = None
+) -> tuple[list, list, reading.Plan]:
 	"""The invoices of all forms created, and the payment of the row against them as the workbench would book it."""
 	invoices, rows, _templates = _prepare(values, documents)
 	docs = [
-		make_invoice(values, invoice, capture.tax_plan(invoice.lines, rows, invoice.tax_included))
+		make_invoice(
+			values,
+			invoice,
+			capture.tax_plan(invoice.lines, rows, invoice.tax_included),
+			[waiting[file] for file in invoice.files] if waiting else (),
+		)
 		for invoice in invoices
 	]
 	choice = {"invoices": [{"doctype": PURCHASE_INVOICE, "name": doc.name} for doc in docs]}
@@ -464,7 +508,8 @@ def _post(
 ):
 	values = posting.lock(name)
 	posting._check_version(values, row_version)
-	invoices, docs, plan = _create_all(values, documents, proposals)
+	waiting = {file.name: file for file in capturing.pending_files(name)}
+	invoices, docs, plan = _create_all(values, documents, proposals, waiting)
 	problems = _problems(invoices, docs)
 	if problems:
 		raise Refused(
@@ -475,9 +520,6 @@ def _post(
 	gap = capture.difference(money.total(doc.outstanding_amount for doc in docs), plan.row.unallocated)
 	if not capture.accepts(gap, accept):
 		raise refuse("difference_not_accepted", DIFFERENCE_NOT_ACCEPTED, _sentence_text(gap["sentence"]))
-	waiting = {file.name: file for file in capturing.pending_files(name)}
-	for invoice, doc in zip(invoices, docs, strict=True):
-		_move([waiting[file] for file in invoice.files], PURCHASE_INVOICE, doc.name)
 	choice = {"invoices": [{"doctype": PURCHASE_INVOICE, "name": doc.name} for doc in docs]}
 	voucher = posting.book(values, plan, "pay_invoices", choice, proposals)
 	return {"voucher": voucher, "invoices": [doc.name for doc in docs]}

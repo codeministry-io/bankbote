@@ -9,6 +9,7 @@ from frappe.permissions import update_permission_property
 
 from bankbote.reconciliation import api
 from bankbote.reconciliation import capture_names as names
+from bankbote.reconciliation import capture_reading as capturing
 from bankbote.tests import einvoice_samples as samples
 from bankbote.tests import helpers
 from bankbote.tests import reconciliation_data as data
@@ -60,7 +61,30 @@ class CaptureCase(ReadingCase):
 		cls.vat7 = _template(cls.site, "Bankbote VAT 7", seven, 7)
 		frappe.db.commit()  # nosemgrep: frappe-manual-commit -- the master data the tests share
 
+	protected = False
+
 	def add_file(self, row: str, file_name: str, content: bytes) -> str:
+		"""A file as the page uploads it: private, in the folder of the bank transaction, attached to no document,
+		owned by the person who drops it."""
+		folder = capturing.ensure_folder(row)
+		frappe.set_user(s.ACCOUNTANT)
+		try:
+			file = frappe.get_doc(
+				{
+					"doctype": "File",
+					"file_name": file_name,
+					"folder": folder,
+					"is_private": 1,
+					"content": content,
+				}
+			)
+			file.insert(ignore_permissions=True)
+		finally:
+			frappe.set_user("Administrator")
+		return file.name
+
+	def add_legacy_file(self, row: str, file_name: str, content: bytes) -> str:
+		"""A file as an earlier version stored it: attached to the submitted bank transaction itself."""
 		file = frappe.get_doc(
 			{
 				"doctype": "File",
@@ -73,6 +97,9 @@ class CaptureCase(ReadingCase):
 		)
 		file.insert(ignore_permissions=True)
 		return file.name
+
+	def hangs_on(self, file: str) -> tuple:
+		return tuple(frappe.db.get_value("File", file, ["attached_to_doctype", "attached_to_name"]))
 
 	def supplier_row(self, amount: float = -1178.0, **fields) -> str:
 		return s.bank_row(
@@ -370,7 +397,7 @@ class PostTest(CaptureCase):
 		answer = self.capture(row, documents, preview, capture_digest="0" * 64)
 		self.assertEqual((answer["ok"], answer["reason"]), (False, "preview_changed"))
 		self.assertEqual(self.counts(), before)
-		self.assertEqual(frappe.db.get_value("File", file, "attached_to_doctype"), "Bank Transaction")
+		self.assertEqual(self.hangs_on(file), (None, None))
 
 	def test_a_row_that_changed_since_it_was_shown_is_refused(self):
 		row, _file, documents, preview = self.prepared()
@@ -582,4 +609,114 @@ class FilesTest(CaptureCase):
 			s.ACCOUNTANT, api.attach_document, row, json.dumps([file]), "Sales Invoice", "ACC-SINV-0000"
 		)
 		self.assertEqual(missing["reason"], "target_not_found")
-		self.assertEqual(frappe.db.get_value("File", file, "attached_to_doctype"), "Bank Transaction")
+		self.assertEqual(self.hangs_on(file), (None, None))
+
+
+class PendingFilesTest(CaptureCase):
+	def test_a_dropped_file_hangs_on_no_document_and_waits_in_the_folder_of_the_row(self):
+		row = self.supplier_row()
+		folder = self.as_user(s.ACCOUNTANT, api.prepare_drop, row)["folder"]
+		self.assertEqual(folder, f"Home/Bankbote Capture/{row}")
+		self.assertEqual(self.as_user(s.ACCOUNTANT, api.prepare_drop, row)["folder"], folder)
+		file = self.add_file(row, "invoice.pdf", helpers.make_pdf())
+		self.assertEqual(
+			(self.hangs_on(file), frappe.db.get_value("File", file, "folder")), ((None, None), folder)
+		)
+		self.assertEqual(self.options(row)["pending"]["template"], "1 document to capture")
+
+	def test_only_the_person_who_dropped_a_file_sees_it_wait(self):
+		row = self.supplier_row()
+		self.add_file(row, "invoice.pdf", helpers.make_pdf())
+		self.assertEqual(self.options(row, user=s.ACCOUNTANT_HERE_ONLY)["documents"], [])
+
+	def test_a_file_an_earlier_version_attached_to_the_bank_transaction_still_waits_and_is_captured(self):
+		frappe.db.set_value("Supplier", s.SUPPLIER, "tax_id", SELLER_VAT)
+		row = self.supplier_row()
+		self.add_legacy_file(row, "invoice.xml", xml_on())
+		(document,) = self.options(row)["documents"]
+		documents = [self.complete(document)]
+		preview = self.preview(row, documents)
+		self.assertTrue(preview["ok"], preview)
+		answer = self.capture(row, documents, preview)
+		self.assertTrue(answer["ok"], answer)
+		(invoice,) = answer["invoices"]
+		copies = frappe.get_all(
+			"File",
+			filters={"attached_to_doctype": "Purchase Invoice", "attached_to_name": invoice},
+			pluck="file_name",
+		)
+		self.assertEqual(copies, ["invoice.xml"])
+		self.assertEqual(self.options(row)["documents"], [])
+
+	def test_a_legacy_file_is_removed_where_the_site_allows_it_and_refused_with_a_sentence_where_it_protects(
+		self,
+	):
+		row = self.supplier_row()
+		file = self.add_legacy_file(row, "wrong.pdf", helpers.make_pdf())
+		answer = self.as_user(s.ACCOUNTANT, api.remove_file, row, json.dumps([file]))
+		if self.protected:
+			self.assertEqual((answer["ok"], answer["reason"]), (False, "file_protected"))
+			self.assertTrue(frappe.db.exists("File", file))
+		else:
+			self.assertEqual(answer["documents"], [])
+			self.assertFalse(frappe.db.exists("File", file))
+
+	def test_the_original_of_a_cancelled_capture_stays_on_the_cancelled_invoice(self):
+		frappe.db.set_value("Supplier", s.SUPPLIER, "tax_id", SELLER_VAT)
+		row = self.supplier_row()
+		file = self.add_file(row, "invoice.xml", xml_on())
+		(document,) = self.options(row)["documents"]
+		documents = [self.complete(document)]
+		answer = self.capture(row, documents, self.preview(row, documents))
+		self.assertTrue(answer["ok"], answer)
+		entry = answer["voucher"]["name"]
+		done = self.as_user(
+			s.ACCOUNTANT, api.undo, row, "Payment Entry", entry, "cancel", "Wrong", cancel_invoices=1
+		)
+		self.assertTrue(done["ok"], done)
+		self.assertEqual(self.hangs_on(file), ("Purchase Invoice", answer["invoices"][0]))
+		self.assertEqual(self.options(row)["documents"], [])
+
+
+PROTECTED = ("Bank Transaction", "Purchase Invoice", "Sales Invoice", "Payment Entry", "Journal Entry")
+
+
+class ProtectedFiles:
+	"""The site as a site that keeps its accounting evidence unchangeable runs: Protect Attached Files on the
+	DocTypes the capture touches, set as a Property Setter and rolled back with the test."""
+
+	protected = True
+
+	def setUp(self):
+		super().setUp()
+		for doctype in PROTECTED:
+			frappe.make_property_setter(
+				{
+					"doctype": doctype,
+					"doctype_or_field": "DocType",
+					"property": "protect_attached_files",
+					"value": 1,
+					"property_type": "Check",
+				}
+			)
+			frappe.clear_cache(doctype=doctype)
+
+	def tearDown(self):
+		super().tearDown()
+		for doctype in PROTECTED:
+			frappe.clear_cache(doctype=doctype)
+
+	def test_the_site_protects_what_it_says(self):
+		for doctype in PROTECTED:
+			self.assertTrue(frappe.get_meta(doctype).protect_attached_files, doctype)
+
+	def test_a_file_on_a_submitted_bank_transaction_is_really_refused_by_erpnext(self):
+		row = self.supplier_row()
+		file = self.add_legacy_file(row, "stuck.pdf", helpers.make_pdf())
+		with self.assertRaises(frappe.ValidationError):
+			frappe.delete_doc("File", file)
+
+
+# Every test of the capture runs again on a site that protects attached files.
+for _case in (OptionsTest, PreviewTest, PostTest, UndoTest, FilesTest, PendingFilesTest):
+	globals()[f"Protected{_case.__name__}"] = type(f"Protected{_case.__name__}", (ProtectedFiles, _case), {})

@@ -139,15 +139,15 @@ function remember_layout(values) {
 	return true;
 }
 
-// A file of the person goes to Frappe's own upload as a private file attached to the bank transaction; the
-// server then takes it as a document to capture.
-async function upload_file(file, name) {
+// A file of the person goes to Frappe's own upload as a private file in the folder of the bank transaction,
+// attached to no document, so it can be moved and deleted whatever the site protects; the server then takes it
+// as a document to capture.
+async function upload_file(file, folder) {
 	const body = new FormData();
 	body.append("file", file, file.name);
 	body.append("file_name", file.name);
 	body.append("is_private", "1");
-	body.append("doctype", "Bank Transaction");
-	body.append("docname", name);
+	body.append("folder", folder);
 	const response = await fetch("/api/method/upload_file", {
 		method: "POST",
 		headers: { Accept: "application/json", "X-Frappe-CSRF-Token": frappe.csrf_token },
@@ -1023,8 +1023,10 @@ const store = reactive({
 		this.capture_state = "uploading";
 		this.refusal = null;
 		try {
+			const prepared = await this.call_write("prepare_drop", { bank_transaction: name });
+			if (!prepared) return;
 			const uploaded = [];
-			for (const file of files) uploaded.push(await upload_file(file, name));
+			for (const file of files) uploaded.push(await upload_file(file, prepared.folder));
 			const answer = await this.call_write("drop_file", { bank_transaction: name, files: JSON.stringify(uploaded) });
 			if (answer && this.selected === name) {
 				for (const refused of answer.refused) {

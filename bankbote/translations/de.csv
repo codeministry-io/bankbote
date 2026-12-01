@@ -731,7 +731,7 @@ Attach to,Anhängen an
 Attach to Invoice,An Rechnung anhängen
 Attach to Voucher,An Buchung anhängen
 Attached to {0}.,An {0} angehängt.
-Cancel the invoice made with the document as well: {0},Die mit dem Beleg angelegte Rechnung ebenfalls stornieren: {0}
+"Cancel the invoice made with the document as well: {0}. The document stays attached to the cancelled invoice; drop it again to capture it anew.","Die mit dem Beleg angelegte Rechnung ebenfalls stornieren: {0}. Der Beleg bleibt an der stornierten Rechnung; legen Sie ihn erneut ab, um ihn neu zu erfassen."
 Capture Purchase Invoice,Eingangsrechnung erfassen
 Capture a document,Beleg erfassen
 Captured in the Reconciliation Workbench from bank transaction {bank_transaction},Im Bankabgleich aus der Banktransaktion {bank_transaction} erfasst
@@ -808,3 +808,4 @@ the supplier,den Lieferanten
 {file} belongs to this document by its file name only. Check that it is the same invoice.,"{file} gehört nur nach dem Dateinamen zu diesem Beleg. Prüfen Sie, dass es dieselbe Rechnung ist."
 {file} belongs to this document: its text names the invoice number.,{file} gehört zu diesem Beleg: Der Text nennt die Rechnungsnummer.
 "Amounts that include tax can be captured with one tax template for all lines. Use one template, or enter the amounts without tax.",Beträge mit enthaltener Steuer lassen sich mit einer Steuervorlage für alle Zeilen erfassen. Nehmen Sie eine Vorlage oder geben Sie die Beträge ohne Steuer ein.
+"{0} was dropped by an earlier version and hangs on the bank transaction, whose DocType protects its attached files, so it cannot be removed here. Capture it, or ask a person who may change the property Protect Attached Files.","{0} wurde von einer früheren Version abgelegt und hängt an der Banktransaktion, deren DocType ihre angehängten Dateien schützt; sie kann hier nicht entfernt werden. Erfassen Sie sie oder bitten Sie eine Person, die die Eigenschaft Protect Attached Files ändern darf."
