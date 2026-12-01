@@ -156,13 +156,13 @@ class IconTest(TestCase):
 		self.assertEqual((found["B - Other"]["kind"], found["B - Other"]["name"]), ("icon", icons.BANK_ICON))
 		self.assertEqual((found["C"]["kind"], found["C"]["text"]), ("initials", "K"))
 
-	def test_the_cached_logo_of_a_bank_comes_after_the_file_of_the_operator(self):
+	def test_the_cached_logo_of_an_account_s_bank_comes_after_the_file_of_the_operator(self):
 		found = header.build(
 			[{"company": NORTH}],
 			self.accounts(),
 			can_set_up=False,
 			bank_images={"Testbank": "/files/testbank.png"},
-			bank_logos={"Testbank": "/private/files/a.png", "Other": "/private/files/b.png"},
+			bank_logos={"A - Testbank": "/private/files/a.png", "B - Other": "/private/files/b.png"},
 		)
 		icons_by_account = {a["name"]: a["icon"] for a in found["companies"][0]["bank_accounts"]}
 		self.assertEqual(icons_by_account["A - Testbank"]["url"], "/files/testbank.png")

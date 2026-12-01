@@ -1,6 +1,8 @@
 // The account fields offer only what the server accepts (bankbote/reconciliation/settings.py).
 const PROPOSE =
 	"bankbote.bankbote_reconciliation.doctype.reconciliation_settings.reconciliation_settings.propose_discount_accounts";
+const LOGO_STATUS =
+	"bankbote.bankbote_reconciliation.doctype.reconciliation_settings.reconciliation_settings.logo_status";
 const TAX_ACCOUNT = "Tax Account";
 const RECEIVED = "Received from suppliers";
 // The kinds of account the server refuses as transit account (NOT_A_TRANSIT_ACCOUNT in settings.py).
@@ -85,6 +87,13 @@ frappe.ui.form.on("Reconciliation Settings", {
 		button?.attr("title", __("Propose discount accounts"));
 		button?.attr("aria-label", __("Propose discount accounts"));
 		describe_filters(frm);
+		show_logo_status(frm);
+	},
+
+	logo_provider(frm) {
+		if (!frm.doc.logo_provider) {
+			frm.set_value("logo_provider_key", null);
+		}
 	},
 
 	company(frm) {
@@ -126,6 +135,30 @@ frappe.ui.form.on("Reconciliation Discount Account", {
 		}
 	},
 });
+
+// The note about the logo cache is read when the form opens; it costs two small queries.
+function show_logo_status(frm) {
+	frm.dashboard.clear_headline();
+	if (frm.is_new() || !frm.doc.logo_provider) return;
+	const company = frm.doc.company;
+	frappe.call({
+		method: LOGO_STATUS,
+		args: { company },
+		callback: (r) => {
+			const status = r.message;
+			const when = status.last_run ? frappe.datetime.str_to_user(status.last_run) : __("not yet");
+			frm.dashboard.set_headline(
+				frappe.utils.escape_html(
+					__("{0} logos are cached on this site, {1} domains have none. The job last ran: {2}.", [
+						status.cached,
+						status.missed,
+						when,
+					])
+				)
+			);
+		},
+	});
+}
 
 function describe_filters(frm) {
 	const company = frm.doc.company || __("the company");

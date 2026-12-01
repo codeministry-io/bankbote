@@ -98,6 +98,7 @@ def check_the_site_without_the_app():
 	assert not frappe.db.exists("Custom HTML Block", "Über Bankbote")
 	assert not frappe.db.exists("Dock Item", {"link_type": "Sidebar", "link_to": "Bankbote"})
 	assert not frappe.db.exists("Dock", {"app": "bankbote"})
+	assert not frappe.db.exists("Scheduled Job Type", {"method": ["like", "bankbote.%"]})
 	assert not frappe.db.exists("Module Def", WORKBENCH_MODULE)
 	assert not frappe.db.exists("Page", WORKBENCH_PAGE)
 	assert not frappe.db.exists("DocType", WORKBENCH_SETTINGS)

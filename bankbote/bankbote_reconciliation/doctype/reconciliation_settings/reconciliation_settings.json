@@ -10,6 +10,8 @@
   "company",
   "column_break_company",
   "enabled",
+  "logo_provider",
+  "logo_provider_key",
   "section_accounts",
   "transit_account",
   "column_break_accounts",
@@ -49,6 +51,21 @@
    "default": "1",
    "in_list_view": 1,
    "description": "When ticked, the Reconciliation Workbench offers this company. Untick it to hide the company there without losing these settings."
+  },
+  {
+   "fieldname": "logo_provider",
+   "fieldtype": "Select",
+   "label": "Logo Provider",
+   "options": "\nLogo.dev",
+   "description": "Empty by default: the workbench then makes no request to any outside service. Choose Logo.dev to show the logos of well-known brands, and of the customers, suppliers and banks that have a website, next to bank transactions. Only a domain such as example.com is sent to Logo.dev, never a name, account number, amount or description; a background job on the server sends it, never a page that a person opens. The logos are stored as private files of this site, attached to these settings. Logos remain the property of their owners. The terms of Logo.dev apply to you as the operator: on its free plan they require a visible link to Logo.dev on a commercial project, and keeping to them is your responsibility."
+  },
+  {
+   "fieldname": "logo_provider_key",
+   "fieldtype": "Password",
+   "label": "Logo Provider Key",
+   "mandatory_depends_on": "eval:doc.logo_provider",
+   "depends_on": "eval:doc.logo_provider",
+   "description": "The secret key of your Logo.dev account, which starts with sk_. It is stored encrypted, used only by the background job on the server and never sent to a browser or written to a log. A publishable key (pk_) does not work here."
   },
   {
    "fieldname": "section_accounts",

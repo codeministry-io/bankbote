@@ -21,7 +21,7 @@ def build(
 	"""``settings`` are the enabled Reconciliation Settings the person may read, ``bank_accounts`` the company
 	bank accounts the person may read, each with the name of its ``bank`` if it has one; ``can_set_up`` tells
 	the page whether to offer creating settings. ``bank_images`` holds the image file attached to a bank, by the
-	bank's name and ``bank_logos`` the logo cached for a bank's website; the icon of an account is that image, else
+	bank's name and ``bank_logos`` the logo cached for the website of the bank of an account, by the account's name; the icon of an account is that image, else
 	that logo, else the generic bank icon, else its initials."""
 	accounts: dict[str, list[dict]] = {row["company"]: [] for row in settings}
 	for account in bank_accounts:
@@ -37,7 +37,7 @@ def build(
 						label,
 						has_bank=bool(bank),
 						image_url=(bank_images or {}).get(bank or "", ""),
-						logo_url=(bank_logos or {}).get(bank or "", ""),
+						logo_url=(bank_logos or {}).get(account["name"], ""),
 					),
 				}
 			)

@@ -18,6 +18,7 @@ PURE = (
 	"settings",
 	"header",
 	"icons",
+	"logos",
 	"brands",
 	"provider_contract",
 	"document_data",

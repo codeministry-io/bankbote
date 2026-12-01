@@ -8,7 +8,7 @@ The page renders what the server sends and decides nothing itself: which group a
 
 ## What it is not
 
-- **No automation.** No rules, no background job, no scheduled run. It posts only when a person confirms.
+- **No automation of bookings.** No rules, no scheduled posting. It posts only when a person confirms. The only background job is the one that caches brand logos, and it does nothing unless an operator switched a [logo provider](#logos-from-an-outside-service) on.
 - **No import.** The bank transactions come from the Bankbote Connector or from ERPNext's own import.
 - **No replacement for ERPNext's Payment Reconciliation**, which matches payments and invoices without a bank transaction.
 - **No tax logic, apart from the tax correction of an [early payment discount](#early-payment-discount).** An expense with input tax is entered in ERPNext as a paid purchase invoice and reconciled afterwards as an existing voucher.
@@ -117,6 +117,8 @@ Each company that is reconciled on the page needs one document **Reconciliation 
 | `transfer_window_days` Transfer window in days | Int, 5 | yes | how many days apart the two sides of a transfer between own accounts may be booked and still be shown as a pair |
 | `sales_invoice_pattern` Pattern for sales invoice numbers | Data | no | in the collapsed section "Advanced: invoice numbers": a regular expression (Python syntax) that the number of a sales invoice must match completely before it is looked for in a text, such as `RE-\d{4}-\d{4}` |
 | `purchase_invoice_pattern` Pattern for purchase invoice numbers | Data | no | the same for the supplier invoice number of a purchase invoice, such as `\d{5,}` |
+| `logo_provider` Logo Provider (*Logo-Anbieter*) | Select, empty | no | the outside service that supplies logos, [off by default](#logos-from-an-outside-service); with the empty choice the app makes no request to anybody |
+| `logo_provider_key` Logo Provider Key (*Schlüssel des Logo-Anbieters*) | Password | with a provider | the provider's secret key, stored encrypted, read only by the background job |
 | `discount_accounts` Discount accounts | Table of Reconciliation Discount Account (*Skonto-Konto*) | no | in the section "Early payment discount", with the button "Propose discount accounts": the account of the net part of a discount per side and tax account, see [Early payment discount](#setting-up-the-discount-accounts) |
 | `cash_accounting` Taxed on payments received (cash accounting) | Check | | no discount is offered for the company |
 
@@ -399,52 +401,86 @@ A small icon stands beside every bank transaction and every own bank account, so
 
 For the counterparty of a row, the first hit wins:
 
-1. **The image of the party.** The party ERPNext's own matching set on the row (`party_type`, `party`) or, without one, the one customer or supplier whose Bank Account carries the counterparty IBAN: its `image`. For a transfer between own accounts (the counterparty IBAN is that of an own account), the logo of the company.
-2. **A brand.** The text of the counterparty is normalised and looked up in the table of brand aliases ([below](#the-table-of-brand-aliases)). A brand with a category shows the icon of that category, a brand without one the initials and colour of its display name. A party that is a natural person (customer or supplier of the type Individual) is never looked up.
+1. **The image of the party.** The party ERPNext's own matching set on the row (`party_type`, `party`) or, without one, the one customer or supplier whose Bank Account carries the counterparty IBAN: its `image`. Without an image, and only for a party that is a company, the logo cached for the domain of its `website` (provider switched on). For a transfer between own accounts (the counterparty IBAN is that of an own account), the logo of the company.
+2. **A brand.** The text of the counterparty is normalised and looked up in the table of brand aliases ([below](#the-table-of-brand-aliases)). A brand shows the logo that the provider job cached for its domain, if the operator switched a provider on and the job has found one ([Logos from an outside service](#logos-from-an-outside-service)); else the icon of its category, or, for a brand without one, the initials and colour of its display name. A party that is a natural person (customer or supplier of the type Individual) is never looked up.
 3. **The category of the row**, where it has a kind without a brand:
 
 | Category | Icon | Recognised by |
 |---|---|---|
 | `transfer` | `arrow-left-right` | the counterparty IBAN is that of an own account |
-| `fee` | `receipt-cent` | the fee row of a payment service; or the word Entgelt, Gebühr, Gebühren, fee or fees in the transaction type |
-| `payroll` | `banknote` | purpose code `SALA` |
-| `tax` | `landmark` | purpose code `TAXS` |
-| `interest` | `percent` | purpose code `INTE`; or the word Zins, Zinsen or interest in the transaction type |
-| `debit_return` | `undo-2` | the word Rücklastschrift, or "return" and "debit", in the transaction type |
-| `card` | `credit-card` | the word Kartenzahlung, girocard, Debitkarte or Kreditkarte in the transaction type |
+| `fee` | `receipt-cent` | the fee row of a payment service; business transaction code 806 to 811; or the word Entgelt, Gebühr, Gebühren, fee or fees in the transaction type |
+| `payroll` | `banknote` | purpose code `SALA`; business transaction code 153, 157 or 819 |
+| `tax` | `landmark` | purpose code `TAXS`; business transaction code 156 or 837 |
+| `authority` | `landmark` | the counterparty's name has a word such as Finanzamt, Hauptzollamt, Stadtkasse or Amtsgericht (`AUTHORITY_WORDS` in `icons.py`); a public authority is never a brand |
+| `interest` | `percent` | purpose code `INTE`; business transaction code 812, 814, 815 or 817; or the word Zins, Zinsen or interest in the transaction type |
+| `debit_return` | `undo-2` | business transaction code 108 or 109; or the word Rücklastschrift, or "return" and "debit", in the transaction type |
+| `card` | `credit-card` | business transaction code 006, 106, 107 or 182; or the word Kartenzahlung, girocard, Debitkarte or Kreditkarte in the transaction type |
 | `payment_service` | `wallet` | any other row on the balance at a payment service |
 
-   The first signal in this order decides. The words are those a bank writes in its own name for the kind of transaction (`transaction_type`); they are compared whole, in lower case with umlauts spelled out. The business transaction codes of the banks (GVC) are not used, because the app has no list of them checked against a bank's documentation; a code can be added to `icons.py` with its source.
+   The first signal in this order decides: a transfer between own accounts, the fee of a payment service, the purpose code, the business transaction code, the name of an authority, then the words of the transaction type. The words are those a bank writes in its own name for the kind of transaction (`transaction_type`); they are compared whole, in lower case with umlauts spelled out.
+
+   **Business transaction codes (GVC).** `bankbote_transaction_code` holds the bank's three-digit code. Only a code of exactly three digits counts (a PayPal T-code never does), and only the codes that name one of the kinds above (`TRANSACTION_CODES` in `icons.py`); the codes of ordinary transfers, direct debits and standing orders say nothing about the kind and are not used. The codes and their names are those of the banking industry's list: Die Deutsche Kreditwirtschaft, *Anlage 3 der Schnittstellenspezifikation für die Datenfernübertragung zwischen Kunde und Kreditinstitut gemäß DFÜ-Abkommen – Spezifikation der Datenformate*, version 26.11 of 9 April 2026, valid from 15 November 2026, *Anhang 1 – Mappingtabelle DK-Geschäftsvorfallcodes GVC auf ISO BTC*, sheet "GVC ► ISO BTC" (published on <https://www.ebics.de/de/datenformate>). The names there: 153 and 157 "SEPA Credit Transfer (Instant) (Einzelbuchung-Haben, Lohn-, Gehalts-, Rentengutschrift)", 819 "Bezüge", 806 "Porto/Zustellgebühren", 807 "Preise/Spesen", 808 "Gebühren", 809 "Provisionen", 810 "Mahngebühren", 811 "Kreditkosten" (and their refunds, "Erstattung von …"), 812 "Stundungszinsen", 814 "Zinsen", 815 "kapitalisierte Zinsen", 817 "Zinsberichtigung", 108 and 109 "SEPA Direct Debit (Soll, Rückbelastung, B2B / Core)", 006 "Kreditkartenabrechnung", 106 and 107 and 182 "SEPA Cards Clearing" and the direct debit generated by a card at the point of sale, 156 "Überweisung öffentlicher Kassen", 837 "Umsatzsteuer". A new version of the list can add codes; check a code there before it goes into `icons.py`.
 4. **Initials** of the counterparty's name (of the party's name when the bank gave none), on a colour that is the same for the same name. A row without any name shows the neutral icon `building-2`.
 
 A candidate shows the image of its party, else the initials of its name. The brand and the category are not looked up for candidates.
 
-For an own bank account: the first image file attached to the account's ERPNext `Bank` (a File with `attached_to_doctype` Bank, in the order they were attached, no new field), else the generic bank icon `landmark` when the account names a bank, else the initials of the account.
+For an own bank account: the first image file attached to the account's ERPNext `Bank` (a File with `attached_to_doctype` Bank, in the order they were attached, no new field), else the logo cached for the domain of the bank's `website` (provider switched on), else the generic bank icon `landmark` when the account names a bank, else the initials of the account.
 
-All of it is read once per page and not per row: two queries (customers and suppliers) when a party appears, one for the files of the banks, and the logo of the company. The number of queries does not depend on the number of rows (`test_reconciliation_reading.py`). Every read goes through `frappe.get_list`: a person who may not read a party gets its initials and never its image. An image the page cannot load is replaced by the initials.
+All of it is read once per page and not per row: two queries (customers and suppliers) when a party appears, one for the files of the banks, the logo of the company and, only when a provider is switched on, one for the cached logos of the company. The number of queries does not depend on the number of rows (`test_reconciliation_reading.py`, `test_reconciliation_logo_site.py`). Every read goes through `frappe.get_list`: a person who may not read a party gets its initials and never its image. An image the page cannot load is replaced by the initials.
 
-The images are the operator's own: the logo of a customer or supplier and a file attached to a Bank are what the operator uploaded, and the operator is responsible for the right to use them. The app ships no artwork and makes no request to any outside service.
+The images are the operator's own: the logo of a customer or supplier and a file attached to a Bank are what the operator uploaded, and the operator is responsible for the right to use them. The app ships no artwork. It makes no request to any outside service unless the operator chose a logo provider.
 
 ### The table of brand aliases
 
-The step 2 above needs a table of aliases, which the app reads from the data file `bankbote/reconciliation/brand_aliases.json`. **It ships empty**: `{"aliases": []}`. With an empty table the step finds nothing and rows fall through to their category or their initials. What belongs in the table is a decision of whoever maintains the app, not of the code.
-
-To fill it, add entries; a table that is not valid is refused as a whole by `brands.parse`, and the tests load the shipped file:
+The step 2 above needs a table of aliases, which the app reads from the data file `bankbote/reconciliation/brand_aliases.json`. It holds about 220 brands that a German business meets in its bank texts: food retailers and discounters, drugstores, DIY and electronics chains, online shops and marketplaces, payment services, parcel, rail, telecom and energy companies, fuel stations, insurers, the large banks and the savings-bank and cooperative groups, and software and cloud subscriptions. It is **data only**: real brand names, the text patterns under which they appear in a bank text, and the brand's official domain. The repository ships no logo and no other artwork of any brand. Public authorities are not in it; they get a category icon. A table that is not valid is refused as a whole by `brands.parse`, and the tests load the shipped file.
 
 ```json
 {
   "aliases": [
-    {"brand": "examplemarkt", "name": "Examplemarkt", "category": "retail", "names": ["Examplemarkt", "Example Markt"]}
+    {"brand": "examplemarkt", "name": "Examplemarkt", "category": "retail", "names": ["Examplemarkt", "Example Markt"], "domain": "examplemarkt.example"}
   ]
 }
 ```
 
 - `brand`: a unique key of lower-case letters, digits and single hyphens; it also fixes the colour of the initials, so that the spellings of one brand look alike.
 - `name`: the display name, whose initials are drawn for a brand without category.
-- `category`: `null`, a category of the table above, or `retail` (`shopping-cart`), `delivery` (`truck`) or `utility` (`zap`).
-- `names`: one to four words each. A name matches where its words follow each other in the counterparty text after normalising; the longest name wins, and two brands whose names of the same length both match give no match at all.
+- `category`: `null`, a category of the table above, or the kind of business of the brand: `retail` (`shopping-cart`), `online` (`shopping-bag`), `delivery` (`truck`), `utility` (`zap`), `fuel` (`fuel`), `insurance` (`shield`), `bank` (`landmark`), `rail` (`train-front`), `telecom` (`smartphone`), `software` (`cloud`); a payment service has the category `payment_service`.
+- `names`: one to four words each, as the brand appears in a bank text, including terminal spellings such as "Lidl sagt danke". A name matches where its words follow each other in the counterparty text after normalising; the longest name wins, and two brands whose names of the same length both match give no match at all.
+- `domain` (optional): the official host name of the brand, from its own website. It is the only thing that is ever sent to a logo provider. The tests check its syntax and that no two brands share one.
+- `overlaps` (optional): the keys of brands whose names contain a name of this brand or the other way round. The tests refuse a name that lies inside the name of another brand unless the pair is declared.
 
-Normalising lower-cases the text, spells umlauts out, removes accents and punctuation, and drops every word with a digit (store and terminal numbers) and the words of the noise list in `brands.py` (such as Kartenzahlung, Lastschrift, "sagt danke", Filiale and the prefix of a payment service). Keep names short and specific: a name of one common word matches every text that contains it.
+Normalising lower-cases the text, spells umlauts out, removes accents and punctuation, and drops every word with a digit (store and terminal numbers, so a brand whose name has a digit, such as N26, cannot be recognised) and the words of the noise list in `brands.py` (such as Kartenzahlung, Lastschrift, "sagt danke" and Filiale). Keep names short and specific: a name of one common word matches every text that contains it; the tests refuse a single-word name of fewer than three letters or one of a list of common words.
+
+**A payment service and its merchant.** A row paid through a payment service names the service, often followed by the merchant, such as `PAYPAL *LIEFERANDO`. Brands of the category `payment_service` count only when no other brand is found in the text: the merchant's brand wins over the service's. Two merchants in one text are still ambiguous and match nothing.
+
+**Data from the brand's own site.** Each domain was checked against the brand's own website on 1 December 2026: the domain answers over HTTPS and its page, after redirects, carries the brand's name (a brand whose domain now redirects to another company's site was left out). Nobody should add a domain from memory; look at the site. A brand renames, merges or sells its domain over time, so the list needs a look now and then.
+
+### Logos from an outside service
+
+By default the workbench shows no logo of a brand and **makes no request to anybody**. An operator can switch on one outside service, Logo.dev (`logo_provider` in the Reconciliation Settings of the company, with the secret key in `logo_provider_key`), so that brands, companies and banks show their logo. What happens then:
+
+- **What is sent.** Only a domain, such as `example.com`: in the address of one request per domain, to `api.logo.dev`, with the secret key in the `Authorization` header (and the address of the file that the answer names, without the key, to the host in that address). Never a counterparty name, account number, IBAN, amount, purpose text or description. The domain comes from the alias table (the brand recognised in the name of a recent transaction), from the `website` of a customer or supplier that appears on a recent transaction and is a company, and from the `website` of a Bank linked to a company bank account. The website of a person (a customer or supplier of the type Individual) is never used, and a person's name is never looked up as a brand.
+- **When.** Never in a page request. The scheduled job `bankbote.reconciliation.logo_job.run` (every hour, long queue) works per company with a provider and a key. It collects the domains of the last 90 days that have no cached logo and no recent miss, asks for at most 50 of them per run, one at a time with at least 1.5 seconds between two requests (40 a minute, below the provider's published 100 API requests per minute) and a timeout of 15 seconds, and never raises: an error is counted, a refusal of the provider (key refused, credits used up, rate limit) ends the run, and a log line names the kind of error, never the text of it and never the key.
+- **Where it is kept.** As a private File attached to the company's Reconciliation Settings, named `bankbote-logo-<domain>.<png|jpg|webp>`. A domain for which the provider has no logo is kept as a File `bankbote-logo-miss-<domain>.txt` and not asked again for 30 days. Both are ordinary files of the site: they are in its backups, and a person can read them only if they may read the settings. The page shows them with the same `/private/files/…` reference as any image, so it still makes no request to anybody else. Only a PNG, JPEG or WebP file of at most 256 KiB is stored.
+- **The key.** It is read from the Password field with `get_password`, put in the header of the lookup only, and never logged or sent to a browser.
+- **The form** shows how many logos are cached, how many domains had no logo and when the job last ran.
+
+**The provider's terms are the operator's responsibility.** The free plan ("Community") of Logo.dev requires a visible link back to Logo.dev, such as "Logos provided by Logo.dev", on the production site of a commercial project, on a public page that needs no login; a paid plan needs none. The app cannot show such a link on a page behind a login and does not try to; the operator decides whether the terms apply to them and keeps to them. Logos remain the property of their owners and identify a brand; they are not an endorsement.
+
+**What the app relies on, from the provider's own pages** (read on 1 December 2026):
+
+| Fact | Source |
+|---|---|
+| The secret key `sk_` goes with `Authorization: Bearer` to `GET https://api.logo.dev/v2/brands/logo?domain=<domain>`, server side only; a publishable key `pk_` is refused with 401. The answer is JSON with `data.url` (a temporary signed download address, valid about 24 hours), `data.etag` and `data.source.format`; 202 means the brand is still being indexed (try again later, not billed), 404 that there is no brand or no logo, 402 no credits, 429 too many requests | <https://www.logo.dev/docs/api-reference/logos/get-a-logo.md> |
+| Every plan may store what the API returns and serve it from its own storage; to keep a logo file, use the API, **not the CDN**: "Don't download from the CDN to build your own copy" | <https://www.logo.dev/docs/platform/self-hosting.md>, <https://www.logo.dev/pricing> (FAQ) |
+| The download address accepts `format` (`png`, `jpg`, `webp`) and `size` (default 128, at most 800); the app asks for a 128-pixel PNG. Downloads do not count as CDN requests | <https://www.logo.dev/docs/brand/introduction.md> |
+| 100 API requests per minute on the free plan, 5 open at once; a 429 names the seconds to wait. A client timeout of at least 15 seconds | <https://www.logo.dev/pricing>, <https://www.logo.dev/docs/platform/rate-limits>, <https://www.logo.dev/docs/brand/introduction.md> |
+| The logo route costs 2 API credits, once per brand domain per 24 hours; a 404 or 202 is not billed. The free plan includes a monthly credit allowance (see the pricing page) | <https://www.logo.dev/docs/platform/credits.md> |
+| Attribution: a commercial project on the free plan keeps a link to logo.dev on its production site, on a public page; any link to `logo.dev` counts | <https://www.logo.dev/docs/platform/attribution> |
+| Fair use: showing logos in an application next to customer records is fair use; a service that fetches CDN images and passes them on, bulk scraping for redistribution and reselling are not. Logos remain the property of the trademark owners and are used to identify a brand, not to imply endorsement | <https://www.logo.dev/docs/platform/fair-use.md> |
+| Terms of service: the company "merely provides access" to third-party IP "without granting of a license thereto"; a data processing agreement is available | <https://www.logo.dev/terms> |
+
+What the pages do not say, and the app therefore does not assume: which host serves the download addresses (the app accepts any HTTPS host name, never an IP address, a port or a user name, and sends no key to it), and how many credits the free plan includes per month.
 
 ## Rule proposals
 
@@ -909,7 +945,10 @@ The module adds no field to an ERPNext document, no hook on ERPNext documents, n
 | Every kind of voucher with date, reference, remark (also in German), lines and allocations; capping and unallocated credit; partial payment; an invoice with a discount term but no discount account paid without a discount; transfer legs on their own dates; a partly reconciled row; every refusal; two people on one row; ERPNext's own guard; a voucher other than the preview rolled back; the hook after posting; the rights of the voucher's DocType; `post_many`; undo by cancelling and unlinking, with an immutable ledger, in a closed period, with a link stored as "Matched"; the vouchers of a row; drafts, holds and duplicates | `test_reconciliation_posting.py` in a site |
 | Every key the page reads is a key of its view model in `views.KEYS`, is declared in `view_keys.js` and is read; the page calls only whitelisted methods | `test_reconciliation_page_contract.py` without a bench |
 | The keys of the page, and that they leave the desk's shortcuts free | `test_reconciliation_files.py` without a bench |
-| Icons: the shape of the reference, the chain of a row, of a candidate and of an account, the categories and their desk icons, the files of the site as the only images, the brand normaliser and matcher (with invented brands), the empty shipped table | `test_reconciliation_icons.py`, `test_reconciliation_brands.py`, `test_reconciliation_header.py` without a bench (`icons.py`, `brands.py`, covered to 100%) |
+| Icons: the shape of the reference, the chain of a row, of a candidate and of an account (with and without a cached logo), the categories and their desk icons, the business transaction codes, the names of authorities, the files of the site as the only images, the brand normaliser and matcher (with invented brands), the merchant behind a payment service | `test_reconciliation_icons.py`, `test_reconciliation_brands.py`, `test_reconciliation_header.py` without a bench (`icons.py`, `brands.py`, covered to 100%) |
+| The shipped table of brand aliases: 150 to 250 brands, a valid and unique domain each, no name that is a common word or lies inside another brand's name unless declared, no name that loses a word when it is normalised, terminal texts that find their brand, ordinary texts that find none, no authority | `test_reconciliation_brands.py` (`ShippedTableTest`) without a bench |
+| The logo provider: the requests it builds (only a domain, the key only in the header of the lookup, none without a provider and a key), the answers it accepts and refuses, the rate it keeps, the batch and its refusals | `test_reconciliation_logos.py` with a fake HTTP client, without a bench (`logos.py`, covered to 100%) |
+| The logo job and the cached logos in a site: nothing requested without a provider or a key, only the domains of companies, each once, private files of the settings, a miss that is asked again after 30 days, the logo in the list and in the header, the number of queries with a provider | `test_reconciliation_logo_site.py` with a fake HTTP client |
 | Icons in a site: party images of the row and of its candidates, the party of an IBAN, an image that is no file of the site, a transfer between own accounts, the image attached to a bank, the number of queries for few and for many rows | `test_reconciliation_reading.py`, `test_reconciliation_api.py` |
 | The component: what is drawn for each kind, the fallback of a broken image, the palette; lazy loading and fixed size of the image; hidden from assistive technology; where it is used | `test_reconciliation_icon_view.py` (runs `icon_view.js` with Node), `test_reconciliation_page_contract.py` |
 | The data of a document: the structure, what a provider's answer may be and what is refused of it, the posted document, the differences, the order of the sources; the table of this page equals the structure | `test_reconciliation_document_data.py`, `test_reconciliation_document_data_contract.py` without a bench (`document_data.py`, covered to 100%) |
