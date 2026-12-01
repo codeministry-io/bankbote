@@ -10,6 +10,10 @@
 
 		<div class="bankbote-capture-head">
 			<h4>{{ heading }}</h4>
+			<span class="bankbote-capture-party">
+				<BrandIcon :icon="store.detail.row.icon" />
+				<span class="bankbote-muted">{{ fact_text(store.detail.row.counterparty) }}</span>
+			</span>
 			<button type="button" class="btn btn-default btn-xs" @click="store.close_capture()">
 				<kbd class="bankbote-key">Esc</kbd> {{ __("Close") }}
 			</button>
@@ -282,7 +286,8 @@ import { computed, ref, watch } from "vue";
 import { useStore } from "../store.js";
 import { NAMES, origin_label } from "../capture_names.js";
 import { add_line, edit_field, edit_line as edit_line_of, full_form_route, missing, remove_line, set_tax_included, signature } from "../form_rules.js";
-import { date_text, is_zero, money, percent, sentence_text, shortened } from "../format.js";
+import { date_text, fact_text, is_zero, money, percent, sentence_text, shortened } from "../format.js";
+import BrandIcon from "./BrandIcon.vue";
 import DeskControl from "./DeskControl.vue";
 
 const store = useStore();
@@ -439,6 +444,14 @@ function attach() {
 	gap: var(--margin-sm);
 	align-items: center;
 	justify-content: space-between;
+}
+
+.bankbote-capture-party {
+	display: flex;
+	gap: var(--margin-xs);
+	align-items: center;
+	min-width: 0;
+	margin-right: auto;
 }
 
 .bankbote-capture-head h4 {
