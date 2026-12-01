@@ -83,3 +83,19 @@ updates:
       - dependency-name: https://github.com/shellcheck-py/shellcheck-py
         versions: ['0.11.0.1']
     labels: []
+
+  # The development tooling of the workbench harness (bankbote/tests/workbench_harness): esbuild and Vue are
+  # pinned to the versions Frappe 16 builds the page with, so only patch updates are proposed for them; a new
+  # minor or major version follows Frappe and is a decision. Nothing of it is installed into the app or the image.
+  - package-ecosystem: npm
+    directory: /bankbote/tests/workbench_harness
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    ignore:
+      - dependency-name: esbuild
+        update-types: ['version-update:semver-major', 'version-update:semver-minor']
+      - dependency-name: vue
+        update-types: ['version-update:semver-major', 'version-update:semver-minor']
+    labels: []
