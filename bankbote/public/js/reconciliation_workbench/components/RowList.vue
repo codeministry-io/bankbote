@@ -49,24 +49,30 @@
 							:aria-label="__('Mark for bulk confirm')"
 							@click.stop="store.toggle_mark(row.name)"
 						/>
-						<span class="bankbote-date">{{ date_text(row.date) }}</span>
+						<BrandIcon class="bankbote-row-icon" :icon="row.icon" size="xl" />
+						<span class="bankbote-counterparty" :title="__('Counterparty: {0}', [fact_text(row.counterparty)])">
+							{{ fact_text(row.counterparty) }}
+						</span>
 						<span class="bankbote-amount" :class="row.direction">
 							{{ signed_money(row.unallocated, row.currency, row.direction) }}
 						</span>
-						<span class="bankbote-symbol" :title="symbol(row).label" :aria-label="symbol(row).label">
-							{{ symbol(row).sign }}
-						</span>
-						<span v-if="moved_to(row) || (row.has_proposal && row.state !== 'proposal')" class="bankbote-row-chips">
-							<span v-if="moved_to(row)" class="bankbote-chip">{{ moved_to(row) }}</span>
-							<span v-if="row.has_proposal && row.state !== 'proposal'" class="bankbote-chip">● {{ __("Proposal waiting") }}</span>
-						</span>
-						<span class="bankbote-name">
-							<BrandIcon class="bankbote-row-icon" :icon="row.icon" />
-							<span class="bankbote-counterparty" :title="__('Counterparty: {0}', [fact_text(row.counterparty)])">
-								{{ fact_text(row.counterparty) }}
+						<span class="bankbote-row-second">
+							<span class="bankbote-text">
+								<span class="bankbote-date">{{ date_text(row.date) }}</span>
+								<template v-if="text_of(row)"> · {{ text_of(row) }}</template>
+							</span>
+							<span v-if="moved(row).label" class="bankbote-chip" :title="moved(row).label">{{ moved(row).label }}</span>
+							<span
+								v-if="row.has_proposal && row.state !== 'proposal'"
+								class="bankbote-chip"
+								:title="__('Proposal waiting')"
+							>
+								● {{ __("Proposal waiting") }}
+							</span>
+							<span v-if="symbol(row).sign" class="bankbote-symbol" :title="symbol(row).label" :aria-label="symbol(row).label">
+								{{ symbol(row).sign }}
 							</span>
 						</span>
-						<span class="bankbote-text">{{ shortened(text_of(row), 70) }}</span>
 					</DropTarget>
 				</ul>
 				<div v-if="is_open(group) && store.has_more" class="bankbote-more">
@@ -83,7 +89,7 @@
 <script setup>
 import { computed, ref, watch, nextTick } from "vue";
 import { useStore } from "../store.js";
-import { date_text, fact_text, is_known, sentence_text, shortened, signed_money } from "../format.js";
+import { date_text, fact_text, is_known, sentence_text, signed_money } from "../format.js";
 import BrandIcon from "./BrandIcon.vue";
 import DropTarget from "./DropTarget.vue";
 
@@ -124,12 +130,12 @@ function symbol(row) {
 	return { sign: signs[row.state] || "", label: __(row.state_label) };
 }
 
-// A row kept in place after it moved, or one held or reserved with a proposal waiting, says so.
-function moved_to(row) {
-	if (row.group === store.group) return "";
-	if (row.group === null) return __("Fully reconciled");
+// A row kept in place after it moved says where it is now; the label is empty for a row of the open group.
+function moved(row) {
+	if (row.group === store.group) return { label: "" };
+	if (row.group === null) return { label: __("Fully reconciled") };
 	const group = store.groups.find((group) => group.code === row.group);
-	return group ? __("Now in: {0}", [__(group.label)]) : "";
+	return { label: group ? __("Now in: {0}", [__(group.label)]) : "" };
 }
 
 // The selected row keeps the keyboard focus while the person moves through the list.
@@ -212,20 +218,20 @@ function is_typing() {
 	list-style: none;
 }
 
+/* Every row is the same two lines: the counterparty and the amount, below them the date and the text. The tile
+of the icon stands beside both. */
 .bankbote-row {
 	display: grid;
-	/* The name has a line of its own under date and amount, so it is never cut to a few letters. */
-	grid-template-columns: auto 5rem minmax(0, 1fr) 1.25rem;
+	grid-template-columns: auto 28px minmax(0, 1fr) max-content;
 	grid-template-areas:
-		"mark date amount symbol"
-		". chips chips chips"
-		". name name name"
-		". text text text";
+		"mark icon name amount"
+		"mark icon second second";
 	gap: 0 var(--margin-xs);
-	align-items: baseline;
-	padding: 3px var(--padding-sm);
+	align-items: center;
+	padding: 5px var(--padding-sm);
 	border-radius: var(--border-radius-sm);
 	font-size: var(--text-sm);
+	line-height: 1.4;
 	cursor: pointer;
 	outline: none;
 }
@@ -252,10 +258,18 @@ function is_typing() {
 	margin: 0;
 }
 
-.bankbote-row .bankbote-date {
-	grid-area: date;
-	color: var(--text-muted);
-	font-variant-numeric: tabular-nums;
+.bankbote-row-icon {
+	grid-area: icon;
+}
+
+.bankbote-counterparty {
+	grid-area: name;
+	min-width: 0;
+	overflow: hidden;
+	white-space: nowrap;
+	text-overflow: ellipsis;
+	color: var(--text-color);
+	font-weight: var(--weight-medium);
 }
 
 .bankbote-row .bankbote-amount {
@@ -268,51 +282,45 @@ function is_typing() {
 	color: var(--green-600, var(--text-color));
 }
 
-.bankbote-symbol {
-	grid-area: symbol;
-	color: var(--text-muted);
-	text-align: center;
-}
-
-.bankbote-row-chips {
-	grid-area: chips;
-	display: flex;
-	flex-wrap: wrap;
-	gap: 2px var(--margin-xs);
-}
-
-/* The icon is no taller than a line of text, so a row keeps its height. */
-.bankbote-name {
-	grid-area: name;
+/* The second line: the date and the text, and at its end what the row says about its state. A chip is cut
+before it adds a line. */
+.bankbote-row-second {
+	grid-area: second;
 	display: flex;
 	gap: var(--margin-xs);
-	align-items: flex-start;
+	align-items: center;
 	min-width: 0;
-}
-
-.bankbote-row-icon {
-	margin-top: 1px;
-}
-
-.bankbote-counterparty {
-	flex: 1 1 auto;
-	min-width: 0;
-	display: -webkit-box;
-	-webkit-line-clamp: 2;
-	-webkit-box-orient: vertical;
-	overflow: hidden;
-	overflow-wrap: anywhere;
-	color: var(--text-color);
-	font-weight: var(--weight-medium);
+	color: var(--text-muted);
+	font-size: var(--text-xs);
 }
 
 .bankbote-text {
-	grid-area: text;
+	flex: 1 1 auto;
+	min-width: 0;
 	overflow: hidden;
 	white-space: nowrap;
 	text-overflow: ellipsis;
-	color: var(--text-muted);
-	font-size: var(--text-xs);
+}
+
+.bankbote-row .bankbote-date {
+	font-variant-numeric: tabular-nums;
+}
+
+.bankbote-row-second .bankbote-chip {
+	flex: 0 1 auto;
+	min-width: 0;
+	max-width: 60%;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	line-height: 1.3;
+}
+
+.bankbote-symbol {
+	flex: none;
+	width: 1.25em;
+	font-size: var(--text-sm);
+	line-height: 1;
+	text-align: center;
 }
 
 .bankbote-more {

@@ -94,6 +94,8 @@ testpaths = [
     "bankbote/tests/test_reconciliation_capture.py",
     "bankbote/tests/test_reconciliation_capture_bundle.py",
     "bankbote/tests/test_reconciliation_capture_form.py",
+    "bankbote/tests/test_reconciliation_layout.py",
+    "bankbote/tests/test_workbench_harness.py",
 ]
 addopts = "--strict-markers"
 

@@ -22,7 +22,8 @@
 import { computed, ref, watch } from "vue";
 import { colour_class, face } from "../icon_view.js";
 
-const SIZES = { sm: 16, md: 20, lg: 24 };
+// The tile of a row of the list is xl, the one in the head of the open bank transaction xxl.
+const SIZES = { sm: 16, md: 20, lg: 24, xl: 28, xxl: 36 };
 
 const props = defineProps({
 	icon: { type: Object, default: null },
@@ -72,6 +73,18 @@ const glyph = computed(() => frappe.utils.icon(shown.value.name, "sm"));
 	width: 24px;
 	height: 24px;
 	font-size: 12px;
+}
+
+.bankbote-icon.size-xl {
+	width: 28px;
+	height: 28px;
+	font-size: 11px;
+}
+
+.bankbote-icon.size-xxl {
+	width: 36px;
+	height: 36px;
+	font-size: 14px;
 }
 
 .bankbote-icon img {

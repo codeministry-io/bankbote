@@ -809,3 +809,15 @@ the supplier,den Lieferanten
 {file} belongs to this document: its text names the invoice number.,{file} gehört zu diesem Beleg: Der Text nennt die Rechnungsnummer.
 "Amounts that include tax can be captured with one tax template for all lines. Use one template, or enter the amounts without tax.",Beträge mit enthaltener Steuer lassen sich mit einer Steuervorlage für alle Zeilen erfassen. Nehmen Sie eine Vorlage oder geben Sie die Beträge ohne Steuer ein.
 "{0} was dropped by an earlier version and hangs on the bank transaction, whose DocType protects its attached files, so it cannot be removed here. Capture it, or ask a person who may change the property Protect Attached Files.","{0} wurde von einer früheren Version abgelegt und hängt an der Banktransaktion, deren DocType ihre angehängten Dateien schützt; sie kann hier nicht entfernt werden. Erfassen Sie sie oder bitten Sie eine Person, die die Eigenschaft Protect Attached Files ändern darf."
+Width of the list,Breite der Liste
+Width of the preview,Breite der Vorschau
+Drag to change the width; double-click for the default width,Ziehen ändert die Breite; ein Doppelklick stellt die Standardbreite her
+Suggested party,Parteivorschlag
+"ERPNext, shown only","ERPNext, nur angezeigt"
+more,mehr
+less,weniger
+more (match),mehr (Treffer)
+A marked fragment is in the part that is not shown,Im nicht gezeigten Teil steht eine markierte Stelle
+Show the whole description,Die ganze Beschreibung zeigen
+Dates: {0},Daten: {0}
+Show the first lines of the description,Die ersten Zeilen der Beschreibung zeigen

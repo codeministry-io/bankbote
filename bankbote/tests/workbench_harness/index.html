@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en" data-theme="light" data-theme-mode="light">
+	<head>
+		<meta charset="utf-8" />
+		<meta name="viewport" content="width=device-width, initial-scale=1" />
+		<title>Reconciliation Workbench (harness, invented data)</title>
+		<link id="workbench-styles" rel="stylesheet" href="dist/workbench.css" />
+		<link rel="stylesheet" href="harness.css" />
+	</head>
+	<body data-route="reconciliation-workbench">
+		<div class="body-sidebar-container expanded">
+			<div class="body-sidebar">
+				<div class="harness-sidebar" aria-hidden="true">
+					<span></span><span></span><span></span><span></span><span></span><span></span>
+				</div>
+			</div>
+		</div>
+		<div class="main-section">
+			<header></header>
+			<div id="body">
+				<div class="content page-container" id="page-reconciliation-workbench" data-page-route="reconciliation-workbench"></div>
+			</div>
+			<footer></footer>
+		</div>
+		<div id="all-symbols" style="display: none"></div>
+		<div id="harness-alerts" aria-live="polite"></div>
+		<script src="desk.js"></script>
+		<script>
+			harness.start().catch((error) => {
+				document.body.dataset.harness = "failed";
+				console.error(error);
+			});
+		</script>
+	</body>
+</html>

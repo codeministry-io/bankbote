@@ -1,0 +1,844 @@
+"""The answers of the server that the visual harness of the Reconciliation Workbench shows, built by the modules
+of the reconciliation from invented data, in the shape the page receives them: about forty bank transactions
+with the cases that are hard to lay out, their details, the previews of their candidates, a proposal of a rule,
+a document waiting to be captured, and the files the document pane shows.
+
+	python -m bankbote.tests.workbench_harness.fixtures bankbote/tests/workbench_harness/dist
+
+writes ``fixtures.json`` and the folder ``files`` there. Every name, bank, account number and amount is
+invented; the IBANs carry a valid check digit and the bank code 12345678."""
+
+import json
+import struct
+import sys
+import zlib
+from datetime import date, timedelta
+from decimal import Decimal
+from pathlib import Path
+
+from bankbote.reconciliation import allocation, brands, capture, header, icons, ranking, transfers, views
+from bankbote.reconciliation.facts import (
+	BankRow,
+	OpenInvoice,
+	OwnBankAccount,
+	PartyBankAccount,
+	PartyNames,
+	Settings,
+)
+from bankbote.reconciliation.transfers import Leg
+from bankbote.tests import workbench_samples as samples
+
+COMPANY = "Example GmbH"
+TODAY = date(2027, 1, 29)
+ROW_VERSION = "2027-01-29 10:00:00.000000"
+BANK_CODE = "12345678"
+
+
+def iban(account: int) -> str:
+	"""A German IBAN of the invented bank with its check digits."""
+	number = f"{BANK_CODE}{account:010d}"
+	check = 98 - int(f"{number}131400") % 97
+	return f"DE{check:02d}{number}"
+
+
+GIRO = OwnBankAccount(name="Giro - Example", gl_account="1220 - Giro - EX", iban=iban(1), account_number="")
+SAVINGS = OwnBankAccount(
+	name="Savings - Example", gl_account="1230 - Savings - EX", iban=iban(2), account_number=""
+)
+SERVICE = OwnBankAccount(
+	name="PayPal - Example",
+	gl_account="1240 - PayPal - EX",
+	iban="",
+	account_number="PAYPAL:AB2CDEFGH3JMN:EUR",
+)
+ACCOUNTS = (GIRO, SAVINGS, SERVICE)
+SERVICE_IBAN = iban(5)
+SETTINGS = Settings(
+	transit_account="1360 - Transit - EX",
+	fee_account="4970 - Fees - EX",
+	payment_service_ibans=frozenset({SERVICE_IBAN}),
+)
+
+# The parties: (party type, party, name, account number of its IBAN or None).
+LONG_NAME = "Muster & Probe Maschinenbau GmbH & Co. KG Niederlassung Beispielstadt-Süd"
+PARTY_LIST = (
+	("Customer", "10001", "Beispielwerke Nordhafen GmbH", 101),
+	("Customer", "10002", LONG_NAME, 102),
+	("Customer", "10003", "Jana Beispielfrau", 103),
+	("Customer", "10004", "Praxisgemeinschaft Dr. Muster und Kollegen", 104),
+	("Customer", "10005", "Testhaus Hotel Betriebsgesellschaft mbH", 105),
+	("Customer", "10006", "Jonas Musterberg", None),
+	("Customer", "10007", "Lena Probe", None),
+	("Customer", "10008", "Lena Probe", None),
+	("Supplier", "70001", "Beispiel Energie AG", 201),
+	("Supplier", "70002", "Musterdruck Papier- und Bürobedarf e. K.", 202),
+	("Supplier", "70003", "Probe Logistik Spedition GmbH", 203),
+	("Supplier", "70004", "Exempel Software Ltd.", None),
+	("Supplier", "70005", "Stadtwerke Beispielstadt", 205),
+)
+PARTIES = tuple(
+	PartyBankAccount(party_type=kind, party=party, party_name=name, iban=iban(account))
+	for kind, party, name, account in PARTY_LIST
+	if account
+)
+NAMES = ranking.NameIndex(tuple(PartyNames(kind, party, name) for kind, party, name, _ in PARTY_LIST))
+PARTY_NAMES = {party: name for _, party, name, _ in PARTY_LIST}
+
+# Invented brand images, drawn by the harness itself, and invented brands with a category of business.
+BRAND_IMAGES = {
+	("Customer", "10001"): "/files/brand-nordhafen.svg",
+	("Supplier", "70001"): "/files/brand-energie.svg",
+	("Supplier", "70003"): "/files/brand-logistik.svg",
+	("Customer", "10005"): "/files/brand-missing.svg",
+}
+ALIASES = (
+	brands.Alias("probemarkt", "Probemarkt", "retail", (("probemarkt",),)),
+	brands.Alias("mustertank", "Mustertank", "fuel", (("mustertank",),)),
+	brands.Alias("beispielbahn", "Beispielbahn", "rail", (("beispielbahn",),)),
+	brands.Alias("testfunk", "Testfunk", "telecom", (("testfunk",),)),
+	brands.Alias("exempelschutz", "Exempelschutz", "insurance", (("exempelschutz",),)),
+)
+LOOKUPS = icons.Lookups(
+	party_images=BRAND_IMAGES,
+	party_by_iban=icons.party_by_iban(
+		(account.iban, account.party_type, account.party) for account in PARTIES
+	),
+	individuals=frozenset({("Customer", "10003"), ("Customer", "10006"), ("Customer", "10007")}),
+	own_ibans=frozenset({GIRO.iban, SAVINGS.iban}),
+	aliases=ALIASES,
+)
+
+
+def sales(name: str, party: str, outstanding: str, posted: date, days: int = 14) -> OpenInvoice:
+	return OpenInvoice(
+		doctype="Sales Invoice",
+		name=name,
+		party_type="Customer",
+		party=party,
+		party_name=PARTY_NAMES[party],
+		party_account="1400 - Debtors - EX",
+		posting_date=posted,
+		due_date=posted + timedelta(days=days),
+		currency="EUR",
+		outstanding=Decimal(outstanding),
+	)
+
+
+def purchase(
+	name: str, party: str, bill_no: str, outstanding: str, posted: date, days: int = 14
+) -> OpenInvoice:
+	return OpenInvoice(
+		doctype="Purchase Invoice",
+		name=name,
+		party_type="Supplier",
+		party=party,
+		party_name=PARTY_NAMES[party],
+		party_account="1600 - Creditors - EX",
+		posting_date=posted,
+		due_date=posted + timedelta(days=days),
+		currency="EUR",
+		outstanding=Decimal(outstanding),
+		bill_no=bill_no,
+		invoice_date=posted - timedelta(days=2),
+	)
+
+
+def january(day: int) -> date:
+	return date(2027, 1, day)
+
+
+# Twenty open invoices of the carrier: a row that names three of them shows twenty candidates.
+CARRIER_INVOICES = tuple(
+	purchase(
+		f"ACC-PINV-2027-{100 + index:05d}",
+		"70003",
+		f"FR-{5200 + index}",
+		f"{180 + 37 * index}.{(index * 17) % 100:02d}",
+		date(2026, 12, 1) + timedelta(days=2 * index),
+		30,
+	)
+	for index in range(20)
+)
+INVOICES = (
+	sales("RE-2027-0003", "10001", "1190.00", january(2)),
+	sales("RE-2027-0004", "10001", "2380.00", january(9)),
+	sales("RE-2027-0011", "10002", "4879.00", january(4), 30),
+	sales("RE-2027-0012", "10002", "1309.00", january(5), 30),
+	sales("RE-2027-0013", "10002", "773.50", january(8), 30),
+	sales("RE-2027-0014", "10002", "2796.50", january(11), 30),
+	sales("RE-2027-0015", "10002", "59.50", january(12), 30),
+	sales("RE-2027-0021", "10003", "240.00", january(6)),
+	sales("RE-2027-0022", "10004", "1785.00", january(7)),
+	sales("RE-2027-0023", "10005", "6545.00", january(10), 30),
+	sales("RE-2027-0024", "10006", "120.00", january(12)),
+	sales("RE-2027-0025", "10007", "80.00", january(13)),
+	purchase("ACC-PINV-2027-00011", "70002", "4711", "595.00", january(5)),
+	purchase("ACC-PINV-2027-00012", "70002", "4712", "357.00", january(6)),
+	purchase("ACC-PINV-2027-00031", "70001", "EN-88-2027-01", "1428.00", january(3), 21),
+	purchase("ACC-PINV-2027-00041", "70005", "SW-2027-000184", "312.44", january(8)),
+	purchase("ACC-PINV-2027-00051", "70004", "INV-EX-90017", "49.00", january(15)),
+	*CARRIER_INVOICES,
+)
+
+LONG_TEXT = (
+	"SEPA-Überweisung Sammelzahlung Rechnungen RE-2027-0011 und RE-2027-0012 vom Januar abzüglich "
+	"Gutschrift GS-2026-0098 wegen Transportschaden, Kundennummer 10002, Projekt Hallenerweiterung "
+	"Beispielstadt-Süd Bauabschnitt 3, Auftrag AB-2026-4471, Ansprechpartnerin Frau Probe Einkauf, "
+	"Zahlung laut Vereinbarung vom 12.01.2027 mit Skonto, Restbetrag folgt mit RE-2027-0014 nach "
+	"Abnahme der Anlage, bei Rückfragen bitte an buchhaltung@example.com EREF+MP-2027-000184223 "
+	"MREF+NICHT ANGEGEBEN CRED+DE98ZZZ09999999999 SVWZ+RE-2027-0011 RE-2027-0012"
+)
+
+
+def row(
+	number: int, day: int, amount: str, text: str, name: str = "", account: int | None = None, **more
+) -> BankRow:
+	"""A bank transaction of the giro account: a negative amount is money out. ``account`` is the account
+	number of the counterparty's IBAN."""
+	value = Decimal(amount)
+	values = {
+		"name": f"ACC-BTN-2027-{number:05d}",
+		"bank_account": GIRO.name,
+		"date": january(day),
+		"deposit": max(value, Decimal(0)),
+		"withdrawal": max(-value, Decimal(0)),
+		"unallocated": abs(value),
+		"currency": "EUR",
+		"description": text,
+		"reference_number": "",
+		"counterparty_name": name,
+		"counterparty_iban": iban(account) if account else "",
+		"transaction_id": f"b1-r-{number:04d}",
+		"transaction_type": "",
+		"party_type": "",
+		"party": "",
+	}
+	values.update(more)
+	return BankRow(**values)
+
+
+def paypal(number: int, day: int, amount: str, text: str, name: str, code: str, **more) -> BankRow:
+	"""A row of the balance of the payment service: no IBAN, the references of the service instead."""
+	fields = (
+		("bankbote_paypal_transaction_id", f"7EX{number:05d}AMPLE{number:03d}"),
+		("bankbote_transaction_code", code),
+		*more.pop("fields", ()),
+	)
+	return row(
+		number,
+		day,
+		amount,
+		text,
+		name,
+		bank_account=SERVICE.name,
+		transaction_type=code,
+		fields=fields,
+		**more,
+	)
+
+
+ROWS = (
+	row(1, 14, "1190.00", "Rechnung RE-2027-0003 vielen Dank", "Beispielwerke Nordhafen GmbH", 101),
+	row(2, 14, "-952.00", "RE 4711 RE 4712", "Musterdruck Papier- und Bürobedarf e. K.", 202),
+	row(
+		3,
+		15,
+		"6188.00",
+		LONG_TEXT,
+		LONG_NAME,
+		102,
+		reference_number="MP-2027-000184223",
+		party_type="Customer",
+		party="10002",
+		fields=(
+			("bankbote_end_to_end_id", "MP-2027-000184223"),
+			("bankbote_creditor_id", "DE98ZZZ09999999999"),
+		),
+	),
+	row(
+		4,
+		15,
+		"-1069.94",
+		"Frachtrechnungen FR-5203 FR-5207 und FR-5211 Dezember, Kundennr. 4471",
+		"Probe Logistik Spedition GmbH",
+		203,
+		reference_number="FR-5203",
+	),
+	paypal(5, 15, "-49.00", "Exempel Software Ltd. Abo Januar", "Exempel Software Ltd.", "T0006"),
+	paypal(6, 15, "-1.72", "Gebühr zu 7EX00005AMPLE005", "PayPal", "T0006-fee"),
+	row(7, 16, "-500.00", "Übertrag auf Tagesgeld", COMPANY, 2),
+	row(8, 16, "500.00", "Übertrag vom Girokonto", COMPANY, 1, bank_account=SAVINGS.name),
+	row(9, 16, "-1428.00", "Abschlag Strom EN-88-2027-01 Vertragskonto 0048812", "Beispiel Energie AG", 201),
+	row(10, 17, "240.00", "Danke fuer die schnelle Lieferung", "Beispielfrau, Jana", 103),
+	row(11, 17, "1785.00", "Rechnung RE-2027-0022", "Praxisgemeinschaft Dr. Muster und Kollegen", 104),
+	row(12, 17, "-7.50", "", "", transaction_type="Entgelt"),
+	row(
+		13,
+		18,
+		"-312.44",
+		"Wasser und Abwasser SW-2027-000184 Verbrauchsstelle 17",
+		"Stadtwerke Beispielstadt",
+		205,
+	),
+	row(14, 18, "6545.00", "RE-2027-0023 Tagung Januar", "Testhaus Hotel Betriebsgesellschaft mbH", 105),
+	row(
+		15,
+		18,
+		"-4820.15",
+		"Umsatzsteuer-Vorauszahlung Dezember 2026 St.-Nr. 12/345/67890",
+		"Finanzamt Beispielstadt",
+		301,
+	),
+	row(
+		16,
+		19,
+		"-12480.00",
+		"Gehälter Januar 2027",
+		"Sammelüberweisung",
+		fields=(("bankbote_purpose_code", "SALA"),),
+	),
+	row(
+		17,
+		19,
+		"-86.40",
+		"Kartenzahlung 18.01. Mustertank Station 114 Beispielstadt",
+		"Mustertank GmbH",
+		302,
+		transaction_type="Kartenzahlung",
+	),
+	row(
+		18,
+		19,
+		"-23.80",
+		"Probemarkt Filiale 0452 Beispielstadt",
+		"Probemarkt Handels GmbH",
+		303,
+		transaction_type="Kartenzahlung",
+	),
+	row(
+		19,
+		19,
+		"0.37",
+		"Habenzinsen 4. Quartal 2026",
+		"",
+		bank_account=SAVINGS.name,
+		transaction_type="Zinsen",
+	),
+	row(20, 20, "120.00", "Rechnung Januar", "J. Musterberg", 304),
+	row(21, 20, "80.00", "Kursgebuehr", "Lena Probe", 305),
+	row(22, 20, "-59.99", "Mobilfunk Rechnung 01/2027 Kundenkonto 880012", "Testfunk Service GmbH", 306),
+	row(23, 20, "-149.00", "Fahrkarten Dienstreise Beispielstadt", "Beispielbahn Vertrieb", 307),
+	row(24, 21, "2380.00", "RE-2027-0004", "Beispielwerke Nordhafen GmbH", 101),
+	row(
+		25,
+		21,
+		"-39.00",
+		"Ruecklastschrift Mandat M-0042",
+		"Probe Fitness Studio",
+		308,
+		transaction_type="Rücklastschrift",
+	),
+	row(
+		26,
+		21,
+		"-214.20",
+		"Beitrag Betriebshaftpflicht 2027 Vertrag 55-0091-22",
+		"Exempelschutz Versicherung AG",
+		309,
+	),
+	row(27, 22, "773.50", "RE-2027-0013 Teilzahlung", LONG_NAME, 102),
+	row(
+		28,
+		22,
+		"-595.00",
+		"Rechnung 4711",
+		"Musterdruck Papier- und Bürobedarf e. K.",
+		202,
+		transaction_id="b1-r-0028",
+	),
+	row(
+		29,
+		22,
+		"-595.00",
+		"Rechnung 4711",
+		"Musterdruck Papier- und Bürobedarf e. K.",
+		202,
+		transaction_id="b1-r-0028",
+	),
+	row(
+		30,
+		23,
+		"-49.00",
+		"Abo Januar 2027 Kunde 88812",
+		"Exempel Software Ltd.",
+		310,
+		hold_note="Im Büro nachfragen, ob das Abo noch gebraucht wird.",
+	),
+	row(
+		31,
+		23,
+		"-333.00",
+		"Anzahlung Messestand",
+		"Beispielmesse Veranstaltungs GmbH",
+		311,
+		reserved_by="ACC-JV-2027-00031",
+		reserved_doctype="Journal Entry",
+	),
+	row(
+		32,
+		24,
+		"-595.00",
+		"Rechnungen 4698 und 4711",
+		"Musterdruck Papier- und Bürobedarf e. K.",
+		202,
+		unallocated=Decimal("95.00"),
+	),
+	row(33, 24, "-18.90", "Kontoführung Januar 2027", "Beispielbank AG", transaction_type="Entgelt"),
+	row(34, 25, "-275.00", "Miete Stellplatz 02/2027", "Probe Immobilienverwaltung GbR", 312),
+	row(35, 25, "999.00", "Gutschrift ohne Angabe", "Unbekannt Handels UG (haftungsbeschränkt)", 313),
+	row(
+		36,
+		26,
+		"-64.26",
+		"Büromaterial Bestellung 20270126-778",
+		"Musterdruck Papier- und Bürobedarf e. K.",
+		202,
+	),
+	paypal(37, 26, "129.00", "Zahlung von Jana Beispielfrau, Bestellung 4455", "Jana Beispielfrau", "T0006"),
+	row(38, 27, "-1500.00", "Übertrag an PayPal", "PayPal", 5),
+	row(39, 27, "59.50", "RE-2027-0015 Ersatzteil", LONG_NAME, 102),
+	row(40, 28, "-88.00", "Fachbuch Bestellung 77120", "Beispielbuch Versand", 314),
+	BankRow(
+		name="ACC-BTN-2027-00041",
+		bank_account=GIRO.name,
+		date=january(28),
+		deposit=Decimal(0),
+		withdrawal=Decimal("7.50"),
+		unallocated=Decimal("7.50"),
+		currency="EUR",
+	),
+)
+PROPOSALS = frozenset({"ACC-BTN-2027-00034", "ACC-BTN-2027-00036"})
+PENDING = "ACC-BTN-2027-00040"
+
+FILES = {
+	("Purchase Invoice", "ACC-PINV-2027-00011"): (
+		("f-0001", "invoice-4711.pdf", "/files/invoice-4711.pdf", 0),
+		("f-0002", "receipt-4712.png", "/files/receipt-4712.png", 0),
+	),
+	("Purchase Invoice", "ACC-PINV-2027-00012"): (
+		("f-0003", "receipt-4712.png", "/files/receipt-4712.png", 0),
+	),
+	("Purchase Invoice", "ACC-PINV-2027-00031"): (
+		("f-0004", "invoice-4711.pdf", "/files/invoice-4711.pdf", 0),
+	),
+	("Payment Entry", "ACC-PAY-2027-00005"): (("f-0005", "invoice-4711.pdf", "/files/invoice-4711.pdf", 0),),
+}
+VOUCHERS = {"ACC-BTN-2027-00032": (("Payment Entry", "ACC-PAY-2027-00005", Decimal("500.00"), True),)}
+CHECKS = (
+	views.check(views.PERIOD, views.PERIOD_OPEN, date="2027-01-16"),
+	views.check(views.ROW, views.ROW_FREE),
+	views.check(views.CURRENCY, views.CURRENCY_MATCHES, currency="EUR"),
+)
+
+
+def _documents() -> dict:
+	"""The fields of the invoices without a file, for the facts above their print."""
+	return {
+		(invoice.doctype, invoice.name): {
+			"supplier_name" if invoice.doctype == "Purchase Invoice" else "customer_name": invoice.party_name,
+			**(
+				{"bill_no": invoice.bill_no, "bill_date": invoice.invoice_date}
+				if invoice.doctype == "Purchase Invoice"
+				else {"po_no": None}
+			),
+			"posting_date": invoice.posting_date,
+			"due_date": invoice.due_date,
+			"grand_total": invoice.outstanding,
+			"outstanding_amount": invoice.outstanding,
+			"currency": invoice.currency,
+		}
+		for invoice in INVOICES
+		if (invoice.doctype, invoice.name) not in FILES
+	}
+
+
+def _data() -> dict:
+	"""The data of an e-invoice for one document, as the samples of the contract test build it."""
+	e_invoice = samples._e_invoice("4711", "595.00", file="f-0001", file_name="invoice-4711.pdf")
+	return {("Purchase Invoice", "ACC-PINV-2027-00011"): samples._named(e_invoice)}
+
+
+def _account(bank_row: BankRow) -> OwnBankAccount:
+	return next(account for account in ACCOUNTS if account.name == bank_row.bank_account)
+
+
+def _ranked(bank_row: BankRow):
+	found = transfers.find(bank_row, ACCOUNTS, ROWS, SETTINGS)
+	ranked = ranking.candidates(
+		bank_row,
+		invoices=INVOICES,
+		vouchers=[],
+		parties=PARTIES,
+		settings=SETTINGS,
+		others=found.candidates,
+		names=NAMES,
+	)
+	several = NAMES.note(bank_row)
+	notes = (*found.notes, *((several,) if several else ()))
+	if not any(not item.weak for item in ranked):
+		index = ranking.InvoiceIndex(INVOICES, SETTINGS)
+		notes = (*notes, *ranking.explain(bank_row, index, PARTIES, NAMES))
+	return ranked, notes
+
+
+def _previews(bank_row: BankRow, detail: dict) -> dict:
+	"""The preview of each candidate that is an invoice and of the kinds that need no candidate."""
+	account = _account(bank_row)
+	by_name = {invoice.name: invoice for invoice in INVOICES}
+	previews = {}
+	for candidate in detail["candidates"]:
+		if candidate["kind"] == "invoice":
+			allocated = allocation.allocate(bank_row, [by_name[candidate["name"]]])
+			previews[f"pay_invoices:{candidate['name']}"] = views.shown(
+				views.payment_preview(bank_row, allocated, account), list(CHECKS)
+			)
+	for kind, counter in (("bank_fee", SETTINGS.fee_account), ("transfer_leg", SETTINGS.transit_account)):
+		if any(entry["code"] == kind and entry["available"] for entry in detail["kinds"]):
+			previews[kind] = views.shown(
+				views.bank_entry_preview(bank_row, account, kind=kind, counter_account=counter), list(CHECKS)
+			)
+	return previews
+
+
+# The sentences of a proposal come from its provider in the language of the person; the harness has both.
+PROPOSAL_TEXTS = {
+	"en": {
+		"rule": "Monthly rent of the parking space",
+		"headline": [
+			'The rule "Monthly rent of the parking space" fits this bank transaction.',
+			"It books the amount on the expense account of the rule.",
+		],
+		"reasons": [
+			'The name of the counterparty contains "Immobilienverwaltung".',
+			"The amount is between 250.00 and 300.00.",
+		],
+		"checks": [
+			("Period", "The posting period is open."),
+			("Account", "The expense account takes entries."),
+		],
+	},
+	"de": {
+		"rule": "Miete Stellplatz monatlich",
+		"headline": [
+			"Die Regel »Miete Stellplatz monatlich« passt auf diese Banktransaktion.",
+			"Sie bucht den Betrag auf das Aufwandskonto der Regel.",
+		],
+		"reasons": [
+			"Der Name der Gegenseite enthält »Immobilienverwaltung«.",
+			"Der Betrag liegt zwischen 250,00 und 300,00.",
+		],
+		"checks": [
+			("Periode", "Die Buchungsperiode ist offen."),
+			("Konto", "Das Aufwandskonto nimmt Buchungen an."),
+		],
+	},
+}
+
+
+def _proposal(bank_row: BankRow, language: str) -> dict:
+	"""A proposal of a rule in the shape of interface 1 of the provider of rule proposals."""
+	amount = f"{bank_row.amount:.2f}"
+	texts = PROPOSAL_TEXTS[language]
+	return {
+		"decision": f"DEC-{bank_row.name[-5:]}",
+		"rule": {"title": texts["rule"]},
+		"preview_digest": "harness",
+		"headline": texts["headline"],
+		"voucher": {
+			"title": "Journal Entry",
+			"rows": [{"label": "Posting Date", "value": bank_row.date.isoformat()}],
+			"lines": [
+				{"account": "4210 - Rent - EX", "debit": amount, "credit": "0.00", "party": ""},
+				{"account": GIRO.gl_account, "debit": "0.00", "credit": amount, "party": ""},
+			],
+			"totals": {"debit": amount, "credit": amount},
+			"remark": bank_row.description,
+		},
+		"no_voucher": None,
+		"reasons": [{"text": text, "passed": True} for text in texts["reasons"]],
+		"notes": [],
+		"checks": {
+			"failed": [],
+			"not_evaluated": [],
+			"passed": [{"title": title, "text": text} for title, text in texts["checks"]],
+		},
+		"actions": {
+			"confirm": {"allowed": True, "message": None},
+			"reject": {"allowed": True, "message": None},
+		},
+	}
+
+
+def _capture(bank_row: BankRow) -> dict:
+	"""One document waiting at a row of money out, with the form the server fills without a model."""
+	document = {
+		"id": "f-0101",
+		"title": "invoice-4711.pdf",
+		"files": [{"name": "f-0101", "file_name": "invoice-4711.pdf", "part": "original"}],
+		"attachments": views.attachments(
+			"Purchase Invoice", "", (("f-0101", "invoice-4711.pdf", "/files/invoice-4711.pdf", 0),)
+		),
+		"data": None,
+		"notes": [],
+	}
+	form = capture.prefill(
+		row={"amount": bank_row.unallocated},
+		document=document,
+		company_currency="EUR",
+		suppliers={"row": "", "e_invoice": ""},
+		last_invoice=None,
+		templates=[],
+	)
+	return {
+		"ok": True,
+		"bank_transaction": bank_row.name,
+		"mode": capture.mode(bank_row.direction, bank_row.unallocated),
+		"can_create": True,
+		"pending": capture.pending(1),
+		"documents": [{**document, "form": form}],
+	}
+
+
+def fixtures() -> dict:
+	duplicates = views.possible_duplicates(ROWS)
+	documents, data = _documents(), _data()
+	rows, details, previews, codes = {}, {}, {}, []
+	for bank_row in ROWS:
+		ranked, notes = _ranked(bank_row)
+		proposal = bank_row.name in PROPOSALS
+		duplicate = bank_row.name in duplicates
+		detail = views.detail_view(
+			bank_row,
+			account=_account(bank_row),
+			ranked=ranked,
+			notes=notes,
+			settings=SETTINGS,
+			proposal=proposal,
+			duplicate=duplicate,
+			row_version=ROW_VERSION,
+			vouchers=VOUCHERS.get(bank_row.name, ()),
+			files=FILES,
+			documents=documents,
+			data=data,
+			lookups=LOOKUPS,
+		)
+		details[bank_row.name] = detail
+		previews[bank_row.name] = _previews(bank_row, detail)
+		codes.append(detail["group"])
+		rows.setdefault(detail["group"], []).append(
+			views.row_view(
+				bank_row,
+				account=_account(bank_row),
+				proposal=proposal,
+				duplicate=duplicate,
+				has_candidates=detail["group"] == views.CANDIDATE_FOUND,
+				lookups=LOOKUPS,
+			)
+		)
+	by_name = {bank_row.name: bank_row for bank_row in ROWS}
+	return {
+		"today": TODAY.isoformat(),
+		"context": header.build(
+			[{"company": COMPANY}],
+			[
+				{
+					"name": GIRO.name,
+					"account_name": "Giro",
+					"company": COMPANY,
+					"iban": GIRO.iban,
+					"bank": "Beispielbank",
+				},
+				{
+					"name": SAVINGS.name,
+					"account_name": "Tagesgeld",
+					"company": COMPANY,
+					"iban": SAVINGS.iban,
+					"bank": "Beispielbank",
+				},
+				{"name": SERVICE.name, "account_name": "PayPal", "company": COMPANY, "iban": "", "bank": ""},
+			],
+			can_set_up=True,
+		),
+		"groups": views.groups(codes, with_proposals=True),
+		"rows": rows,
+		"details": details,
+		"previews": previews,
+		"proposals": {
+			language: {name: _proposal(by_name[name], language) for name in sorted(PROPOSALS)}
+			for language in PROPOSAL_TEXTS
+		},
+		"captures": {PENDING: _capture(by_name[PENDING])},
+		"transit": views.transit_view(
+			SETTINGS.transit_account,
+			{"EUR": Decimal("500.00")},
+			[
+				Leg(
+					"ACC-JV-2027-00020",
+					ROWS[6].name,
+					GIRO.name,
+					ROWS[6].date,
+					"out",
+					Decimal("500.00"),
+					"EUR",
+				)
+			],
+		),
+	}
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# The files the document pane shows, drawn here so that nothing of anybody else is in them
+
+
+def _pdf(lines: list[tuple[int, int, int, str]]) -> bytes:
+	"""A one-page A4 PDF with the lines (x, y, size, text) in a standard font."""
+	text = "".join(
+		f"BT /F1 {size} Tf {x} {y} Td ({line.replace('(', '[').replace(')', ']')}) Tj ET\n"
+		for x, y, size, line in lines
+	)
+	stream = text.encode("latin-1", "replace")
+	objects = [
+		b"<< /Type /Catalog /Pages 2 0 R >>",
+		b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+		b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents 4 0 R "
+		b"/Resources << /Font << /F1 5 0 R >> >> >>",
+		b"<< /Length %d >>\nstream\n%s\nendstream" % (len(stream), stream),
+		b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>",
+	]
+	body = b"%PDF-1.4\n"
+	offsets = []
+	for number, content in enumerate(objects, start=1):
+		offsets.append(len(body))
+		body += b"%d 0 obj\n%s\nendobj\n" % (number, content)
+	xref = len(body)
+	body += b"xref\n0 %d\n0000000000 65535 f \n" % (len(objects) + 1)
+	body += b"".join(b"%010d 00000 n \n" % offset for offset in offsets)
+	body += b"trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n" % (len(objects) + 1, xref)
+	return body
+
+
+def invoice_pdf() -> bytes:
+	lines = [
+		(60, 780, 18, "Musterdruck Papier- und Bürobedarf e. K."),
+		(60, 762, 10, "Beispielweg 12, 12345 Beispielstadt, info@example.com"),
+		(60, 700, 11, "Example GmbH"),
+		(60, 686, 11, "Probestraße 3"),
+		(60, 672, 11, "12345 Beispielstadt"),
+		(60, 620, 16, "Rechnung 4711"),
+		(380, 620, 11, "Rechnungsdatum 03.01.2027"),
+		(
+			60,
+			580,
+			11,
+			"Pos.   Bezeichnung                                   Menge        Einzelpreis        Betrag",
+		),
+		(
+			60,
+			562,
+			11,
+			"1        Kopierpapier A4, 80 g, Palette             2                 190,00            380,00",
+		),
+		(
+			60,
+			546,
+			11,
+			"2        Briefumschläge DIN lang, 1000 Stück     4                   30,00            120,00",
+		),
+		(380, 500, 11, "Netto                       500,00"),
+		(380, 484, 11, "Umsatzsteuer 19 %      95,00"),
+		(380, 462, 13, "Rechnungsbetrag     595,00 EUR"),
+		(60, 410, 10, "Zahlbar innerhalb von 14 Tagen ohne Abzug."),
+		(60, 394, 10, f"IBAN {iban(202)}   Beispielbank"),
+		(60, 120, 9, "Erfundener Beleg des Schaukastens der Abgleich-Werkbank. Kein echtes Dokument."),
+	]
+	return _pdf(lines)
+
+
+def _chunk(kind: bytes, content: bytes) -> bytes:
+	return struct.pack(">I", len(content)) + kind + content + struct.pack(">I", zlib.crc32(kind + content))
+
+
+def receipt_png(width: int = 480, height: int = 720) -> bytes:
+	"""A till receipt as a grey-scale image: bars where its lines of text would be."""
+	paper, ink, pale = 250, 60, 190
+	rows = [[paper] * width for _ in range(height)]
+
+	def bar(top: int, left: int, right: int, thickness: int = 9, shade: int = ink) -> None:
+		for y in range(top, top + thickness):
+			rows[y][left:right] = [shade] * (right - left)
+
+	bar(40, 140, 340, 22)
+	bar(74, 170, 310, 8, pale)
+	for index in range(11):
+		top = 130 + index * 34
+		bar(top, 40, 150 + (index * 53) % 160)
+		bar(top, 360, 440)
+	bar(520, 40, 440, 2, pale)
+	bar(540, 40, 150, 14)
+	bar(540, 330, 440, 14)
+	for index in range(3):
+		bar(600 + index * 26, 110, 370, 7, pale)
+	raw = b"".join(b"\x00" + bytes(line) for line in rows)
+	header_chunk = struct.pack(">IIBBBBB", width, height, 8, 0, 0, 0, 0)
+	return (
+		b"\x89PNG\r\n\x1a\n"
+		+ _chunk(b"IHDR", header_chunk)
+		+ _chunk(b"IDAT", zlib.compress(raw, 9))
+		+ _chunk(b"IEND", b"")
+	)
+
+
+def brand_svg(letters: str, background: str, shape: str) -> bytes:
+	"""A placeholder for the image of a party: a coloured tile with a shape and letters, no real logo."""
+	shapes = {
+		"wave": '<path d="M8 42c8-10 16-10 24 0s16 10 24 0" fill="none" stroke="#fff" stroke-width="5"/>',
+		"bolt": '<path d="M36 6 16 36h14l-4 22 22-32H34z" fill="#fff"/>',
+		"box": '<path d="M12 22 32 12l20 10v22L32 54 12 44z" fill="none" stroke="#fff" stroke-width="4"/>',
+	}
+	return (
+		f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">'
+		f'<rect width="64" height="64" fill="{background}"/>{shapes[shape]}'
+		f'<text x="32" y="26" font-family="sans-serif" font-size="14" font-weight="700" fill="#fff" '
+		f'text-anchor="middle" opacity="{0 if shape == "bolt" else 1}">{letters}</text></svg>'
+	).encode()
+
+
+FILE_CONTENTS = {
+	"invoice-4711.pdf": invoice_pdf,
+	"receipt-4712.png": receipt_png,
+	"brand-nordhafen.svg": lambda: brand_svg("BN", "#1f6f8b", "wave"),
+	"brand-energie.svg": lambda: brand_svg("BE", "#c9731a", "bolt"),
+	"brand-logistik.svg": lambda: brand_svg("PL", "#4a5d23", "box"),
+}
+
+
+def write(folder: Path) -> None:
+	(folder / "files").mkdir(parents=True, exist_ok=True)
+	sizes = {}
+	for name, build in FILE_CONTENTS.items():
+		content = build()
+		(folder / "files" / name).write_bytes(content)
+		sizes[f"/files/{name}"] = len(content)
+	answers = fixtures()
+	for detail in answers["details"].values():
+		for owner in (*detail["candidates"], *detail["vouchers"]):
+			for attachment in owner["attachments"]:
+				attachment["size"] = sizes.get(attachment["url"], attachment["size"])
+	(folder / "fixtures.json").write_text(
+		json.dumps(answers, indent="\t", ensure_ascii=False, default=str), encoding="utf-8"
+	)
+
+
+if __name__ == "__main__":
+	write(Path(sys.argv[1]))

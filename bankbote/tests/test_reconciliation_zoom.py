@@ -57,6 +57,7 @@ def run_store(script: str):
 		STORE_GLOBALS
 		+ plain("data_view.js")
 		+ plain("form_rules.js")
+		+ plain("layout.js")
 		+ plain("zoom.js")
 		+ plain("store.js")
 		+ OPEN_PDF

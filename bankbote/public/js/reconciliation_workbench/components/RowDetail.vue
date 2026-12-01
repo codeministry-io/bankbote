@@ -13,97 +13,96 @@
 			<p>{{ __("The bank transaction could not be loaded.") }}</p>
 			<button class="btn btn-default btn-xs" @click="store.reopen()">{{ __("Try again") }}</button>
 		</div>
-		<p v-else-if="!detail || store.detail_state === 'loading'" class="bankbote-empty">
+		<p v-else-if="!detail" class="bankbote-empty">
 			{{ __("Loading the bank transaction…") }}
 		</p>
+		<!-- A file dropped anywhere on the open bank transaction is taken, not only on its button. -->
 		<DropTarget v-else class="bankbote-detail-drop" @files="(files) => store.drop_files(files)">
-			<RowFacts :detail="detail" />
+			<RowFacts :detail="detail" :pending="pending" />
 
-			<div class="bankbote-documents">
-				<input
-					ref="picker"
-					type="file"
-					multiple
-					class="sr-only"
-					tabindex="-1"
-					:aria-label="__('Choose files')"
-					@change="picked"
-				/>
-				<button
-					type="button"
-					class="btn btn-default btn-xs"
-					:disabled="store.capture_state === 'uploading'"
-					@click="picker.click()"
-				>
-					<span v-html="ADD_ICON"></span>
-					{{ NAMES.add_document }}
-				</button>
-				<span class="bankbote-muted">{{ NAMES.drop_hint }}</span>
-				<span v-if="store.capture_state === 'uploading'" class="bankbote-muted" role="status">{{ __("Uploading…") }}</span>
-				<template v-if="store.capture && store.capture.pending">
-					<span class="bankbote-chip warning">{{ sentence_text(store.capture.pending) }}</span>
+			<!-- One row for what is done with the bank transaction itself: add a document, set it aside. -->
+			<div class="bankbote-toolbar">
+				<div class="bankbote-documents" :class="{ waiting: store.capture && store.capture.pending }">
+					<input
+						ref="picker"
+						type="file"
+						multiple
+						class="sr-only"
+						tabindex="-1"
+						:aria-label="__('Choose files')"
+						@change="picked"
+					/>
 					<button
-						v-if="!store.capture_open"
 						type="button"
-						class="btn btn-link btn-xs"
-						@click="store.open_capture()"
+						class="btn btn-default btn-xs"
+						:disabled="pending || store.capture_state === 'uploading'"
+						@click="picker.click()"
 					>
-						{{ capture_label }}
+						<span v-html="ADD_ICON"></span>
+						{{ NAMES.add_document }}
 					</button>
-				</template>
+					<span v-if="store.capture_state === 'uploading'" class="bankbote-muted" role="status">{{ __("Uploading…") }}</span>
+					<template v-else-if="!pending && store.capture && store.capture.pending">
+						<span class="bankbote-chip warning">{{ sentence_text(store.capture.pending) }}</span>
+						<button
+							v-if="!store.capture_open"
+							type="button"
+							class="btn btn-link btn-xs"
+							@click="store.open_capture()"
+						>
+							{{ capture_label }}
+						</button>
+					</template>
+					<span v-else class="bankbote-muted bankbote-drop-note">{{ NAMES.drop_hint }}</span>
+				</div>
+				<RowActions v-if="!pending" />
 			</div>
 
 			<div v-if="other_notes.length" class="bankbote-notes" role="note">
 				<p v-for="sentence in other_notes" :key="sentence.code">{{ sentence_text(sentence) }}</p>
 			</div>
 
-			<RowActions />
+			<ProposalView v-if="!pending && detail.row.state === 'proposal' && store.provider.available" />
 
-			<ProposalView v-if="detail.row.state === 'proposal' && store.provider.available" />
-
-			<h5 class="bankbote-heading">
+			<h5 class="bankbote-heading bankbote-candidates-heading">
 				{{ __("Candidates") }}
 				<span v-if="detail.not_unique" class="bankbote-chip warning">{{ __("Not unique") }}</span>
+				<span v-if="detail.candidates.length" class="bankbote-legend-anchor">
+					<button
+						type="button"
+						class="btn btn-link btn-xs bankbote-legend-button"
+						:aria-expanded="legend_open ? 'true' : 'false'"
+						:title="__('What the marks mean')"
+						@click="legend_open = !legend_open"
+					>
+						{{ __("Evidence") }} ⓘ
+					</button>
+					<span v-if="legend_open" class="bankbote-legend" role="note">
+						<span v-for="mark in legend" :key="mark.code" class="bankbote-legend-line">
+							<span class="bankbote-evidence on">✓ {{ mark.short }}</span>
+							{{ mark.label }}
+						</span>
+						<span class="bankbote-legend-line">
+							<span class="bankbote-evidence on weaker">~ {{ legend[4].short }}</span>
+							{{ __("A tilde and a dashed border: weaker evidence, such as a name that matches but for an initial.") }}
+						</span>
+						<span class="bankbote-legend-line">
+							<span class="bankbote-evidence">{{ legend[0].short }}</span>
+							{{ __("Pale and without a tick: this evidence is missing.") }}
+						</span>
+					</span>
+				</span>
 			</h5>
-			<div v-if="!detail.candidates.length" class="bankbote-nothing" role="note">
+			<p v-if="pending" class="bankbote-muted bankbote-pending" role="status">
+				{{ __("Loading the bank transaction…") }}
+			</p>
+			<div v-else-if="!detail.candidates.length" class="bankbote-nothing" role="note">
 				<p v-for="sentence in why_nothing" :key="sentence.code">{{ sentence_text(sentence, detail.row.currency) }}</p>
 				<p class="bankbote-muted">
 					{{ __("No candidate fits this bank transaction. Choose a kind of voucher below.") }}
 				</p>
 			</div>
 			<template v-else>
-				<div class="bankbote-candidate-legend">
-					<span></span>
-					<span class="bankbote-legend-head">
-						<span>{{ __("Document and party") }}</span>
-						<span class="bankbote-legend-anchor">
-							<button
-								type="button"
-								class="btn btn-link btn-xs bankbote-legend-button"
-								:aria-expanded="legend_open ? 'true' : 'false'"
-								:title="__('What the marks mean')"
-								@click="legend_open = !legend_open"
-							>
-								{{ __("Evidence") }} ⓘ
-							</button>
-							<span v-if="legend_open" class="bankbote-legend" role="note">
-								<span v-for="mark in legend" :key="mark.code" class="bankbote-legend-line">
-									<span class="bankbote-evidence on">✓ {{ mark.short }}</span>
-									{{ mark.label }}
-								</span>
-								<span class="bankbote-legend-line">
-									<span class="bankbote-evidence on weaker">~ {{ legend[4].short }}</span>
-									{{ __("A tilde and a dashed border: weaker evidence, such as a name that matches but for an initial.") }}
-								</span>
-								<span class="bankbote-legend-line">
-									<span class="bankbote-evidence">{{ legend[0].short }}</span>
-									{{ __("Pale and without a tick: this evidence is missing.") }}
-								</span>
-							</span>
-						</span>
-					</span>
-					<span class="number">{{ __("Amount") }}</span>
-				</div>
 				<ol class="bankbote-candidates">
 					<li
 						v-for="(candidate, index) in store.visible_candidates"
@@ -117,6 +116,8 @@
 						}"
 						@mouseenter="store.point_at(candidate)"
 					>
+						<!-- Every candidate has the same three lines: what it is and its amount, why it fits, when it
+						is from. Only the one in view adds its reasons as sentences. -->
 						<label class="bankbote-candidate-line">
 							<span class="bankbote-pick">
 								<input
@@ -130,7 +131,7 @@
 								<kbd v-if="index < 9" class="bankbote-key">{{ index + 1 }}</kbd>
 							</span>
 							<span class="bankbote-candidate-main">
-								<OpenLink :doctype="candidate.doctype" :name="candidate.name" :text="candidate.name" @click.stop />
+								<OpenLink class="bankbote-candidate-name" :doctype="candidate.doctype" :name="candidate.name" :text="candidate.name" @click.stop />
 								<BrandIcon class="bankbote-party-icon" :icon="candidate.icon" />
 								<span class="bankbote-party" :title="__('Party: {0}', [party_of(candidate)])">{{ party_of(candidate) }}</span>
 								<OpenLink
@@ -141,7 +142,7 @@
 								/>
 							</span>
 							<span class="number bankbote-amount">{{ money(candidate.amount, detail.row.currency) }}</span>
-							<span class="bankbote-candidate-meta">
+							<span class="bankbote-candidate-evidence">
 								<span class="bankbote-marks" :title="__('Reasons: {0}', [reasons_text(candidate)])">
 									<span
 										v-for="mark in marks(candidate)"
@@ -151,15 +152,9 @@
 										:aria-label="mark.on ? mark.label : __('{0}: no', [mark.label])"
 									><span v-if="mark.on" aria-hidden="true">{{ mark.weaker ? "~" : "✓" }}</span>{{ mark.short }}</span>
 								</span>
-								<span>{{ __(candidate.doctype) }}</span>
-								<span class="bankbote-date">{{ dates_text(candidate) }}</span>
-								<span v-if="dated_after_payment(candidate.reasons)" class="bankbote-chip warning">
-									{{ __("Dated after the payment") }}
+								<span class="bankbote-candidate-kind" :title="__(candidate.doctype)">
+									<span>{{ __(candidate.doctype) }}</span>
 								</span>
-								<span v-if="days_text(candidate.closeness)" :title="__('Days between the bank date and the date of the document')">
-									{{ days_text(candidate.closeness) }}
-								</span>
-								<span v-if="!candidate.unique" class="bankbote-chip warning">{{ __("Not unique") }}</span>
 								<span
 									v-if="candidate.data && candidate.data.source === 'e_invoice'"
 									class="bankbote-chip"
@@ -176,6 +171,28 @@
 									@click.prevent.stop="show_document(candidate)"
 									v-html="FILE_ICON"
 								></button>
+							</span>
+							<span class="bankbote-candidate-dates">
+								<span class="bankbote-date" :title="__('Dates: {0}', [dates_text(candidate)])">{{ dates_text(candidate) }}</span>
+								<span class="bankbote-candidate-state">
+									<span
+										v-if="dated_after_payment(candidate.reasons)"
+										class="bankbote-chip warning"
+										:title="__('Dated after the payment')"
+									>
+										{{ __("Dated after the payment") }}
+									</span>
+									<span v-if="!candidate.unique" class="bankbote-chip warning" :title="__('Not unique')">
+										{{ __("Not unique") }}
+									</span>
+									<span
+										v-if="days_text(candidate.closeness)"
+										class="bankbote-candidate-days"
+										:title="__('Days between the bank date and the date of the document')"
+									>
+										{{ days_text(candidate.closeness) }}
+									</span>
+								</span>
 							</span>
 						</label>
 						<ul v-if="is_chosen(candidate) || store.focused_candidate === candidate.name" class="bankbote-reasons">
@@ -257,6 +274,7 @@ import { add_amounts, compare_amounts, date_text, money, sentence_text, subtract
 import { NOTHING_FOUND_NOTES, dated_after_payment, evidence_legend, evidence_marks } from "../evidence.js";
 import { candidate_dates } from "../format.js";
 import { NAMES } from "../capture_names.js";
+import { detail_in_view } from "../detail_in_view.js";
 import BrandIcon from "./BrandIcon.vue";
 import DeskControl from "./DeskControl.vue";
 import DropTarget from "./DropTarget.vue";
@@ -270,7 +288,10 @@ const pane = ref(null);
 const account_control = ref(null);
 const remark = ref("");
 
-const detail = computed(() => store.detail);
+// The detail of the selected row, or, while it loads, the row as the list has it (detail_in_view.js).
+const in_view = computed(() => detail_in_view(store.detail, store.detail_state, store.selected, store.rows));
+const detail = computed(() => in_view.value.detail);
+const pending = computed(() => in_view.value.pending);
 const can_post = computed(() => store.allows.includes("post"));
 
 function is_chosen(candidate) {
@@ -292,8 +313,12 @@ function is_strongest(candidate) {
 }
 
 // Why nothing was found stands where the candidates would be; the other notes stay above.
-const why_nothing = computed(() => store.detail.notes.filter((sentence) => NOTHING_FOUND_NOTES.includes(sentence.code)));
-const other_notes = computed(() => store.detail.notes.filter((sentence) => !NOTHING_FOUND_NOTES.includes(sentence.code)));
+function notes_of(detail) {
+	return detail ? detail.notes : [];
+}
+const notes = computed(() => notes_of(in_view.value.detail));
+const why_nothing = computed(() => notes.value.filter((sentence) => NOTHING_FOUND_NOTES.includes(sentence.code)));
+const other_notes = computed(() => notes.value.filter((sentence) => !NOTHING_FOUND_NOTES.includes(sentence.code)));
 
 function dates_text(candidate) {
 	return candidate_dates(candidate);
@@ -389,16 +414,45 @@ defineExpose({ focus_account: () => account_control.value?.focus() });
 	border-color: var(--primary-color);
 }
 
-.bankbote-documents {
+/* Adding a document and setting the bank transaction aside share one row: the hint beside the button gives
+way to the actions. Only a document that waits, or the sentence about a duplicate, adds a row. */
+.bankbote-toolbar {
 	display: flex;
 	flex-wrap: wrap;
 	gap: var(--margin-xs) var(--margin-sm);
 	align-items: center;
+	min-height: 1.75rem;
 	margin-top: var(--margin-sm);
-	padding: var(--padding-xs) var(--padding-sm);
-	border: 1px dashed var(--border-color);
-	border-radius: var(--border-radius-sm);
 	font-size: var(--text-sm);
+}
+
+.bankbote-documents {
+	display: flex;
+	flex: 1 1 0;
+	gap: var(--margin-xs) var(--margin-sm);
+	align-items: center;
+	min-width: 11.5rem;
+}
+
+.bankbote-documents.waiting {
+	flex-basis: auto;
+	flex-wrap: wrap;
+}
+
+.bankbote-documents > * {
+	flex: none;
+}
+
+.bankbote-documents > .bankbote-drop-note {
+	flex: 0 1 auto;
+	min-width: 0;
+	overflow: hidden;
+	white-space: nowrap;
+	text-overflow: ellipsis;
+}
+
+.bankbote-toolbar .bankbote-actions {
+	margin-top: 0;
 }
 
 .bankbote-heading {
@@ -455,64 +509,145 @@ defineExpose({ focus_account: () => account_control.value?.focus() });
 	list-style: none;
 }
 
-/* One line per candidate with the same columns as the legend, so the eye runs down a column. */
-.bankbote-candidate-legend,
+/* Every candidate is the same three lines: the document, the party and the amount; the evidence and the kind
+of document; the dates. Nothing in a line wraps, so no candidate is taller than the next. */
 .bankbote-candidate-line {
 	display: grid;
-	grid-template-columns: 2.75rem minmax(0, 1fr) max-content;
-	gap: 0 var(--margin-sm);
-	align-items: baseline;
+	grid-template-columns: 2.25rem minmax(0, 1fr) max-content;
+	grid-template-areas:
+		"pick main amount"
+		"pick evidence evidence"
+		"pick dates dates";
+	gap: 1px 8px;
+	align-items: center;
 }
 
 .bankbote-candidate-line .bankbote-pick {
-	grid-row: span 2;
-	align-self: center;
+	grid-area: pick;
+	align-self: start;
+	height: 1.5em;
 }
 
-.bankbote-legend-head {
-	display: flex;
-	gap: var(--margin-md);
-}
-
-.bankbote-candidate-main a {
-	white-space: nowrap;
+.bankbote-candidate-line > .bankbote-amount {
+	grid-area: amount;
 }
 
 .bankbote-candidate-main {
+	grid-area: main;
 	display: flex;
-	flex-wrap: wrap;
-	gap: 0 var(--margin-sm);
+	gap: 0 var(--margin-xs);
 	min-width: 0;
-	align-items: baseline;
+	align-items: center;
+	white-space: nowrap;
 }
 
-.bankbote-candidate-main .bankbote-party-icon {
-	align-self: center;
+.bankbote-candidate-main > * {
+	flex: none;
 }
 
-/* The party wraps instead of being cut: its name is one of the first things looked for. */
+/* The party gives way first, down to a few letters beside its icon; then the start of the document's name. */
+.bankbote-candidate-main .bankbote-candidate-name {
+	display: inline-flex;
+	flex: 0 1 auto;
+	min-width: 5.5rem;
+}
+
+.bankbote-candidate-name .bankbote-open-text {
+	min-width: 0;
+	overflow: hidden;
+	direction: rtl;
+	text-overflow: ellipsis;
+}
+
+.bankbote-candidate-name .bankbote-open-icon {
+	flex: none;
+}
+
 .bankbote-candidate-main .bankbote-party {
-	overflow: visible;
-	white-space: normal;
-	overflow-wrap: anywhere;
+	flex: 0 100000 auto;
+	min-width: 2.5rem;
 	font-weight: var(--weight-medium);
 }
 
-.bankbote-candidate-meta {
-	grid-column: 2 / span 2;
+.bankbote-candidate-evidence,
+.bankbote-candidate-dates {
 	display: flex;
-	flex-wrap: wrap;
 	gap: 0 var(--margin-sm);
 	align-items: center;
+	min-width: 0;
+	overflow: hidden;
 	color: var(--text-muted);
 	font-size: var(--text-xs);
 	font-variant-numeric: tabular-nums;
+	white-space: nowrap;
 }
 
-.bankbote-candidate-legend {
-	padding: 0 var(--padding-sm) 2px;
-	color: var(--text-muted);
-	font-size: var(--text-xs);
+.bankbote-candidate-evidence {
+	grid-area: evidence;
+	min-height: 1.25rem;
+}
+
+.bankbote-candidate-dates {
+	grid-area: dates;
+}
+
+.bankbote-candidate-evidence > *,
+.bankbote-candidate-dates > * {
+	flex: none;
+}
+
+/* The kind of document shows whole or not at all: where the line has no room for it beside the evidence and
+what follows, it wraps onto a line that is not shown. Its name stands in the line above. */
+.bankbote-candidate-evidence > .bankbote-candidate-kind {
+	display: flex;
+	flex: 0 1 auto;
+	flex-wrap: wrap;
+	align-content: flex-start;
+	min-width: 0;
+	height: 1.5em;
+	overflow: hidden;
+	line-height: 1.5;
+}
+
+.bankbote-candidate-kind::before {
+	content: "";
+	flex: none;
+	width: 0;
+	height: 1.5em;
+}
+
+.bankbote-candidate-kind > span {
+	flex: none;
+}
+
+/* Beside the dates, which are never cut: what the candidate says about itself, then the days between it and
+the bank date. Where the line has no room for both, the days wrap onto a line that is not shown; a chip that
+still does not fit is cut. */
+.bankbote-candidate-state {
+	display: flex;
+	flex: 1 1 0;
+	flex-wrap: wrap;
+	gap: 0 8px;
+	align-content: flex-start;
+	align-items: center;
+	min-width: 0;
+	height: 1.5em;
+	overflow: hidden;
+	line-height: 1.5;
+}
+
+.bankbote-candidate-state > .bankbote-chip {
+	flex: 0 1 auto;
+	min-width: 2.75rem;
+	padding: 0 5px;
+	overflow: hidden;
+	font-size: 11px;
+	line-height: 1.45;
+	text-overflow: ellipsis;
+}
+
+.bankbote-candidate-days {
+	flex: none;
 }
 
 .bankbote-candidate {
@@ -562,7 +697,12 @@ defineExpose({ focus_account: () => account_control.value?.focus() });
 }
 
 .bankbote-pick input {
+	flex: none;
 	margin: 0;
+}
+
+.bankbote-pick .bankbote-key {
+	line-height: 1.4;
 }
 
 .bankbote-marks {
@@ -602,21 +742,27 @@ defineExpose({ focus_account: () => account_control.value?.focus() });
 	font-weight: var(--weight-regular);
 }
 
-.bankbote-candidate-legend {
+/* The legend of the evidence opens from the heading of the candidates, over them. */
+.bankbote-candidates-heading {
 	position: relative;
+}
+
+.bankbote-legend-anchor {
+	margin-left: auto;
+	font-weight: var(--weight-regular);
 }
 
 .bankbote-legend-button {
 	padding: 0;
-	font-size: inherit;
-	color: inherit;
+	font-size: var(--text-xs);
+	color: var(--text-muted);
 }
 
 .bankbote-legend {
 	position: absolute;
 	/* Across the candidate list, so it stays inside the pane at every width. */
 	top: 100%;
-	left: 2.75rem;
+	left: 0;
 	right: 0;
 	z-index: 5;
 	display: flex;
@@ -716,8 +862,13 @@ defineExpose({ focus_account: () => account_control.value?.focus() });
 	font-weight: var(--weight-medium);
 }
 
+.bankbote-pending {
+	margin: 0;
+	font-size: var(--text-sm);
+}
+
 .bankbote-reasons {
-	margin: 0 0 4px 3.5rem;
+	margin: 0 0 4px 3.25rem;
 	padding: 0;
 	list-style: none;
 	color: var(--text-muted);

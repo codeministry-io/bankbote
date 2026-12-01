@@ -33,10 +33,11 @@
 			<div
 				ref="panes"
 				class="bankbote-panes"
-				:class="{ 'with-document': wide }"
-				:style="wide ? { '--bankbote-document-width': `${store.document_width}%` } : null"
+				:class="{ 'with-document': wide, resizing: store.resizing }"
+				:style="columns"
 			>
 				<RowList />
+				<PaneSeparator v-if="beside" :name="separators.left" :names="separators" :label="__('Width of the list')" />
 				<!-- With room for the document, booking and preview share the middle column, so the document beside
 				them is wide enough to read; otherwise the preview has a column and the document opens large. -->
 				<div v-if="wide" class="bankbote-middle">
@@ -44,36 +45,26 @@
 					<CaptureForm v-if="store.capture_open" />
 					<VoucherPreview v-else />
 				</div>
-				<template v-else>
-					<RowDetail ref="detail_pane" />
-					<div class="bankbote-right">
-						<button
-							v-if="store.documents.length"
-							class="btn btn-default btn-sm bankbote-open-document"
-							@click="store.toggle_document_focus()"
-						>
-							<kbd class="bankbote-key">v</kbd>
-							{{ __("Show the document large ({0} files)", [store.documents.length]) }}
-						</button>
-						<CaptureForm v-if="store.capture_open" />
-						<VoucherPreview v-else />
-					</div>
-				</template>
-				<div
-					v-if="wide"
-					class="bankbote-divider"
-					role="separator"
-					aria-orientation="vertical"
-					tabindex="0"
-					:aria-label="__('Width of the document')"
-					:aria-valuenow="store.document_width"
-					aria-valuemin="30"
-					aria-valuemax="65"
-					@pointerdown="start_resize"
-					@keydown.left.prevent="store.set_document_width(store.document_width + 2)"
-					@keydown.right.prevent="store.set_document_width(store.document_width - 2)"
-				></div>
+				<RowDetail v-else ref="detail_pane" />
+				<PaneSeparator
+					v-if="beside"
+					:name="separators.right"
+					:names="separators"
+					:label="wide ? __('Width of the document') : __('Width of the preview')"
+				/>
 				<DocumentView v-if="wide" />
+				<div v-else class="bankbote-right">
+					<button
+						v-if="store.documents.length"
+						class="btn btn-default btn-sm bankbote-open-document"
+						@click="store.toggle_document_focus()"
+					>
+						<kbd class="bankbote-key">v</kbd>
+						{{ __("Show the document large ({0} files)", [store.documents.length]) }}
+					</button>
+					<CaptureForm v-if="store.capture_open" />
+					<VoucherPreview v-else />
+				</div>
 			</div>
 			<DocumentFocus v-if="store.document_focus" />
 		</template>
@@ -81,12 +72,13 @@
 </template>
 
 <script setup>
-import { onBeforeUnmount, onMounted, ref } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useStore, BULK_LIMIT } from "./store.js";
 import { bind_keys } from "./keyboard.js";
 import { bulk_confirm } from "./bulk.js";
 import { copy_row } from "./copying.js";
 import { carries_files } from "./capture_drop.js";
+import { NARROW, SEPARATOR_WIDTH, WIDE as WIDE_SEPARATORS, pane_columns } from "./layout.js";
 import SetupState from "./components/SetupState.vue";
 import WorkbenchHeader from "./components/WorkbenchHeader.vue";
 import RowList from "./components/RowList.vue";
@@ -95,6 +87,7 @@ import VoucherPreview from "./components/VoucherPreview.vue";
 import CaptureForm from "./components/CaptureForm.vue";
 import DocumentView from "./components/DocumentView.vue";
 import DocumentFocus from "./components/DocumentFocus.vue";
+import PaneSeparator from "./components/PaneSeparator.vue";
 
 const props = defineProps({ page: { type: Object, default: null } });
 
@@ -212,24 +205,51 @@ function return_focus(event) {
 
 // From this width the document has a column of its own beside the booking; below, the person switches.
 const WIDE = window.matchMedia("(min-width: 1600px)");
+// From this width the panes stand beside each other, with a separator between each two; below, they stack.
+const BESIDE = window.matchMedia("(min-width: 1280px)");
 const panes = ref(null);
-
-// The divider between booking and document: dragging sets the document's share of the panes.
-function start_resize(event) {
-	const box = panes.value.getBoundingClientRect();
-	const move = (moved) => store.set_document_width(((box.right - moved.clientX) / box.width) * 100);
-	const stop = () => {
-		window.removeEventListener("pointermove", move);
-		window.removeEventListener("pointerup", stop);
-	};
-	window.addEventListener("pointermove", move);
-	window.addEventListener("pointerup", stop);
-	event.preventDefault();
-}
 const wide = ref(WIDE.matches);
-const follow_width = (event) => (wide.value = event.matches);
-WIDE.addEventListener("change", follow_width);
-onBeforeUnmount(() => WIDE.removeEventListener("change", follow_width));
+const beside = ref(BESIDE.matches);
+const follow_wide = (event) => (wide.value = event.matches);
+const follow_beside = (event) => (beside.value = event.matches);
+WIDE.addEventListener("change", follow_wide);
+BESIDE.addEventListener("change", follow_beside);
+
+const separators = computed(() => (wide.value ? WIDE_SEPARATORS : NARROW));
+
+// The width of the panes as the browser lays them out; the columns are computed from it, so that no pane gets
+// narrower than it can be read, whatever the browser remembered.
+const width = ref(0);
+const watcher = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(() => measure());
+
+function measure() {
+	if (panes.value) width.value = panes.value.getBoundingClientRect().width;
+}
+
+watch(panes, (element, before) => {
+	if (before) watcher?.unobserve(before);
+	if (element) watcher?.observe(element);
+	measure();
+});
+
+const columns = computed(() => {
+	if (!beside.value) return null;
+	const room = `${SEPARATOR_WIDTH}px`;
+	const shares = store.pane_widths;
+	// Until the page is measured, the shares themselves.
+	if (!width.value) {
+		const { left, right } = separators.value;
+		return { gridTemplateColumns: `${shares[left]}% ${room} minmax(0, 1fr) ${room} ${shares[right]}%` };
+	}
+	const { left, right } = pane_columns(width.value, shares, separators.value);
+	return { gridTemplateColumns: `${left}px ${room} minmax(0, 1fr) ${room} ${right}px` };
+});
+
+onBeforeUnmount(() => {
+	WIDE.removeEventListener("change", follow_wide);
+	BESIDE.removeEventListener("change", follow_beside);
+	watcher?.disconnect();
+});
 
 onMounted(() => {
 	if (props.page) bind_keys(props.page, actions);
@@ -263,9 +283,12 @@ onMounted(() => {
 	margin-top: var(--margin-md);
 }
 
+/* Beside each other: the list, the booking and the preview, or with room for it the document, each two with a
+separator between them, which takes the place of a gap. The widths of the columns are set on the element. */
 @media (min-width: 1280px) {
 	.bankbote-panes {
-		grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr) minmax(0, 1fr);
+		grid-template-columns: 27% 14px minmax(0, 1fr) 14px 30%;
+		gap: var(--margin-md) 0;
 		align-items: start;
 	}
 
@@ -277,11 +300,6 @@ onMounted(() => {
 }
 
 @media (min-width: 1600px) {
-	.bankbote-panes.with-document {
-		grid-template-columns: minmax(15rem, 0.6fr) minmax(24rem, 1fr) 0.5rem var(--bankbote-document-width, 46%);
-		gap: var(--margin-md) var(--margin-sm);
-	}
-
 	.bankbote-middle {
 		display: flex;
 		flex-direction: column;
@@ -298,20 +316,14 @@ onMounted(() => {
 	}
 }
 
-.bankbote-divider {
-	align-self: stretch;
-	width: 0.5rem;
-	border-radius: var(--border-radius-full);
-	background: var(--border-color);
+/* While a separator is dragged nothing is selected and the frame of a document takes no pointer. */
+.bankbote-panes.resizing {
 	cursor: col-resize;
-	opacity: 0.5;
+	user-select: none;
 }
 
-.bankbote-divider:hover,
-.bankbote-divider:focus-visible {
-	opacity: 1;
-	outline: none;
-	background: var(--primary-color);
+.bankbote-panes.resizing iframe {
+	pointer-events: none;
 }
 
 .bankbote-open-document {

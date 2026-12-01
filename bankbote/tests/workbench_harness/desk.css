@@ -1,0 +1,288 @@
+/* A stand-in for the style sheet of the desk of Frappe 16, for a machine without a bench: the custom properties
+the Reconciliation Workbench reads, with the values of the light theme, and the few classes of the desk its
+components use. With --assets the desk's own style sheet takes its place. */
+:root {
+	--font-stack: "InterVariable", "Inter", -apple-system, "Segoe UI", "Helvetica Neue", sans-serif;
+	--margin-xs: 5px;
+	--margin-sm: 10px;
+	--margin-md: 15px;
+	--margin-lg: 20px;
+	--padding-xs: 5px;
+	--padding-sm: 7px;
+	--padding-md: 15px;
+	--padding-lg: 20px;
+	--text-xs: 12px;
+	--text-sm: 13px;
+	--text-base: 14px;
+	--text-md: 14px;
+	--text-lg: 16px;
+	--text-xl: 17px;
+	--weight-regular: 420;
+	--weight-medium: 500;
+	--weight-semibold: 600;
+	--weight-bold: 700;
+	--text-muted: #525252;
+	--text-color: #171717;
+	--heading-color: #0f0f0f;
+	--border-color: #ededed;
+	--border-radius-tiny: 4px;
+	--border-radius-sm: 8px;
+	--border-radius: 8px;
+	--border-radius-lg: 12px;
+	--border-radius-full: 9999px;
+	--subtle-fg: #f3f3f3;
+	--subtle-accent: #f8f8f8;
+	--fg-color: #fff;
+	--bg-color: #fff;
+	--card-bg: #fff;
+	--fg-hover-color: #f3f3f3;
+	--primary-color: #171717;
+	--primary: #171717;
+	--gray-500: #999;
+	--green-600: #268c5c;
+	--alert-bg-warning: #fcfbe8;
+	--alert-text-warning: #9a6304;
+	--alert-bg-success: #e4faeb;
+	--alert-text-success: #14804d;
+	--alert-bg-danger: #fff5f5;
+	--alert-text-danger: #ce2c2c;
+	--alert-bg-info: #f1f8fe;
+	--alert-text-info: #0375d3;
+	--bg-blue: #e6f4ff;
+	--text-on-blue: #0375d3;
+	--bg-green: #e4faeb;
+	--text-on-green: #14804d;
+	--bg-yellow: #fff7d3;
+	--text-on-yellow: #9a6304;
+	--bg-orange: #ffefe4;
+	--text-on-orange: #bd3e0c;
+	--bg-red: #ffe7e7;
+	--text-on-red: #b41d1d;
+	--bg-purple: #f6e9ff;
+	--text-on-purple: #6e399d;
+	--bg-pink: #fde8f5;
+	--text-on-pink: #9c2671;
+	--bg-cyan: #ddf7ff;
+	--text-on-cyan: #1d7f9d;
+	--shadow-base: 0 0 1.5px rgba(0, 0, 0, 0.16), 0 2px 5px rgba(0, 0, 0, 0.14);
+	--shadow-lg: 0 0 1.5px rgba(0, 0, 0, 0.18), 0 18px 22px -6px rgba(0, 0, 0, 0.1);
+	--sidebar-width: 224px;
+}
+
+*,
+*::before,
+*::after {
+	box-sizing: border-box;
+}
+
+body {
+	display: flex;
+	min-height: 100vh;
+	margin: 0;
+	background: var(--bg-color);
+	color: var(--text-muted);
+	font-family: var(--font-stack);
+	font-size: var(--text-base);
+	font-weight: var(--weight-regular);
+	line-height: 1.5;
+	letter-spacing: 0.02em;
+}
+
+p {
+	margin: 0 0 1rem;
+}
+
+h3,
+h4,
+h5 {
+	margin: 0 0 0.5rem;
+	color: var(--heading-color);
+	font-weight: var(--weight-medium);
+	line-height: 1.2;
+}
+
+a {
+	color: var(--text-color);
+	text-decoration: none;
+}
+
+a:hover {
+	text-decoration: underline;
+}
+
+button,
+input,
+select,
+textarea {
+	font: inherit;
+	letter-spacing: inherit;
+}
+
+label {
+	display: inline-block;
+}
+
+dl,
+ol,
+ul {
+	margin-top: 0;
+	margin-bottom: 1rem;
+}
+
+dt {
+	font-weight: var(--weight-bold);
+}
+
+dd {
+	margin-bottom: 0.5rem;
+	margin-left: 0;
+}
+
+kbd {
+	padding: 0 4px;
+	border-radius: var(--border-radius-tiny);
+	font-family: inherit;
+	font-size: var(--text-xs);
+	line-height: 0.9;
+}
+
+input[type="checkbox"],
+input[type="radio"] {
+	width: 14px;
+	height: 14px;
+	margin: 0 5px 0 0;
+	accent-color: var(--primary-color);
+}
+
+svg.icon {
+	display: inline-block;
+	width: 16px;
+	height: 16px;
+	fill: none;
+	stroke: currentColor;
+	vertical-align: middle;
+}
+
+svg.icon-xs {
+	width: 12px;
+	height: 12px;
+}
+
+svg.icon-md {
+	width: 20px;
+	height: 20px;
+}
+
+.sr-only {
+	position: absolute;
+	width: 1px;
+	height: 1px;
+	margin: -1px;
+	padding: 0;
+	overflow: hidden;
+	clip: rect(0, 0, 0, 0);
+	border: 0;
+	white-space: nowrap;
+}
+
+.btn {
+	display: inline-block;
+	padding: 4px 8px;
+	border: 0;
+	border-radius: var(--border-radius);
+	background: transparent;
+	color: var(--text-color);
+	font-size: var(--text-base);
+	line-height: 1.5;
+	vertical-align: middle;
+	cursor: pointer;
+}
+
+.btn:disabled {
+	opacity: 0.5;
+	cursor: default;
+}
+
+.btn-default {
+	background: var(--subtle-fg);
+}
+
+.btn-default:hover:not(:disabled) {
+	background: #ededed;
+}
+
+.btn-primary {
+	background: var(--primary-color);
+	color: #fff;
+}
+
+.btn-link {
+	color: var(--text-muted);
+}
+
+.btn-xs {
+	padding: 5px 7px;
+	line-height: 1.2;
+}
+
+.btn-link.btn-xs {
+	padding: 0;
+}
+
+.frappe-control .control-label {
+	margin: 0 0 6px;
+	color: var(--text-muted);
+	font-size: var(--text-sm);
+}
+
+.form-control {
+	display: block;
+	width: 100%;
+	height: 28px;
+	padding: 0 8px;
+	border: 0;
+	border-radius: var(--border-radius);
+	background: var(--subtle-fg);
+	color: var(--text-color);
+	font-size: var(--text-base);
+}
+
+textarea.form-control {
+	height: auto;
+	min-height: 5rem;
+	padding: 6px 8px;
+}
+
+.body-sidebar {
+	width: var(--sidebar-width);
+	min-height: 100vh;
+	border-right: 1px solid var(--border-color);
+	background: #fbfbfb;
+}
+
+/* The desk and the scroll bar of the window take this much beside a page on a site in a window of 1800 pixels. */
+.main-section {
+	flex: 1 1 auto;
+	min-width: 0;
+	padding-right: 57px;
+}
+
+.page-head {
+	position: sticky;
+	top: 0;
+	z-index: 6;
+	display: flex;
+	height: 49px;
+	border-bottom: 1px solid var(--border-color);
+	background: var(--bg-color);
+}
+
+.page-head .container {
+	padding: 8px 15px;
+}
+
+.page-head .title-text {
+	margin: 4px 0 0;
+	font-size: 20px;
+	font-weight: var(--weight-bold);
+}

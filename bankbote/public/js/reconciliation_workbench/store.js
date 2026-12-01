@@ -8,6 +8,7 @@ import {
 	payload,
 	signature,
 } from "./form_rules.js";
+import { SEPARATORS, clamped_share, limited_share, saved_shares } from "./layout.js";
 import { ZOOM_RESET, stepped_zoom } from "./zoom.js";
 
 const API = "bankbote.reconciliation.api.";
@@ -128,8 +129,8 @@ function saved_layout() {
 	}
 }
 
-// What the person arranged on the page: the width of the document and the view it opens in. One value is
-// changed without losing the other.
+// What the person arranged on the page: the widths of the panes and the view a document opens in. One value
+// is changed without losing the others.
 function remember_layout(values) {
 	try {
 		window.localStorage.setItem(layout_key(), JSON.stringify({ ...saved_layout(), ...values }));
@@ -217,7 +218,9 @@ const store = reactive({
 	document_focus: false,
 	proposal_checks_open: false,
 	document_zoom: ZOOM_RESET,
-	document_width: saved_layout().document_width || 46,
+	// The share of the page each separator gives its pane, in percent (layout.js), and whether one is dragged.
+	pane_widths: saved_shares(saved_layout()),
+	resizing: false,
 	// "data" or "image" once the person has chosen; until then the document decides (data_view.js).
 	document_view_choice: valid_choice(saved_layout().document_view),
 
@@ -505,10 +508,14 @@ const store = reactive({
 		this.document_zoom = ZOOM_RESET;
 	},
 
-	// The share of the page the document takes beside the booking, in percent, remembered in this browser.
-	set_document_width(percent) {
-		this.document_width = Math.round(Math.min(65, Math.max(30, percent)));
-		remember_layout({ document_width: this.document_width });
+	// The share a separator gives its pane, remembered in this browser. `page` is the width of the panes and
+	// their separators as they stand; with it no pane gets narrower than it can be read.
+	set_pane_width(name, percent, page = null) {
+		const share = page
+			? limited_share(name, percent, { ...page, shares: this.pane_widths })
+			: clamped_share(name, percent);
+		this.pane_widths[name] = share;
+		remember_layout({ [SEPARATORS[name].key]: share });
 	},
 
 	// The person's choice of view, remembered in this browser; it holds for every document that has data.
