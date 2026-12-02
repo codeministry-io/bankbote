@@ -511,11 +511,24 @@ FILES = {
 	("Payment Entry", "ACC-PAY-2027-00005"): (("f-0005", "invoice-4711.pdf", "/files/invoice-4711.pdf", 0),),
 }
 VOUCHERS = {"ACC-BTN-2027-00032": (("Payment Entry", "ACC-PAY-2027-00005", Decimal("500.00"), True),)}
-CHECKS = (
-	views.check(views.PERIOD, views.PERIOD_OPEN, date="2027-01-16"),
-	views.check(views.ROW, views.ROW_FREE),
-	views.check(views.CURRENCY, views.CURRENCY_MATCHES, currency="EUR"),
-)
+
+
+def _checks(bank_row: BankRow, duplicate: bool) -> list[dict]:
+	"""The checks of a preview as reading.checks builds them for the row, with every period open: the site's
+	locks are read from its database, which the harness does not have."""
+	if duplicate:
+		row = views.check(views.ROW, views.ROW_DUPLICATE)
+	elif bank_row.hold_note is not None:
+		row = views.check(views.ROW, views.ROW_HELD)
+	elif bank_row.reserved_by:
+		row = views.check(views.ROW, views.ROW_RESERVED, voucher=bank_row.reserved_by)
+	else:
+		row = views.check(views.ROW, views.ROW_FREE)
+	return [
+		views.check(views.PERIOD, views.PERIOD_OPEN, date=bank_row.date.isoformat()),
+		row,
+		views.check(views.CURRENCY, views.CURRENCY_MATCHES, currency=bank_row.currency),
+	]
 
 
 def _documents() -> dict:
@@ -652,7 +665,7 @@ def _ranked(bank_row: BankRow):
 	return ranked, notes
 
 
-def _previews(bank_row: BankRow, detail: dict) -> dict:
+def _previews(bank_row: BankRow, detail: dict, duplicate: bool) -> dict:
 	"""The preview of each candidate that is an invoice and of the kinds that need no candidate."""
 	account = _account(bank_row)
 	by_name = {invoice.name: invoice for invoice in INVOICES}
@@ -668,12 +681,13 @@ def _previews(bank_row: BankRow, detail: dict) -> dict:
 					discounts=settlement.discounts,
 					refusals=settlement.refusals,
 				),
-				list(CHECKS),
+				_checks(bank_row, duplicate),
 			)
 	for kind, counter in (("bank_fee", SETTINGS.fee_account), ("transfer_leg", SETTINGS.transit_account)):
 		if any(entry["code"] == kind and entry["available"] for entry in detail["kinds"]):
 			previews[kind] = views.shown(
-				views.bank_entry_preview(bank_row, account, kind=kind, counter_account=counter), list(CHECKS)
+				views.bank_entry_preview(bank_row, account, kind=kind, counter_account=counter),
+				_checks(bank_row, duplicate),
 			)
 	return previews
 
@@ -1000,7 +1014,7 @@ def fixtures() -> dict:
 			lookups=LOOKUPS,
 		)
 		details[bank_row.name] = detail
-		previews[bank_row.name] = _previews(bank_row, detail)
+		previews[bank_row.name] = _previews(bank_row, detail, duplicate)
 		codes.append(detail["group"])
 		rows.setdefault(detail["group"], []).append(
 			views.row_view(

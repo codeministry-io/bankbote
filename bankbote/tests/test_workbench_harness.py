@@ -228,6 +228,25 @@ class FixturesTest(Answers):
 		plain = next(item for item in fixtures.INVOICES if item.name == "RE-2027-0003")
 		self.assertIn("Zahlbar bis 16.01.2027 ohne Abzug.", fixtures.sales_print_pdf(plain).decode("cp1252"))
 
+	def test_the_checks_of_a_preview_are_those_of_its_row(self):
+		"""The period check names the bank date of the row the preview posts, and the row check says what the
+		row's state is, as the server's checks do."""
+		rows = {row["name"]: row for row in self.rows}
+		for name, previews in self.answers["previews"].items():
+			for key, preview in previews.items():
+				with self.subTest(row=name, preview=key):
+					sentences = {item["code"]: item["sentence"] for item in preview["checks"]}
+					self.assertEqual(sentences["period"]["code"], "period_open")
+					self.assertEqual(sentences["period"]["params"], {"date": rows[name]["date"]})
+					expected = "row_free"
+					if rows[name]["possible_duplicate"]:
+						expected = "row_duplicate"
+					elif rows[name]["held"]:
+						expected = "row_held"
+					elif rows[name]["reserved_by"]:
+						expected = "row_reserved"
+					self.assertEqual(sentences["row"]["code"], expected)
+
 	def test_a_pdf_and_an_image_for_the_document_pane(self):
 		self.assertTrue(fixtures.invoice_pdf().startswith(b"%PDF-1.4"))
 		self.assertTrue(fixtures.invoice_pdf().rstrip().endswith(b"%%EOF"))
