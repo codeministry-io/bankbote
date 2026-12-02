@@ -201,12 +201,9 @@ def supplier_titles(suppliers: list[str]) -> dict[str, str]:
 def supplier_label(supplier: str) -> str:
 	"""A supplier the person put into the form, named by its name with its id behind it; the id alone where the
 	supplier does not exist or the person may not read it, so the page shows no name it was not allowed to read."""
-	readable = (
-		supplier
-		and frappe.db.exists("Supplier", supplier)
-		and frappe.has_permission("Supplier", "read", doc=supplier)
-	)
-	if not readable:
+	if not supplier or not frappe.db.exists("Supplier", supplier):
+		return party_names.label(supplier)
+	if not frappe.has_permission("Supplier", "read", doc=supplier):
 		return party_names.label(supplier)
 	return party_names.label(supplier, frappe.db.get_value("Supplier", supplier, "supplier_name"))
 
