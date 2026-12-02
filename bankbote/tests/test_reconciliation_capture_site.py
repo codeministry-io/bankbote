@@ -3,11 +3,12 @@ preview that creates nothing, the invoice with its original and its payment book
 removal of a document dropped by mistake, attaching to an existing document and undoing with the invoice."""
 
 import json
+from datetime import date
 
 import frappe
 from frappe.permissions import update_permission_property
 
-from bankbote.reconciliation import api
+from bankbote.reconciliation import api, document_sources
 from bankbote.reconciliation import capture_names as names
 from bankbote.reconciliation import capture_reading as capturing
 from bankbote.tests import einvoice_samples as samples
@@ -191,6 +192,7 @@ class OptionsTest(CaptureCase):
 				"supplier": (s.SUPPLIER, "row"),
 				"bill_no": ("R-2027-0042", "e_invoice"),
 				"bill_date": (str(s.day(20)), "e_invoice"),
+				"posting_date": (str(s.day(20)), "e_invoice"),
 				"due_date": (str(s.day(-10)), "e_invoice"),
 				"cost_center": ("", ""),
 			},
@@ -496,6 +498,31 @@ class UndoTest(CaptureCase):
 		self.assertEqual(frappe.db.get_value("Purchase Invoice", answer["invoices"][0], "docstatus"), 2)
 		self.assertEqual(frappe.db.get_value("File", file, "attached_to_name"), answer["invoices"][0])
 
+	def test_after_an_undo_that_cancels_the_invoice_the_same_document_is_dropped_and_captured_again(self):
+		row, file, answer = self.booked()
+		cancelled = answer["invoices"][0]
+		done = self.as_user(
+			s.ACCOUNTANT,
+			api.undo,
+			row,
+			"Payment Entry",
+			answer["voucher"]["name"],
+			"cancel",
+			"Wrong account",
+			cancel_invoices=1,
+		)
+		self.assertTrue(done["ok"], done)
+		again = self.add_file(row, "invoice.xml", xml_on())
+		dropped = self.as_user(s.ACCOUNTANT, api.drop_file, row, json.dumps([again]))
+		self.assertEqual((dropped["refused"], len(dropped["documents"])), ([], 1))
+		documents = [self.complete(dropped["documents"][0])]
+		preview = self.preview(row, documents)
+		self.assertTrue(preview["ok"], preview)
+		booked = self.capture(row, documents, preview)
+		self.assertTrue(booked["ok"], booked)
+		self.assertEqual(frappe.db.get_value("File", again, "attached_to_name"), booked["invoices"][0])
+		self.assertEqual(frappe.db.get_value("File", file, "attached_to_name"), cancelled)
+
 	def test_without_the_request_the_invoice_stays(self):
 		row, _file, answer = self.booked()
 		entry = answer["voucher"]["name"]
@@ -682,7 +709,7 @@ class PendingFilesTest(CaptureCase):
 		self.assertEqual(self.options(row)["documents"], [])
 
 
-class ItemRateTest(CaptureCase):
+class ItemRateCase(CaptureCase):
 	"""A chart that keeps the rates in Item Tax Templates: the purchase tax template has the tax accounts with
 	rate 0, and each line names the Item Tax Template that carries its rate."""
 
@@ -763,6 +790,8 @@ class ItemRateTest(CaptureCase):
 		self.assertTrue(answer["ok"], answer)
 		return preview, frappe.get_doc("Purchase Invoice", answer["invoices"][0])
 
+
+class ItemRateTest(ItemRateCase):
 	def test_the_mode_is_read_from_the_data_of_the_company(self):
 		_row, document = self.row_and_form(-119.0)
 		form = document["form"]
@@ -881,6 +910,200 @@ class ItemRateTest(CaptureCase):
 			("119.00", self.vat7, ""),
 		)
 		self.assertEqual(self.preview(row, [values])["reason"], names.ITEM_MODE_ONE_TEMPLATE)
+
+
+class PostingDateTest(CaptureCase):
+	"""The supplier's date of a document is its bill date; the posting date is proposed only where it is open and not
+	after the payment, otherwise the person chooses it with the reason in view."""
+
+	def e_invoice(self, issue: date, number: str = "R-2027-0042"):
+		frappe.db.set_value("Supplier", s.SUPPLIER, "tax_id", SELLER_VAT)
+		row = self.supplier_row()
+		issued = (date.today() - issue).days
+		self.add_file(row, "invoice.xml", xml_on(issue_days_ago=issued, due_in=10 - issued, number=number))
+		(document,) = self.options(row)["documents"]
+		return row, document
+
+	def test_a_document_dated_after_the_payment_in_the_next_fiscal_year_is_never_posted_there_silently(self):
+		issue = date(date.today().year + 1, 1, 10)
+		row, document = self.e_invoice(issue)
+		form = document["form"]
+		self.assertEqual(form["fields"]["bill_date"]["value"], issue.isoformat())
+		self.assertEqual(form["fields"]["posting_date"], {"value": "", "origin": ""})
+		self.assertIn(names.POSTING_AFTER_PAYMENT, [note["code"] for note in form["notes"]])
+		values = self.complete(document)
+		before = self.counts()
+		refused = self.preview(row, [values])
+		self.assertEqual((refused["ok"], refused["reason"]), (False, names.POSTING_AFTER_PAYMENT))
+		self.assertEqual(self.counts(), before)
+		values["posting_date"] = str(s.day(3))
+		preview = self.preview(row, [values])
+		self.assertTrue(preview["ok"], preview)
+		answer = self.capture(row, [values], preview)
+		self.assertTrue(answer["ok"], answer)
+		invoice = frappe.get_doc("Purchase Invoice", answer["invoices"][0])
+		self.assertEqual((invoice.posting_date, invoice.bill_date), (s.day(3), issue))
+
+	def test_the_documents_date_after_the_payment_chosen_on_purpose_shows_the_payment_as_a_prepayment_first(
+		self,
+	):
+		row, document = self.e_invoice(s.day(1))
+		self.assertEqual(document["form"]["fields"]["posting_date"]["value"], "")
+		values = self.complete(document) | {"posting_date": str(s.day(1))}
+		preview = self.preview(row, [values])
+		self.assertTrue(preview["ok"], preview)
+		self.assertIn(names.PAID_BEFORE_POSTING, [note["code"] for note in preview["payment"]["notes"]])
+		answer = self.capture(row, [values], preview)
+		self.assertTrue(answer["ok"], answer)
+		invoice = frappe.get_doc("Purchase Invoice", answer["invoices"][0])
+		self.assertEqual((invoice.posting_date, invoice.outstanding_amount), (s.day(1), 0))
+
+	def test_a_document_in_a_closed_period_needs_an_open_posting_date(self):
+		frappe.db.set_value("Company", COMPANY, "accounts_frozen_till_date", s.day(10))
+		row, document = self.e_invoice(s.day(20))
+		form = document["form"]
+		self.assertEqual(form["fields"]["posting_date"], {"value": "", "origin": ""})
+		self.assertIn(names.POSTING_PERIOD_CLOSED, [note["code"] for note in form["notes"]])
+		values = self.complete(document) | {"posting_date": str(s.day(15))}
+		self.assertEqual(self.preview(row, [values])["reason"], names.POSTING_PERIOD_CLOSED)
+		values["posting_date"] = str(s.day(3))
+		self.assertTrue(self.preview(row, [values])["ok"])
+
+
+class ReverseChargeTest(ItemRateCase):
+	"""An intra-community acquisition on such a chart: the template adds the input tax and deducts the tax owed, both
+	with rate 0 on its rows, and the Item Tax Template of the line carries the German rate of the supply. The
+	e-invoice prints rate 0, because the buyer owes the tax."""
+
+	@classmethod
+	def setUpClass(cls):
+		super().setUpClass()
+		cls.acquired = s._account("Vorsteuer EU-Erwerb Test", "Duties and Taxes", "Liability", "Tax")
+		cls.owed = s._account("Umsatzsteuer EU-Erwerb Test", "Duties and Taxes", "Liability", "Tax")
+		cls.reverse = f"Bankbote EU-Erwerb - {s.ABBR}"
+		if not frappe.db.exists("Purchase Taxes and Charges Template", cls.reverse):
+			frappe.get_doc(
+				{
+					"doctype": "Purchase Taxes and Charges Template",
+					"title": "Bankbote EU-Erwerb",
+					"company": COMPANY,
+					"taxes": [
+						{
+							"category": "Total",
+							"add_deduct_tax": add_deduct,
+							"charge_type": "On Net Total",
+							"account_head": account,
+							"description": account,
+							"rate": 0,
+						}
+						for account, add_deduct in ((cls.acquired, "Add"), (cls.owed, "Deduct"))
+					],
+				}
+			).insert(ignore_permissions=True)
+		# As the standard chart has them, the Item Tax Templates rate the accounts of every template.
+		for title, rate in (("19 %", 19), ("7 %", 7), ("0 %", 0)):
+			template = frappe.get_doc("Item Tax Template", cls.item_templates[title])
+			for account in (cls.acquired, cls.owed):
+				if account not in {row.tax_type for row in template.taxes}:
+					template.append("taxes", {"tax_type": account, "tax_rate": rate})
+			template.save(ignore_permissions=True)
+		frappe.db.commit()  # nosemgrep: frappe-manual-commit -- the master data the tests share
+
+	def setUp(self):
+		super().setUp()
+		frappe.db.set_value("Purchase Taxes and Charges Template", self.reverse, "disabled", 0)
+		for name in self.item_templates.values():
+			frappe.db.set_value("Item Tax Template", name, "disabled", 0)
+
+	def last_reverse_charge(self, item_template: str) -> str:
+		"""The supplier's previous invoice, an acquisition booked the way ERPNext's form books it."""
+		invoice = frappe.get_doc(
+			{
+				"doctype": "Purchase Invoice",
+				"company": COMPANY,
+				"supplier": s.SUPPLIER,
+				"posting_date": s.day(1),
+				"set_posting_time": 1,
+				"bill_no": "AT-2026-0099",
+				"bill_date": s.day(1),
+				"taxes_and_charges": self.reverse,
+				"items": [
+					{
+						"item_name": "Tools",
+						"qty": 1,
+						"rate": 200,
+						"uom": "Nos",
+						"conversion_factor": 1,
+						"expense_account": self.site.rent,
+						"item_tax_template": self.item_templates[item_template],
+					}
+				],
+			}
+		)
+		invoice.set_missing_values()
+		invoice.insert(ignore_permissions=True)
+		invoice.submit()
+		return invoice.name
+
+	def e_invoice(self) -> tuple[str, dict]:
+		frappe.db.set_value("Supplier", s.SUPPLIER, "tax_id", samples.REVERSE_CHARGE_SELLER_VAT)
+		row = self.supplier_row(-200.0)
+		issue, due = (s.day(days).strftime("%Y%m%d") for days in (10, -10))
+		self.add_file(row, "invoice.xml", samples.cii_reverse_charge(issue=issue, due=due))
+		(document,) = self.options(row)["documents"]
+		return row, document
+
+	def test_a_repeat_supplier_is_proposed_the_rate_its_last_invoice_posted_and_books_the_tax_pair(self):
+		self.last_reverse_charge("19 %")
+		row, document = self.e_invoice()
+		(line,) = document["form"]["lines"]
+		self.assertEqual(line["tax_template"], {"value": self.reverse, "origin": "last_invoice"})
+		self.assertEqual(
+			line["item_tax_template"], {"value": self.item_templates["19 %"], "origin": "last_invoice"}
+		)
+		self.assertIsNone(document["form"]["stop"])
+		preview, invoice = self.booked(row, self.complete(document))
+		self.assertEqual(preview["problems"], [])
+		self.assertEqual(
+			{tax["account"]: (tax["rate"], tax["amount"]) for tax in preview["invoices"][0]["taxes"]},
+			{self.acquired: ("19.00", "38.00"), self.owed: ("19.00", "38.00")},
+		)
+		self.assertEqual(
+			{tax.account_head: (tax.add_deduct_tax, tax.tax_amount) for tax in invoice.taxes},
+			{self.acquired: ("Add", 38.0), self.owed: ("Deduct", 38.0)},
+		)
+		self.assertEqual((invoice.total_taxes_and_charges, invoice.grand_total), (0.0, 200.0))
+		# What the workbench shows of the posted invoice is the rate and base ERPNext computed for each row.
+		data = document_sources.read([("Purchase Invoice", invoice.name)], {})[
+			("Purchase Invoice", invoice.name)
+		]
+		self.assertEqual(
+			[(row["rate"], row["taxable_amount"], row["tax_amount"]) for row in data["vat"]],
+			[("19.00", "200.00", "38.00"), ("19.00", "200.00", "38.00")],
+		)
+
+	def test_a_zero_rate_carried_over_from_a_wrong_last_invoice_is_not_proposed(self):
+		self.last_reverse_charge("0 %")
+		_row, document = self.e_invoice()
+		(line,) = document["form"]["lines"]
+		self.assertEqual(line["tax_template"]["value"], self.reverse)
+		self.assertEqual(line["item_tax_template"], {"value": "", "origin": ""})
+
+	def test_a_zero_rate_under_a_template_that_adds_and_deducts_stops_the_preview_and_the_booking(self):
+		row, document = self.row_and_form(-200.0)
+		values = self.values_of(document, ("200.00", self.reverse, self.item_templates["0 %"]))
+		values["tax_included"] = False
+		before = self.counts()
+		preview = self.preview(row, [values])
+		self.assertEqual(
+			[problem["sentence"]["code"] for problem in preview["problems"]], [names.REVERSE_CHARGE_ZERO_RATE]
+		)
+		self.assertEqual(
+			preview["problems"][0]["sentence"]["params"], {"position": "1", "template": self.reverse}
+		)
+		refused = self.capture(row, [values], preview)
+		self.assertEqual((refused["ok"], refused["reason"]), (False, names.REVERSE_CHARGE_ZERO_RATE))
+		self.assertEqual(self.counts(), before)
 
 
 PROTECTED = ("Bank Transaction", "Purchase Invoice", "Sales Invoice", "Payment Entry", "Journal Entry")

@@ -14,7 +14,7 @@ import typing
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import date
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 from fractions import Fraction
 
 from bankbote.reconciliation import money
@@ -611,14 +611,34 @@ def _line(item: Mapping) -> LineData:
 	)
 
 
-def _tax(row: Mapping, net: str) -> VatData:
-	rate = _nonzero(row, "rate")
+def _tax(row: Mapping, net: str, conversion_rate: Decimal) -> VatData:
+	"""A tax row of a posted invoice. Where ERPNext computed it per item (``computed``, from its item-wise tax
+	details), the rate is the one those details agree on, empty where they differ, and the taxable amount is theirs
+	in the currency of the invoice; a chart that keeps its rates in Item Tax Templates leaves the rate of the row 0.
+	Otherwise the row says its rate, and a row on the net total is taken on the whole net total."""
+	computed = row.get("computed") or []
+	if computed:
+		rates = {money.to_decimal(detail["rate"] or 0) for detail in computed}
+		base = sum((money.to_decimal(detail["taxable_amount"] or 0) for detail in computed), money.ZERO)
+		rate = money.text(rates.pop()) if len(rates) == 1 else ""
+		taxable = money.text((abs(base) / conversion_rate).quantize(CENT, rounding=ROUND_HALF_UP))
+	else:
+		rate = _nonzero(row, "rate")
+		taxable = net if row.get("charge_type") == "On Net Total" else ""
 	return VatData(
 		rate=decimal_text(rate) if rate else "",
-		taxable_amount=net if row.get("charge_type") == "On Net Total" else "",
+		taxable_amount=taxable,
 		tax_amount=_amount(row, "tax_amount"),
 		description=str(row.get("description") or row.get("account_head") or ""),
 	)
+
+
+CENT = Decimal("0.01")
+
+
+def _conversion_rate(values: Mapping) -> Decimal:
+	rate = money.to_decimal(values["conversion_rate"]) if _present(values, "conversion_rate") else money.ZERO
+	return rate or Decimal(1)
 
 
 def _number(doctype: str, values: Mapping) -> str:
@@ -657,7 +677,7 @@ def posted(doctype: str, values: Mapping, items: Sequence[Mapping], taxes: Seque
 		buyer=party if sales else company,
 		lines=[_line(item) for item in items],
 		adjustments=[AdjustmentData(amount=adjustment)] if adjustment else [],
-		vat=[_tax(row, net) for row in taxes],
+		vat=[_tax(row, net, _conversion_rate(values)) for row in taxes],
 		totals=TotalsData(
 			net=net,
 			vat=_amount(values, "total_taxes_and_charges"),

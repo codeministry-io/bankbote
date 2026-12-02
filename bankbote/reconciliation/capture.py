@@ -10,7 +10,7 @@ empty for a value nobody gave; the person's own edits are marked "typed" by the 
 import dataclasses
 import hashlib
 import json
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date
 from decimal import ROUND_HALF_UP, Decimal
@@ -45,7 +45,8 @@ class Line:
 class Invoice:
 	"""A purchase invoice as the form asks for it. ``amount`` of a line is net, or gross when ``tax_included``;
 	``expected_gross`` is what the document itself says the invoice totals, when it says, and ``expected_taxes``
-	the tax amounts of its VAT breakdown, each rate once. ``item_tax_template`` of a line is the Item Tax Template
+	the tax amounts of its VAT breakdown, each rate once. ``bill_date`` is the supplier's date, ``posting_date`` the
+	one the person chose for the books, None where they left it to the date of the document. ``item_tax_template`` of a line is the Item Tax Template
 	that carries the rate where the tax template of the line has rows without a rate."""
 
 	supplier: str
@@ -58,6 +59,12 @@ class Invoice:
 	expected_gross: Decimal | None
 	files: tuple[str, ...]
 	expected_taxes: tuple[Decimal, ...] = ()
+	posting_date: date | None = None
+
+	@property
+	def posted_on(self) -> date:
+		"""The posting date the person chose, else the date of the document."""
+		return self.posting_date or self.bill_date
 
 
 @dataclass(frozen=True)
@@ -167,6 +174,10 @@ def pick_template(
 	return "", ""
 
 
+def _deducting_names(templates: Sequence[Mapping]) -> set[str]:
+	return {template["name"] for template in templates if template.get("deducts")}
+
+
 def pick_item_template(
 	rate: Decimal | None, last_invoice: Mapping | None, item_templates: Sequence[Mapping]
 ) -> tuple[str, str]:
@@ -179,6 +190,26 @@ def pick_item_template(
 	last = (last_invoice or {}).get("item_tax_template") or ""
 	if last in {item["name"] for item in item_templates}:
 		return last, names.FROM_LAST_INVOICE
+	return "", ""
+
+
+def pick_pair_item_template(
+	template: str, account: str, last_invoice: Mapping | None, item_templates: Sequence[Mapping]
+) -> tuple[str, str]:
+	"""The Item Tax Template for a line of a tax template that adds the input tax and deducts the tax owed (a
+	reverse charge or an intra-community acquisition): its rate is the German rate of the supply, which the
+	document does not print, so it is what the supplier's last invoice posted on the line's account under the same
+	template, never a rate of 0 and never the rate the document prints; else none, for the person to choose."""
+	last = last_invoice or {}
+	if not template or last.get("taxes_and_charges") != template:
+		return "", ""
+	posted = last.get("item_tax_templates")
+	if posted is None:
+		posted = {last.get("expense_account") or "": last.get("item_tax_template") or ""}
+	chosen = posted.get(account) or ""
+	rates = {item["name"]: item.get("rate") for item in item_templates}
+	if chosen in rates and rates[chosen] != 0:
+		return chosen, names.FROM_LAST_INVOICE
 	return "", ""
 
 
@@ -212,6 +243,36 @@ def _stop(data: Mapping | None, company_currency: str) -> dict | None:
 	return None
 
 
+def posting_reason(
+	day: date, bank_date: date, bank_year: tuple[date, date] | None, closed: bool
+) -> dict | None:
+	"""Why a date is not taken as the posting date of the invoice without a choice: it lies in a closed period of the
+	books, after the payment of the bank transaction (the payment would come before the invoice), or in another fiscal
+	year than the payment (``bank_year``, its first and last day); None when nothing speaks against it."""
+	if closed:
+		return sentence(names.POSTING_PERIOD_CLOSED, date=day.isoformat())
+	if day > bank_date:
+		return sentence(names.POSTING_AFTER_PAYMENT, date=day.isoformat(), bank_date=bank_date.isoformat())
+	if bank_year is not None and not bank_year[0] <= day <= bank_year[1]:
+		return sentence(
+			names.POSTING_OTHER_FISCAL_YEAR, date=day.isoformat(), bank_date=bank_date.isoformat()
+		)
+	return None
+
+
+def _posting_date(bill_date: dict, posting: Callable[[date], dict | None] | None, notes: list) -> dict:
+	"""The posting date proposed for the bill date of a document: the same date where nothing speaks against it,
+	else none, with the reason among the notes of the form."""
+	day = _date(bill_date["value"])
+	if day is None:
+		return value("", "")
+	reason = posting(day) if posting else None
+	if reason:
+		notes.append(reason)
+		return value("", "")
+	return dict(bill_date)
+
+
 def prefill(
 	*,
 	row: Mapping,
@@ -221,6 +282,7 @@ def prefill(
 	last_invoice: Mapping | None,
 	templates: Sequence[Mapping],
 	item_templates: Sequence[Mapping] = (),
+	posting: Callable[[date], dict | None] | None = None,
 ) -> dict:
 	"""The form of one document, filled only with what is known without a model: the bank transaction (its
 	open amount as the one line, the supplier it is matched with), the e-invoice of the document when it has
@@ -230,8 +292,11 @@ def prefill(
 	``row`` holds ``amount`` (the open amount, a Decimal), ``supplier`` ... as the reading found them in
 	``suppliers`` ("row" and "e_invoice": a Supplier or ""); ``document`` holds ``id``, ``title``, ``files``,
 	``data`` (the data of the e-invoice or None) and ``notes``. ``templates`` are the tax templates of the company
-	(``name``, ``rate``, and ``item_mode`` where the rows carry no rate and Item Tax Templates do),
-	``item_templates`` the Item Tax Templates of the company (``name``, ``rate``)."""
+	(``name``, ``rate``, ``item_mode`` where the rows carry no rate and Item Tax Templates do, and ``deducts`` where
+	a row deducts), ``item_templates`` the Item Tax Templates of the company (``name``, ``rate``). ``last_invoice``
+	may name the Item Tax Template of each expense account its lines posted (``item_tax_templates``). ``posting``
+	says why a date needs a choice as the posting date (posting_reason for the bank transaction); the bill date of
+	the document is proposed as the posting date where it gives no reason."""
 	data = document.get("data")
 	last_invoice = last_invoice or {}
 	notes = list(document.get("notes") or [])
@@ -245,6 +310,7 @@ def prefill(
 		supplier = value(from_document, names.FROM_E_INVOICE)
 	account = value(last_invoice.get("expense_account") or "", names.FROM_LAST_INVOICE)
 	item_mode = _item_mode_names(templates)
+	deducting = _deducting_names(templates)
 	missing_rate = ""
 	if data:
 		payment = data.get("payment") or {}
@@ -252,7 +318,11 @@ def prefill(
 		for rate, net in _einvoice_groups(data):
 			template, origin = pick_template(rate, last_invoice, templates)
 			item_template = value("", "")
-			if template in item_mode:
+			if template in deducting and template in item_mode:
+				item_template = value(
+					*pick_pair_item_template(template, account["value"], last_invoice, item_templates)
+				)
+			elif template in item_mode:
 				item_template = value(*pick_item_template(rate, last_invoice, item_templates))
 				if not item_template["value"] and rate is not None:
 					missing_rate = missing_rate or f"{rate:f}"
@@ -274,7 +344,11 @@ def prefill(
 	else:
 		template, origin = pick_template(None, last_invoice, templates)
 		item_template = value("", "")
-		if template in item_mode:
+		if template in deducting and template in item_mode:
+			item_template = value(
+				*pick_pair_item_template(template, account["value"], last_invoice, item_templates)
+			)
+		elif template in item_mode:
 			item_template = value(*pick_item_template(None, last_invoice, item_templates))
 		lines = [
 			_line(
@@ -297,6 +371,7 @@ def prefill(
 			"supplier": supplier,
 			"bill_no": bill_no,
 			"bill_date": bill_date,
+			"posting_date": _posting_date(bill_date, posting, notes),
 			"due_date": due_date,
 			"cost_center": value(last_invoice.get("cost_center") or "", names.FROM_LAST_INVOICE),
 		},
@@ -348,6 +423,9 @@ def parse(values: Mapping) -> tuple[Invoice | None, list[dict]]:
 		problems.append(sentence(names.BILL_DATE_MISSING))
 	elif bill_date is None:
 		problems.append(sentence(names.BILL_DATE_INVALID))
+	posting_date = _date(values.get("posting_date"))
+	if _text(values, "posting_date") and posting_date is None:
+		problems.append(sentence(names.POSTING_DATE_INVALID))
 	due_date = _date(values.get("due_date"))
 	if _text(values, "due_date") and due_date is None:
 		problems.append(sentence(names.DUE_DATE_INVALID))
@@ -396,6 +474,7 @@ def parse(values: Mapping) -> tuple[Invoice | None, list[dict]]:
 				for tax in (_decimal(_text({"x": item}, "x")) for item in _list(values.get("expected_taxes")))
 				if tax
 			),
+			posting_date=posting_date,
 		),
 		[],
 	)
@@ -498,30 +577,55 @@ def tax_problems(
 	gross: object,
 	item_rates: Mapping[str, Decimal],
 	item_mode: Collection[str],
+	deducting: Collection[str] = (),
 ) -> list[dict]:
-	"""What the tax ERPNext computed says against the form, for one invoice: a tax of nothing where tax rows
-	exist and nobody chose a zero rate (an Item Tax Template of rate 0, or a template without tax rows), and a
-	breakdown that is not the document's own. ``item_rates`` are the rates of the Item Tax Templates by name."""
+	"""What the tax ERPNext computed says against the form, for one invoice. ``tax_amounts`` are the amounts of its
+	tax rows, negative where a row deducts; ``item_rates`` the rates of the Item Tax Templates by name; ``deducting``
+	the tax templates that add the input tax and deduct the tax owed.
+
+	Under such a template the tax is owed and deducted at the German rate of the supply: a line with an Item Tax
+	Template of rate 0, or a pair that computes nothing, books an acquisition or a reverse charge without its tax, so
+	both stop the invoice. Otherwise a tax of nothing where tax rows exist and nobody chose a zero rate (an Item Tax
+	Template of rate 0, or a template without tax rows) stops it. Where the invoice totals what the document says, its
+	tax must be the document's own breakdown: per rate, or under a template that adds and deducts, the tax of the pair
+	together, which the document prints as none."""
 	amounts = [money.to_decimal(amount) for amount in tax_amounts]
+	paired = [
+		(position, line)
+		for position, line in enumerate(invoice.lines, start=1)
+		if line.tax_template in deducting
+	]
+	zero = [
+		sentence(names.REVERSE_CHARGE_ZERO_RATE, position=str(position), template=line.tax_template)
+		for position, line in paired
+		if line.tax_template in item_mode and item_rates.get(line.item_tax_template) == 0
+	]
+	if zero:
+		return zero
+	if paired and not any(amounts):
+		return [sentence(names.REVERSE_CHARGE_WITHOUT_TAX, template=paired[0][1].tax_template)]
 	chosen = [line.item_tax_template for line in invoice.lines if line.tax_template in item_mode]
 	explicit_zero = bool(chosen) and all(item_rates.get(name) == 0 for name in chosen)
 	if amounts and not any(amounts) and not explicit_zero:
 		return [sentence(names.TAX_IS_ZERO)]
-	if (
-		invoice.expected_taxes
-		and invoice.expected_gross is not None
-		and money.to_decimal(gross) == invoice.expected_gross
-	):
+	if invoice.expected_gross is None or money.to_decimal(gross) != invoice.expected_gross:
+		return []
+	if paired:
+		computed, expected = [sum(amounts, money.ZERO)], [sum(invoice.expected_taxes, money.ZERO)]
+	elif invoice.expected_taxes:
 		computed = sorted(amount for amount in amounts if amount)
-		if computed != sorted(invoice.expected_taxes):
-			return [
-				sentence(
-					names.TAX_BREAKDOWN_DIFFERS,
-					computed=", ".join(money.text(amount) for amount in computed) or money.text(0),
-					expected=", ".join(money.text(amount) for amount in sorted(invoice.expected_taxes)),
-				)
-			]
-	return []
+		expected = sorted(invoice.expected_taxes)
+	else:
+		return []
+	if computed == expected:
+		return []
+	return [
+		sentence(
+			names.TAX_BREAKDOWN_DIFFERS,
+			computed=", ".join(money.text(amount) for amount in computed) or money.text(0),
+			expected=", ".join(money.text(amount) for amount in expected),
+		)
+	]
 
 
 def difference(total: object, open_amount: object) -> dict | None:

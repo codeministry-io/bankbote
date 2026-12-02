@@ -751,3 +751,208 @@ class CarriesNoRateTest(TestCase):
 	def test_whether_a_template_deducts(self):
 		self.assertTrue(capture.has_deduction([ACCOUNT_19, ACCOUNT_7 | {"add_deduct_tax": "Deduct"}]))
 		self.assertFalse(capture.has_deduction([ACCOUNT_19]))
+
+
+# A template as ERPNext's German set-up has it for an intra-community acquisition: it adds the input tax and deducts
+# the tax owed, both at rate 0 on the rows, and takes the rate from the Item Tax Template of each line.
+REVERSE = {"name": "EU goods", "rate": None, "item_mode": True, "deducts": True}
+GOODS = "3400 - Goods - EX"
+REVERSE_LAST = {
+	"name": "PI-1",
+	"expense_account": GOODS,
+	"cost_center": "",
+	"taxes_and_charges": "EU goods",
+	"item_tax_template": "19 %",
+	"item_tax_templates": {GOODS: "19 %", "6300 - Software - EX": "7 %"},
+}
+# The e-invoice of an intra-community supply prints no tax: the buyer owes it.
+REVERSE_DATA = {
+	"number": "AT-2027-7",
+	"issue_date": "2027-01-15",
+	"currency": "EUR",
+	"lines": [{"item": "Tools", "vat_rate": "0"}],
+	"vat": [{"rate": "0", "taxable_amount": "200.00", "tax_amount": "0.00"}],
+	"totals": {"net": "200.00", "vat": "0.00", "gross": "200.00"},
+}
+
+
+def reverse_form(**changes) -> dict:
+	values = {"document": document(data=REVERSE_DATA), "templates": [ITEM_MODE_TEMPLATES[0], REVERSE]}
+	return item_form(**(values | changes))
+
+
+class ReverseChargePrefillTest(TestCase):
+	"""Under a template that adds and deducts, the rate of a line is the German rate of the supply, never the 0 the
+	document prints: the form proposes what the supplier's last invoice posted under that template, or nothing."""
+
+	def test_a_repeat_supplier_gets_the_item_template_its_last_invoice_posted_not_the_printed_zero(self):
+		result = reverse_form(last_invoice=REVERSE_LAST)
+		line = result["lines"][0]
+		self.assertEqual(line["tax_template"], {"value": "EU goods", "origin": "last_invoice"})
+		self.assertEqual(line["item_tax_template"], {"value": "19 %", "origin": "last_invoice"})
+		self.assertIsNone(result["stop"])
+
+	def test_the_item_template_is_the_one_the_last_invoice_posted_on_the_account_of_the_line(self):
+		result = reverse_form(last_invoice=REVERSE_LAST | {"expense_account": "6300 - Software - EX"})
+		self.assertEqual(result["lines"][0]["item_tax_template"], {"value": "7 %", "origin": "last_invoice"})
+
+	def test_a_last_invoice_with_no_line_on_the_account_proposes_nothing(self):
+		result = reverse_form(
+			last_invoice=REVERSE_LAST | {"item_tax_templates": {"4900 - Other - EX": "19 %"}}
+		)
+		self.assertEqual(result["lines"][0]["item_tax_template"], capture.value("", ""))
+
+	def test_a_zero_rate_the_last_invoice_posted_is_not_carried_over(self):
+		for last in (
+			REVERSE_LAST | {"item_tax_templates": {GOODS: "0 %"}},
+			REVERSE_LAST | {"item_tax_templates": {GOODS: "16 %"}},
+		):
+			with self.subTest(last=last["item_tax_templates"]):
+				result = reverse_form(last_invoice=last)
+				self.assertEqual(result["lines"][0]["item_tax_template"], capture.value("", ""))
+				self.assertIsNone(result["stop"])
+
+	def test_a_last_invoice_without_the_table_of_its_lines_counts_with_its_first_line(self):
+		last = {key: item for key, item in REVERSE_LAST.items() if key != "item_tax_templates"}
+		result = reverse_form(last_invoice=last)
+		self.assertEqual(result["lines"][0]["item_tax_template"]["value"], "19 %")
+
+	def test_the_first_reverse_charge_of_a_supplier_chooses_no_rate_and_does_not_stop_the_form(self):
+		result = reverse_form(templates=[REVERSE], last_invoice=ITEM_LAST | {"item_tax_template": "19 %"})
+		line = result["lines"][0]
+		self.assertEqual(line["tax_template"], {"value": "EU goods", "origin": "e_invoice"})
+		self.assertEqual(line["item_tax_template"], capture.value("", ""))
+		self.assertIsNone(result["stop"])
+
+	def test_a_paper_document_of_a_repeat_supplier_takes_what_the_last_invoice_posted_but_never_a_zero(self):
+		paper = {"document": document(), "templates": [ITEM_MODE_TEMPLATES[0], REVERSE]}
+		line = item_form(**paper, last_invoice=REVERSE_LAST)["lines"][0]
+		self.assertEqual(line["item_tax_template"], {"value": "19 %", "origin": "last_invoice"})
+		zero = REVERSE_LAST | {"item_tax_template": "0 %", "item_tax_templates": {GOODS: "0 %"}}
+		line = item_form(**paper, last_invoice=zero)["lines"][0]
+		self.assertEqual(line["item_tax_template"], capture.value("", ""))
+
+
+def reverse_invoice(item: str, gross: str = "200.00", taxes=()) -> capture.Invoice:
+	return Invoice(
+		"S",
+		"AT-2027-7",
+		date(2027, 1, 15),
+		None,
+		False,
+		"",
+		(Line("Tools", GOODS, Decimal("200.00"), "EU goods", item),),
+		Decimal(gross) if gross else None,
+		(),
+		tuple(Decimal(tax) for tax in taxes),
+	)
+
+
+ITEM_MODE = {"Domestic", "EU goods"}
+PAIRS = {"EU goods"}
+
+
+class ReverseChargeProblemsTest(TestCase):
+	"""A template that adds and deducts owes the tax at the German rate and deducts it again: a pair of 0.00 is never
+	what ERPNext's German set-up books, whatever was chosen."""
+
+	def problems(self, invoice, amounts, gross="200.00"):
+		found = capture.tax_problems(invoice, amounts, gross, RATES, ITEM_MODE, PAIRS)
+		return [item["code"] for item in found]
+
+	def test_the_german_rate_adds_and_deducts_the_same_tax_and_equals_the_documents_breakdown_of_nothing(
+		self,
+	):
+		self.assertEqual(self.problems(reverse_invoice("19 %"), ["38.00", "0.00", "-38.00", "0.00"]), [])
+		self.assertEqual(self.problems(reverse_invoice("7 %"), ["0.00", "14.00", "0.00", "-14.00"]), [])
+
+	def test_a_zero_rate_on_a_line_stops_the_invoice_and_says_what_to_choose(self):
+		(found,) = capture.tax_problems(
+			reverse_invoice("0 %"), ["0.00", "0.00", "0.00", "0.00"], "200.00", RATES, ITEM_MODE, PAIRS
+		)
+		self.assertEqual(found["code"], names.REVERSE_CHARGE_ZERO_RATE)
+		self.assertEqual(found["params"], {"position": "1", "template": "EU goods"})
+
+	def test_a_pair_of_nothing_stops_the_invoice_whatever_item_template_was_chosen(self):
+		(found,) = capture.tax_problems(
+			reverse_invoice("19 %"), ["0.00", "0.00"], "200.00", RATES, ITEM_MODE, PAIRS
+		)
+		self.assertEqual(found["code"], names.REVERSE_CHARGE_WITHOUT_TAX)
+		self.assertEqual(found["params"], {"template": "EU goods"})
+
+	def test_the_net_tax_of_the_pair_is_compared_with_the_tax_the_document_prints(self):
+		self.assertEqual(
+			self.problems(reverse_invoice("19 %", taxes=["5.00"]), ["38.00", "-38.00"]),
+			[names.TAX_BREAKDOWN_DIFFERS],
+		)
+		(found,) = capture.tax_problems(
+			reverse_invoice("19 %", taxes=["5.00"]), ["38.00", "-38.00"], "200.00", RATES, ITEM_MODE, PAIRS
+		)
+		self.assertEqual(found["params"], {"computed": "0.00", "expected": "5.00"})
+		self.assertEqual(self.problems(reverse_invoice("19 %", gross=""), ["38.00", "-38.00"]), [])
+
+	def test_a_document_without_a_breakdown_is_compared_by_its_total_only(self):
+		self.assertEqual(self.problems(an_invoice("19 %"), ["19.00", "0.00"], "119.00"), [])
+
+	def test_a_template_that_only_adds_keeps_a_zero_rate_chosen_on_purpose(self):
+		self.assertEqual(self.problems(an_invoice("0 %", gross=None), ["0.00"]), [])
+
+
+BANK_DAY = date(2027, 1, 20)
+YEAR_2027 = (date(2027, 1, 1), date(2027, 12, 31))
+
+
+def reasons(closed_through: date | None = None):
+	"""Why a posting date needs a choice, for a payment on BANK_DAY in fiscal year 2027."""
+	return lambda day: capture.posting_reason(
+		day, BANK_DAY, YEAR_2027, closed_through is not None and day <= closed_through
+	)
+
+
+class PostingDateTest(TestCase):
+	"""The supplier's date is the bill date; the posting date is the bookkeeper's and is proposed only where nothing
+	speaks against it."""
+
+	def test_the_documents_date_is_proposed_when_it_is_open_and_not_after_the_payment(self):
+		result = form(document=document(data=data()), posting=reasons())
+		fields = result["fields"]
+		self.assertEqual(fields["bill_date"], {"value": "2027-01-15", "origin": "e_invoice"})
+		self.assertEqual(fields["posting_date"], {"value": "2027-01-15", "origin": "e_invoice"})
+		self.assertEqual(result["notes"], [])
+
+	def test_a_document_dated_after_the_payment_leaves_the_choice_with_the_reason(self):
+		later = data() | {"issue_date": "2027-02-03"}
+		result = form(document=document(data=later), posting=reasons())
+		self.assertEqual(result["fields"]["bill_date"]["value"], "2027-02-03")
+		self.assertEqual(result["fields"]["posting_date"], capture.value("", ""))
+		(note,) = result["notes"]
+		self.assertEqual(note["code"], names.POSTING_AFTER_PAYMENT)
+		self.assertEqual(note["params"], {"date": "2027-02-03", "bank_date": "2027-01-20"})
+
+	def test_each_reason_for_a_choice(self):
+		self.assertEqual(reasons()(date(2027, 1, 20)), None)
+		self.assertEqual(reasons()(date(2027, 1, 21))["code"], names.POSTING_AFTER_PAYMENT)
+		self.assertEqual(reasons()(date(2026, 12, 30))["code"], names.POSTING_OTHER_FISCAL_YEAR)
+		self.assertEqual(
+			reasons()(date(2026, 12, 30))["params"], {"date": "2026-12-30", "bank_date": "2027-01-20"}
+		)
+		closed = reasons(date(2027, 1, 16))(date(2027, 1, 15))
+		self.assertEqual(
+			(closed["code"], closed["params"]), (names.POSTING_PERIOD_CLOSED, {"date": "2027-01-15"})
+		)
+		self.assertIsNone(capture.posting_reason(date(2026, 12, 30), BANK_DAY, None, False))
+
+	def test_a_paper_document_or_a_form_without_the_site_proposes_the_bill_date_only_when_it_is_known(self):
+		self.assertEqual(form(posting=reasons())["fields"]["posting_date"], capture.value("", ""))
+		result = form(document=document(data=data()))
+		self.assertEqual(result["fields"]["posting_date"], {"value": "2027-01-15", "origin": "e_invoice"})
+
+	def test_the_posting_date_is_read_from_the_form_and_is_none_when_left_empty(self):
+		invoice, problems = capture.parse(values(posting_date="2027-01-20"))
+		self.assertEqual((problems, invoice.posting_date), ([], date(2027, 1, 20)))
+		self.assertIsNone(capture.parse(values(posting_date=""))[0].posting_date)
+		self.assertIsNone(capture.parse(values())[0].posting_date)
+		self.assertEqual(capture.parse(values())[0].posted_on, date(2027, 1, 15))
+		self.assertEqual(invoice.posted_on, date(2027, 1, 20))
+		_invoice, problems = capture.parse(values(posting_date="20.01.2027"))
+		self.assertEqual([problem["code"] for problem in problems], [names.POSTING_DATE_INVALID])

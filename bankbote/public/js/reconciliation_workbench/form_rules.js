@@ -107,6 +107,7 @@ export function payload(form) {
 		supplier: form.fields.supplier.value.trim(),
 		bill_no: form.fields.bill_no.value.trim(),
 		bill_date: form.fields.bill_date.value,
+		posting_date: form.fields.posting_date ? form.fields.posting_date.value : "",
 		due_date: form.fields.due_date.value,
 		cost_center: form.fields.cost_center.value,
 		tax_included: form.tax_included,

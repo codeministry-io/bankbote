@@ -38,20 +38,32 @@ def ensure_folder(bank_transaction: str) -> str:
 	return parent
 
 
-def _captured_elsewhere(file: dict) -> bool:
-	"""Whether a file of the same content is attached to an invoice or voucher already: a file left at the bank
-	transaction by an earlier version, which ERPNext will not let the workbench delete, is then done with."""
-	return bool(
-		file.content_hash
-		and frappe.db.exists(
-			"File",
-			{
-				"content_hash": file.content_hash,
-				"name": ["!=", file.name],
-				"attached_to_doctype": ["in", sorted(views.DOCUMENTS)],
-			},
-		)
+def _attachments_in_force(file: dict, limit: int) -> list[dict]:
+	"""The invoices and vouchers that carry a file of the same content and are not cancelled. A cancelled document
+	keeps its attachment, but its document is no longer booked: the file is free to be captured again."""
+	if not file.content_hash:
+		return []
+	found = frappe.get_all(
+		"File",
+		filters={
+			"content_hash": file.content_hash,
+			"name": ["!=", file.name],
+			"attached_to_doctype": ["in", sorted(views.DOCUMENTS)],
+		},
+		fields=["attached_to_doctype", "attached_to_name"],
+		limit_page_length=limit,
 	)
+	return [
+		attachment
+		for attachment in found
+		if frappe.db.get_value(attachment.attached_to_doctype, attachment.attached_to_name, "docstatus") != 2
+	]
+
+
+def _captured_elsewhere(file: dict) -> bool:
+	"""Whether a file of the same content is attached to an invoice or voucher in force already: a file left at the
+	bank transaction by an earlier version, which ERPNext will not let the workbench delete, is then done with."""
+	return bool(_attachments_in_force(file, 20))
 
 
 def pending_files(bank_transaction: str) -> list[dict]:
@@ -190,7 +202,8 @@ def supplier_of_document(data: dict | None) -> str:
 
 
 def last_invoice(company: str, supplier: str) -> dict | None:
-	"""Account, cost center and tax template of the supplier's most recent submitted invoice."""
+	"""Account, cost center and tax template of the supplier's most recent submitted invoice, from its first line,
+	and the Item Tax Template each expense account of its lines posted, the first line of an account counting."""
 	if not supplier:
 		return None
 	found = frappe.get_all(
@@ -207,14 +220,18 @@ def last_invoice(company: str, supplier: str) -> dict | None:
 		filters={"parent": found[0].name, "parenttype": PURCHASE_INVOICE},
 		fields=["expense_account", "cost_center", "item_tax_template"],
 		order_by="idx asc",
-		limit_page_length=1,
+		limit_page_length=capture.MAX_LINES,
 	)
+	posted: dict[str, str] = {}
+	for line in item:
+		posted.setdefault(line.expense_account or "", line.item_tax_template or "")
 	return {
 		"name": found[0].name,
 		"taxes_and_charges": found[0].taxes_and_charges or "",
 		"expense_account": item[0].expense_account if item else "",
 		"cost_center": item[0].cost_center if item else "",
 		"item_tax_template": (item[0].item_tax_template or "") if item else "",
+		"item_tax_templates": posted,
 	}
 
 
@@ -286,8 +303,9 @@ def tax_templates(company: str) -> tuple[list[dict], dict[str, list[dict]], list
 	"""The enabled purchase tax templates of the company with the rate each takes from the net total (None where
 	it takes none that way), their rows, and the Item Tax Templates. A template is ``item_mode`` where its rows
 	carry no rate (every row is on the net total with rate 0, adding or deducting) and an Item Tax Template of the company names one of its tax accounts: the
-	rate then comes from the Item Tax Template of each line. That is read from the data of the company, never
-	from names."""
+	rate then comes from the Item Tax Template of each line. A template ``deducts`` where a row deducts, as one for a
+	reverse charge or an intra-community acquisition adds the input tax and deducts the tax owed. That is read from
+	the data of the company, never from names."""
 	found = frappe.get_all(
 		TEMPLATE, filters={"company": company, "disabled": 0}, pluck="name", order_by="name asc"
 	)
@@ -300,7 +318,14 @@ def tax_templates(company: str) -> tuple[list[dict], dict[str, list[dict]], list
 		item_mode = capture.carries_no_rate(rows[name]) and any(
 			row["account_head"] in named for row in rows[name]
 		)
-		templates.append({"name": name, "rate": rate, "item_mode": item_mode})
+		templates.append(
+			{
+				"name": name,
+				"rate": rate,
+				"item_mode": item_mode,
+				"deducts": capture.has_deduction(rows[name]),
+			}
+		)
 	return templates, rows, items
 
 
@@ -309,19 +334,9 @@ def tax_templates(company: str) -> tuple[list[dict], dict[str, list[dict]], list
 
 
 def already_attached(file: dict) -> dict | None:
-	"""The invoice or voucher that carries a file of the same content, which the person may read."""
-	if not file.content_hash:
-		return None
-	for found in frappe.get_all(
-		"File",
-		filters={
-			"content_hash": file.content_hash,
-			"name": ["!=", file.name],
-			"attached_to_doctype": ["in", sorted(views.DOCUMENTS)],
-		},
-		fields=["attached_to_doctype", "attached_to_name"],
-		limit_page_length=20,
-	):
+	"""The invoice or voucher in force that carries a file of the same content, which the person may read; a
+	cancelled one does not count."""
+	for found in _attachments_in_force(file, 20):
 		if frappe.has_permission(found.attached_to_doctype, "read", doc=found.attached_to_name):
 			return {"doctype": found.attached_to_doctype, "name": found.attached_to_name}
 	return None

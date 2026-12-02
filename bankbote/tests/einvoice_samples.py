@@ -261,6 +261,95 @@ def cii(
 	)
 
 
+REVERSE_CHARGE_SELLER_VAT = "ATU12345675"
+
+
+def cii_reverse_charge(number: str = "AT-2027-0007", issue: str = "20270115", due: str = "20270214") -> bytes:
+	"""An intra-community supply of 200.00 from a seller in Austria: category K, rate 0, no tax, as such an invoice
+	prints it; the buyer owes the tax."""
+	category = (x("ram:CategoryCode", "K"), x("ram:RateApplicablePercent", "0"))
+	return document(
+		CII_ROOT,
+		x(
+			"rsm:ExchangedDocumentContext",
+			x("ram:GuidelineSpecifiedDocumentContextParameter", x("ram:ID", "urn:cen.eu:en16931:2017")),
+		),
+		x(
+			"rsm:ExchangedDocument",
+			x("ram:ID", number),
+			x("ram:TypeCode", "380"),
+			x("ram:IssueDateTime", x("udt:DateTimeString", issue, format="102")),
+		),
+		x(
+			"rsm:SupplyChainTradeTransaction",
+			x(
+				"ram:IncludedSupplyChainTradeLineItem",
+				x("ram:AssociatedDocumentLineDocument", x("ram:LineID", "1")),
+				x("ram:SpecifiedTradeProduct", x("ram:Name", "Tools")),
+				x(
+					"ram:SpecifiedLineTradeAgreement",
+					x("ram:NetPriceProductTradePrice", x("ram:ChargeAmount", "200.00")),
+				),
+				x("ram:SpecifiedLineTradeDelivery", x("ram:BilledQuantity", "1", unitCode="H87")),
+				x(
+					"ram:SpecifiedLineTradeSettlement",
+					x("ram:ApplicableTradeTax", x("ram:TypeCode", "VAT"), *category),
+					x(
+						"ram:SpecifiedTradeSettlementLineMonetarySummation",
+						x("ram:LineTotalAmount", "200.00"),
+					),
+				),
+			),
+			x(
+				"ram:ApplicableHeaderTradeAgreement",
+				x(
+					"ram:SellerTradeParty",
+					x("ram:Name", "Alpen Werkzeug GmbH"),
+					x(
+						"ram:PostalTradeAddress",
+						x("ram:PostcodeCode", "1010"),
+						x("ram:LineOne", "Musterweg 3"),
+						x("ram:CityName", "Wien"),
+						x("ram:CountryID", "AT"),
+					),
+					x("ram:SpecifiedTaxRegistration", x("ram:ID", REVERSE_CHARGE_SELLER_VAT, schemeID="VA")),
+				),
+				x(
+					"ram:BuyerTradeParty",
+					x("ram:Name", "Beispiel Handel AG"),
+					x("ram:PostalTradeAddress", x("ram:CityName", "Hamburg"), x("ram:CountryID", "DE")),
+					x("ram:SpecifiedTaxRegistration", x("ram:ID", "DE987654321", schemeID="VA")),
+				),
+			),
+			x("ram:ApplicableHeaderTradeDelivery"),
+			x(
+				"ram:ApplicableHeaderTradeSettlement",
+				x("ram:InvoiceCurrencyCode", "EUR"),
+				x(
+					"ram:ApplicableTradeTax",
+					x("ram:CalculatedAmount", "0.00"),
+					x("ram:TypeCode", "VAT"),
+					x("ram:ExemptionReason", "Intra-community supply"),
+					x("ram:BasisAmount", "200.00"),
+					*category,
+				),
+				x(
+					"ram:SpecifiedTradePaymentTerms",
+					x("ram:DueDateDateTime", x("udt:DateTimeString", due, format="102")),
+				),
+				x(
+					"ram:SpecifiedTradeSettlementHeaderMonetarySummation",
+					x("ram:LineTotalAmount", "200.00"),
+					x("ram:TaxBasisTotalAmount", "200.00"),
+					x("ram:TaxTotalAmount", "0.00", currencyID="EUR"),
+					x("ram:GrandTotalAmount", "200.00"),
+					x("ram:DuePayableAmount", "200.00"),
+				),
+			),
+		),
+	)
+
+
 # ---------------------------------------------------------------------------------------------------------------
 # UBL 2.1
 

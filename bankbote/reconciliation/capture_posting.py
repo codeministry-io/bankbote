@@ -8,8 +8,9 @@ the same invoices in the savepoint of the posting, builds the payment again, ref
 the files from the row to their invoices and books the payment with the workbench's own path (posting.book), so
 that an invoice, its payment and the reconciliation are made together or not at all."""
 
-from collections.abc import Collection, Sequence
+from collections.abc import Callable, Collection, Sequence
 from contextlib import suppress
+from datetime import date
 
 import frappe
 from frappe import _
@@ -77,6 +78,22 @@ MESSAGES = (
 )
 
 
+def _posting_reason(company: str, bank_date) -> Callable[[date], dict | None]:
+	"""Why a date needs a choice as the posting date of an invoice the payment of this bank date pays: the locks of
+	ERPNext on posting a Purchase Invoice (reading.period_check), a date after the payment, a date in another fiscal
+	year than the payment."""
+	from erpnext.accounts.utils import get_fiscal_year
+
+	found = get_fiscal_year(bank_date, company=company, raise_on_missing=False)
+	year = (getdate(found[1]), getdate(found[2])) if found else None
+
+	def reason(day: date) -> dict | None:
+		closed = not reading.period_check(company, PURCHASE_INVOICE, day)["passed"]
+		return capture.posting_reason(day, getdate(bank_date), year, closed)
+
+	return reason
+
+
 def can_create() -> bool:
 	return bool(
 		frappe.has_permission(PURCHASE_INVOICE, "create")
@@ -117,6 +134,7 @@ def state(values: dict) -> dict:
 	templates, _rows, item_templates = capturing.tax_templates(company)
 	currency = frappe.get_cached_value("Company", company, "default_currency") or ""
 	from_row = capturing.supplier_of_row(company, values)
+	posting = _posting_reason(company, row.date)
 	for document in documents:
 		from_document = capturing.supplier_of_document(document["data"])
 		form = capture.prefill(
@@ -127,6 +145,7 @@ def state(values: dict) -> dict:
 			last_invoice=capturing.last_invoice(company, from_row or from_document),
 			templates=templates,
 			item_templates=item_templates,
+			posting=posting,
 		)
 		answer["documents"].append({**document, "form": form})
 	return answer
@@ -292,12 +311,19 @@ def _prepare(values: dict, documents: object) -> tuple[list[capture.Invoice], di
 				raise refuse("document_twice", DOCUMENT_TWICE)
 			used.add(file)
 		invoices.append(invoice)
+	reason = _posting_reason(values.company, values.date)
+	for invoice in invoices:
+		problem = reason(invoice.posted_on)
+		# A date the person chose may come after the payment or lie in another fiscal year, never in a closed period.
+		if problem and (invoice.posting_date is None or problem["code"] == names.POSTING_PERIOD_CLOSED):
+			raise Refused(problem["code"], _sentence_text(problem))
 	templates, rows, item_templates = capturing.tax_templates(values.company)
 	offered = {template["name"] for template in templates}
 	taxes = {
 		"rows": rows,
 		"item_mode": frozenset(template["name"] for template in templates if template["item_mode"]),
 		"item_rates": {item["name"]: item["rate"] for item in item_templates},
+		"deducting": frozenset(template["name"] for template in templates if template["deducts"]),
 	}
 	for invoice in invoices:
 		for line in invoice.lines:
@@ -375,8 +401,9 @@ def make_invoice(
 	files: Sequence[dict] = (),
 	item_mode: Collection[str] = (),
 ):
-	"""The purchase invoice the form asks for, inserted and submitted as the person: dated on the day of the
-	document, with the workbench's remark, and with the tax rows of its templates."""
+	"""The purchase invoice the form asks for, inserted and submitted as the person: posted on the posting date the
+	person chose, else on the date of the document, which is always its bill date, with the workbench's remark, and
+	with the tax rows of its templates."""
 	company = values.company
 	cost_center = invoice.cost_center or frappe.get_cached_value("Company", company, "cost_center")
 	doc = frappe.new_doc(PURCHASE_INVOICE)
@@ -386,14 +413,14 @@ def make_invoice(
 			"currency": frappe.get_cached_value("Company", company, "default_currency"),
 			"conversion_rate": 1,
 			"supplier": invoice.supplier,
-			"posting_date": invoice.bill_date,
+			"posting_date": invoice.posted_on,
 			"set_posting_time": 1,
 			"bill_no": invoice.bill_no,
 			"bill_date": invoice.bill_date,
 			"remarks": _(names.TEMPLATES[names.CAPTURE_REMARK]).format(bank_transaction=values.name),
 		}
 	)
-	if invoice.due_date and invoice.due_date >= invoice.bill_date:
+	if invoice.due_date and invoice.due_date >= max(invoice.bill_date, invoice.posted_on):
 		doc.due_date = invoice.due_date
 	if len(plan.templates) == 1 and not plan.actual:
 		doc.taxes_and_charges = plan.templates[0]
@@ -441,7 +468,7 @@ def _summary(invoice_id: str, doc) -> dict:
 		"taxes": [
 			{
 				"account": tax.account_head,
-				"rate": _effective_rate(doc, tax),
+				"rate": _computed_rate(doc, tax),
 				"amount": money.text(tax.tax_amount),
 			}
 			for tax in doc.taxes
@@ -449,22 +476,18 @@ def _summary(invoice_id: str, doc) -> dict:
 	}
 
 
-def _effective_rate(doc, tax) -> str:
-	"""The rate a tax account takes on the invoice: the rate of its row, or, where the rate comes from Item Tax
-	Templates, the rate all lines agree on for the account; empty where the lines differ. An account a line's
-	template does not rate counts as no rate for that line."""
-	if money.to_decimal(tax.rate or 0):
-		return money.text(tax.rate)
-	rates = set()
-	for item in doc.items:
-		mapped = frappe.parse_json(item.item_tax_rate or "{}")
-		try:
-			rates.add(money.to_decimal(mapped.get(tax.account_head, 0)))
-		except money.AmountError:
-			# ERPNext writes "N/A" for an account the item's tax template does not rate.
-			continue
-	rates.discard(money.ZERO)
-	return money.text(rates.pop()) if len(rates) == 1 else (money.text(0) if not rates else "")
+def _computed_rate(doc, tax) -> str:
+	"""The rate of a tax row as ERPNext computed it: the rate its item-wise tax details give the row for every item
+	they tax, where the rows of a chart carry rate 0 and the Item Tax Templates the rates; empty where the items
+	differ, and the rate of the row where no item has a detail for it."""
+	rates = {
+		money.to_decimal(detail.rate or 0)
+		for detail in doc.get("item_wise_tax_details") or []
+		if detail.tax_row == tax.name
+	}
+	if not rates:
+		return money.text(tax.rate or 0)
+	return money.text(rates.pop()) if len(rates) == 1 else ""
 
 
 def _create_all(
@@ -484,12 +507,22 @@ def _create_all(
 	]
 	choice = {"invoices": [{"doctype": PURCHASE_INVOICE, "name": doc.name} for doc in docs]}
 	plan = reading.plan(values, "pay_invoices", choice, proposals)
+	bank_date = getdate(values.date)
+	for invoice in invoices:
+		if invoice.posted_on > bank_date:
+			plan.preview["notes"].append(
+				names.sentence(
+					names.PAID_BEFORE_POSTING,
+					date=invoice.posted_on.isoformat(),
+					bank_date=bank_date.isoformat(),
+				)
+			)
 	return invoices, docs, plan, taxes
 
 
 def _problems(invoices: list, docs: list, taxes: dict) -> list[dict]:
 	"""What the invoices ERPNext made say against the documents: a total other than the document's own, no tax
-	where nobody chose a zero rate, a breakdown other than the document's."""
+	where nobody chose a zero rate or where a template owes and deducts it, a breakdown other than the document's."""
 	found = []
 	for index, (invoice, doc) in enumerate(zip(invoices, docs, strict=True)):
 		total = money.to_decimal(doc.grand_total)
@@ -508,10 +541,11 @@ def _problems(invoices: list, docs: list, taxes: dict) -> list[dict]:
 			{"index": index, "sentence": sentence}
 			for sentence in capture.tax_problems(
 				invoice,
-				[tax.tax_amount for tax in doc.taxes],
+				[-tax.tax_amount if tax.add_deduct_tax == "Deduct" else tax.tax_amount for tax in doc.taxes],
 				total,
 				taxes["item_rates"],
 				taxes["item_mode"],
+				taxes["deducting"],
 			)
 		]
 	return found
