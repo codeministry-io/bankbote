@@ -3,6 +3,7 @@ preview that creates nothing, the invoice with its original and its payment book
 removal of a document dropped by mistake, attaching to an existing document and undoing with the invoice."""
 
 import json
+import uuid
 from datetime import date
 
 import frappe
@@ -641,6 +642,74 @@ class FilesTest(CaptureCase):
 		)
 		self.assertEqual(missing["reason"], "target_not_found")
 		self.assertEqual(self.hangs_on(file), (None, None))
+
+
+class DroppedNamesTest(CaptureCase):
+	"""Frappe stores a file under another name when one of its name is on disk already; a PDF and its XML dropped
+	together are still one document."""
+
+	def taken(self, file_name: str) -> None:
+		"""A file of this name and of other content on disk, so that Frappe stores the next one under another name."""
+		frappe.get_doc(
+			{"doctype": "File", "file_name": file_name, "is_private": 1, "content": helpers.make_pdf()}
+		).insert(ignore_permissions=True)
+
+	def renamed_pair(self) -> tuple[str, str, str, str]:
+		row = self.supplier_row()
+		number = f"R-{uuid.uuid4().hex[:8].upper()}"
+		self.taken(f"{number}.pdf")
+		self.taken(f"{number}.xml")
+		pdf = self.add_file(row, f"{number}.pdf", helpers.make_pdf())
+		xml = self.add_file(row, f"{number}.xml", xml_on(number=number))
+		self.assertNotEqual(frappe.db.get_value("File", pdf, "file_name"), f"{number}.pdf")
+		self.assertNotEqual(frappe.db.get_value("File", xml, "file_name"), f"{number}.xml")
+		return row, number, pdf, xml
+
+	def test_a_scan_and_its_xml_stored_under_other_names_are_one_document_with_the_names_they_were_dropped_with(
+		self,
+	):
+		row, number, pdf, xml = self.renamed_pair()
+		frappe.db.set_value("File", pdf, "file_name", f"{number}0f1e2d.pdf")
+		dropped = [{"name": pdf, "file_name": f"{number}.pdf"}, {"name": xml, "file_name": f"{number}.xml"}]
+		answer = self.as_user(s.ACCOUNTANT, api.drop_file, row, json.dumps(dropped))
+		(document,) = answer["documents"]
+		self.assertEqual(
+			[(file["file_name"], file["part"]) for file in document["files"]],
+			[(f"{number}.xml", "data"), (f"{number}.pdf", "view")],
+		)
+		self.assertEqual([note["code"] for note in document["notes"]], [names.PAIRED_BY_NAME])
+		self.assertEqual(frappe.db.get_value("File", pdf, "file_name"), f"{number}.pdf")
+
+	def test_files_that_wait_under_the_names_frappe_gave_them_are_paired_by_the_names_they_were_dropped_with(
+		self,
+	):
+		row, _number, pdf, xml = self.renamed_pair()
+		(document,) = self.options(row)["documents"]
+		self.assertEqual([file["name"] for file in document["files"]], [xml, pdf])
+
+	def test_a_name_is_taken_only_for_the_file_frappe_stored_under_it(self):
+		row = self.supplier_row()
+		pdf = self.add_file(row, "scan.pdf", helpers.make_pdf())
+		stored = frappe.db.get_value("File", pdf, "file_name")
+		answer = self.as_user(
+			s.ACCOUNTANT, api.drop_file, row, json.dumps([{"name": pdf, "file_name": "R-2027-0042.pdf"}])
+		)
+		self.assertEqual(len(answer["documents"]), 1)
+		self.assertEqual(frappe.db.get_value("File", pdf, "file_name"), stored)
+
+	def test_the_same_file_dropped_twice_waits_once(self):
+		row = self.supplier_row()
+		content = helpers.make_pdf()
+		first = self.add_file(row, "invoice.pdf", content)
+		second = self.add_file(row, "invoice.pdf", content)
+		answer = self.as_user(s.ACCOUNTANT, api.drop_file, row, json.dumps([first, second]))
+		self.assertEqual([item["reason"] for item in answer["refused"]], ["already_waiting"])
+		self.assertEqual([file["name"] for file in answer["documents"][0]["files"]], [first])
+		self.assertEqual((frappe.db.exists("File", first), frappe.db.exists("File", second)), (first, None))
+		again = self.add_file(row, "copy.pdf", content)
+		answer = self.as_user(s.ACCOUNTANT, api.drop_file, row, json.dumps([again]))
+		self.assertEqual([item["reason"] for item in answer["refused"]], ["already_waiting"])
+		self.assertEqual(len(answer["documents"]), 1)
 
 
 class PendingFilesTest(CaptureCase):

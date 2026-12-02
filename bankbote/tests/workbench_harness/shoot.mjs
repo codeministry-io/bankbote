@@ -57,6 +57,12 @@ const SCENARIOS = {
 		await show(page, 4);
 		await page.evaluate(() => (window.harness.store.show_more = true));
 	},
+	"twenty-chosen": async (page) => {
+		await show(page, 4);
+		await page.keyboard.press("ArrowRight");
+		await page.keyboard.press("3");
+		await page.waitForTimeout(200);
+	},
 	chosen: async (page) => {
 		await show(page, 2);
 		await page.keyboard.press("ArrowRight");

@@ -102,23 +102,39 @@ def pending_files(bank_transaction: str) -> list[dict]:
 
 
 def read_items(files: list[dict]) -> list[bundle.Item]:
-	"""Each file as the pairing needs it: its kind, the data of the e-invoice it holds and, for a PDF without
-	one, its text."""
+	"""Each file as the pairing needs it: its kind, the data of the e-invoice it holds, for a PDF without one its
+	text, for an XML the documents it names, and the name it was dropped with where Frappe stored it under
+	another."""
 	items = []
 	for file in files:
 		file_name = file.file_name or file.name
 		kind = bundle.kind_of(file_name)
+		dropped = bundle.as_dropped(file_name, file.content_hash or "")
 		content = document_sources.file_content(file.name) if kind != bundle.OTHER else None
 		if content is None:
 			items.append(
-				bundle.Item(file.name, file_name, kind, None, NO_CONTENT if kind == bundle.XML else "")
+				bundle.Item(
+					file.name,
+					file_name,
+					kind,
+					None,
+					NO_CONTENT if kind == bundle.XML else "",
+					dropped_name=dropped,
+				)
 			)
 			continue
 		result = einvoice.read(content)
 		text = bundle.pdf_text(content) if kind == bundle.PDF and not result.data else ""
 		items.append(
 			bundle.Item(
-				file.name, file_name, kind, result.data, result.reason if kind == bundle.XML else "", text
+				file.name,
+				file_name,
+				kind,
+				result.data,
+				result.reason if kind == bundle.XML else "",
+				text,
+				dropped_name=dropped,
+				references=einvoice.attached_names(content) if kind == bundle.XML else (),
 			)
 		)
 	return items

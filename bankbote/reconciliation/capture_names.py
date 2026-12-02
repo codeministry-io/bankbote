@@ -54,6 +54,11 @@ XML_UNREADABLE = "xml_unreadable"
 PAIRING_UNCLEAR = "pairing_unclear"
 PAIRED_BY_NUMBER = "paired_by_number"
 PAIRED_BY_NAME = "paired_by_name"
+PAIRED_BY_REFERENCE = "paired_by_reference"
+PAIRED_BY_NUMBER_AND_TOTAL = "paired_by_number_and_total"
+REFERENCE_CONTRADICTED = "reference_contradicted"
+SAME_AS_EMBEDDED = "same_as_embedded"
+OTHER_INVOICE = "other_invoice"
 FOREIGN_CURRENCY = "foreign_currency"
 CREDIT_NOTE = "credit_note"
 INVOICE_TOTAL_DIFFERS = "invoice_total_differs"
@@ -146,6 +151,16 @@ TEMPLATES = {
 	PAIRING_UNCLEAR: "It is not clear which file belongs to {file}. It is captured on its own.",
 	PAIRED_BY_NUMBER: "{file} belongs to this document: its text names the invoice number.",
 	PAIRED_BY_NAME: "{file} belongs to this document by its file name only. Check that it is the same invoice.",
+	PAIRED_BY_REFERENCE: "{file} belongs to this document: the e-invoice names it as the document it is sent with.",
+	PAIRED_BY_NUMBER_AND_TOTAL: (
+		"{file} belongs to this document: its text names the invoice number and the gross total."
+	),
+	REFERENCE_CONTRADICTED: (
+		"The e-invoice names {file} as the document it is sent with, but the text of {file} names another "
+		"invoice of this drop. They are captured apart."
+	),
+	SAME_AS_EMBEDDED: "{file} is the e-invoice that {pdf} carries inside; both are attached to the invoice.",
+	OTHER_INVOICE: "{file} has the file name of {other}, but holds another invoice. It is captured on its own.",
 	FOREIGN_CURRENCY: (
 		"The document is in {currency}, the company books in {company_currency}. "
 		"The workbench captures only invoices in the currency of the company."

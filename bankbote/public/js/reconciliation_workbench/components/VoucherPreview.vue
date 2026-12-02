@@ -208,11 +208,8 @@ const store = useStore();
 const preview = computed(() => store.preview);
 const in_view = computed(() => store.candidate_in_view);
 const is_proposal = computed(() => store.detail?.row.state === "proposal" && Boolean(store.proposal));
-// The key that chooses the candidate in view, when it is one of the first nine on screen.
-const in_view_key = computed(() => {
-	const index = store.visible_candidates.indexOf(in_view.value);
-	return index >= 0 && index < 9 ? String(index + 1) : "";
-});
+// The key that chooses the candidate in view, when it is one of the first nine of the list.
+const in_view_key = computed(() => store.key_of(in_view.value));
 const currency = computed(() => store.detail?.row.currency || "");
 const failed_check = computed(() => store.preview.checks.some((check) => !check.passed));
 const can_post = computed(

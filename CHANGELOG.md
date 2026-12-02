@@ -2,6 +2,13 @@
 
 All notable changes to Bankbote are documented in this file. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/). Each release gets a section `## [X.Y.Z] - YYYY-MM-DD`; the Release workflow copies it into the release notes.
 
+## [Unreleased]
+
+### Fixed
+
+- **Reconciliation Workbench: a PDF and its XML dropped together are one document whatever name the site stores them under.** Frappe stores a file under its name with six characters added when a file of that name is already on disk; the capture paired a PDF without text with its XML by the stored name and so took the two for two documents. Files dropped together are now paired by what they are, strongest evidence first: the XML names the PDF as the document it is sent with; the text of the PDF names the invoice number, and where that leaves it open, also the gross total; for PDFs without text, the names the files were dropped with, which the page sends with the upload and under which the files wait. A PDF whose text names another invoice of the drop is never paired by its name or a reference, files of one name with different invoice numbers stay apart, and the form says why files were or were not paired, also that a separate XML is the one a PDF carries inside. The same file dropped twice waits once. See [Several files in one drop](docs/reconciliation.md#several-files-in-one-drop).
+- **Reconciliation Workbench: with a candidate chosen, the preview and its button follow right below it.** The list shows only the chosen candidates until **Show all candidates** brings the rest back; every candidate keeps its number and its key from its place in the whole list.
+
 ## [0.12.0] - 2026-12-02
 
 ### Added
