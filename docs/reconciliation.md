@@ -886,12 +886,21 @@ The files that come together are a bundle, read by the app's own e-invoice reade
 | What arrives | What it is |
 |---|---|
 | A PDF with an e-invoice embedded | one document: the XML is the data, the PDF the view |
-| A PDF and a separate XML of the same invoice | one document: the XML is the data and the original, the PDF the view; both are attached. The PDF is paired with the XML when its text names the invoice number, or, for a PDF without text, when the file names agree and no other pairing is possible; the form says which. A PDF that names two invoices, or two PDFs that name one, are not paired, and each says so |
+| A PDF and a separate XML of the same invoice | one document: the XML is the data and the original, the PDF the view; both are attached. How the PDF is paired with the XML is below; the form says which evidence paired them, or why files were not paired |
 | An XML alone | one document whose data is the XML |
 | A PDF or an image without an e-invoice | one document, captured by hand |
 | An XML that is no readable e-invoice | never hidden: it is attached to the PDF it came with, when there is exactly one, and named with its reason; the PDF is captured by hand. Without a PDF it is a document of its own, with the reason |
-| The same invoice as a PDF with the XML inside and as a separate XML | one document |
+| The same invoice as a PDF with the XML inside and as a separate XML | one document; the form says that the separate XML is the one the PDF carries inside, and both are attached |
+| The same file twice, in one drop or while it waits at the row | it waits once; the second is deleted again with a sentence that names the first |
 | Several invoices | one document, and one tab of the form, for each |
+
+A PDF and an XML are paired by what they are, never by the name the site stored a file under (Frappe stores a file under its name with six characters before the extension when that name is already on disk, `frappe/core/doctype/file/utils.py`, `get_file_name`). The evidence, strongest first:
+
+1. **The XML names the PDF.** An e-invoice can name the document it is sent with (BG-24, the file name of BT-125: `AdditionalReferencedDocument/AttachmentBinaryObject/@filename` in CII, `AdditionalDocumentReference/Attachment/EmbeddedDocumentBinaryObject/@filename` in UBL); the PDF dropped under that name belongs to it, compared without case and folder.
+2. **The text of the PDF names the invoice number** (of at least four characters). Where that leaves it open, a PDF that names two invoices or two PDFs that name one, the PDF whose text also names the gross total of one of them (as `1178.00`, `1178,00`, `1.178,00` or `1,178.00`) belongs to that one.
+3. **The names the files were dropped with**, for PDFs without text: a PDF and an XML of the same name without the extension, only where every PDF without text and every XML left has exactly one partner of its name. The page sends the name of each file on the person's computer with the upload, and the file waits under that name when Frappe stored it under its name with six hexadecimal characters added; a file that waits under the name Frappe gave it is read back by the end of its own content hash, which Frappe takes for those characters.
+
+Nothing pairs against the evidence: a PDF whose text names another invoice of the drop is not paired by a name or a reference, and files of one name with different invoice numbers stay apart. Every pairing and every refusal is a sentence on the form: which evidence paired a file, that it was unclear which file belongs to which, that the PDF an e-invoice names speaks of another invoice, that a file of the same name holds another invoice. A file dropped again after the invoice it was captured with was cancelled waits and pairs like any other.
 
 A PDF that holds several invoices cannot be told apart without reading it; it is captured as one document, and the person opens it in the full form.
 

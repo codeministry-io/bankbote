@@ -17,6 +17,7 @@ from frappe import _
 from frappe.utils import getdate
 
 from bankbote.reconciliation import capture, money, posting, reading
+from bankbote.reconciliation import capture_bundle as bundle
 from bankbote.reconciliation import capture_names as names
 from bankbote.reconciliation import capture_reading as capturing
 from bankbote.reconciliation.facts import (
@@ -37,6 +38,7 @@ NO_RIGHT_TO_CREATE = (
 	"existing invoice or voucher, or ask an Accounts Manager."
 )
 FILE_ALREADY_ATTACHED = "{0} was not added: the same file is already attached to {1} {2}."
+FILE_ALREADY_WAITING = "{0} was not added: the same file already waits at this bank transaction as {1}."
 SUPPLIER_INVOICE_EXISTS = (
 	"The invoice number {0} of supplier {1} is already booked in {2}. Attach the document to it instead."
 )
@@ -63,6 +65,7 @@ MESSAGES = (
 	NOT_WAITING,
 	NO_RIGHT_TO_CREATE,
 	FILE_ALREADY_ATTACHED,
+	FILE_ALREADY_WAITING,
 	SUPPLIER_INVOICE_EXISTS,
 	FORM_INCOMPLETE,
 	TEMPLATE_NOT_OFFERED,
@@ -179,13 +182,36 @@ def _delete(file: dict) -> None:
 		raise refuse("file_protected", FILE_PROTECTED, file.file_name) from None
 
 
+def _dropped(files: object) -> tuple[list[str], dict[str, str]]:
+	"""The names of the uploaded files and the names the page dropped them with: the page sends each file as its
+	name, or as its name with the name of the file on the person's computer."""
+	files = frappe.parse_json(files) if isinstance(files, str) else files
+	files = files if isinstance(files, list) else []
+	names_of = [str(file.get("name") or "") if isinstance(file, dict) else str(file) for file in files]
+	dropped = {
+		str(file.get("name") or ""): str(file.get("file_name") or "")
+		for file in files
+		if isinstance(file, dict) and file.get("file_name")
+	}
+	return names_of, dropped
+
+
 def _drop(values: dict, files: object) -> dict:
-	chosen = _waiting(values.name, files)
+	wanted, dropped = _dropped(files)
+	chosen = _waiting(values.name, wanted)
 	refused = []
 	row = reading.bank_row(values)
 	blocked = capture.mode(row.direction, row.unallocated) == capture.INVOICE and not can_create()
+	chosen_names = {file.name for file in chosen}
+	# The first file of each content that waits at the row; a later one of the same content is the same document.
+	waiting = {
+		file.content_hash: file
+		for file in reversed(capturing.pending_files(values.name))
+		if file.content_hash and file.name not in chosen_names
+	}
 	for file in chosen:
 		twin = None if blocked else capturing.already_attached(file)
+		first = file if blocked or twin else waiting.setdefault(file.content_hash or file.name, file)
 		if blocked:
 			refusal = {"reason": "no_right_to_create", "message": _(NO_RIGHT_TO_CREATE)}
 		elif twin:
@@ -194,7 +220,17 @@ def _drop(values: dict, files: object) -> dict:
 				"message": _(FILE_ALREADY_ATTACHED).format(file.file_name, _(twin["doctype"]), twin["name"]),
 				"invoice": twin,
 			}
+		elif first is not file:
+			refusal = {
+				"reason": "already_waiting",
+				"message": _(FILE_ALREADY_WAITING).format(file.file_name, first.file_name),
+			}
 		else:
+			# Frappe stores a file under another name when its name is taken on disk; the file waits under the name
+			# the person dropped it with, which pairs it with the files dropped together.
+			name = dropped.get(file.name, "")
+			if name != file.file_name and bundle.stored_as(name, file.file_name or ""):
+				frappe.db.set_value("File", file.name, "file_name", name, update_modified=False)
 			continue
 		_delete(file)
 		refused.append({"file_name": file.file_name, **refusal})

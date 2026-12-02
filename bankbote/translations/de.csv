@@ -808,9 +808,15 @@ the supplier,den Lieferanten
 {0} The invoice was not created.,{0} Die Rechnung wurde nicht angelegt.
 {0} is not a document waiting at bank transaction {1}. Reload it.,"{0} ist kein Beleg, der an der Banktransaktion {1} wartet. Laden Sie sie neu."
 {0} was not added: the same file is already attached to {1} {2}.,{0} wurde nicht hinzugefügt: Dieselbe Datei hängt schon an {1} {2}.
+{0} was not added: the same file already waits at this bank transaction as {1}.,{0} wurde nicht hinzugefügt: Dieselbe Datei wartet an dieser Banktransaktion schon als {1}.
 {0} {1} was not found among the documents of {2} that you may change.,"{0} {1} wurde unter den Belegen von {2}, die Sie ändern dürfen, nicht gefunden."
 {file} belongs to this document by its file name only. Check that it is the same invoice.,"{file} gehört nur nach dem Dateinamen zu diesem Beleg. Prüfen Sie, dass es dieselbe Rechnung ist."
 {file} belongs to this document: its text names the invoice number.,{file} gehört zu diesem Beleg: Der Text nennt die Rechnungsnummer.
+{file} belongs to this document: its text names the invoice number and the gross total.,{file} gehört zu diesem Beleg: Der Text nennt die Rechnungsnummer und den Bruttobetrag.
+{file} belongs to this document: the e-invoice names it as the document it is sent with.,"{file} gehört zu diesem Beleg: Die E-Rechnung nennt sie als das Dokument, mit dem sie geschickt wird."
+"The e-invoice names {file} as the document it is sent with, but the text of {file} names another invoice of this drop. They are captured apart.","Die E-Rechnung nennt {file} als das Dokument, mit dem sie geschickt wird, aber der Text von {file} nennt eine andere Rechnung dieser Ablage. Sie werden getrennt erfasst."
+{file} is the e-invoice that {pdf} carries inside; both are attached to the invoice.,"{file} ist die E-Rechnung, die {pdf} in sich trägt; beide werden an die Rechnung angehängt."
+"{file} has the file name of {other}, but holds another invoice. It is captured on its own.","{file} hat den Dateinamen von {other}, enthält aber eine andere Rechnung. Sie wird für sich erfasst."
 "Amounts that include tax can be captured with one tax template for all lines. Use one template, or enter the amounts without tax.",Beträge mit enthaltener Steuer lassen sich mit einer Steuervorlage für alle Zeilen erfassen. Nehmen Sie eine Vorlage oder geben Sie die Beträge ohne Steuer ein.
 "{0} was dropped by an earlier version and hangs on the bank transaction, whose DocType protects its attached files, so it cannot be removed here. Capture it, or ask a person who may change the property Protect Attached Files.","{0} wurde von einer früheren Version abgelegt und hängt an der Banktransaktion, deren DocType ihre angehängten Dateien schützt; sie kann hier nicht entfernt werden. Erfassen Sie sie oder bitten Sie eine Person, die die Eigenschaft Protect Attached Files ändern darf."
 Width of the list,Breite der Liste

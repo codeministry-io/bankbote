@@ -1059,7 +1059,9 @@ const store = reactive({
 			const prepared = await this.call_write("prepare_drop", { bank_transaction: name });
 			if (!prepared) return;
 			const uploaded = [];
-			for (const file of files) uploaded.push(await upload_file(file, prepared.folder));
+			// With each file the name it was dropped with: Frappe stores a file under another name when its name is
+			// taken, and the server pairs a PDF with its XML by what they are and the names they came with.
+			for (const file of files) uploaded.push({ name: await upload_file(file, prepared.folder), file_name: file.name });
 			const answer = await this.call_write("drop_file", { bank_transaction: name, files: JSON.stringify(uploaded) });
 			if (answer && this.selected === name) {
 				this.take_capture(answer);

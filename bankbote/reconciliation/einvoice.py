@@ -701,3 +701,32 @@ def read(content: bytes) -> Result:
 		return Result(None, refused.reason)
 	data = dataclasses.replace(data, source=dd.E_INVOICE, syntax=syntax, container="pdf" if pdf else "xml")
 	return Result(dd.finish(data), "")
+
+
+def attached_names(content: bytes) -> tuple[str, ...]:
+	"""The file names of the additional documents an XML e-invoice says it is sent with (BG-24, the filename of
+	BT-125): in CII ``AdditionalReferencedDocument/AttachmentBinaryObject``, in UBL
+	``AdditionalDocumentReference/Attachment/EmbeddedDocumentBinaryObject``. Empty for what is no e-invoice; it
+	never raises."""
+	try:
+		if not isinstance(content, bytes | bytearray) or len(content) > MAX_BYTES:
+			raise _Refused(TOO_LARGE)
+		root = _parse(bytes(content))
+	except _Refused:
+		return ()
+	if SYNTAXES.get(root.tag) == CII:
+		path = (
+			"SupplyChainTradeTransaction",
+			"ApplicableHeaderTradeAgreement",
+			"AdditionalReferencedDocument",
+		)
+		objects = [
+			item for document in _all(root, *path) for item in _all(document, "AttachmentBinaryObject")
+		]
+	else:
+		objects = [
+			item
+			for document in _all(root, "AdditionalDocumentReference")
+			for item in _all(document, "Attachment", "EmbeddedDocumentBinaryObject")
+		]
+	return tuple(name for item in objects if (name := _attribute(item, "filename")))
