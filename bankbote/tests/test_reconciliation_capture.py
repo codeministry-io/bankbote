@@ -896,3 +896,61 @@ class ReverseChargeProblemsTest(TestCase):
 
 	def test_a_template_that_only_adds_keeps_a_zero_rate_chosen_on_purpose(self):
 		self.assertEqual(self.problems(an_invoice("0 %", gross=None), ["0.00"]), [])
+
+
+BANK_DAY = date(2027, 1, 20)
+YEAR_2027 = (date(2027, 1, 1), date(2027, 12, 31))
+
+
+def reasons(closed_through: date | None = None):
+	"""Why a posting date needs a choice, for a payment on BANK_DAY in fiscal year 2027."""
+	return lambda day: capture.posting_reason(
+		day, BANK_DAY, YEAR_2027, closed_through is not None and day <= closed_through
+	)
+
+
+class PostingDateTest(TestCase):
+	"""The supplier's date is the bill date; the posting date is the bookkeeper's and is proposed only where nothing
+	speaks against it."""
+
+	def test_the_documents_date_is_proposed_when_it_is_open_and_not_after_the_payment(self):
+		result = form(document=document(data=data()), posting=reasons())
+		fields = result["fields"]
+		self.assertEqual(fields["bill_date"], {"value": "2027-01-15", "origin": "e_invoice"})
+		self.assertEqual(fields["posting_date"], {"value": "2027-01-15", "origin": "e_invoice"})
+		self.assertEqual(result["notes"], [])
+
+	def test_a_document_dated_after_the_payment_leaves_the_choice_with_the_reason(self):
+		later = data() | {"issue_date": "2027-02-03"}
+		result = form(document=document(data=later), posting=reasons())
+		self.assertEqual(result["fields"]["bill_date"]["value"], "2027-02-03")
+		self.assertEqual(result["fields"]["posting_date"], capture.value("", ""))
+		(note,) = result["notes"]
+		self.assertEqual(note["code"], names.POSTING_AFTER_PAYMENT)
+		self.assertEqual(note["params"], {"date": "2027-02-03", "bank_date": "2027-01-20"})
+
+	def test_each_reason_for_a_choice(self):
+		self.assertEqual(reasons()(date(2027, 1, 20)), None)
+		self.assertEqual(reasons()(date(2027, 1, 21))["code"], names.POSTING_AFTER_PAYMENT)
+		self.assertEqual(reasons()(date(2026, 12, 30))["code"], names.POSTING_OTHER_FISCAL_YEAR)
+		self.assertEqual(
+			reasons()(date(2026, 12, 30))["params"], {"date": "2026-12-30", "bank_date": "2027-01-20"}
+		)
+		closed = reasons(date(2027, 1, 16))(date(2027, 1, 15))
+		self.assertEqual(
+			(closed["code"], closed["params"]), (names.POSTING_PERIOD_CLOSED, {"date": "2027-01-15"})
+		)
+		self.assertIsNone(capture.posting_reason(date(2026, 12, 30), BANK_DAY, None, False))
+
+	def test_a_paper_document_or_a_form_without_the_site_proposes_the_bill_date_only_when_it_is_known(self):
+		self.assertEqual(form(posting=reasons())["fields"]["posting_date"], capture.value("", ""))
+		result = form(document=document(data=data()))
+		self.assertEqual(result["fields"]["posting_date"], {"value": "2027-01-15", "origin": "e_invoice"})
+
+	def test_the_posting_date_is_read_from_the_form_and_is_none_when_left_empty(self):
+		invoice, problems = capture.parse(values(posting_date="2027-01-20"))
+		self.assertEqual((problems, invoice.posting_date), ([], date(2027, 1, 20)))
+		self.assertIsNone(capture.parse(values(posting_date=""))[0].posting_date)
+		self.assertIsNone(capture.parse(values())[0].posting_date)
+		_invoice, problems = capture.parse(values(posting_date="20.01.2027"))
+		self.assertEqual([problem["code"] for problem in problems], [names.POSTING_DATE_INVALID])

@@ -3,6 +3,7 @@ preview that creates nothing, the invoice with its original and its payment book
 removal of a document dropped by mistake, attaching to an existing document and undoing with the invoice."""
 
 import json
+from datetime import date
 
 import frappe
 from frappe.permissions import update_permission_property
@@ -883,6 +884,64 @@ class ItemRateTest(ItemRateCase):
 			("119.00", self.vat7, ""),
 		)
 		self.assertEqual(self.preview(row, [values])["reason"], names.ITEM_MODE_ONE_TEMPLATE)
+
+
+class PostingDateTest(CaptureCase):
+	"""The supplier's date of a document is its bill date; the posting date is proposed only where it is open and not
+	after the payment, otherwise the person chooses it with the reason in view."""
+
+	def e_invoice(self, issue: date, number: str = "R-2027-0042"):
+		frappe.db.set_value("Supplier", s.SUPPLIER, "tax_id", SELLER_VAT)
+		row = self.supplier_row()
+		issued = (date.today() - issue).days
+		self.add_file(row, "invoice.xml", xml_on(issue_days_ago=issued, due_in=10 - issued, number=number))
+		(document,) = self.options(row)["documents"]
+		return row, document
+
+	def test_a_document_dated_after_the_payment_in_the_next_fiscal_year_is_never_posted_there_silently(self):
+		issue = date(date.today().year + 1, 1, 10)
+		row, document = self.e_invoice(issue)
+		form = document["form"]
+		self.assertEqual(form["fields"]["bill_date"]["value"], issue.isoformat())
+		self.assertEqual(form["fields"]["posting_date"], {"value": "", "origin": ""})
+		self.assertIn(names.POSTING_AFTER_PAYMENT, [note["code"] for note in form["notes"]])
+		values = self.complete(document)
+		before = self.counts()
+		refused = self.preview(row, [values])
+		self.assertEqual((refused["ok"], refused["reason"]), (False, names.POSTING_AFTER_PAYMENT))
+		self.assertEqual(self.counts(), before)
+		values["posting_date"] = str(s.day(3))
+		preview = self.preview(row, [values])
+		self.assertTrue(preview["ok"], preview)
+		answer = self.capture(row, [values], preview)
+		self.assertTrue(answer["ok"], answer)
+		invoice = frappe.get_doc("Purchase Invoice", answer["invoices"][0])
+		self.assertEqual((invoice.posting_date, invoice.bill_date), (s.day(3), issue))
+
+	def test_the_documents_date_after_the_payment_chosen_on_purpose_shows_the_payment_as_a_prepayment_first(
+		self,
+	):
+		row, document = self.e_invoice(s.day(1))
+		self.assertEqual(document["form"]["fields"]["posting_date"]["value"], "")
+		values = self.complete(document) | {"posting_date": str(s.day(1))}
+		preview = self.preview(row, [values])
+		self.assertTrue(preview["ok"], preview)
+		self.assertIn(names.PAID_BEFORE_POSTING, [note["code"] for note in preview["payment"]["notes"]])
+		answer = self.capture(row, [values], preview)
+		self.assertTrue(answer["ok"], answer)
+		invoice = frappe.get_doc("Purchase Invoice", answer["invoices"][0])
+		self.assertEqual((invoice.posting_date, invoice.outstanding_amount), (s.day(1), 0))
+
+	def test_a_document_in_a_closed_period_needs_an_open_posting_date(self):
+		frappe.db.set_value("Company", COMPANY, "accounts_frozen_till_date", s.day(10))
+		row, document = self.e_invoice(s.day(20))
+		form = document["form"]
+		self.assertEqual(form["fields"]["posting_date"], {"value": "", "origin": ""})
+		self.assertIn(names.POSTING_PERIOD_CLOSED, [note["code"] for note in form["notes"]])
+		values = self.complete(document) | {"posting_date": str(s.day(15))}
+		self.assertEqual(self.preview(row, [values])["reason"], names.POSTING_PERIOD_CLOSED)
+		values["posting_date"] = str(s.day(3))
+		self.assertTrue(self.preview(row, [values])["ok"])
 
 
 class ReverseChargeTest(ItemRateCase):
