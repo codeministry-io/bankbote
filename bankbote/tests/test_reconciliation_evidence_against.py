@@ -270,7 +270,7 @@ class AnotherPartyTest(TestCase):
 		self.assertIn(ranking.IBAN_OF_OTHER_PARTY, codes(found[1]))
 
 	def test_an_iban_of_no_party_speaks_against_a_party_with_bank_accounts_on_record(self):
-		banked = frozenset({("Supplier", "70021")})
+		banked = {("Supplier", "70021"): frozenset({OWN_PAYEE_IBAN})}
 		row = self.row(counterparty_name="Example Person")
 		(item,) = ranking.candidates(
 			row, invoices=[self.TELECOM], vouchers=[], parties=(), settings=Settings(), banked=banked
@@ -291,6 +291,12 @@ class AnotherPartyTest(TestCase):
 			row, invoices=[self.TELECOM], vouchers=[], parties=(), settings=service, banked=banked
 		)
 		self.assertNotIn(ranking.IBAN_NOT_OF_PARTY, codes(paid))
+		# Nor when the row's IBAN is one of the party's own, though the party is not offered as its owner.
+		own = {("Supplier", "70021"): frozenset({OWN_PAYEE_IBAN, SHOP_IBAN})}
+		(kept,) = ranking.candidates(
+			row, invoices=[self.TELECOM], vouchers=[], parties=(), settings=Settings(), banked=own
+		)
+		self.assertNotIn(ranking.IBAN_NOT_OF_PARTY, codes(kept))
 
 	def test_the_name_of_another_party_contradicts_when_no_iban_speaks(self):
 		index = names(("Supplier", "70033", "Example Shop EU"), ("Supplier", "70021", "Example Telecom"))
