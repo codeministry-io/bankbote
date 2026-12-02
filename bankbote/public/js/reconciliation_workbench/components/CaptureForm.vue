@@ -333,7 +333,7 @@ import DeskControl from "./DeskControl.vue";
 
 const store = useStore();
 
-const FIELDS = ["supplier", "bill_no", "bill_date", "due_date", "cost_center"];
+const FIELDS = ["supplier", "bill_no", "bill_date", "posting_date", "due_date", "cost_center"];
 const PART_LABELS = {
 	both: __("Data and view"),
 	data: __("Data"),
@@ -390,6 +390,7 @@ const LABELS = {
 	supplier: () => __("Supplier"),
 	bill_no: () => __("Invoice no."),
 	bill_date: () => __("Invoice date"),
+	posting_date: () => __("Posting date"),
 	due_date: () => __("Due date"),
 	cost_center: () => __("Cost Center"),
 };
@@ -397,6 +398,7 @@ const LONG_LABELS = {
 	supplier: { label: __("Supplier") },
 	bill_no: { label: __("Supplier Invoice No") },
 	bill_date: { label: __("Supplier Invoice Date") },
+	posting_date: { label: __("Posting date") },
 	due_date: { label: __("Due Date") },
 	cost_center: { label: __("Cost Center") },
 };

@@ -744,6 +744,7 @@ def _filled_capture(bank_row: BankRow) -> dict:
 	typed = {"value": "", "origin": "typed"}
 	form["fields"]["bill_no"] = {**typed, "value": "0452-118"}
 	form["fields"]["bill_date"] = {**typed, "value": bank_row.date.isoformat()}
+	form["fields"]["posting_date"] = {**typed, "value": bank_row.date.isoformat()}
 	form["lines"][0]["description"] = {**typed, "value": "Büromaterial"}
 	return _answer(bank_row, document, form)
 
@@ -781,6 +782,7 @@ def _rates_capture(bank_row: BankRow) -> dict:
 	typed = {"value": "", "origin": "typed"}
 	form["fields"]["bill_no"] = {**typed, "value": "2027-0815"}
 	form["fields"]["bill_date"] = {**typed, "value": january(26).isoformat()}
+	form["fields"]["posting_date"] = {**typed, "value": january(26).isoformat()}
 	first = form["lines"][0]
 	form["lines"] = [
 		{

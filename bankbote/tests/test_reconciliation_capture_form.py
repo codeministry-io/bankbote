@@ -241,6 +241,7 @@ class PayloadTest(TestCase):
 				"supplier": "Muster Supplier",
 				"bill_no": "R-1",
 				"bill_date": "2027-01-15",
+				"posting_date": "",
 				"due_date": "",
 				"cost_center": "",
 				"tax_included": False,

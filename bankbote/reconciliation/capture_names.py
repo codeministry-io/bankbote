@@ -28,6 +28,11 @@ BILL_NO_MISSING = "bill_no_missing"
 BILL_DATE_MISSING = "bill_date_missing"
 BILL_DATE_INVALID = "bill_date_invalid"
 DUE_DATE_INVALID = "due_date_invalid"
+POSTING_DATE_INVALID = "posting_date_invalid"
+POSTING_AFTER_PAYMENT = "posting_after_payment"
+POSTING_OTHER_FISCAL_YEAR = "posting_other_fiscal_year"
+POSTING_PERIOD_CLOSED = "posting_period_closed"
+PAID_BEFORE_POSTING = "paid_before_posting"
 LINES_MISSING = "lines_missing"
 TOO_MANY_LINES = "too_many_lines"
 LINE_ACCOUNT_MISSING = "line_account_missing"
@@ -64,6 +69,24 @@ TEMPLATES = {
 	BILL_DATE_MISSING: "Enter the date of the invoice.",
 	BILL_DATE_INVALID: "The date of the invoice is not a date.",
 	DUE_DATE_INVALID: "The due date is not a date.",
+	POSTING_DATE_INVALID: "The posting date is not a date.",
+	POSTING_AFTER_PAYMENT: (
+		"The document is dated {date}, after the payment of {bank_date}. Choose the posting date: the bank date "
+		"books the invoice on the day of the payment; the document's date books the payment first, as a prepayment "
+		"on the supplier's account, and the invoice on its date."
+	),
+	POSTING_OTHER_FISCAL_YEAR: (
+		"The document's date {date} lies in another fiscal year than the payment of {bank_date}. Choose the posting "
+		"date: the document's date books the invoice in its own fiscal year, the bank date in the year of the payment."
+	),
+	POSTING_PERIOD_CLOSED: (
+		"The date {date} lies in a closed period of the books. Choose a posting date in an open period, such as the "
+		"bank date."
+	),
+	PAID_BEFORE_POSTING: (
+		"The invoice is posted on {date}, after the payment of {bank_date}: the payment is booked on {bank_date} "
+		"against the invoice, so until {date} it stands as a prepayment on the supplier's account."
+	),
 	LINES_MISSING: "Add at least one line.",
 	TOO_MANY_LINES: "A document has at most {limit} lines.",
 	LINE_ACCOUNT_MISSING: "Choose the expense account of line {position}.",

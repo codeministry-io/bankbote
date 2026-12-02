@@ -8,8 +8,9 @@ the same invoices in the savepoint of the posting, builds the payment again, ref
 the files from the row to their invoices and books the payment with the workbench's own path (posting.book), so
 that an invoice, its payment and the reconciliation are made together or not at all."""
 
-from collections.abc import Collection, Sequence
+from collections.abc import Callable, Collection, Sequence
 from contextlib import suppress
+from datetime import date
 
 import frappe
 from frappe import _
@@ -77,6 +78,22 @@ MESSAGES = (
 )
 
 
+def _posting_reason(company: str, bank_date) -> Callable[[date], dict | None]:
+	"""Why a date needs a choice as the posting date of an invoice the payment of this bank date pays: the locks of
+	ERPNext on posting a Purchase Invoice (reading.period_check), a date after the payment, a date in another fiscal
+	year than the payment."""
+	from erpnext.accounts.utils import get_fiscal_year
+
+	found = get_fiscal_year(bank_date, company=company, raise_on_missing=False)
+	year = (getdate(found[1]), getdate(found[2])) if found else None
+
+	def reason(day: date) -> dict | None:
+		closed = not reading.period_check(company, PURCHASE_INVOICE, day)["passed"]
+		return capture.posting_reason(day, getdate(bank_date), year, closed)
+
+	return reason
+
+
 def can_create() -> bool:
 	return bool(
 		frappe.has_permission(PURCHASE_INVOICE, "create")
@@ -117,6 +134,7 @@ def state(values: dict) -> dict:
 	templates, _rows, item_templates = capturing.tax_templates(company)
 	currency = frappe.get_cached_value("Company", company, "default_currency") or ""
 	from_row = capturing.supplier_of_row(company, values)
+	posting = _posting_reason(company, row.date)
 	for document in documents:
 		from_document = capturing.supplier_of_document(document["data"])
 		form = capture.prefill(
@@ -127,6 +145,7 @@ def state(values: dict) -> dict:
 			last_invoice=capturing.last_invoice(company, from_row or from_document),
 			templates=templates,
 			item_templates=item_templates,
+			posting=posting,
 		)
 		answer["documents"].append({**document, "form": form})
 	return answer
@@ -292,6 +311,12 @@ def _prepare(values: dict, documents: object) -> tuple[list[capture.Invoice], di
 				raise refuse("document_twice", DOCUMENT_TWICE)
 			used.add(file)
 		invoices.append(invoice)
+	reason = _posting_reason(values.company, values.date)
+	for invoice in invoices:
+		problem = reason(invoice.posted_on)
+		# A date the person chose may come after the payment or lie in another fiscal year, never in a closed period.
+		if problem and (invoice.posting_date is None or problem["code"] == names.POSTING_PERIOD_CLOSED):
+			raise Refused(problem["code"], _sentence_text(problem))
 	templates, rows, item_templates = capturing.tax_templates(values.company)
 	offered = {template["name"] for template in templates}
 	taxes = {
@@ -376,8 +401,9 @@ def make_invoice(
 	files: Sequence[dict] = (),
 	item_mode: Collection[str] = (),
 ):
-	"""The purchase invoice the form asks for, inserted and submitted as the person: dated on the day of the
-	document, with the workbench's remark, and with the tax rows of its templates."""
+	"""The purchase invoice the form asks for, inserted and submitted as the person: posted on the posting date the
+	person chose, else on the date of the document, which is always its bill date, with the workbench's remark, and
+	with the tax rows of its templates."""
 	company = values.company
 	cost_center = invoice.cost_center or frappe.get_cached_value("Company", company, "cost_center")
 	doc = frappe.new_doc(PURCHASE_INVOICE)
@@ -387,14 +413,14 @@ def make_invoice(
 			"currency": frappe.get_cached_value("Company", company, "default_currency"),
 			"conversion_rate": 1,
 			"supplier": invoice.supplier,
-			"posting_date": invoice.bill_date,
+			"posting_date": invoice.posted_on,
 			"set_posting_time": 1,
 			"bill_no": invoice.bill_no,
 			"bill_date": invoice.bill_date,
 			"remarks": _(names.TEMPLATES[names.CAPTURE_REMARK]).format(bank_transaction=values.name),
 		}
 	)
-	if invoice.due_date and invoice.due_date >= invoice.bill_date:
+	if invoice.due_date and invoice.due_date >= max(invoice.bill_date, invoice.posted_on):
 		doc.due_date = invoice.due_date
 	if len(plan.templates) == 1 and not plan.actual:
 		doc.taxes_and_charges = plan.templates[0]
@@ -481,6 +507,16 @@ def _create_all(
 	]
 	choice = {"invoices": [{"doctype": PURCHASE_INVOICE, "name": doc.name} for doc in docs]}
 	plan = reading.plan(values, "pay_invoices", choice, proposals)
+	bank_date = getdate(values.date)
+	for invoice in invoices:
+		if invoice.posted_on > bank_date:
+			plan.preview["notes"].append(
+				names.sentence(
+					names.PAID_BEFORE_POSTING,
+					date=invoice.posted_on.isoformat(),
+					bank_date=bank_date.isoformat(),
+				)
+			)
 	return invoices, docs, plan, taxes
 
 

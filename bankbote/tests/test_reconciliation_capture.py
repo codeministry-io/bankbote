@@ -952,5 +952,7 @@ class PostingDateTest(TestCase):
 		self.assertEqual((problems, invoice.posting_date), ([], date(2027, 1, 20)))
 		self.assertIsNone(capture.parse(values(posting_date=""))[0].posting_date)
 		self.assertIsNone(capture.parse(values())[0].posting_date)
+		self.assertEqual(capture.parse(values())[0].posted_on, date(2027, 1, 15))
+		self.assertEqual(invoice.posted_on, date(2027, 1, 20))
 		_invoice, problems = capture.parse(values(posting_date="20.01.2027"))
 		self.assertEqual([problem["code"] for problem in problems], [names.POSTING_DATE_INVALID])

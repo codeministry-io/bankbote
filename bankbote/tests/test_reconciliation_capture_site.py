@@ -192,6 +192,7 @@ class OptionsTest(CaptureCase):
 				"supplier": (s.SUPPLIER, "row"),
 				"bill_no": ("R-2027-0042", "e_invoice"),
 				"bill_date": (str(s.day(20)), "e_invoice"),
+				"posting_date": (str(s.day(20)), "e_invoice"),
 				"due_date": (str(s.day(-10)), "e_invoice"),
 				"cost_center": ("", ""),
 			},

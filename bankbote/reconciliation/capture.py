@@ -10,7 +10,7 @@ empty for a value nobody gave; the person's own edits are marked "typed" by the 
 import dataclasses
 import hashlib
 import json
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date
 from decimal import ROUND_HALF_UP, Decimal
@@ -45,7 +45,8 @@ class Line:
 class Invoice:
 	"""A purchase invoice as the form asks for it. ``amount`` of a line is net, or gross when ``tax_included``;
 	``expected_gross`` is what the document itself says the invoice totals, when it says, and ``expected_taxes``
-	the tax amounts of its VAT breakdown, each rate once. ``item_tax_template`` of a line is the Item Tax Template
+	the tax amounts of its VAT breakdown, each rate once. ``bill_date`` is the supplier's date, ``posting_date`` the
+	one the person chose for the books, None where they left it to the date of the document. ``item_tax_template`` of a line is the Item Tax Template
 	that carries the rate where the tax template of the line has rows without a rate."""
 
 	supplier: str
@@ -58,6 +59,12 @@ class Invoice:
 	expected_gross: Decimal | None
 	files: tuple[str, ...]
 	expected_taxes: tuple[Decimal, ...] = ()
+	posting_date: date | None = None
+
+	@property
+	def posted_on(self) -> date:
+		"""The posting date the person chose, else the date of the document."""
+		return self.posting_date or self.bill_date
 
 
 @dataclass(frozen=True)
@@ -236,6 +243,36 @@ def _stop(data: Mapping | None, company_currency: str) -> dict | None:
 	return None
 
 
+def posting_reason(
+	day: date, bank_date: date, bank_year: tuple[date, date] | None, closed: bool
+) -> dict | None:
+	"""Why a date is not taken as the posting date of the invoice without a choice: it lies in a closed period of the
+	books, after the payment of the bank transaction (the payment would come before the invoice), or in another fiscal
+	year than the payment (``bank_year``, its first and last day); None when nothing speaks against it."""
+	if closed:
+		return sentence(names.POSTING_PERIOD_CLOSED, date=day.isoformat())
+	if day > bank_date:
+		return sentence(names.POSTING_AFTER_PAYMENT, date=day.isoformat(), bank_date=bank_date.isoformat())
+	if bank_year is not None and not bank_year[0] <= day <= bank_year[1]:
+		return sentence(
+			names.POSTING_OTHER_FISCAL_YEAR, date=day.isoformat(), bank_date=bank_date.isoformat()
+		)
+	return None
+
+
+def _posting_date(bill_date: dict, posting: Callable[[date], dict | None] | None, notes: list) -> dict:
+	"""The posting date proposed for the bill date of a document: the same date where nothing speaks against it,
+	else none, with the reason among the notes of the form."""
+	day = _date(bill_date["value"])
+	if day is None:
+		return value("", "")
+	reason = posting(day) if posting else None
+	if reason:
+		notes.append(reason)
+		return value("", "")
+	return dict(bill_date)
+
+
 def prefill(
 	*,
 	row: Mapping,
@@ -245,6 +282,7 @@ def prefill(
 	last_invoice: Mapping | None,
 	templates: Sequence[Mapping],
 	item_templates: Sequence[Mapping] = (),
+	posting: Callable[[date], dict | None] | None = None,
 ) -> dict:
 	"""The form of one document, filled only with what is known without a model: the bank transaction (its
 	open amount as the one line, the supplier it is matched with), the e-invoice of the document when it has
@@ -256,7 +294,9 @@ def prefill(
 	``data`` (the data of the e-invoice or None) and ``notes``. ``templates`` are the tax templates of the company
 	(``name``, ``rate``, ``item_mode`` where the rows carry no rate and Item Tax Templates do, and ``deducts`` where
 	a row deducts), ``item_templates`` the Item Tax Templates of the company (``name``, ``rate``). ``last_invoice``
-	may name the Item Tax Template of each expense account its lines posted (``item_tax_templates``)."""
+	may name the Item Tax Template of each expense account its lines posted (``item_tax_templates``). ``posting``
+	says why a date needs a choice as the posting date (posting_reason for the bank transaction); the bill date of
+	the document is proposed as the posting date where it gives no reason."""
 	data = document.get("data")
 	last_invoice = last_invoice or {}
 	notes = list(document.get("notes") or [])
@@ -331,6 +371,7 @@ def prefill(
 			"supplier": supplier,
 			"bill_no": bill_no,
 			"bill_date": bill_date,
+			"posting_date": _posting_date(bill_date, posting, notes),
 			"due_date": due_date,
 			"cost_center": value(last_invoice.get("cost_center") or "", names.FROM_LAST_INVOICE),
 		},
@@ -382,6 +423,9 @@ def parse(values: Mapping) -> tuple[Invoice | None, list[dict]]:
 		problems.append(sentence(names.BILL_DATE_MISSING))
 	elif bill_date is None:
 		problems.append(sentence(names.BILL_DATE_INVALID))
+	posting_date = _date(values.get("posting_date"))
+	if _text(values, "posting_date") and posting_date is None:
+		problems.append(sentence(names.POSTING_DATE_INVALID))
 	due_date = _date(values.get("due_date"))
 	if _text(values, "due_date") and due_date is None:
 		problems.append(sentence(names.DUE_DATE_INVALID))
@@ -430,6 +474,7 @@ def parse(values: Mapping) -> tuple[Invoice | None, list[dict]]:
 				for tax in (_decimal(_text({"x": item}, "x")) for item in _list(values.get("expected_taxes")))
 				if tax
 			),
+			posting_date=posting_date,
 		),
 		[],
 	)
