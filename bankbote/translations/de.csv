@@ -751,6 +751,8 @@ From the bank transaction,Aus der Banktransaktion
 From the e-invoice,Aus der E-Rechnung
 It is not clear which file belongs to {file}. It is captured on its own.,"Es ist nicht klar, welche Datei zu {file} gehört. Sie wird für sich erfasst."
 Like the last invoice of this supplier,Wie die letzte Rechnung dieses Lieferanten
+By the IBAN on record,Über die hinterlegte IBAN
+Suggested by ERPNext,Von ERPNext vorgeschlagen
 Nothing to attach it to has been found. Choose a document below.,Es wurde nichts zum Anhängen gefunden. Wählen Sie unten einen Beleg.
 Open in the Full Form,Im vollen Formular öffnen
 Open it in the full form; the file stays at the bank transaction until you attach it to the invoice.,"Öffnen Sie sie im vollen Formular; die Datei bleibt an der Banktransaktion, bis Sie sie an die Rechnung anhängen."
@@ -781,7 +783,11 @@ The posting date is not a date.,Das Buchungsdatum ist kein Datum.
 "The document's date {date} lies in another fiscal year than the payment of {bank_date}. Choose the posting date: the document's date books the invoice in its own fiscal year, the bank date in the year of the payment.","Das Datum des Belegs, {date}, liegt in einem anderen Geschäftsjahr als die Zahlung vom {bank_date}. Wählen Sie das Buchungsdatum: Das Datum des Belegs bucht die Rechnung in ihrem eigenen Geschäftsjahr, das Bankdatum im Jahr der Zahlung."
 "The date {date} lies in a closed period of the books. Choose a posting date in an open period, such as the bank date.","Das Datum {date} liegt in einem abgeschlossenen Zeitraum der Bücher. Wählen Sie ein Buchungsdatum in einem offenen Zeitraum, etwa das Bankdatum."
 "The invoice is posted on {date}, after the payment of {bank_date}: the payment is booked on {bank_date} against the invoice, so until {date} it stands as a prepayment on the supplier's account.","Die Rechnung wird am {date} gebucht, nach der Zahlung vom {bank_date}: Die Zahlung wird am {bank_date} gegen die Rechnung gebucht und steht deshalb bis zum {date} als Anzahlung auf dem Konto des Lieferanten."
-"The e-invoice names {seller}, the bank transaction is matched with {party}. The supplier of the bank transaction is used.","Die E-Rechnung nennt {seller}, die Banktransaktion ist {party} zugeordnet. Es gilt der Lieferant der Banktransaktion."
+"{party} is the party ERPNext's own matching suggested for the bank transaction; no e-invoice and no bank account on record confirm it. Check the supplier.","{party} ist die Partei, die der Abgleich von ERPNext für die Banktransaktion vorgeschlagen hat; keine E-Rechnung und kein hinterlegtes Bankkonto bestätigen sie. Prüfen Sie den Lieferanten."
+"ERPNext's own matching suggested {party} for the bank transaction. {supplier} is pre-filled: the stronger evidence names it.","Der Abgleich von ERPNext hat {party} für die Banktransaktion vorgeschlagen. Vorausgefüllt ist {supplier}: Ihn nennt der stärkere Nachweis."
+"ERPNext's own matching suggested {party} for the bank transaction, but the IBAN of the bank transaction is on record for other suppliers as well. Choose the supplier.","Der Abgleich von ERPNext hat {party} für die Banktransaktion vorgeschlagen, aber die IBAN der Banktransaktion ist auch für andere Lieferanten hinterlegt. Wählen Sie den Lieferanten."
+"The IBAN of the bank transaction is on record for {owner}, the e-invoice names {supplier}. The supplier of the e-invoice is pre-filled.","Die IBAN der Banktransaktion ist für {owner} hinterlegt, die E-Rechnung nennt {supplier}. Vorausgefüllt ist der Lieferant der E-Rechnung."
+The IBAN of the bank transaction is on record for several suppliers: {owners}.,Die IBAN der Banktransaktion ist für mehrere Lieferanten hinterlegt: {owners}.
 The file could not be uploaded.,Die Datei konnte nicht hochgeladen werden.
 The files of this document differ in the date or in the gross amount of the invoice. The first file was used.,Die Dateien dieses Belegs weichen im Datum oder im Bruttobetrag der Rechnung voneinander ab. Es gilt die erste Datei.
 The form is not complete: {0},Das Formular ist nicht vollständig: {0}

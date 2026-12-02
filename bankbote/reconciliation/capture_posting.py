@@ -136,16 +136,20 @@ def state(values: dict) -> dict:
 	company = values.company
 	templates, _rows, item_templates = capturing.tax_templates(company)
 	currency = frappe.get_cached_value("Company", company, "default_currency") or ""
-	from_row = capturing.supplier_of_row(company, values)
+	from_row = capturing.suppliers_of_row(company, values)
 	posting = _posting_reason(company, row.date)
 	for document in documents:
-		from_document = capturing.supplier_of_document(document["data"])
+		suppliers = {**from_row, "e_invoice": capturing.supplier_of_document(document["data"])}
+		suppliers["titles"] = capturing.supplier_titles(
+			[suppliers["e_invoice"], suppliers["party"], suppliers["named"], *suppliers["iban_owners"]]
+		)
+		supplier, _notes = capture.choose_supplier(suppliers)
 		form = capture.prefill(
 			row={"amount": row.unallocated},
 			document=document,
 			company_currency=currency,
-			suppliers={"row": from_row, "e_invoice": from_document},
-			last_invoice=capturing.last_invoice(company, from_row or from_document),
+			suppliers=suppliers,
+			last_invoice=capturing.last_invoice(company, supplier["value"]),
 			templates=templates,
 			item_templates=item_templates,
 			posting=posting,

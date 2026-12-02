@@ -13,7 +13,7 @@ from bankbote.reconciliation.capture import Invoice, Line
 from bankbote.tests import einvoice_samples as samples
 
 ROW = {"amount": Decimal("1100.00")}
-NOTHING = {"row": "", "e_invoice": ""}
+NOTHING = {}
 LAST = {"expense_account": "6300 - Software - EX", "cost_center": "Main - EX", "taxes_and_charges": "VAT 19"}
 TEMPLATES = [
 	{"name": "VAT 19", "rate": Decimal("19")},
@@ -73,9 +73,10 @@ class PrefillFromTheRowTest(TestCase):
 		self.assertEqual(result["stop"], None)
 		self.assertEqual(origins(result["fields"]), dict.fromkeys(result["fields"], ""))
 
-	def test_the_supplier_the_row_is_matched_with_comes_from_the_row(self):
-		result = form(suppliers={"row": "Muster Supplier", "e_invoice": ""})
+	def test_the_one_supplier_named_like_the_counterparty_comes_from_the_row(self):
+		result = form(suppliers={"named": "Muster Supplier"})
 		self.assertEqual(result["fields"]["supplier"], {"value": "Muster Supplier", "origin": "row"})
+		self.assertEqual(result["notes"], [])
 
 	def test_the_last_invoice_of_the_supplier_gives_account_cost_center_and_tax_template(self):
 		result = form(last_invoice=LAST)
@@ -98,7 +99,7 @@ class PrefillFromTheEInvoiceTest(TestCase):
 	def setUp(self):
 		self.result = form(
 			document=document(data=data()),
-			suppliers={"row": "", "e_invoice": "Muster Software"},
+			suppliers={"e_invoice": "Muster Software"},
 			last_invoice=LAST,
 		)
 
@@ -141,27 +142,26 @@ class PrefillFromTheEInvoiceTest(TestCase):
 		self.assertEqual(result["lines"][0]["account"], capture.value("", ""))
 		self.assertEqual(result["fields"]["cost_center"], capture.value("", ""))
 
-	def test_the_supplier_of_the_row_wins_over_the_e_invoices_and_the_difference_is_said(self):
-		result = form(
-			document=document(data=data()), suppliers={"row": "Paid Supplier", "e_invoice": "Muster Software"}
-		)
-		self.assertEqual(result["fields"]["supplier"], {"value": "Paid Supplier", "origin": "row"})
-		self.assertEqual([note["code"] for note in result["notes"]], [names.SUPPLIER_DIFFERS])
-		self.assertEqual(
-			result["notes"][0]["params"], {"seller": "Muster Software GmbH", "party": "Paid Supplier"}
-		)
-
-	def test_the_same_supplier_from_row_and_e_invoice_is_no_difference(self):
+	def test_the_seller_of_the_e_invoice_wins_over_the_party_erpnext_suggested_and_the_difference_is_said(
+		self,
+	):
 		result = form(
 			document=document(data=data()),
-			suppliers={"row": "Muster Software", "e_invoice": "Muster Software"},
+			suppliers={"party": "Paid Supplier", "e_invoice": "Muster Software"},
+		)
+		self.assertEqual(result["fields"]["supplier"], {"value": "Muster Software", "origin": "e_invoice"})
+		self.assertEqual([note["code"] for note in result["notes"]], [names.PARTY_OVERRULED])
+		self.assertEqual(
+			result["notes"][0]["params"], {"party": "Paid Supplier", "supplier": "Muster Software"}
+		)
+
+	def test_the_same_supplier_from_the_party_and_the_e_invoice_is_no_difference(self):
+		result = form(
+			document=document(data=data()),
+			suppliers={"party": "Muster Software", "e_invoice": "Muster Software"},
 		)
 		self.assertEqual(result["notes"], [])
-		self.assertEqual(result["fields"]["supplier"]["origin"], "row")
-
-	def test_a_supplier_of_the_row_and_an_unknown_seller_is_no_difference(self):
-		result = form(document=document(data=data()), suppliers={"row": "Paid Supplier", "e_invoice": ""})
-		self.assertEqual(result["notes"], [])
+		self.assertEqual(result["fields"]["supplier"]["origin"], "e_invoice")
 
 	def test_the_notes_of_the_bundle_stay(self):
 		note = {"code": "x", "template": "t", "params": {}}
@@ -220,6 +220,106 @@ class PrefillFromTheEInvoiceTest(TestCase):
 		bare = {"number": "N-1", "vat": [], "totals": {"net": "10.00"}, "lines": []}
 		result = form(document=document(data=bare), last_invoice=None)
 		self.assertEqual(result["lines"][0]["tax_template"], capture.value("", ""))
+
+
+class SupplierByEvidenceTest(TestCase):
+	"""The supplier is chosen by evidence: the seller of the e-invoice, the one supplier whose bank account carries
+	the row's IBAN, the party ERPNext's own matching suggested only where nothing speaks against it, the one
+	supplier named like the counterparty. The last invoice follows the supplier chosen."""
+
+	def chosen(self, **suppliers) -> tuple[dict, list[str]]:
+		supplier, notes = capture.choose_supplier(suppliers)
+		return supplier, [note["code"] for note in notes]
+
+	def test_a_party_that_differs_from_the_owner_of_the_iban_gives_way_to_the_owner(self):
+		result = form(suppliers={"party": "Guessed Supplier", "iban_owners": ["Owner Supplier"]})
+		self.assertEqual(result["fields"]["supplier"], {"value": "Owner Supplier", "origin": "bank_account"})
+		self.assertEqual([note["code"] for note in result["notes"]], [names.PARTY_OVERRULED])
+		self.assertEqual(
+			result["notes"][0]["params"], {"party": "Guessed Supplier", "supplier": "Owner Supplier"}
+		)
+
+	def test_a_party_that_differs_from_the_seller_of_the_e_invoice_gives_way_to_the_seller(self):
+		self.assertEqual(
+			self.chosen(party="Guessed Supplier", e_invoice="Muster Software"),
+			({"value": "Muster Software", "origin": "e_invoice"}, [names.PARTY_OVERRULED]),
+		)
+
+	def test_a_party_without_other_evidence_is_pre_filled_as_erpnexts_suggestion(self):
+		result = form(suppliers={"party": "Guessed Supplier"})
+		self.assertEqual(
+			result["fields"]["supplier"], {"value": "Guessed Supplier", "origin": "party_suggested"}
+		)
+		self.assertEqual([note["code"] for note in result["notes"]], [names.PARTY_SUGGESTED])
+		self.assertEqual(result["notes"][0]["params"], {"party": "Guessed Supplier"})
+
+	def test_a_party_the_name_of_the_counterparty_does_not_contradict_stays_the_suggestion(self):
+		self.assertEqual(
+			self.chosen(party="Guessed Supplier", named="Named Supplier"),
+			({"value": "Guessed Supplier", "origin": "party_suggested"}, [names.PARTY_SUGGESTED]),
+		)
+
+	def test_a_row_without_a_party_takes_the_owner_of_the_iban_else_the_name_else_nothing(self):
+		self.assertEqual(
+			self.chosen(iban_owners=["Owner Supplier"], named="Named Supplier"),
+			({"value": "Owner Supplier", "origin": "bank_account"}, []),
+		)
+		self.assertEqual(
+			self.chosen(named="Named Supplier"), ({"value": "Named Supplier", "origin": "row"}, [])
+		)
+		self.assertEqual(self.chosen(), ({"value": "", "origin": ""}, []))
+
+	def test_a_party_among_several_owners_of_the_iban_is_contradicted_and_nothing_is_pre_filled(self):
+		supplier, notes = capture.choose_supplier(
+			{"party": "Owner A", "iban_owners": ["Owner B", "Owner A"], "named": "Owner A"}
+		)
+		self.assertEqual(supplier, {"value": "", "origin": ""})
+		self.assertEqual(
+			[(note["code"], note["params"]) for note in notes],
+			[
+				(names.IBAN_OWNERS_SEVERAL, {"owners": "Owner A, Owner B"}),
+				(names.PARTY_CONTRADICTED, {"party": "Owner A"}),
+			],
+		)
+
+	def test_the_e_invoice_wins_over_the_owner_of_the_iban_and_the_difference_is_said(self):
+		supplier, notes = capture.choose_supplier(
+			{"e_invoice": "Muster Software", "iban_owners": ["Owner Supplier"]}
+		)
+		self.assertEqual(supplier, {"value": "Muster Software", "origin": "e_invoice"})
+		self.assertEqual(
+			[(note["code"], note["params"]) for note in notes],
+			[(names.IBAN_OWNER_DIFFERS, {"owner": "Owner Supplier", "supplier": "Muster Software"})],
+		)
+
+	def test_sources_that_agree_say_nothing(self):
+		self.assertEqual(
+			self.chosen(
+				e_invoice="Muster Software", iban_owners=["Muster Software"], party="Muster Software"
+			),
+			({"value": "Muster Software", "origin": "e_invoice"}, []),
+		)
+		self.assertEqual(
+			self.chosen(iban_owners=["Owner Supplier"], party="Owner Supplier"),
+			({"value": "Owner Supplier", "origin": "bank_account"}, []),
+		)
+
+	def test_the_sentences_name_each_supplier_by_its_title(self):
+		_supplier, notes = capture.choose_supplier(
+			{
+				"e_invoice": "70001",
+				"iban_owners": ["70002"],
+				"party": "70003",
+				"titles": {"70001": "Muster Software", "70002": "Owner Supplier"},
+			}
+		)
+		self.assertEqual(
+			[note["params"] for note in notes],
+			[
+				{"owner": "Owner Supplier", "supplier": "Muster Software"},
+				{"party": "70003", "supplier": "Muster Software"},
+			],
+		)
 
 
 class PickTemplateTest(TestCase):
@@ -543,7 +643,14 @@ class NamesTest(TestCase):
 	def test_every_origin_the_form_gives_has_a_label(self):
 		self.assertEqual(
 			set(names.ORIGIN_LABELS),
-			{names.FROM_ROW, names.FROM_E_INVOICE, names.FROM_LAST_INVOICE, names.TYPED},
+			{
+				names.FROM_ROW,
+				names.FROM_E_INVOICE,
+				names.FROM_LAST_INVOICE,
+				names.FROM_BANK_ACCOUNT,
+				names.FROM_PARTY,
+				names.TYPED,
+			},
 		)
 
 	def test_the_texts_hold_each_label_and_template_once(self):

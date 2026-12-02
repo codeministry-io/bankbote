@@ -705,7 +705,7 @@ def _capture(bank_row: BankRow) -> dict:
 		row={"amount": bank_row.unallocated},
 		document=document,
 		company_currency="EUR",
-		suppliers={"row": "", "e_invoice": ""},
+		suppliers={},
 		last_invoice={"taxes_and_charges": "Domestic - EX"},
 		# A chart that keeps its rates in Item Tax Templates, so the form shows the rate of each line to choose.
 		templates=[{"name": "Domestic - EX", "rate": Decimal("0"), "item_mode": True}],
@@ -730,7 +730,7 @@ def _filled_capture(bank_row: BankRow) -> dict:
 		row={"amount": bank_row.unallocated},
 		document=document,
 		company_currency="EUR",
-		suppliers={"row": bank_row.counterparty_name, "e_invoice": ""},
+		suppliers={"named": bank_row.counterparty_name},
 		last_invoice={
 			"expense_account": FILLED_ACCOUNT,
 			"cost_center": "Hauptkostenstelle - EX",
@@ -766,7 +766,7 @@ def _rates_capture(bank_row: BankRow) -> dict:
 		row={"amount": bank_row.unallocated},
 		document=document,
 		company_currency="EUR",
-		suppliers={"row": bank_row.counterparty_name, "e_invoice": ""},
+		suppliers={"named": bank_row.counterparty_name},
 		last_invoice={
 			"expense_account": FILLED_ACCOUNT,
 			"cost_center": "Hauptkostenstelle - EX",

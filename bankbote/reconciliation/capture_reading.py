@@ -160,22 +160,21 @@ def _enabled(names_: list[str]) -> list[str]:
 	return frappe.get_all("Supplier", filters={"name": ["in", names_ or [""]], "disabled": 0}, pluck="name")
 
 
-def supplier_of_row(company: str, values: dict) -> str:
-	"""The supplier the bank transaction is matched with: the party ERPNext's own matching set, else the one
-	supplier whose bank account carries the counterparty's IBAN, else the one supplier named like the
-	counterparty. Never a guess among several."""
+def suppliers_of_row(company: str, values: dict) -> dict:
+	"""What the bank transaction says of its supplier, as capture.choose_supplier weighs it: ``party`` the enabled
+	supplier ERPNext's own matching wrote on the row, which may be a guess; ``iban_owners`` the enabled suppliers
+	whose bank account carries the counterparty's IBAN; ``named`` the one supplier named like the counterparty,
+	looked up only where neither is there."""
 	row = reading.bank_row(values)
+	party = ""
 	if row.party_type == "Supplier" and has_value(row.party):
-		found = _enabled([row.party])
-		if found:
-			return found[0]
-	suppliers = sorted(
+		party = _only(_enabled([row.party]))
+	owners = sorted(
 		{account.party for account in reading._parties(company, [row]) if account.party_type == "Supplier"}
 	)
-	if suppliers:
-		return _only(suppliers)
-	if has_value(row.counterparty_name):
-		return _only(
+	named = ""
+	if not party and not owners and has_value(row.counterparty_name):
+		named = _only(
 			frappe.get_all(
 				"Supplier",
 				filters={"supplier_name": row.counterparty_name.strip(), "disabled": 0},
@@ -183,7 +182,20 @@ def supplier_of_row(company: str, values: dict) -> str:
 				limit_page_length=2,
 			)
 		)
-	return ""
+	return {"party": party, "iban_owners": owners, "named": named}
+
+
+def supplier_titles(suppliers: list[str]) -> dict[str, str]:
+	"""The name of each supplier, for the sentences of the form."""
+	wanted = sorted({name for name in suppliers if name})
+	if not wanted:
+		return {}
+	return {
+		supplier.name: supplier.supplier_name or supplier.name
+		for supplier in frappe.get_all(
+			"Supplier", filters={"name": ["in", wanted]}, fields=["name", "supplier_name"]
+		)
+	}
 
 
 def supplier_of_document(data: dict | None) -> str:

@@ -92,10 +92,6 @@ def _decimal(text: object) -> Decimal | None:
 		return None
 
 
-def _party(data: Mapping | None, role: str) -> Mapping:
-	return ((data or {}).get(role)) or {}
-
-
 # ---------------------------------------------------------------------------------------------------------------
 # Pre-filling the form
 
@@ -273,6 +269,56 @@ def _posting_date(bill_date: dict, posting: Callable[[date], dict | None] | None
 	return dict(bill_date)
 
 
+def choose_supplier(suppliers: Mapping) -> tuple[dict, list[dict]]:
+	"""The supplier the form is pre-filled with, chosen by evidence, and the sentences where the sources disagree.
+
+	``suppliers`` holds what the reading found, each a Supplier or empty: ``e_invoice`` the seller of the
+	e-invoice, ``iban_owners`` the enabled suppliers whose bank account carries the row's IBAN, ``party`` the
+	supplier ERPNext's own matching wrote on the row, ``named`` the one supplier named like the counterparty, and
+	``titles`` the name of each supplier for the sentences. The order: the seller of the e-invoice; else the one
+	owner of the IBAN; else the party, which ERPNext may have guessed from a name or the purpose text, only where no
+	owner of the IBAN speaks against it, and then said to be its suggestion; else, without a party, the supplier
+	named like the counterparty. Never a guess among several."""
+	from_document = suppliers.get("e_invoice") or ""
+	owners = sorted(set(suppliers.get("iban_owners") or ()))
+	party = suppliers.get("party") or ""
+	titles = suppliers.get("titles") or {}
+	owner = owners[0] if len(owners) == 1 else ""
+	notes = []
+	if from_document:
+		supplier = value(from_document, names.FROM_E_INVOICE)
+	elif owner:
+		supplier = value(owner, names.FROM_BANK_ACCOUNT)
+	elif party and not owners:
+		supplier = value(party, names.FROM_PARTY)
+		notes.append(sentence(names.PARTY_SUGGESTED, party=titles.get(party, party)))
+	elif not party and not owners:
+		supplier = value(suppliers.get("named") or "", names.FROM_ROW)
+	else:
+		supplier = value("", "")
+	chosen = supplier["value"]
+	if owner and owner != chosen:
+		notes.append(
+			sentence(
+				names.IBAN_OWNER_DIFFERS, owner=titles.get(owner, owner), supplier=titles.get(chosen, chosen)
+			)
+		)
+	if len(owners) > 1:
+		notes.append(
+			sentence(names.IBAN_OWNERS_SEVERAL, owners=", ".join(titles.get(name, name) for name in owners))
+		)
+	if party and party != chosen:
+		if chosen:
+			notes.append(
+				sentence(
+					names.PARTY_OVERRULED, party=titles.get(party, party), supplier=titles.get(chosen, chosen)
+				)
+			)
+		else:
+			notes.append(sentence(names.PARTY_CONTRADICTED, party=titles.get(party, party)))
+	return supplier, notes
+
+
 def prefill(
 	*,
 	row: Mapping,
@@ -285,12 +331,12 @@ def prefill(
 	posting: Callable[[date], dict | None] | None = None,
 ) -> dict:
 	"""The form of one document, filled only with what is known without a model: the bank transaction (its
-	open amount as the one line, the supplier it is matched with), the e-invoice of the document when it has
+	open amount as the one line), the supplier the evidence names (choose_supplier), the e-invoice of the document when it has
 	one (number, dates, supplier, a line per rate of the VAT breakdown) and the last invoice of the supplier
 	(account, cost center, tax template). Every value says where it came from; what is not known stays empty.
 
-	``row`` holds ``amount`` (the open amount, a Decimal), ``supplier`` ... as the reading found them in
-	``suppliers`` ("row" and "e_invoice": a Supplier or ""); ``document`` holds ``id``, ``title``, ``files``,
+	``row`` holds ``amount`` (the open amount, a Decimal); ``suppliers`` what the reading found of the supplier, as
+	choose_supplier takes it, whose choice ``last_invoice`` must follow; ``document`` holds ``id``, ``title``, ``files``,
 	``data`` (the data of the e-invoice or None) and ``notes``. ``templates`` are the tax templates of the company
 	(``name``, ``rate``, ``item_mode`` where the rows carry no rate and Item Tax Templates do, and ``deducts`` where
 	a row deducts), ``item_templates`` the Item Tax Templates of the company (``name``, ``rate``). ``last_invoice``
@@ -299,15 +345,8 @@ def prefill(
 	the document is proposed as the posting date where it gives no reason."""
 	data = document.get("data")
 	last_invoice = last_invoice or {}
-	notes = list(document.get("notes") or [])
-	from_row, from_document = suppliers.get("row") or "", suppliers.get("e_invoice") or ""
-	if from_row:
-		supplier = value(from_row, names.FROM_ROW)
-		if from_document and from_document != from_row:
-			seller = str(_party(data, "seller").get("name") or from_document)
-			notes.append(sentence(names.SUPPLIER_DIFFERS, seller=seller, party=from_row))
-	else:
-		supplier = value(from_document, names.FROM_E_INVOICE)
+	supplier, supplier_notes = choose_supplier(suppliers)
+	notes = [*(document.get("notes") or []), *supplier_notes]
 	account = value(last_invoice.get("expense_account") or "", names.FROM_LAST_INVOICE)
 	item_mode = _item_mode_names(templates)
 	deducting = _deducting_names(templates)

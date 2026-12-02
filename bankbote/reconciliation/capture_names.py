@@ -14,12 +14,16 @@ ATTACH_DOCUMENT = "attach_document"
 FROM_ROW = "row"
 FROM_E_INVOICE = "e_invoice"
 FROM_LAST_INVOICE = "last_invoice"
+FROM_BANK_ACCOUNT = "bank_account"
+FROM_PARTY = "party_suggested"
 TYPED = "typed"
 
 ORIGIN_LABELS = {
 	FROM_ROW: "From the bank transaction",
 	FROM_E_INVOICE: "From the e-invoice",
 	FROM_LAST_INVOICE: "Like the last invoice of this supplier",
+	FROM_BANK_ACCOUNT: "By the IBAN on record",
+	FROM_PARTY: "Suggested by ERPNext",
 	TYPED: "Typed in",
 }
 
@@ -48,7 +52,11 @@ TAX_IS_ZERO = "tax_is_zero"
 REVERSE_CHARGE_ZERO_RATE = "reverse_charge_zero_rate"
 REVERSE_CHARGE_WITHOUT_TAX = "reverse_charge_without_tax"
 TAX_BREAKDOWN_DIFFERS = "tax_breakdown_differs"
-SUPPLIER_DIFFERS = "supplier_differs"
+PARTY_SUGGESTED = "party_suggested"
+PARTY_OVERRULED = "party_overruled"
+PARTY_CONTRADICTED = "party_contradicted"
+IBAN_OWNER_DIFFERS = "iban_owner_differs"
+IBAN_OWNERS_SEVERAL = "iban_owners_several"
 FILES_DIFFER = "files_differ"
 XML_UNREADABLE = "xml_unreadable"
 PAIRING_UNCLEAR = "pairing_unclear"
@@ -136,10 +144,23 @@ TEMPLATES = {
 		"The tax of the invoice, {computed}, is not the tax of the document's own breakdown, {expected}. Check "
 		"the tax rate of each line."
 	),
-	SUPPLIER_DIFFERS: (
-		"The e-invoice names {seller}, the bank transaction is matched with {party}. "
-		"The supplier of the bank transaction is used."
+	PARTY_SUGGESTED: (
+		"{party} is the party ERPNext's own matching suggested for the bank transaction; no e-invoice and no bank "
+		"account on record confirm it. Check the supplier."
 	),
+	PARTY_OVERRULED: (
+		"ERPNext's own matching suggested {party} for the bank transaction. {supplier} is pre-filled: the stronger "
+		"evidence names it."
+	),
+	PARTY_CONTRADICTED: (
+		"ERPNext's own matching suggested {party} for the bank transaction, but the IBAN of the bank transaction is on "
+		"record for other suppliers as well. Choose the supplier."
+	),
+	IBAN_OWNER_DIFFERS: (
+		"The IBAN of the bank transaction is on record for {owner}, the e-invoice names {supplier}. "
+		"The supplier of the e-invoice is pre-filled."
+	),
+	IBAN_OWNERS_SEVERAL: "The IBAN of the bank transaction is on record for several suppliers: {owners}.",
 	FILES_DIFFER: (
 		"The files of this document differ in the date or in the gross amount of the invoice. "
 		"The first file was used."

@@ -21,6 +21,8 @@ from bankbote.tests.test_reconciliation_capture_bundle import text_pdf
 from bankbote.tests.test_reconciliation_reading import ReadingCase
 
 SELLER_VAT = "DE123456789"
+OTHER_SUPPLIER = "Bankbote Zweitlieferant"
+OTHER_SUPPLIER_IBAN = "DE92123456780000000009"
 COUNTED = ("Purchase Invoice", "Payment Entry", "GL Entry", "Bank Transaction Payments", "File")
 
 
@@ -190,7 +192,7 @@ class OptionsTest(CaptureCase):
 		self.assertEqual(
 			{name: (field["value"], field["origin"]) for name, field in form["fields"].items()},
 			{
-				"supplier": (s.SUPPLIER, "row"),
+				"supplier": (s.SUPPLIER, "e_invoice"),
 				"bill_no": ("R-2027-0042", "e_invoice"),
 				"bill_date": (str(s.day(20)), "e_invoice"),
 				"posting_date": (str(s.day(20)), "e_invoice"),
@@ -214,6 +216,62 @@ class OptionsTest(CaptureCase):
 		self.add_file(row, "invoice.xml", xml_on())
 		(document,) = self.options(row)["documents"]
 		self.assertEqual(document["form"]["fields"]["supplier"], {"value": s.SUPPLIER, "origin": "e_invoice"})
+
+	def guessed(self, row: str) -> str:
+		"""The party ERPNext's own matching wrote on the submitted row: another supplier than the evidence names."""
+		other = s._party("Supplier", OTHER_SUPPLIER, OTHER_SUPPLIER_IBAN)
+		frappe.db.set_value("Bank Transaction", row, {"party_type": "Supplier", "party": other})
+		return other
+
+	def test_a_party_erpnext_guessed_gives_way_to_the_owner_of_the_iban_and_the_last_invoice_follows_the_owner(
+		self,
+	):
+		last = s.purchase_invoice(100.0, bill_no="L-2", days_ago=60)
+		frappe.db.set_value("Purchase Invoice", last, "taxes_and_charges", self.vat19)
+		row = self.supplier_row(-300.0)
+		other = self.guessed(row)
+		self.add_file(row, "scan.pdf", helpers.make_pdf())
+		(document,) = self.options(row)["documents"]
+		form = document["form"]
+		self.assertEqual(form["fields"]["supplier"], {"value": s.SUPPLIER, "origin": "bank_account"})
+		self.assertEqual(form["lines"][0]["tax_template"], {"value": self.vat19, "origin": "last_invoice"})
+		self.assertEqual(
+			[(note["code"], note["params"]) for note in form["notes"]],
+			[(names.PARTY_OVERRULED, {"party": other, "supplier": s.SUPPLIER})],
+		)
+
+	def test_a_party_erpnext_guessed_gives_way_to_the_seller_of_the_e_invoice(self):
+		frappe.db.set_value("Supplier", s.SUPPLIER, "tax_id", SELLER_VAT)
+		row = s.bank_row(self.site.giro, -1178.0, description="Muster", days_ago=3)
+		self.guessed(row)
+		self.add_file(row, "invoice.xml", xml_on())
+		(document,) = self.options(row)["documents"]
+		form = document["form"]
+		self.assertEqual(form["fields"]["supplier"], {"value": s.SUPPLIER, "origin": "e_invoice"})
+		self.assertIn(names.PARTY_OVERRULED, [note["code"] for note in form["notes"]])
+
+	def test_a_party_erpnext_guessed_without_other_evidence_is_pre_filled_as_its_suggestion(self):
+		row = s.bank_row(self.site.giro, -300.0, description="Muster", days_ago=3)
+		other = self.guessed(row)
+		self.add_file(row, "scan.pdf", helpers.make_pdf())
+		(document,) = self.options(row)["documents"]
+		form = document["form"]
+		self.assertEqual(form["fields"]["supplier"], {"value": other, "origin": "party_suggested"})
+		self.assertEqual(
+			[(note["code"], note["params"]) for note in form["notes"]],
+			[(names.PARTY_SUGGESTED, {"party": other})],
+		)
+
+	def test_a_row_without_a_party_takes_the_supplier_named_like_the_counterparty_or_none(self):
+		named = s.bank_row(self.site.giro, -300.0, description="Muster", name=s.SUPPLIER, days_ago=3)
+		self.add_file(named, "scan.pdf", helpers.make_pdf())
+		(document,) = self.options(named)["documents"]
+		self.assertEqual(document["form"]["fields"]["supplier"], {"value": s.SUPPLIER, "origin": "row"})
+		self.assertEqual(document["form"]["notes"], [])
+		unknown = s.bank_row(self.site.giro, -300.0, description="Muster", days_ago=3)
+		self.add_file(unknown, "scan.pdf", helpers.make_pdf())
+		(document,) = self.options(unknown)["documents"]
+		self.assertEqual(document["form"]["fields"]["supplier"], {"value": "", "origin": ""})
 
 	def test_a_pdf_without_data_is_one_line_of_the_amount_of_the_row_with_the_last_invoice_filled_in(self):
 		last = s.purchase_invoice(100.0, bill_no="L-1", days_ago=60)
