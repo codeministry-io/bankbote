@@ -27,6 +27,7 @@ import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.List;
 import java.util.Optional;
+import java.util.regex.Pattern;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.MethodOrderer;
 import org.junit.jupiter.api.Order;
@@ -316,8 +317,17 @@ class BankbotePayPalServiceTest {
         .orElseThrow();
   }
 
+  /**
+   * The time stamp at the start of a line of the log: at second 44 and millisecond 440, it reads
+   * like the amount 44.44.
+   */
+  private static final Pattern LOG_TIME =
+      Pattern.compile("(?m)^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d+(Z|[+-]\\d{2}:\\d{2})");
+
   private static void assertNothingOfPayPal(String text) {
-    assertThat(text).doesNotContain(PAYPAL_VALUES).doesNotContain(MASTER_PASSWORD, A1);
+    assertThat(LOG_TIME.matcher(text).replaceAll(""))
+        .doesNotContain(PAYPAL_VALUES)
+        .doesNotContain(MASTER_PASSWORD, A1);
   }
 
   @Test
