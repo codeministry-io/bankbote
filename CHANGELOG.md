@@ -14,6 +14,7 @@ All notable changes to Bankbote are documented in this file. The format follows 
 - **The tax rate of a capture line shows whole.** The select of the Item Tax Template names each choice by its rate alone; the template's name is added only where two templates of the company carry the same rate. In a wide pane the expense account takes more of the line than the tax template.
 - **The date filters say what they limit.** A filled date field shows no placeholder, so the pair of dates in the header carries the short label "Bank date" beside it, in the same row; the German placeholder of the search is shorter, so it is not cut. The harness's stand-in for the desk has the desk's `get_number_format` and `strip_number_groups`.
 - The IBAN beside the large document is one line; the column of facts there is a little wider.
+- **The connector reads the time from one clock**, the PayPal client included, and the test of the whole service with PayPal runs on a clock that starts at a fixed time. The test failed in the last hour of a day in Berlin whenever its backfill began in summer time: the range then spans more than 62 days and is read in three pieces of at most 31 days instead of two. What the connector reads and delivers is unchanged. The test's check that no PayPal value reaches the log no longer mistakes a time stamp such as `…:44.440Z` for the amount 44.44.
 
 ## [0.11.0] - 2026-12-01
 
