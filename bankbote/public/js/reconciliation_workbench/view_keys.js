@@ -187,7 +187,7 @@ export const RESULT_KEYS = {
 	capture: ["mode", "can_create", "pending", "documents"],
 	capture_document: ["id", "title", "files", "attachments", "data", "notes", "form"],
 	capture_file: ["name", "file_name", "part"],
-	capture_form: ["id", "fields", "tax_included", "lines", "expected_gross", "expected_taxes", "item_mode", "item_templates", "notes", "stop"],
+	capture_form: ["id", "fields", "supplier_label", "tax_included", "lines", "expected_gross", "expected_taxes", "item_mode", "item_templates", "notes", "stop"],
 	capture_item_template: ["name", "rate"],
 	capture_value: ["value", "origin"],
 	capture_line: ["description", "account", "amount", "tax_template", "item_tax_template", "rate"],

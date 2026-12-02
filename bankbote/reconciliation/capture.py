@@ -336,7 +336,8 @@ def prefill(
 	a row deducts), ``item_templates`` the Item Tax Templates of the company (``name``, ``rate``). ``last_invoice``
 	may name the Item Tax Template of each expense account its lines posted (``item_tax_templates``). ``posting``
 	says why a date needs a choice as the posting date (posting_reason for the bank transaction); the bill date of
-	the document is proposed as the posting date where it gives no reason."""
+	the document is proposed as the posting date where it gives no reason. ``supplier_label`` names the supplier
+	chosen by its name from ``titles`` with its id behind it, for the line under the supplier field."""
 	data = document.get("data")
 	last_invoice = last_invoice or {}
 	supplier, supplier_notes = choose_supplier(suppliers)
@@ -408,6 +409,9 @@ def prefill(
 			"due_date": due_date,
 			"cost_center": value(last_invoice.get("cost_center") or "", names.FROM_LAST_INVOICE),
 		},
+		"supplier_label": party_names.label(
+			supplier["value"], (suppliers.get("titles") or {}).get(supplier["value"], "")
+		),
 		"tax_included": tax_included,
 		"lines": lines,
 		"expected_gross": None if expected is None else money.text(expected),

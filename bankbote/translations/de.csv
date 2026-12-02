@@ -511,6 +511,7 @@ What the marks mean,Was die Zeichen bedeuten
 Pale and without a tick: this evidence is missing.,Blass und ohne Haken: Dieser Hinweis fehlt.
 Counterparty: {0},Gegenseite: {0}
 Party: {0},Partei: {0}
+Supplier: {0},Lieferant: {0}
 Name,Name
 The transit account {0} is an account of the kind {1}. Choose an asset account for money in transit.,Das Transitkonto {0} ist ein Konto der Art {1}. Ein Aktivkonto für Geldtransit wählen.
 The transit account {0} is not an asset account. Choose an asset account for money in transit.,Das Transitkonto {0} ist kein Aktivkonto. Ein Aktivkonto für Geldtransit wählen.

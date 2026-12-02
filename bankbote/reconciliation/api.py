@@ -6,6 +6,7 @@ from frappe import _
 from frappe.utils import getdate
 
 from bankbote.reconciliation import capture_posting, header, icon_reading, posting, providers, reading
+from bankbote.reconciliation import capture_reading as capturing
 
 SETTINGS = "Reconciliation Settings"
 # The roles the page is open to. The role Bankbote of the connector holds rights on Bank Transaction too, so the
@@ -205,6 +206,14 @@ def capture_options(bank_transaction: str) -> dict:
 	"""The documents waiting at the row with their files, their e-invoices and, for money out, the invoice form
 	pre-filled with what is known without a model (docs/reconciliation.md)."""
 	return capture_posting.state(_row(bank_transaction, "read"))
+
+
+@frappe.whitelist(methods=["GET"])
+def supplier_label(supplier: str) -> str:
+	"""The supplier the person chose in the capture form, named by its name with its id behind it, for the line
+	under the supplier field; the id alone where the person may not read the supplier."""
+	check_access("read")
+	return capturing.supplier_label(supplier)
 
 
 @frappe.whitelist(methods=["POST"])

@@ -73,6 +73,13 @@
 							:model-value="field_value(capture_form, name)"
 							@update:model-value="(text) => edit(name, text)"
 						/>
+						<span
+							v-if="name === 'supplier' && supplier_name(capture_form)"
+							class="bankbote-capture-supplier-name"
+							:title="__('Supplier: {0}', [supplier_name(capture_form)])"
+						>
+							{{ supplier_name(capture_form) }}
+						</span>
 						<span v-if="origin_of(capture_form, name)" class="bankbote-origin" :title="origin_note(origin_of(capture_form, name)).label">
 							{{ origin_note(origin_of(capture_form, name)).label }}
 						</span>
@@ -325,7 +332,7 @@
 import { computed, nextTick, onMounted, ref, watch } from "vue";
 import { useStore } from "../store.js";
 import { NAMES, origin_label } from "../capture_names.js";
-import { add_line, edit_field, edit_line as edit_line_of, full_form_route, missing, rate_options, remove_line, set_tax_included, signature, takes_item_rate } from "../form_rules.js";
+import { add_line, edit_field, edit_line as edit_line_of, full_form_route, missing, rate_options, remove_line, set_tax_included, signature, supplier_name_text, takes_item_rate } from "../form_rules.js";
 import { add_amounts, amount_input_text, canonical_amount, date_text, fact_text, is_zero, money, party_text, percent, sentence_text, shortened } from "../format.js";
 import BrandIcon from "./BrandIcon.vue";
 import CopyRowButton from "./CopyRowButton.vue";
@@ -402,6 +409,18 @@ const LONG_LABELS = {
 	due_date: { label: __("Due Date") },
 	cost_center: { label: __("Cost Center") },
 };
+
+// The supplier's name under its field, also where the site shows a Link to Supplier by its id alone.
+function supplier_name(capture_form) {
+	return supplier_name_text(capture_form.fields.supplier.value, capture_form.supplier_label);
+}
+watch(
+	() => current_form.value && current_form.value.fields.supplier.value,
+	() => {
+		if (current_form.value) store.name_capture_supplier(current_form.value);
+	},
+	{ immediate: true }
+);
 
 function origin_note(origin) {
 	return { label: origin_label(origin) };
@@ -666,6 +685,14 @@ function attach() {
 	font-size: var(--text-xs);
 	white-space: nowrap;
 	text-overflow: ellipsis;
+}
+
+/* The supplier's name wraps rather than losing its id at the end. */
+.bankbote-capture-supplier-name {
+	display: block;
+	color: var(--text-muted);
+	font-size: var(--text-xs);
+	overflow-wrap: anywhere;
 }
 
 .bankbote-capture-included {
