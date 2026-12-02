@@ -90,6 +90,17 @@ const PICTURES = {
 		});
 		await page.waitForTimeout(300);
 	},
+	// A payment less the early payment discount after the discount's last day: the invoice chosen, the preview
+	// books a partial payment and offers the discount for the person to take on the other party's acceptance.
+	"abgleich-skonto-nach-frist": async (page) => {
+		await show(page, 43);
+		await keys(page, "ArrowRight", "1");
+		await page.evaluate(() => {
+			document.querySelector(".bankbote-preview").scrollIntoView({ block: "start" });
+			window.scrollTo(0, 0);
+		});
+		await page.waitForTimeout(300);
+	},
 	// The data of an e-invoice, large: parties, lines, the VAT breakdown at two rates and the totals.
 	"abgleich-e-rechnung": async (page) => {
 		await show(page, 2);

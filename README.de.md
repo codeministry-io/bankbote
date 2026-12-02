@@ -32,18 +32,22 @@ Die Bilder stammen aus dem [Schaukasten des Bankabgleichs](bankbote/tests/workbe
   </tr>
   <tr>
     <td align="center" valign="top">
-      <a href="docs/bilder/abgleich-beleg-erfassen.png"><img src="docs/bilder/abgleich-beleg-erfassen.png" width="400" alt="Eingangsrechnung aus einem wartenden Beleg erfassen: Lieferant, Rechnungsnummer und -datum, drei Zeilen mit Beschreibung, Bruttobetrag, Aufwandskonto und Steuersatz 7 % oder 19 %, darunter die Eingangsrechnung, die gebucht würde; daneben das PDF des Belegs"></a><br>
-      Ein wartender Beleg wird neben seinem PDF zur Eingangsrechnung: eine Zeile je Position, jede mit ihrem Steuersatz, und was gebucht würde.
+      <a href="docs/bilder/abgleich-skonto-nach-frist.png"><img src="docs/bilder/abgleich-skonto-nach-frist.png" width="400" alt="Ein Zahlungseingang über 1.516,06 € für eine Rechnung über 1.547,00 € abzüglich 2 % Skonto, gezahlt nach Ablauf der Skontofrist; die Rechnung als einziger Kandidat gewählt, die Vorschau bucht eine Teilzahlung mit 30,94 € Rest, sagt, dass die Skontofrist am 14.01.2027 endete, und bietet eine Schaltfläche, das Skonto abzuziehen, wenn die andere Seite es anerkennt; daneben der Druck der Rechnung"></a><br>
+      Skonto nach Ablauf der Frist: Die Zahlung wird als Teilzahlung gebucht, und das Skonto wird nur abgezogen, wenn die Person bestätigt, dass die andere Seite es anerkennt.
+    </td>
+    <td align="center" valign="top">
+      <a href="docs/bilder/abgleich-ohne-kandidat.png"><img src="docs/bilder/abgleich-ohne-kandidat.png" width="400" alt="Die Gruppe der Banktransaktionen ohne Kandidat, jede mit dem Marken- oder Branchenzeichen ihrer Gegenseite; eine Kontoführungsgebühr der Bank, mit einer Taste als Bankgebühr gewählt, mit dem Buchungssatz, der gebucht würde, und den bestandenen Prüfungen"></a><br>
+      Ohne Kandidat: die Gegenseiten an ihren Zeichen, und eine Bankgebühr, mit einer Taste gewählt und vor dem Buchen gezeigt.
+    </td>
+  </tr>
+  <tr>
+    <td align="center" valign="top">
+      <a href="docs/bilder/abgleich-beleg-erfassen.png"><img src="docs/bilder/abgleich-beleg-erfassen.png" width="400" alt="Eingangsrechnung aus einem wartenden Beleg erfassen: der Lieferant über die hinterlegte IBAN, mit dem Hinweis, dass ERPNext einen anderen Lieferanten vorgeschlagen hatte und der stärkere Nachweis vorausgefüllt ist; Rechnungsnummer, Rechnungs- und Buchungsdatum, drei Zeilen mit Beschreibung, Bruttobetrag, Aufwandskonto und Steuersatz 7 % oder 19 %; daneben das PDF des Belegs"></a><br>
+      Ein wartender Beleg wird neben seinem PDF zur Eingangsrechnung: der Lieferant nach dem stärkeren Nachweis, eine Zeile je Position, jede mit ihrem Steuersatz.
     </td>
     <td align="center" valign="top">
       <a href="docs/bilder/abgleich-e-rechnung.png"><img src="docs/bilder/abgleich-e-rechnung.png" width="400" alt="Die Daten einer E-Rechnung in der großen Ansicht: Verkäufer und Käufer mit USt-IdNr., drei Positionen mit Menge, Einzelpreis, Steuersatz und Nettobetrag, die Aufschlüsselung der Umsatzsteuer zu 19 % und 7 %, die Summen, Zahlungsbedingungen und das Konto für die Zahlung; links die Banktransaktion und der Kandidat im Blick"></a><br>
       Die Daten einer angehängten E-Rechnung, groß: Beteiligte, Positionen, die Umsatzsteuer je Satz und die Summen, neben der Banktransaktion.
-    </td>
-  </tr>
-  <tr>
-    <td align="center" valign="top" colspan="2">
-      <a href="docs/bilder/abgleich-ohne-kandidat.png"><img src="docs/bilder/abgleich-ohne-kandidat.png" width="400" alt="Die Gruppe der Banktransaktionen ohne Kandidat, jede mit dem Marken- oder Branchenzeichen ihrer Gegenseite; eine Kontoführungsgebühr der Bank, mit einer Taste als Bankgebühr gewählt, mit dem Buchungssatz, der gebucht würde, und den bestandenen Prüfungen"></a><br>
-      Ohne Kandidat: die Gegenseiten an ihren Zeichen, und eine Bankgebühr, mit einer Taste gewählt und vor dem Buchen gezeigt.
     </td>
   </tr>
 </table>

@@ -4,6 +4,7 @@ is development tooling that the app neither ships in its bundle nor imports."""
 
 import json
 import re
+from datetime import date
 from decimal import Decimal
 from pathlib import Path
 from unittest import TestCase
@@ -144,6 +145,50 @@ class FixturesTest(Answers):
 			Decimal(invoice["net_total"]) + Decimal(invoice["tax_total"]), Decimal(invoice["total"])
 		)
 
+	def test_the_completed_form_takes_the_supplier_of_the_iban_over_the_party_erpnext_suggested(self):
+		"""ERPNext's own matching wrote another supplier on the row; the owner of the IBAN is the stronger evidence,
+		so the form pre-fills it and says that it overruled ERPNext's suggestion."""
+		row = next(row for row in self.rows if row["name"] == fixtures.PENDING_RATES)
+		self.assertEqual(row["suggested_party"]["value"], fixtures.SUGGESTED_SUPPLIER)
+		form = self.answers["captures"][fixtures.PENDING_RATES]["documents"][0]["form"]
+		self.assertEqual(
+			form["fields"]["supplier"], {"value": fixtures.CAPTURED_SUPPLIER, "origin": "bank_account"}
+		)
+		self.assertNotEqual(fixtures.CAPTURED_SUPPLIER, fixtures.SUGGESTED_SUPPLIER)
+		self.assertEqual(
+			[(note["code"], note["params"]) for note in form["notes"]],
+			[
+				(
+					"party_overruled",
+					{
+						"party": f"{fixtures.PARTY_NAMES[fixtures.SUGGESTED_SUPPLIER]} ({fixtures.SUGGESTED_SUPPLIER})",
+						"supplier": f"{fixtures.PARTY_NAMES[fixtures.CAPTURED_SUPPLIER]} ({fixtures.CAPTURED_SUPPLIER})",
+					},
+				)
+			],
+		)
+
+	def test_a_payment_less_its_discount_after_the_period_offers_the_discount_to_the_person(self):
+		"""The amount is the invoice less its early payment discount, paid after the discount's last day: the
+		invoice is a candidate by that amount, and its preview books a partial payment and offers the discount."""
+		detail = self.details[fixtures.LATE_DISCOUNT]
+		(candidate,) = detail["candidates"]
+		self.assertEqual(candidate["name"], fixtures.LATE_DISCOUNT_INVOICE)
+		self.assertIn(
+			"amount_equals_discounted_after_period", [reason["code"] for reason in candidate["reasons"]]
+		)
+		preview = self.answers["previews"][fixtures.LATE_DISCOUNT][
+			f"pay_invoices:{fixtures.LATE_DISCOUNT_INVOICE}"
+		]
+		self.assertEqual(preview["discounts"], [])
+		codes = [note["code"] for note in preview["notes"]]
+		self.assertIn("invoice_stays_open", codes)
+		self.assertIn("discount_period_ended_offered", codes)
+		row = next(row for row in self.rows if row["name"] == fixtures.LATE_DISCOUNT)
+		invoice = next(item for item in fixtures.INVOICES if item.name == fixtures.LATE_DISCOUNT_INVOICE)
+		(term,) = invoice.details.terms
+		self.assertGreater(date.fromisoformat(row["date"]), term.discount_date)
+
 	def test_the_e_invoice_says_what_its_print_says(self):
 		"""The data view and the print of invoice 4711 show the same lines, rates and totals."""
 		data = fixtures._data()[("Purchase Invoice", "ACC-PINV-2027-00011")]
@@ -175,6 +220,32 @@ class FixturesTest(Answers):
 				if candidate["kind"] == "invoice":
 					preview = self.answers["previews"][name][f"pay_invoices:{candidate['name']}"]
 					self.assertEqual(set(preview), set(views.KEYS["preview"]))
+
+	def test_the_print_of_an_invoice_with_a_discount_names_the_discount(self):
+		invoice = next(item for item in fixtures.INVOICES if item.name == fixtures.LATE_DISCOUNT_INVOICE)
+		pdf = fixtures.sales_print_pdf(invoice).decode("cp1252")
+		self.assertIn("Zahlbar bis 14.01.2027 mit 2 % Skonto, bis 03.02.2027 ohne Abzug.", pdf)
+		plain = next(item for item in fixtures.INVOICES if item.name == "RE-2027-0003")
+		self.assertIn("Zahlbar bis 16.01.2027 ohne Abzug.", fixtures.sales_print_pdf(plain).decode("cp1252"))
+
+	def test_the_checks_of_a_preview_are_those_of_its_row(self):
+		"""The period check names the bank date of the row the preview posts, and the row check says what the
+		row's state is, as the server's checks do."""
+		rows = {row["name"]: row for row in self.rows}
+		for name, previews in self.answers["previews"].items():
+			for key, preview in previews.items():
+				with self.subTest(row=name, preview=key):
+					sentences = {item["code"]: item["sentence"] for item in preview["checks"]}
+					self.assertEqual(sentences["period"]["code"], "period_open")
+					self.assertEqual(sentences["period"]["params"], {"date": rows[name]["date"]})
+					expected = "row_free"
+					if rows[name]["possible_duplicate"]:
+						expected = "row_duplicate"
+					elif rows[name]["held"]:
+						expected = "row_held"
+					elif rows[name]["reserved_by"]:
+						expected = "row_reserved"
+					self.assertEqual(sentences["row"]["code"], expected)
 
 	def test_a_pdf_and_an_image_for_the_document_pane(self):
 		self.assertTrue(fixtures.invoice_pdf().startswith(b"%PDF-1.4"))

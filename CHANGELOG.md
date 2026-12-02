@@ -2,6 +2,12 @@
 
 All notable changes to Bankbote are documented in this file. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/). Each release gets a section `## [X.Y.Z] - YYYY-MM-DD`; the Release workflow copies it into the release notes.
 
+## [Unreleased]
+
+### Added
+
+- **A sixth picture of the Reconciliation Workbench in the README**, `abgleich-skonto-nach-frist.png`: a payment less its early payment discount after the discount's last day, booked as a partial payment, with the sentence that the period ended and the button to take the discount when the other party accepts it. In the picture of the capture form, the supplier comes from the bank account on record for the IBAN, and the form says that ERPNext's own matching suggested another supplier. The harness has a sales invoice with a 2 % discount and its payment after the period, the print of an invoice names its discount, and the third waiting document has a supplier suggested by ERPNext that the IBAN contradicts. The checks of a preview in the harness are those of its row: the bank date of the row, and whether the row is free, held, reserved or a possible duplicate; the picture of the bank fee now names its own bank date. The other pictures with the list change only in its counts. See [Pictures of the README](docs/development.md#pictures-of-the-readme).
+
 ## [0.13.0] - 2026-12-02
 
 ### Added
