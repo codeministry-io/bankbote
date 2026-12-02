@@ -173,6 +173,8 @@ class ListTest(ReadingCase):
 		self.assertEqual(names(search="example saas"), [giro])
 		self.assertEqual(names(search="1234,50"), [savings])
 		self.assertEqual(names(search="1234.5"), [savings])
+		self.assertEqual(names(search="1.234,50"), [savings])
+		self.assertEqual(names(search="\u2212 1.234,50 €"), [savings])
 		self.assertEqual(names(search="49"), [giro])
 		self.assertEqual(names(search="  "), sorted([giro, savings]))
 		self.assertEqual(names(bank_account=self.site.savings), [savings])
@@ -262,6 +264,12 @@ class IconTest(ReadingCase):
 		s.bank_row(self.site.giro, -100.0, name="Own account", iban=data.SAVINGS_IBAN)
 		(row,) = self.rows()["rows"]
 		self.assertEqual((row["icon"]["kind"], row["icon"]["name"]), ("icon", "arrow-left-right"))
+
+	def test_the_detail_names_the_company_of_the_row(self):
+		name = s.bank_row(self.site.giro, 50.0, name="Example Payer")
+		self.assertEqual(
+			self.detail(name)["company"], frappe.db.get_value("Bank Transaction", name, "company")
+		)
 
 	def test_the_detail_shows_the_images_of_the_row_and_of_its_candidates(self):
 		frappe.db.set_value("Customer", s.CUSTOMER, "image", self.LOGO)
@@ -742,23 +750,23 @@ class PreviewTest(ReadingCase):
 			(
 				withdrawal,
 				"bank_entry",
-				{"account": self.site.tax},
-				"account_not_a_counter_account",
-				"books no tax",
+				{"account": s.tax_template_account(self.site)},
+				"tax_account_of_a_template",
+				"is a tax account of the tax template",
 			),
 			(
 				withdrawal,
 				"bank_entry",
 				{"account": self.site.payable},
 				"account_not_a_counter_account",
-				"books no tax",
+				"books no party",
 			),
 			(
 				withdrawal,
 				"bank_entry",
 				{"account": self.site.savings_ledger},
 				"account_not_a_counter_account",
-				"books no tax",
+				"books no party",
 			),
 			(
 				withdrawal,
@@ -789,6 +797,15 @@ class PreviewTest(ReadingCase):
 			self.as_user(s.ACCOUNTANT, api.preview, deposit, "bank_fee", "[1]"),
 			"invalid_choice",
 			reading.INVALID_CHOICE,
+		)
+
+	def test_a_tax_account_no_tax_template_uses_is_a_counter_account(self):
+		row = s.bank_row(self.site.giro, -1234.56, name="Finanzamt Beispielstadt")
+		preview = self.preview(row, "bank_entry", {"account": self.site.tax_payments})
+		self.assertTrue(preview.get("ok", True), preview)
+		self.assertEqual(
+			[(line["account"], line["debit"], line["credit"]) for line in preview["lines"]],
+			[(self.site.tax_payments, "1234.56", "0.00"), (self.site.giro_ledger, "0.00", "1234.56")],
 		)
 
 	def test_a_voucher_already_assigned_to_the_row_and_a_row_already_reconciled(self):
