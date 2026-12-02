@@ -80,7 +80,7 @@ class NumberShapeTest(TestCase):
 		self.assertNotEqual(ranking.number_shape("240117"), ranking.number_shape("2401170"))
 
 	def test_a_number_with_few_digits_has_no_form(self):
-		for number in ("4711", "RE-12", "", "ABCDEF"):
+		for number in ("47", "RE-12", "", "ABCDEF"):
 			with self.subTest(number=number):
 				self.assertIsNone(ranking.number_shape(number))
 
@@ -97,6 +97,26 @@ class NumberShapeTest(TestCase):
 			["QRS110330440"],
 		)
 		self.assertEqual(ranking.numbers_of_shape(("short",), shape), [])
+
+	def test_a_number_whose_later_tokens_differ_in_their_count_of_digits_comes_after_the_exact_ones(self):
+		shape = ranking.number_shape("1612015922/08")
+		self.assertEqual(
+			ranking.numbers_of_shape(
+				("Kd-Nr.: 6066311422, Rg-Nr.: 1691031714/8, invoice 1600000001/09",), shape
+			),
+			["1600000001/09", "1691031714/8"],
+		)
+		self.assertEqual(ranking.numbers_of_shape(("1691031714/ab",), shape), [])
+
+	def test_dates_and_years_are_no_numbers(self):
+		self.assertEqual(
+			ranking.numbers_of_shape(
+				("Rechnung 1272 vom 15.10.2027, 2027-10-15, period 2027, client 3533",),
+				ranking.number_shape("1150"),
+			),
+			["1272", "3533"],
+		)
+		self.assertEqual(ranking.numbers_of_shape(("05.11.2027",), ranking.number_shape("051127")), [])
 
 	def test_the_numbers_of_a_text_that_match_a_pattern_on_their_own(self):
 		self.assertEqual(
