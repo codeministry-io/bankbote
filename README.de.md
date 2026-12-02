@@ -42,7 +42,7 @@ Die Bilder stammen aus dem [Schaukasten des Bankabgleichs](bankbote/tests/workbe
   </tr>
   <tr>
     <td align="center" valign="top">
-      <a href="docs/bilder/abgleich-beleg-erfassen.png"><img src="docs/bilder/abgleich-beleg-erfassen.png" width="400" alt="Eingangsrechnung aus einem wartenden Beleg erfassen: der Lieferant über die hinterlegte IBAN, mit dem Hinweis, dass ERPNext einen anderen Lieferanten vorgeschlagen hatte und der stärkere Nachweis vorausgefüllt ist; Rechnungsnummer, Rechnungs- und Buchungsdatum, drei Zeilen mit Beschreibung, Bruttobetrag, Aufwandskonto und Steuersatz 7 % oder 19 %; daneben das PDF des Belegs"></a><br>
+      <a href="docs/bilder/abgleich-beleg-erfassen.png"><img src="docs/bilder/abgleich-beleg-erfassen.png" width="400" alt="Eingangsrechnung aus einem wartenden Beleg erfassen: der Lieferant über die hinterlegte IBAN, mit seinem Namen unter dem Feld, mit dem Hinweis, dass ERPNext einen anderen Lieferanten vorgeschlagen hatte und der stärkere Nachweis vorausgefüllt ist; Rechnungsnummer, Rechnungs- und Buchungsdatum, drei Zeilen mit Beschreibung, Bruttobetrag, Aufwandskonto und Steuersatz 7 % oder 19 %; daneben das PDF des Belegs"></a><br>
       Ein wartender Beleg wird neben seinem PDF zur Eingangsrechnung: der Lieferant nach dem stärkeren Nachweis, eine Zeile je Position, jede mit ihrem Steuersatz.
     </td>
     <td align="center" valign="top">

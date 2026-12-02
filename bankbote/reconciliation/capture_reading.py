@@ -5,7 +5,7 @@ capture_bundle.py, which have no Frappe."""
 
 import frappe
 
-from bankbote.reconciliation import capture, document_sources, einvoice, money, reading, views
+from bankbote.reconciliation import capture, document_sources, einvoice, money, party_names, reading, views
 from bankbote.reconciliation import capture_bundle as bundle
 from bankbote.reconciliation import capture_names as names
 from bankbote.reconciliation import document_data as dd
@@ -196,6 +196,16 @@ def supplier_titles(suppliers: list[str]) -> dict[str, str]:
 			"Supplier", filters={"name": ["in", wanted]}, fields=["name", "supplier_name"]
 		)
 	}
+
+
+def supplier_label(supplier: str) -> str:
+	"""A supplier the person put into the form, named by its name with its id behind it; the id alone where the
+	supplier does not exist or the person may not read it, so the page shows no name it was not allowed to read."""
+	if not supplier or not frappe.db.exists("Supplier", supplier):
+		return party_names.label(supplier)
+	if not frappe.has_permission("Supplier", "read", doc=supplier):
+		return party_names.label(supplier)
+	return party_names.label(supplier, frappe.db.get_value("Supplier", supplier, "supplier_name"))
 
 
 def supplier_of_document(data: dict | None) -> str:

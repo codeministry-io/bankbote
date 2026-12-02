@@ -7,6 +7,8 @@ import {
 	copy_form,
 	payload,
 	signature,
+	take_supplier_name,
+	wants_supplier_name,
 } from "./form_rules.js";
 import { SEPARATORS, clamped_share, limited_share, saved_shares } from "./layout.js";
 import { ZOOM_RESET, stepped_zoom } from "./zoom.js";
@@ -1133,6 +1135,18 @@ const store = reactive({
 
 	set_capture_tab(index) {
 		this.capture_tab = index;
+	},
+
+	// The name of a supplier the person put into a form, as the server lets them read it; a name that cannot be
+	// read is not shown.
+	async name_capture_supplier(form) {
+		if (!wants_supplier_name(form)) return;
+		const supplier = form.fields.supplier.value;
+		try {
+			take_supplier_name(form, supplier, await read("supplier_label", { supplier }));
+		} catch (error) {
+			return;
+		}
 	},
 
 	// What would be booked, asked again only when the forms ask the server something new.

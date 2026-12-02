@@ -1063,6 +1063,10 @@ def fixtures() -> dict:
 			PENDING_FILLED: _filled_capture(by_name[PENDING_FILLED]),
 			PENDING_RATES: _rates_capture(by_name[PENDING_RATES]),
 		},
+		# A supplier the person chooses in the capture form is named as the server names it.
+		"supplier_labels": {
+			party: party_names.label(party, name) for kind, party, name, _ in PARTY_LIST if kind == "Supplier"
+		},
 		"capture_previews": {
 			PENDING_FILLED: _filled_preview(by_name[PENDING_FILLED]),
 			PENDING_RATES: _rates_preview(by_name[PENDING_RATES]),

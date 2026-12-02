@@ -331,6 +331,39 @@ class OptionsTest(CaptureCase):
 		with self.assertRaises(frappe.PermissionError):
 			self.options(row, user="Guest")
 
+	def test_the_form_names_its_supplier_with_its_id_behind_its_name(self):
+		frappe.db.set_value("Supplier", s.SUPPLIER, "supplier_name", "Bankbote Lieferant GmbH")
+		row = self.supplier_row()
+		self.add_file(row, "scan.pdf", helpers.make_pdf())
+		(document,) = self.options(row)["documents"]
+		self.assertEqual(document["form"]["fields"]["supplier"]["value"], s.SUPPLIER)
+		self.assertEqual(document["form"]["supplier_label"], f"Bankbote Lieferant GmbH ({s.SUPPLIER})")
+
+
+class SupplierLabelTest(CaptureCase):
+	"""The name of a supplier the person puts into the form, read as the person may read the supplier."""
+
+	def label(self, supplier: str, user: str = s.ACCOUNTANT) -> str:
+		return self.as_user(user, api.supplier_label, supplier)
+
+	def test_a_supplier_the_person_chooses_is_named_with_its_id_behind_its_name(self):
+		frappe.db.set_value("Supplier", s.SUPPLIER, "supplier_name", "Bankbote Lieferant GmbH")
+		self.assertEqual(self.label(s.SUPPLIER), f"Bankbote Lieferant GmbH ({s.SUPPLIER})")
+
+	def test_a_supplier_whose_name_is_its_id_or_that_does_not_exist_is_named_by_its_id_alone(self):
+		self.assertEqual(self.label(s.SUPPLIER), s.SUPPLIER)
+		self.assertEqual(self.label("Bankbote Unbekannt"), "Bankbote Unbekannt")
+		self.assertEqual(self.label(""), "")
+
+	def test_a_person_who_may_not_read_suppliers_gets_the_id_alone(self):
+		frappe.db.set_value("Supplier", s.SUPPLIER, "supplier_name", "Bankbote Lieferant GmbH")
+		self.take("Supplier", "read")
+		self.assertEqual(self.label(s.SUPPLIER), s.SUPPLIER)
+
+	def test_a_person_without_the_workbench_is_refused(self):
+		with self.assertRaises(frappe.PermissionError):
+			self.label(s.SUPPLIER, user=helpers.SERVICE)
+
 
 class PreviewTest(CaptureCase):
 	def prepared(self, amount: float = -1178.0):

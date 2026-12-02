@@ -232,7 +232,7 @@ The pictures come from the [harness of the workbench](bankbote/tests/workbench_h
   </tr>
   <tr>
     <td align="center" valign="top">
-      <a href="docs/bilder/abgleich-beleg-erfassen.png"><img src="docs/bilder/abgleich-beleg-erfassen.png" width="400" alt="Capturing a purchase invoice from a waiting document: the supplier found by the IBAN on record, with the note that ERPNext had suggested another supplier and the stronger evidence is pre-filled; invoice number, invoice and posting date, three lines with description, gross amount, expense account and tax rate 7 % or 19 %; beside it the PDF of the receipt"></a><br>
+      <a href="docs/bilder/abgleich-beleg-erfassen.png"><img src="docs/bilder/abgleich-beleg-erfassen.png" width="400" alt="Capturing a purchase invoice from a waiting document: the supplier found by the IBAN on record, named by its name under its field, with the note that ERPNext had suggested another supplier and the stronger evidence is pre-filled; invoice number, invoice and posting date, three lines with description, gross amount, expense account and tax rate 7 % or 19 %; beside it the PDF of the receipt"></a><br>
       A waiting document becomes a purchase invoice beside its PDF: the supplier by the stronger evidence, a line per position, each with its tax rate.
     </td>
     <td align="center" valign="top">

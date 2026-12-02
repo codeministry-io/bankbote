@@ -1084,6 +1084,25 @@ class CaptureLayoutTest(TestCase):
 		self.assertIn("function line_note(capture_form, capture_line)", self.view)
 		self.assertIn(".bankbote-capture .prefilled input", self.view)
 
+	def test_the_supplier_is_named_in_a_muted_line_directly_under_its_field(self):
+		"""Where the site shows a Link to Supplier by its id, the line under the field says who it is; a long
+		name wraps, so its id at the end is never cut off."""
+		field = self.template[
+			self.template.index('v-for="name in FIELDS"') : self.template.index("bankbote-capture-included")
+		]
+		line = field.index('class="bankbote-capture-supplier-name"')
+		self.assertLess(field.index("<DeskControl"), line)
+		self.assertLess(line, field.index('class="bankbote-origin"'))
+		self.assertIn("v-if=\"name === 'supplier' && supplier_name(capture_form)\"", field)
+		name = rule(self.view, ".bankbote-capture-supplier-name")
+		self.assertIn("color: var(--text-muted)", name)
+		self.assertIn("overflow-wrap: anywhere", name)
+		self.assertNotIn("text-overflow", name)
+
+	def test_the_name_of_a_supplier_the_person_chooses_is_read_from_the_server(self):
+		self.assertIn("store.name_capture_supplier(", self.view)
+		self.assertIn('read("supplier_label", { supplier })', source("store.js"))
+
 	def test_the_rate_is_asked_for_as_an_instruction(self):
 		self.assertIn('__("Choose the tax rate of each line.")', self.template)
 		self.assertNotIn("Item Tax Templates: choose", self.view)
