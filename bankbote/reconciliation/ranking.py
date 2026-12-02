@@ -13,6 +13,7 @@ from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, replace
 from datetime import date
 from decimal import Decimal
+from itertools import pairwise
 
 from bankbote.reconciliation import discount, money
 from bankbote.reconciliation.facts import (
@@ -55,6 +56,13 @@ PARTY_ONLY_OTHER_DIRECTION = "party_only_other_direction"
 NO_OPEN_ITEM_OF_THIS_AMOUNT = "no_open_item_of_this_amount"
 AMOUNT_OF_OTHER_PARTIES = "amount_of_other_parties"
 INVOICES_DATED_AFTER_WINDOW = "invoices_dated_after_window"
+PERIOD_IN_TEXT = "period_in_text"
+DUE_CLOSEST = "due_closest"
+OTHER_NUMBER_NAMED = "other_number_named"
+IBAN_OF_OTHER_PARTY = "iban_of_other_party"
+IBAN_NOT_OF_PARTY = "iban_not_of_party"
+NAME_OF_OTHER_PARTY = "name_of_other_party"
+NAMED_NUMBER_NOT_OPEN = "named_number_not_open"
 
 # English sentence templates; the desk translates the template and then fills in the parameters.
 TEMPLATES = {
@@ -83,14 +91,21 @@ TEMPLATES = {
 	NO_OPEN_ITEM_OF_THIS_AMOUNT: "{party} has {count} open invoices, none of {amount}; the nearest are {nearest}.",
 	AMOUNT_OF_OTHER_PARTIES: "Open invoices of other parties are of {amount}: {invoices}.",
 	INVOICES_DATED_AFTER_WINDOW: "Invoices of {party} dated more than {days} days after the bank date are not offered: {invoices}.",
+	PERIOD_IN_TEXT: "The text names {period}, the month of {invoice}.",
+	DUE_CLOSEST: "Of the open invoices of {party} with the same evidence, {invoice} fell due last before the bank date, on {due_date}.",
+	OTHER_NUMBER_NAMED: "The text names {number}, not {own}, the number of this invoice.",
+	IBAN_OF_OTHER_PARTY: "The IBAN {iban} is a bank account of {parties}, not of {party}.",
+	NAME_OF_OTHER_PARTY: "The counterparty's name {name} fits {other}, not {party}.",
+	IBAN_NOT_OF_PARTY: "The IBAN {iban} is no bank account of {party}, which has other bank accounts on record.",
+	NAMED_NUMBER_NOT_OPEN: "The text names {number}, which no open invoice of {party} carries: the document is not in the books, or it is paid.",
 }
 TEXTS = tuple(TEMPLATES.values())
 
 # The tier of each reason of a candidate, in the order of the ranking: (1) a voucher names the row, (2) a number
 # or reference in the text, or the own account by its IBAN, (3) the exact amount, also less an early payment
 # discount the invoice allows on the bank date, (4) the IBAN of the party, (5) the name of the party by all its
-# words, (6) by all its words but an initial, (7) the date. A reason of tier 7 only supports: alone, it does not
-# make a candidate.
+# words, (6) by all its words but an initial, (7) the month the text names, (8) the date. A reason of tier 7 or 8
+# only supports: alone, it does not make a candidate.
 TIERS = {
 	VOUCHER_NAMES_ROW: 1,
 	INVOICE_NUMBER_IN_TEXT: 2,
@@ -105,10 +120,19 @@ TIERS = {
 	PARTY_NAME_IN_COUNTERPARTY: 5,
 	COUNTERPARTY_NAME_IN_PARTY: 5,
 	NAME_WITH_INITIAL: 6,
-	WITHIN_PAYMENT_TERMS: 7,
-	WITHIN_TRANSFER_WINDOW: 7,
+	PERIOD_IN_TEXT: 7,
+	WITHIN_PAYMENT_TERMS: 8,
+	WITHIN_TRANSFER_WINDOW: 8,
+	DUE_CLOSEST: 8,
 }
 _SUPPORTING = 7
+_LAST_TIER = 8
+# Reasons against a candidate: evidence that points to another document or another party. A candidate with one
+# is never strong on the amount alone, never unique, and ranks after every candidate without one.
+AGAINST = frozenset({OTHER_NUMBER_NAMED, IBAN_OF_OTHER_PARTY, IBAN_NOT_OF_PARTY, NAME_OF_OTHER_PARTY})
+# The tiers of evidence of the party or of the document beyond its amount: a candidate with none of them and no
+# number is "possible" at best, never unique.
+_BEYOND_AMOUNT = frozenset({1, 2, 4, 5, 6})
 # A reason of a tier up to this one is evidence of the document itself: the row names it, its number or reference
 # is in the text, or its amount is the row's. A candidate with only the party's IBAN and a date is weak.
 _STRONG = 3
@@ -184,12 +208,26 @@ class Candidate:
 	def key(self) -> tuple[bool, ...]:
 		"""For each tier, whether the candidate has a reason of it."""
 		tiers = {item.tier for item in self.reasons}
-		return tuple(tier in tiers for tier in range(1, _SUPPORTING + 1))
+		return tuple(tier in tiers for tier in range(1, _LAST_TIER + 1))
+
+	@property
+	def contradicted(self) -> bool:
+		"""Whether a reason points to another document or another party."""
+		return any(item.code in AGAINST for item in self.reasons)
 
 	@property
 	def strong(self) -> bool:
-		"""Whether a reason is evidence of the document itself, not only of its party and its date."""
-		return any(item.tier is not None and item.tier <= _STRONG for item in self.reasons)
+		"""Whether a reason is evidence of the document itself, not only of its party and its date: the row or its
+		text names it, or its amount is the row's and nothing points elsewhere."""
+		tiers = {item.tier for item in self.reasons}
+		if tiers & {1, 2}:
+			return True
+		return _STRONG in tiers and not self.contradicted
+
+	@property
+	def amount_only(self) -> bool:
+		"""Whether nothing but the amount (and dates) speaks for the candidate."""
+		return not {item.tier for item in self.reasons} & _BEYOND_AMOUNT
 
 
 @dataclass(frozen=True)
@@ -233,6 +271,99 @@ def invoice_number(invoice: OpenInvoice, settings: Settings) -> str | None:
 	if pattern and not re.fullmatch(pattern, number):
 		return None
 	return number
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# Numbers and months the text names
+
+# A number counts as the form of a party's invoice numbers only with at least this many digits, so a short
+# number of a text (a day, a count) never reads as an invoice number.
+MIN_NUMBER_DIGITS = 5
+_RUN = re.compile(r"\d+|[^\W\d_]+")
+
+
+def number_shape(number: str) -> tuple[tuple[tuple[str, int | str], ...], ...] | None:
+	"""The form of a number token by token: a run of digits by its length, a run of letters as it is written (in
+	lower case). "PF41001" and "PF41207" have one form, "240117" and "240141" another. None for a number with
+	fewer than MIN_NUMBER_DIGITS digits."""
+	shape = tuple(number_shape_token(token) for token in tokens(number))
+	digits = sum(size for token in shape for kind, size in token if kind == "digits")
+	return shape if shape and digits >= MIN_NUMBER_DIGITS else None
+
+
+def _spans(text: str) -> list[tuple[str, int, int]]:
+	return [(match.group().casefold(), match.start(), match.end()) for match in _TOKEN.finditer(text)]
+
+
+def numbers_of_shape(texts: Iterable[str], shape: tuple) -> list[str]:
+	"""The numbers of the texts that have the form, as written, each once, in their order."""
+	found: dict[str, None] = {}
+	size = len(shape)
+	for text in texts:
+		spans = _spans(text)
+		for start in range(len(spans) - size + 1):
+			window = spans[start : start + size]
+			if all(
+				number_shape_token(token) == part for (token, _a, _b), part in zip(window, shape, strict=True)
+			):
+				found.setdefault(text[window[0][1] : window[-1][2]], None)
+	return list(found)
+
+
+def number_shape_token(token: str) -> tuple[tuple[str, int | str], ...]:
+	return tuple(("digits", len(run)) if run.isdigit() else ("letters", run) for run in _RUN.findall(token))
+
+
+def numbers_of_pattern(texts: Iterable[str], pattern: str) -> list[str]:
+	"""The numbers of the texts that match a pattern of the settings completely, standing on their own."""
+	found: dict[str, None] = {}
+	for text in texts:
+		for match in re.finditer(rf"(?<![^\W_])(?:{pattern})(?![^\W_])", text):
+			if match.group():
+				found.setdefault(match.group(), None)
+	return list(found)
+
+
+MONTHS = {
+	1: ("januar", "jan", "january", "jaenner"),
+	2: ("februar", "feb", "february"),
+	3: ("maerz", "mrz", "mar", "march"),
+	4: ("april", "apr"),
+	5: ("mai", "may"),
+	6: ("juni", "jun", "june"),
+	7: ("juli", "jul", "july"),
+	8: ("august", "aug"),
+	9: ("september", "sep", "sept"),
+	10: ("oktober", "okt", "oct", "october"),
+	11: ("november", "nov"),
+	12: ("dezember", "dez", "dec", "december"),
+}
+_MONTH_WORDS = {word: month for month, words in MONTHS.items() for word in words}
+_DATE = re.compile(r"(?<!\d)(?:\d{1,2}\.)?(\d{1,2})[./](\d{4}|\d{2})(?![\d.]\d)")
+_ISO = re.compile(r"(?<!\d)(\d{4})-(\d{2})(?:-\d{2})?(?!\d)")
+
+
+def _year(text: str) -> int:
+	return int(text) if len(text) == 4 else 2000 + int(text)
+
+
+def periods(texts: Iterable[str]) -> set[tuple[int, int]]:
+	"""The months (year, month) the texts name: as a date (31.10.2026), a month (10.2026, 10/26), an ISO date
+	(2026-10) or a month name with its year (Okt. 26, Sept.26, October 2026)."""
+	found = set()
+	for text in texts:
+		for month, year in _DATE.findall(text):
+			if 1 <= int(month) <= 12:
+				found.add((_year(year), int(month)))
+		for year, month in _ISO.findall(text):
+			if 1 <= int(month) <= 12:
+				found.add((int(year), int(month)))
+		split = [_plain(token) for token in _TOKEN.findall(text)]
+		for word, following in pairwise(split):
+			month = _MONTH_WORDS.get(word)
+			if month and following.isdigit() and len(following) in (2, 4):
+				found.add((_year(following), month))
+	return found
 
 
 def _accounts_of_iban(row: BankRow, parties: Iterable[PartyBankAccount]) -> tuple[PartyBankAccount, ...]:
@@ -303,25 +434,124 @@ def _placed(candidate: Candidate, row: BankRow) -> Candidate:
 	)
 
 
+def _named_numbers(row: BankRow, invoice: OpenInvoice, number: str | None, settings: Settings) -> list[str]:
+	"""The numbers of the text in the form of the invoice's own number, or matching the pattern of the settings
+	for its kind: what reads as a number of a document of this kind and party."""
+	found = []
+	shape = number_shape(number) if number is not None else None
+	if shape is not None:
+		found += numbers_of_shape(row.texts, shape)
+	pattern = (
+		settings.sales_invoice_pattern
+		if invoice.doctype == SALES_INVOICE
+		else settings.purchase_invoice_pattern
+	)
+	if pattern:
+		found += numbers_of_pattern(row.texts, pattern)
+	return found
+
+
+def _other_numbers(
+	row: BankRow, invoices: Sequence[OpenInvoice], settings: Settings
+) -> dict[tuple[str, str], str]:
+	"""For each party, the first number of the text in the form of one of its invoices' numbers that none of its
+	invoices carries; none for a party one of whose invoices the text names, whose other numbers of that form are
+	then a customer or mandate number. The form is the party's, so an invoice without a number of its own, or with
+	one of another form, gives way too."""
+	numbers: dict[tuple[str, str], list[str]] = {}
+	named: dict[tuple[str, str], list[str]] = {}
+	for invoice in invoices:
+		key = (invoice.party_type, invoice.party)
+		number = invoice_number(invoice, settings)
+		numbers.setdefault(key, [])
+		if number is not None:
+			numbers[key].append(number)
+		named.setdefault(key, []).extend(_named_numbers(row, invoice, number, settings))
+	found = {}
+	for key, own in numbers.items():
+		if any(contains(row.texts, number) for number in own):
+			continue
+		carried = {tokens(number) for number in own}
+		other = next((item for item in named[key] if tokens(item) not in carried), None)
+		if other is not None:
+			found[key] = other
+	return found
+
+
+def _against(
+	row: BankRow,
+	party_type: str,
+	party: str,
+	party_name: str,
+	reasons: Sequence[Reason],
+	accounts: Sequence[PartyBankAccount],
+	fits: dict,
+	fit_names: dict,
+	banked: frozenset = frozenset(),
+	service_ibans: frozenset = frozenset(),
+) -> list[Reason]:
+	"""What points to another party: the row's IBAN is recorded only for other parties, or for no party while the
+	party has bank accounts on record (``banked``; not the IBAN of a payment service, which pays for others), or,
+	without the party's own IBAN, the counterparty's name fits another party."""
+	label = f"{party_name} ({party})"
+	found = []
+	owners = {(account.party_type, account.party): account.party_name for account in accounts}
+	iban = normalise_iban(row.counterparty_iban) if has_value(row.counterparty_iban) else ""
+	if owners and (party_type, party) not in owners:
+		found.append(
+			reason(
+				IBAN_OF_OTHER_PARTY,
+				iban=group_iban(iban),
+				parties=", ".join(f"{name} ({key[1]})" for key, name in sorted(owners.items())),
+				party=label,
+			)
+		)
+	elif not owners and iban and iban not in service_ibans and (party_type, party) in banked:
+		found.append(reason(IBAN_NOT_OF_PARTY, iban=group_iban(iban), party=label))
+	elif fits and (party_type, party) not in fits and not any(item.code == PARTY_IBAN for item in reasons):
+		((key, _match),) = fits.items()
+		found.append(
+			reason(
+				NAME_OF_OTHER_PARTY,
+				name=row.counterparty_name.strip(),
+				other=f"{fit_names.get(key, key[1])} ({key[1]})",
+				party=label,
+			)
+		)
+	return found
+
+
 def invoice_candidates(
 	row: BankRow,
 	invoices: Iterable[OpenInvoice],
 	parties: Iterable[PartyBankAccount],
 	settings: Settings,
 	fits: dict | None = None,
+	fit_names: dict | None = None,
+	banked: frozenset = frozenset(),
 ) -> tuple[Candidate, ...]:
-	"""Open invoices of the row's direction and currency, each with the reasons it has."""
+	"""Open invoices of the row's direction and currency, each with the reasons it has and those against it;
+	``banked`` are the parties with a bank account on record."""
+	parties = tuple(parties)
 	accounts = parties_of_iban(row, parties)
+	owners = _accounts_of_iban(row, parties)
+	named = periods(row.texts)
+	eligible = [
+		invoice
+		for invoice in invoices
+		if invoice.direction == row.direction
+		and invoice.currency == row.currency
+		and invoice.outstanding > 0
+		and (invoice.issued - row.date).days <= LATER_INVOICE_DAYS
+	]
+	others = _other_numbers(row, eligible, settings)
 	found = []
-	for invoice in invoices:
-		if invoice.direction != row.direction or invoice.currency != row.currency or invoice.outstanding <= 0:
-			continue
+	for invoice in eligible:
 		later = invoice.issued > row.date
-		if (invoice.issued - row.date).days > LATER_INVOICE_DAYS:
-			continue
 		reasons = []
 		number = invoice_number(invoice, settings)
-		if number is not None and contains(row.texts, number):
+		in_text = number is not None and contains(row.texts, number)
+		if in_text:
 			reasons.append(reason(INVOICE_NUMBER_IN_TEXT, number=number))
 		if invoice.outstanding == row.unallocated:
 			reasons.append(reason(AMOUNT_EQUALS_OUTSTANDING, amount=money.text(invoice.outstanding)))
@@ -330,10 +560,33 @@ def invoice_candidates(
 			reasons.append(reason(AMOUNT_EQUALS_DISCOUNTED, date=offer.until.isoformat()))
 		reasons += _party_reasons(invoice.party_type, invoice.party, accounts)
 		reasons += _name_reason(row, invoice.party_type, invoice.party, invoice.party_name, fits or {})
+		if (invoice.issued.year, invoice.issued.month) in named:
+			reasons.append(
+				reason(
+					PERIOD_IN_TEXT,
+					period=f"{invoice.issued.month:02d}/{invoice.issued.year}",
+					invoice=invoice.name,
+				)
+			)
 		if later:
 			reasons.append(reason(DATED_AFTER_PAYMENT, invoice=invoice.name, date=invoice.issued.isoformat()))
 		elif invoice.due_date is not None and row.date <= invoice.due_date:
 			reasons.append(reason(WITHIN_PAYMENT_TERMS, due_date=invoice.due_date.isoformat()))
+		other = others.get((invoice.party_type, invoice.party))
+		if not in_text and other is not None:
+			reasons.append(reason(OTHER_NUMBER_NAMED, number=other, own=number or "—"))
+		reasons += _against(
+			row,
+			invoice.party_type,
+			invoice.party,
+			invoice.party_name,
+			reasons,
+			owners,
+			fits or {},
+			fit_names or {},
+			banked,
+			settings.payment_service_ibans,
+		)
 		found.append(
 			Candidate(
 				kind=INVOICE,
@@ -621,14 +874,55 @@ def _qualifies(candidate: Candidate) -> bool:
 	return any(item.tier is not None and item.tier < _SUPPORTING for item in candidate.reasons)
 
 
+def _single_out_due(candidates: Sequence[Candidate]) -> list[Candidate]:
+	"""Among invoices of one party with the same evidence, the one that fell due last before the bank date, when
+	exactly one did: it gets a reason of its own, so the tie of a recurring bill is broken by its due date and
+	never silently by its age."""
+	groups: dict[tuple, list[int]] = {}
+	for position, candidate in enumerate(candidates):
+		groups.setdefault((candidate.later, candidate.contradicted, candidate.key), []).append(position)
+	found = list(candidates)
+	for positions in groups.values():
+		members = [candidates[at] for at in positions]
+		if len(members) < 2 or any(item.kind != INVOICE for item in members):
+			continue
+		if len({(item.party_type, item.party) for item in members}) != 1:
+			continue
+		due = [item.closeness for item in members if item.due_date is not None and item.closeness > 0]
+		if not due or due.count(min(due)) != 1:
+			continue
+		at = next(
+			at
+			for at in positions
+			if candidates[at].due_date is not None and candidates[at].closeness == min(due)
+		)
+		item = candidates[at]
+		found[at] = replace(
+			item,
+			reasons=(
+				*item.reasons,
+				reason(
+					DUE_CLOSEST,
+					party=f"{item.party_name} ({item.party})",
+					invoice=item.name,
+					due_date=item.due_date.isoformat(),
+				),
+			),
+		)
+	return found
+
+
 def rank(candidates: Iterable[Candidate]) -> tuple[Ranked, ...]:
 	"""The candidates with a reason in the fixed order: an invoice dated after the bank row after every document
-	that existed at the payment; then tier by tier; then the closest in time, the closest amount, and the document
-	type and name. Candidates with the same reasons share a rank and are not unique."""
+	that existed at the payment; then a candidate something points away from after every other; then tier by
+	tier; then the closest in time, the closest amount, and the document type and name. Candidates with the same
+	reasons share a rank and are not unique; nor is a candidate with a reason against it or with nothing but its
+	amount for it."""
 	qualified = sorted(
-		(candidate for candidate in candidates if _qualifies(candidate)),
+		_single_out_due([candidate for candidate in candidates if _qualifies(candidate)]),
 		key=lambda candidate: (
 			candidate.later,
+			candidate.contradicted,
 			tuple(not has for has in candidate.key),
 			candidate.closeness,
 			candidate.gap,
@@ -636,13 +930,37 @@ def rank(candidates: Iterable[Candidate]) -> tuple[Ranked, ...]:
 			candidate.name,
 		),
 	)
-	keys = [(candidate.later, candidate.key) for candidate in qualified]
+	keys = [(candidate.later, candidate.contradicted, candidate.key) for candidate in qualified]
 	shared = Counter(keys)
 	ranks = {key: position for position, key in enumerate(dict.fromkeys(keys), start=1)}
 	return tuple(
-		Ranked(candidate, ranks[key], shared[key] == 1)
+		Ranked(
+			candidate,
+			ranks[key],
+			shared[key] == 1 and not candidate.amount_only and not candidate.contradicted,
+		)
 		for candidate, key in zip(qualified, keys, strict=True)
 	)
+
+
+def number_notes(ranked: Iterable[Ranked]) -> tuple[Reason, ...]:
+	"""A note for each number the text names that no open invoice carries, with the party whose form of
+	numbers it has: the document is missing in the books, and capturing it is the next step."""
+	ranked = tuple(ranked)
+	carried = {
+		tokens(dict(item.params)["number"])
+		for entry in ranked
+		for item in entry.candidate.reasons
+		if item.code == INVOICE_NUMBER_IN_TEXT
+	}
+	found: dict[str, str] = {}
+	for entry in ranked:
+		for item in entry.candidate.reasons:
+			if item.code == OTHER_NUMBER_NAMED:
+				number = dict(item.params)["number"]
+				if tokens(number) not in carried:
+					found.setdefault(number, f"{entry.candidate.party_name} ({entry.candidate.party})")
+	return tuple(reason(NAMED_NUMBER_NOT_OPEN, number=number, party=party) for number, party in found.items())
 
 
 class InvoiceIndex:
@@ -694,12 +1012,14 @@ def candidates(
 	others: Iterable[Candidate] = (),
 	strong_only: bool = False,
 	names: NameIndex | None = None,
+	banked: frozenset = frozenset(),
 ) -> tuple[Ranked, ...]:
 	"""All candidates of a row ranked together: invoices, vouchers and the transfer candidates of transfers.py.
 	``names`` gives the name reasons; ``invoices`` may be an InvoiceIndex of them; with ``strong_only`` only the strong candidates come back, and
 	the index is not asked for the invoices only the party's IBAN would bring."""
 	parties = tuple(parties)
 	fits = names.fits(row) if names is not None else {}
+	fit_names = {key: names.parties[key].party_name for key in fits} if names is not None else {}
 	if isinstance(invoices, InvoiceIndex):
 		invoices = (
 			invoices.pool(row, ()) if strong_only else invoices.pool(row, parties_of_iban(row, parties), fits)
@@ -715,12 +1035,13 @@ def candidates(
 				settings=settings,
 				others=others,
 				names=names,
+				banked=banked,
 			)
 			if not item.weak
 		)
 	return rank(
 		(
-			*invoice_candidates(row, invoices, parties, settings, fits),
+			*invoice_candidates(row, invoices, parties, settings, fits, fit_names, banked),
 			*(_placed(candidate, row) for candidate in voucher_candidates(row, vouchers, parties, fits)),
 			*(_placed(candidate, row) for candidate in others),
 		)

@@ -16,7 +16,7 @@ const PROVIDER = "bankbote.reconciliation.provider_api.";
 export const PAGE_SIZE = 50;
 export const BULK_LIMIT = 100;
 // The account types the server refuses for a booking on a counter account (docs/reconciliation.md).
-export const COUNTER_ACCOUNT_EXCLUDED = ["Tax", "Receivable", "Payable", "Bank", "Cash", "Stock"];
+export const COUNTER_ACCOUNT_EXCLUDED = ["Receivable", "Payable", "Bank", "Cash", "Stock"];
 
 // The field of a counter account: the desk would list its filters with their English values, so it gets a
 // sentence of its own.
@@ -26,7 +26,7 @@ export function counter_account_df(company, extra = {}) {
 		options: "Account",
 		label: __("Counter account"),
 		filter_description: __(
-			"Accounts of {0} that take entries; no tax, receivable, payable, bank, cash or stock accounts.",
+			"Accounts of {0} that take entries; no receivable, payable, bank, cash or stock accounts, and tax accounts only when no tax template uses them, such as for a payment to the tax office.",
 			[company]
 		),
 		get_query: () => ({
@@ -601,6 +601,7 @@ const store = reactive({
 		try {
 			const detail = await read("row", { bank_transaction: name });
 			if (this.selected !== name) return;
+			if (this.follow_company(name, detail.company)) return;
 			this.detail = detail;
 			this.detail_state = "ready";
 			if (detail.row.state === "proposal" && this.provider.available) this.load_proposal(name);
@@ -609,6 +610,31 @@ const store = reactive({
 		} catch (error) {
 			if (this.selected === name) this.detail_state = "failed";
 		}
+	},
+
+	// A row opened by a link may be of another company than the one in the header: the page switches to that
+	// company (all its bank accounts) and opens the row there, so the list, the accounts the forms offer and the
+	// row are always of one company. A company the page does not offer is refused with a sentence.
+	follow_company(name, company) {
+		if (!company || company === this.company) return false;
+		this.selected = null;
+		this.detail = null;
+		this.detail_state = "idle";
+		if (!this.companies.some((offered) => offered.name === company)) {
+			frappe.msgprint(
+				__("Bank transaction {0} belongs to {1}, which the Reconciliation Workbench does not offer you.", [
+					name,
+					company,
+				])
+			);
+			return true;
+		}
+		this.company = company;
+		this.bank_account = "";
+		this.remember_filters();
+		this.requested = name;
+		this.reload();
+		return true;
 	},
 
 	reopen() {

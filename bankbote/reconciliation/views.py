@@ -379,6 +379,7 @@ class DetailView:
 	vouchers: list[VoucherView]
 	row_version: str
 	group: str | None
+	company: str
 
 
 @dataclass(frozen=True)
@@ -960,8 +961,10 @@ def detail_view(
 	documents: Mapping[tuple[str, str], Mapping[str, object]] | None = None,
 	data: Mapping[tuple[str, str], dict] | None = None,
 	lookups: icons.Lookups = icons.NO_LOOKUPS,
+	company: str = "",
 ) -> dict:
-	"""A row with its ranked candidates, the kinds of voucher that need no candidate, and its notes.
+	"""A row with its ranked candidates, the kinds of voucher that need no candidate, and its notes; ``company``
+	is the company of the row, so a page opened on it by a link can switch to it.
 	``row_version`` is the version of the row it was built from, which a posting must present again;
 	``vouchers`` are (doctype, name, allocated amount, created here) of the vouchers reconciled with the row;
 	``files`` the files of the documents by (doctype, name), newest first; ``documents`` the fields read of those
@@ -1003,6 +1006,7 @@ def detail_view(
 			],
 			row_version=row_version,
 			group=view.group,
+			company=company,
 		)
 	)
 

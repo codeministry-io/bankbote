@@ -87,7 +87,15 @@ KINDS = ("assign_voucher", "pay_invoices", "bank_entry", "bank_fee", "transfer_l
 ASSIGNABLE = (PAYMENT_ENTRY, JOURNAL_ENTRY)
 # Accounts a bank entry of the workbench never books to: a tax line belongs on an invoice, a party account needs
 # a party (a payment), a bank or cash account is a transfer, and stock is not touched by a bank row.
-NOT_A_COUNTER_ACCOUNT = frozenset({"Tax", "Receivable", "Payable", "Bank", "Cash", "Stock"})
+NOT_A_COUNTER_ACCOUNT = frozenset({"Receivable", "Payable", "Bank", "Cash", "Stock"})
+TAX = "Tax"
+# The tables whose rows name the tax accounts of the tax templates: a tax account in one of them takes the tax of
+# invoices, and the workbench books no tax on its own.
+TAX_TEMPLATE_ROWS = (
+	("Purchase Taxes and Charges", "Purchase Taxes and Charges Template", "account_head"),
+	("Sales Taxes and Charges", "Sales Taxes and Charges Template", "account_head"),
+	("Item Tax Template Detail", "Item Tax Template", "tax_type"),
+)
 
 NOT_SET_UP = (
 	"The Reconciliation Workbench is not set up for {0}. Ask an Accounts Manager to enable its Reconciliation "
@@ -117,10 +125,15 @@ COUNTER_ROW_NOT_FOUND = "Bank transaction {0} is not a bank transaction of {1} y
 ACCOUNT_NOT_FOUND = "The account {0} is not an account of {1} you may read. Choose another one."
 ACCOUNT_NOT_POSTABLE = "The account {0} is a group or disabled account. Choose an account that takes entries."
 ACCOUNT_NOT_A_COUNTER_ACCOUNT = (
-	"The account {0} is a {1} account. The workbench books no tax, party, bank, cash or stock lines: pay an "
+	"The account {0} is a {1} account. The workbench books no party, bank, cash or stock lines: pay an "
 	"invoice, book a transfer leg, or enter an expense with input tax as a paid purchase invoice."
 )
 ACCOUNT_IN_ANOTHER_CURRENCY = "The account {0} is kept in {1}. Choose an account in {2}."
+TAX_ACCOUNT_OF_A_TEMPLATE = (
+	"The account {0} is a tax account of the tax template {1}. The workbench books no tax of its own: enter the "
+	"expense or income with its tax as an invoice. A tax account no tax template uses, such as the account of a "
+	"payment to the tax office, can be booked here."
+)
 NOTHING_TO_POST = "This bank transaction has nothing left to reconcile."
 
 
@@ -179,6 +192,7 @@ class Site:
 	_by_amount: dict | None = None
 	_service_rows: list = field(default_factory=list)
 	names: ranking.NameIndex | None = None
+	banked: frozenset = frozenset()
 
 	def index(self) -> ranking.InvoiceIndex:
 		if self._index is None:
@@ -438,27 +452,31 @@ def _service_ibans(company: str, accounts: Sequence[OwnBankAccount], end: date) 
 
 
 def _parties(company: str, rows: Iterable[BankRow]) -> list[PartyBankAccount]:
+	"""Bank accounts of enabled customers and suppliers whose IBAN is exactly a counterparty IBAN of the rows."""
+	return _party_accounts(company, rows)[0]
+
+
+def _party_accounts(company: str, rows: Iterable[BankRow]) -> tuple[list[PartyBankAccount], frozenset]:
 	"""Bank accounts of enabled customers and suppliers whose IBAN is exactly a counterparty IBAN of the rows;
-	a bank account that names a company counts only for this one."""
+	a bank account that names a company counts only for this one. Besides, the parties that have a bank account
+	with an IBAN on record at all, from the same query: a row whose IBAN is none of theirs speaks against them."""
 	ibans = {normalise_iban(row.counterparty_iban) for row in rows if has_value(row.counterparty_iban)}
 	if not ibans:
-		return []
-	accounts = [
-		account
-		for account in frappe.get_list(
-			"Bank Account",
-			filters=[
-				["is_company_account", "=", 0],
-				["party_type", "in", ["Customer", "Supplier"]],
-				["iban", "is", "set"],
-				["disabled", "=", 0],
-			],
-			or_filters=[["company", "=", company], ["company", "is", "not set"]],
-			fields=["party_type", "party", "iban"],
-			limit_page_length=MAX_PARTY_ACCOUNTS,
-		)
-		if account.party and normalise_iban(account.iban) in ibans
-	]
+		return [], frozenset()
+	every = frappe.get_list(
+		"Bank Account",
+		filters=[
+			["is_company_account", "=", 0],
+			["party_type", "in", ["Customer", "Supplier"]],
+			["iban", "is", "set"],
+			["disabled", "=", 0],
+		],
+		or_filters=[["company", "=", company], ["company", "is", "not set"]],
+		fields=["party_type", "party", "iban"],
+		limit_page_length=MAX_PARTY_ACCOUNTS,
+	)
+	banked = frozenset((account.party_type, account.party) for account in every if account.party)
+	accounts = [account for account in every if account.party and normalise_iban(account.iban) in ibans]
 	names = {}
 	for party_type, title in (("Customer", "customer_name"), ("Supplier", "supplier_name")):
 		wanted = sorted({account.party for account in accounts if account.party_type == party_type})
@@ -481,7 +499,7 @@ def _parties(company: str, rows: Iterable[BankRow]) -> list[PartyBankAccount]:
 		)
 		for account in accounts
 		if account.party in names.get(account.party_type, {})
-	]
+	], banked
 
 
 INVOICE_QUERIES = {
@@ -953,7 +971,7 @@ def read_site(company: str, start: date, end: date, *, with_candidates: bool = T
 	site.capped = len(found) > MAX_ROWS
 	if not with_candidates:
 		return site
-	site.parties = _parties(company, site.rows)
+	site.parties, site.banked = _party_accounts(company, site.rows)
 	too_many = False
 	for doctype in (SALES_INVOICE, PURCHASE_INVOICE):
 		found_invoices, more = invoices(company, doctype)
@@ -1107,12 +1125,10 @@ def with_state(row: BankRow, found: States) -> BankRow:
 
 
 def _matches(row: BankRow, search: str) -> bool:
-	"""Text, party or amount: an amount matches the row's amount exactly, a text any of its texts or parties."""
-	try:
-		if money.to_decimal(search.replace(",", ".")) == row.amount:
-			return True
-	except money.AmountError:
-		pass
+	"""Text, party or amount: an amount matches the row's amount exactly, however it is written (with a sign, the
+	currency, a decimal comma or point, thousands separators), a text any of its texts or parties."""
+	if row.amount in money.searched_amounts(search):
+		return True
 	wanted = search.casefold()
 	return any(
 		has_value(text) and wanted in text.casefold()
@@ -1134,8 +1150,13 @@ def _assess(
 		others=findings.candidates,
 		strong_only=strong_only,
 		names=site.names,
+		banked=site.banked,
 	)
-	return ranked, (*ranking.notes(row, site.parties, site.names), *findings.notes)
+	return ranked, (
+		*ranking.notes(row, site.parties, site.names),
+		*ranking.number_notes(ranked),
+		*findings.notes,
+	)
 
 
 def list_rows(
@@ -1255,6 +1276,7 @@ def detail_of(values: dict, proposals: Proposals = NO_PROPOSALS) -> dict:
 		documents=printed_documents(documents, found_files),
 		data=document_sources.read(documents, found_files),
 		lookups=lookups,
+		company=values.company,
 	)
 	return detail | {"notes": [*site.notes, *detail["notes"]]}
 
@@ -1643,6 +1665,10 @@ def _counter_account(company: str, currency: str, name: str, account: OwnBankAcc
 	(values,) = found
 	if values.is_group or values.disabled:
 		raise refuse("account_not_postable", ACCOUNT_NOT_POSTABLE, name)
+	if values.account_type == TAX:
+		template = tax_template_of(company, name)
+		if template:
+			raise refuse("tax_account_of_a_template", TAX_ACCOUNT_OF_A_TEMPLATE, name, template)
 	if values.account_type in NOT_A_COUNTER_ACCOUNT or name == account.gl_account:
 		raise refuse(
 			"account_not_a_counter_account",
@@ -1659,6 +1685,26 @@ def _counter_account(company: str, currency: str, name: str, account: OwnBankAcc
 			currency,
 		)
 	return name
+
+
+def tax_template_of(company: str, account: str) -> str | None:
+	"""The first tax template of the company that names the account in one of its rows, or None. It reads without
+	the person's permissions, like the reservations and holds: a template hidden from the person would otherwise
+	let a tax line of invoices be booked from the bank."""
+	for child, parent, column in TAX_TEMPLATE_ROWS:
+		row = frappe.qb.DocType(child)
+		template = frappe.qb.DocType(parent)
+		found = (
+			frappe.qb.from_(row)
+			.join(template)
+			.on(template.name == row.parent)
+			.select(template.name)
+			.where((row.parenttype == parent) & (row[column] == account) & (template.company == company))
+			.limit(1)
+		).run(pluck=True)
+		if found:
+			return found[0]
+	return None
 
 
 def preview(values: dict, kind: str, choice: object, proposals: Proposals = NO_PROPOSALS) -> dict:
