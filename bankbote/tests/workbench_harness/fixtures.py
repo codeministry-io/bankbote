@@ -8,6 +8,7 @@ a document waiting to be captured, and the files the document pane shows.
 writes ``fixtures.json`` and the folder ``files`` there. Every name, bank, account number and amount is
 invented; the IBANs carry a valid check digit and the bank code 12345678."""
 
+import dataclasses
 import json
 import struct
 import sys
@@ -16,14 +17,31 @@ from datetime import date, timedelta
 from decimal import Decimal
 from pathlib import Path
 
-from bankbote.reconciliation import allocation, brands, capture, header, icons, ranking, transfers, views
+from bankbote.reconciliation import (
+	brands,
+	capture,
+	discount,
+	header,
+	icons,
+	party_names,
+	ranking,
+	transfers,
+	views,
+)
 from bankbote.reconciliation import document_data as dd
 from bankbote.reconciliation.facts import (
+	GRANTED,
 	BankRow,
+	DiscountAccount,
+	InvoiceDetails,
+	InvoiceItem,
+	InvoiceTax,
+	ItemTax,
 	OpenInvoice,
 	OwnBankAccount,
 	PartyBankAccount,
 	PartyNames,
+	PaymentTerm,
 	Settings,
 	group_iban,
 )
@@ -55,10 +73,17 @@ SERVICE = OwnBankAccount(
 )
 ACCOUNTS = (GIRO, SAVINGS, SERVICE)
 SERVICE_IBAN = iban(5)
+OUTPUT_19 = "1776 - Umsatzsteuer 19 % - EX"
+REVENUE_19 = "8400 - Erlöse 19 % USt - EX"
 SETTINGS = Settings(
 	transit_account="1360 - Transit - EX",
 	fee_account="4970 - Fees - EX",
 	payment_service_ibans=frozenset({SERVICE_IBAN}),
+	discount_accounts=(
+		DiscountAccount(
+			GRANTED, tax_account=OUTPUT_19, discount_account="8736 - Gewährte Skonti 19 % USt - EX"
+		),
+	),
 )
 
 # The parties: (party type, party, name, account number of its IBAN or None).
@@ -72,6 +97,7 @@ PARTY_LIST = (
 	("Customer", "10006", "Jonas Musterberg", None),
 	("Customer", "10007", "Lena Probe", None),
 	("Customer", "10008", "Lena Probe", None),
+	("Customer", "10009", "Beispielhof Gastronomie GmbH", 106),
 	("Supplier", "70001", "Beispiel Energie AG", 201),
 	("Supplier", "70002", "Musterdruck Papier- und Bürobedarf e. K.", 202),
 	("Supplier", "70003", "Probe Logistik Spedition GmbH", 203),
@@ -128,6 +154,26 @@ def sales(name: str, party: str, outstanding: str, posted: date, days: int = 14)
 	)
 
 
+def with_discount(invoice: OpenInvoice, percent: str, until: date) -> OpenInvoice:
+	"""A Sales Invoice at 19 % whose one payment term allows an early payment discount until ``until``."""
+	net = (invoice.outstanding / Decimal("1.19")).quantize(Decimal("0.01"))
+	details = InvoiceDetails(
+		grand_total=invoice.outstanding,
+		company_currency="EUR",
+		terms=(PaymentTerm(outstanding=invoice.outstanding, discount=Decimal(percent), discount_date=until),),
+		taxes=(InvoiceTax(OUTPUT_19, Decimal("19")),),
+		items=(
+			InvoiceItem(
+				REVENUE_19,
+				REVENUE_19.split(" ", 1)[0],
+				net,
+				(ItemTax(0, Decimal("19"), invoice.outstanding - net),),
+			),
+		),
+	)
+	return dataclasses.replace(invoice, details=details)
+
+
 def purchase(
 	name: str, party: str, bill_no: str, outstanding: str, posted: date, days: int = 14
 ) -> OpenInvoice:
@@ -176,6 +222,8 @@ INVOICES = (
 	sales("RE-2027-0023", "10005", "6545.00", january(10), 30),
 	sales("RE-2027-0024", "10006", "120.00", january(12)),
 	sales("RE-2027-0025", "10007", "80.00", january(13)),
+	# 2 % early payment discount until 14 January; the customer pays less the discount on 27 January.
+	with_discount(sales("RE-2027-0026", "10009", "1547.00", january(4), 30), "2", january(14)),
 	purchase("ACC-PINV-2027-00011", "70002", "4711", "595.00", january(5)),
 	purchase("ACC-PINV-2027-00012", "70002", "4712", "357.00", january(6)),
 	purchase("ACC-PINV-2027-00031", "70001", "EN-88-2027-01", "1428.00", january(3), 21),
@@ -412,7 +460,17 @@ ROWS = (
 	row(38, 27, "-1500.00", "Übertrag an PayPal", "PayPal", 5),
 	row(39, 27, "59.50", "RE-2027-0015 Ersatzteil", LONG_NAME, 102),
 	row(40, 28, "-88.00", "Fachbuch Bestellung 77120", "Beispielbuch Versand", 314),
-	row(42, 29, "-141.55", "Rechnung 2027-0815 Kundennr. 30417", "Kontorhaus Probe Bürobedarf GmbH", 206),
+	row(
+		42,
+		29,
+		"-141.55",
+		"Rechnung 2027-0815 Kundennr. 30417",
+		"Kontorhaus Probe Bürobedarf GmbH",
+		206,
+		party_type="Supplier",
+		party="70002",
+	),
+	row(43, 27, "1516.06", "RE-2027-0026 abzgl. 2 % Skonto", "Beispielhof Gastronomie GmbH", 106),
 	BankRow(
 		name="ACC-BTN-2027-00041",
 		bank_account=GIRO.name,
@@ -431,6 +489,13 @@ PENDING_FILLED = "ACC-BTN-2027-00018"
 # A third, on a chart that keeps its rates in Item Tax Templates, completed with a rate on each line: two rates in
 # one invoice, as the screenshots of the README show it.
 PENDING_RATES = "ACC-BTN-2027-00042"
+# ERPNext's own matching wrote the stationer on the row of the third document, by the word the two names share;
+# the row's IBAN is on record for the office supplier, the stronger evidence.
+SUGGESTED_SUPPLIER = "70002"
+CAPTURED_SUPPLIER = "70006"
+# A customer pays an invoice less its early payment discount after the discount's last day.
+LATE_DISCOUNT = "ACC-BTN-2027-00043"
+LATE_DISCOUNT_INVOICE = "RE-2027-0026"
 
 FILES = {
 	("Purchase Invoice", "ACC-PINV-2027-00011"): (
@@ -594,9 +659,16 @@ def _previews(bank_row: BankRow, detail: dict) -> dict:
 	previews = {}
 	for candidate in detail["candidates"]:
 		if candidate["kind"] == "invoice":
-			allocated = allocation.allocate(bank_row, [by_name[candidate["name"]]])
+			settlement = discount.settle(bank_row, [by_name[candidate["name"]]], SETTINGS)
 			previews[f"pay_invoices:{candidate['name']}"] = views.shown(
-				views.payment_preview(bank_row, allocated, account), list(CHECKS)
+				views.payment_preview(
+					bank_row,
+					settlement.allocation,
+					account,
+					discounts=settlement.discounts,
+					refusals=settlement.refusals,
+				),
+				list(CHECKS),
 			)
 	for kind, counter in (("bank_fee", SETTINGS.fee_account), ("transfer_leg", SETTINGS.transit_account)):
 		if any(entry["code"] == kind and entry["available"] for entry in detail["kinds"]):
@@ -761,13 +833,22 @@ RATES_LINES = (
 
 def _rates_capture(bank_row: BankRow) -> dict:
 	"""A waiting document on a chart with Item Tax Templates whose form is complete: a line per position of the
-	receipt, each with its rate."""
+	receipt, each with its rate. The supplier is the owner of the row's IBAN, not the party ERPNext suggested."""
 	document = _document("f-0103", "rechnung-2027-0815.pdf")
+	owners = [
+		account.party
+		for account in PARTIES
+		if account.party_type == "Supplier" and account.iban == bank_row.counterparty_iban
+	]
 	form = capture.prefill(
 		row={"amount": bank_row.unallocated},
 		document=document,
 		company_currency="EUR",
-		suppliers={"named": bank_row.counterparty_name},
+		suppliers={
+			"iban_owners": owners,
+			"party": bank_row.party,
+			"titles": {supplier: PARTY_NAMES[supplier] for supplier in (*owners, bank_row.party)},
+		},
 		last_invoice={
 			"expense_account": FILLED_ACCOUNT,
 			"cost_center": "Hauptkostenstelle - EX",
@@ -813,7 +894,8 @@ def _rates_preview(bank_row: BankRow) -> dict:
 		"invoices": [
 			{
 				"id": "0",
-				"supplier": bank_row.counterparty_name,
+				"supplier": CAPTURED_SUPPLIER,
+				"supplier_label": party_names.label(CAPTURED_SUPPLIER, PARTY_NAMES[CAPTURED_SUPPLIER]),
 				"bill_no": "2027-0815",
 				"posting_date": january(26).isoformat(),
 				"due_date": january(26).isoformat(),
@@ -835,7 +917,7 @@ def _rates_preview(bank_row: BankRow) -> dict:
 			"lines": [
 				{
 					"account": "1600 - Verbindlichkeiten - EX",
-					"party": bank_row.counterparty_name,
+					"party": CAPTURED_SUPPLIER,
 					"debit": str(total),
 					"credit": "0",
 				},
@@ -1130,11 +1212,24 @@ def sales_print_pdf(invoice: OpenInvoice) -> bytes:
 		(380, 520, 11, f"Netto              {euro(net)}"),
 		(380, 506, 11, f"Umsatzsteuer 19 %  {euro(invoice.outstanding - net)}"),
 		(380, 484, 13, f"Rechnungsbetrag  {euro(invoice.outstanding)} EUR"),
-		(60, 440, 10, f"Zahlbar bis {invoice.due_date:%d.%m.%Y} ohne Abzug."),
+		(60, 440, 10, _payment_terms(invoice)),
 		(60, 424, 10, f"IBAN {iban(1)}   Beispielbank"),
 		FOOT,
 	]
 	return _pdf(lines)
+
+
+def _payment_terms(invoice: OpenInvoice) -> str:
+	"""The line of the print that says until when to pay, with the early payment discount where there is one."""
+	terms = invoice.details.terms if invoice.details else ()
+	offered = [term for term in terms if term.discount and term.discount_date]
+	if not offered:
+		return f"Zahlbar bis {invoice.due_date:%d.%m.%Y} ohne Abzug."
+	(term,) = offered
+	return (
+		f"Zahlbar bis {term.discount_date:%d.%m.%Y} mit {term.discount:f} % Skonto, "
+		f"bis {invoice.due_date:%d.%m.%Y} ohne Abzug."
+	)
 
 
 def _chunk(kind: bytes, content: bytes) -> bytes:

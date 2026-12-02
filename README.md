@@ -222,18 +222,22 @@ The pictures come from the [harness of the workbench](bankbote/tests/workbench_h
   </tr>
   <tr>
     <td align="center" valign="top">
-      <a href="docs/bilder/abgleich-beleg-erfassen.png"><img src="docs/bilder/abgleich-beleg-erfassen.png" width="400" alt="Capturing a purchase invoice from a waiting document: supplier, invoice number and date, three lines with description, gross amount, expense account and tax rate 7 % or 19 %, below them the purchase invoice that would be booked; beside it the PDF of the receipt"></a><br>
-      A waiting document becomes a purchase invoice beside its PDF: a line per position, each with its tax rate, and what would be booked.
+      <a href="docs/bilder/abgleich-skonto-nach-frist.png"><img src="docs/bilder/abgleich-skonto-nach-frist.png" width="400" alt="An incoming payment of 1,516.06 EUR for an invoice of 1,547.00 EUR less its 2 % early payment discount, paid after the discount's last day; the invoice chosen as the one candidate, the preview books a partial payment with 30.94 EUR left open, says that the discount period ended on 14.01.2027 and offers a button to take the discount when the other party accepts it; beside it the print of the invoice"></a><br>
+      A discount after its period: the payment is booked as a partial payment, and the discount is taken only when the person confirms that the other party accepts it.
+    </td>
+    <td align="center" valign="top">
+      <a href="docs/bilder/abgleich-ohne-kandidat.png"><img src="docs/bilder/abgleich-ohne-kandidat.png" width="400" alt="The group of bank transactions without a candidate, each with the brand or category icon of its counterparty; an account fee of the bank, booked as a bank fee with one key, with the journal entry it would post and the checks it passed"></a><br>
+      Without a candidate: the counterparties by their icons, and a bank fee booked with one key after its preview.
+    </td>
+  </tr>
+  <tr>
+    <td align="center" valign="top">
+      <a href="docs/bilder/abgleich-beleg-erfassen.png"><img src="docs/bilder/abgleich-beleg-erfassen.png" width="400" alt="Capturing a purchase invoice from a waiting document: the supplier found by the IBAN on record, with the note that ERPNext had suggested another supplier and the stronger evidence is pre-filled; invoice number, invoice and posting date, three lines with description, gross amount, expense account and tax rate 7 % or 19 %; beside it the PDF of the receipt"></a><br>
+      A waiting document becomes a purchase invoice beside its PDF: the supplier by the stronger evidence, a line per position, each with its tax rate.
     </td>
     <td align="center" valign="top">
       <a href="docs/bilder/abgleich-e-rechnung.png"><img src="docs/bilder/abgleich-e-rechnung.png" width="400" alt="The data of an e-invoice in the large view: seller and buyer with VAT ids, three lines with quantity, unit price, rate and net amount, the VAT breakdown at 19 % and 7 %, the totals, payment terms and the account to pay to; on the left the bank transaction and the candidate in view"></a><br>
       The data of an attached e-invoice, large: parties, lines, the VAT breakdown per rate and the totals, beside the bank transaction.
-    </td>
-  </tr>
-  <tr>
-    <td align="center" valign="top" colspan="2">
-      <a href="docs/bilder/abgleich-ohne-kandidat.png"><img src="docs/bilder/abgleich-ohne-kandidat.png" width="400" alt="The group of bank transactions without a candidate, each with the brand or category icon of its counterparty; an account fee of the bank, booked as a bank fee with one key, with the journal entry it would post and the checks it passed"></a><br>
-      Without a candidate: the counterparties by their icons, and a bank fee booked with one key after its preview.
     </td>
   </tr>
 </table>
