@@ -498,6 +498,31 @@ class UndoTest(CaptureCase):
 		self.assertEqual(frappe.db.get_value("Purchase Invoice", answer["invoices"][0], "docstatus"), 2)
 		self.assertEqual(frappe.db.get_value("File", file, "attached_to_name"), answer["invoices"][0])
 
+	def test_after_an_undo_that_cancels_the_invoice_the_same_document_is_dropped_and_captured_again(self):
+		row, file, answer = self.booked()
+		cancelled = answer["invoices"][0]
+		done = self.as_user(
+			s.ACCOUNTANT,
+			api.undo,
+			row,
+			"Payment Entry",
+			answer["voucher"]["name"],
+			"cancel",
+			"Wrong account",
+			cancel_invoices=1,
+		)
+		self.assertTrue(done["ok"], done)
+		again = self.add_file(row, "invoice.xml", xml_on())
+		dropped = self.as_user(s.ACCOUNTANT, api.drop_file, row, json.dumps([again]))
+		self.assertEqual((dropped["refused"], len(dropped["documents"])), ([], 1))
+		documents = [self.complete(dropped["documents"][0])]
+		preview = self.preview(row, documents)
+		self.assertTrue(preview["ok"], preview)
+		booked = self.capture(row, documents, preview)
+		self.assertTrue(booked["ok"], booked)
+		self.assertEqual(frappe.db.get_value("File", again, "attached_to_name"), booked["invoices"][0])
+		self.assertEqual(frappe.db.get_value("File", file, "attached_to_name"), cancelled)
+
 	def test_without_the_request_the_invoice_stays(self):
 		row, _file, answer = self.booked()
 		entry = answer["voucher"]["name"]
