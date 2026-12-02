@@ -16,6 +16,7 @@ from bankbote.reconciliation import money
 from bankbote.reconciliation.facts import (
 	BANK_TRANSACTION,
 	DIRECTIONS,
+	IN,
 	BankRow,
 	OwnBankAccount,
 	Settings,
@@ -237,8 +238,19 @@ def _closes(first: Leg, second: Leg, window: int) -> bool:
 def open_legs(legs: Iterable[Leg], window: int) -> tuple[Leg, ...]:
 	"""The legs no other leg takes out of the transit account again. Two legs close each other when they are of
 	different bank accounts, in opposite directions, of the same amount and currency and at most ``window`` days
-	apart; the pairs nearest in time are taken first, and each leg closes at most one other."""
-	legs = sorted(legs, key=lambda leg: (leg.date, leg.voucher, leg.bank_transaction))
+	apart; the pairs nearest in time are taken first, and each leg closes at most one other. The lines of one voucher
+	that take each other out are no legs."""
+	legs = list(legs)
+	net: dict[tuple[str, str], Decimal] = {}
+	for leg in legs:
+		key = (leg.voucher, leg.currency)
+		net[key] = net.get(key, Decimal(0)) + (leg.amount if leg.direction == IN else -leg.amount)
+	# A voucher whose lines on the account take each other out is no leg: a cancelled voucher under ERPNext's
+	# immutable ledger keeps its line and adds the reversal, both uncancelled.
+	legs = sorted(
+		(leg for leg in legs if net[(leg.voucher, leg.currency)] != 0),
+		key=lambda leg: (leg.date, leg.voucher, leg.bank_transaction),
+	)
 	pairs = sorted(
 		(
 			(abs((first.date - second.date).days), index, other)

@@ -51,3 +51,29 @@ class TextTest(TestCase):
 
 	def test_writes_large_amounts_without_an_exponent(self):
 		self.assertEqual(money.text(1e30), "1000000000000000000000000000000.00")
+
+
+class SearchedAmountsTest(TestCase):
+	def test_an_amount_as_a_person_types_it_or_copies_it_from_the_list(self):
+		for text, amounts in (
+			("1234,56", {"1234.56"}),
+			("1234.56", {"1234.56"}),
+			("1.234,56", {"1234.56"}),
+			("1,234.56", {"1234.56"}),
+			("1.234.567,89", {"1234567.89"}),
+			("\u2212 12,34 €", {"12.34"}),
+			("-12.34", {"12.34"}),
+			("+ 12,34 EUR", {"12.34"}),
+			("12,34 eur", {"12.34"}),
+			("49", {"49"}),
+			("1.234", {"1.234", "1234"}),
+			("1,234", {"1.234", "1234"}),
+			("1.2345", {"1.2345"}),
+		):
+			with self.subTest(text=text):
+				self.assertEqual(money.searched_amounts(text), frozenset(Decimal(item) for item in amounts))
+
+	def test_a_text_is_no_amount(self):
+		for text in ("", "  ", "€", "amazon", "12,34,56", "1.2.3", "12 34", "1e5", "-", "1,234,5"):
+			with self.subTest(text=text):
+				self.assertEqual(money.searched_amounts(text), frozenset())

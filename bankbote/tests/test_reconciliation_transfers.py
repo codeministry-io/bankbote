@@ -275,6 +275,14 @@ class OpenLegsTest(TestCase):
 		legs = [leg("A", "Giro", 14, "in"), leg("B", "Savings", 16, "out")]
 		self.assertEqual(transfers.open_legs(legs, 5), ())
 
+	def test_a_voucher_whose_lines_take_each_other_out_is_no_leg(self):
+		# A cancelled voucher under the immutable ledger: its line and the reversal, weeks apart, both counted.
+		original = leg("A", "", 14, "in")
+		reversal = transfers.Leg("ACC-JV-A", "", "", date(2027, 2, 28), "out", 500.0, "EUR")
+		partly = transfers.Leg("ACC-JV-A", "", "", date(2027, 2, 28), "out", 200.0, "EUR")
+		self.assertEqual(transfers.open_legs([original, reversal], 5), ())
+		self.assertEqual(transfers.open_legs([original, partly], 5), (original, partly))
+
 	def test_a_leg_alone_is_open(self):
 		self.assertEqual(transfers.open_legs([leg("A", "Giro", 14, "in")], 5), (leg("A", "Giro", 14, "in"),))
 

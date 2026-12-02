@@ -82,7 +82,7 @@ class ReasonTest(TestCase):
 				names = {name for _, name, _, _ in string.Formatter().parse(template) if name}
 				self.assertTrue(all(name.isidentifier() for name in names))
 		self.assertLessEqual(set(ranking.TIERS), set(ranking.TEMPLATES))
-		self.assertEqual(set(ranking.TIERS.values()), {1, 2, 3, 4, 5, 6, 7})
+		self.assertEqual(set(ranking.TIERS.values()), {1, 2, 3, 4, 5, 6, 7, 8})
 		self.assertEqual(ranking.TEXTS, tuple(ranking.TEMPLATES.values()))
 
 
@@ -109,7 +109,7 @@ class InvoiceCandidatesTest(TestCase):
 			(candidate.kind, candidate.doctype, candidate.name, candidate.amount, candidate.party),
 			("invoice", "Sales Invoice", "RE-2027-0003", Decimal(1190), "10001"),
 		)
-		self.assertEqual(candidate.key, (False, True, True, True, False, False, True))
+		self.assertEqual(candidate.key, (False, True, True, True, False, False, False, True))
 
 	def test_compares_the_unallocated_amount_of_a_partly_reconciled_row(self):
 		row = data.row(unallocated=595.0, description="")
@@ -229,7 +229,8 @@ class RankTest(TestCase):
 		ranked = ranking.rank(candidates)
 		self.assertEqual([item.candidate.name for item in ranked], ["A", "B", "F", "C", "E", "D"])
 		self.assertEqual([item.rank for item in ranked], [1, 2, 3, 4, 5, 6])
-		self.assertTrue(all(item.unique for item in ranked))
+		# The amount alone is a possible candidate, never a unique one.
+		self.assertEqual([item.unique for item in ranked], [True, True, True, False, True, True])
 
 	def test_equal_reasons_are_an_equal_rank_and_not_unique_ordered_by_closeness(self):
 		candidates = [
@@ -288,7 +289,7 @@ class DiscountReasonTest(TestCase):
 				"The amount equals the outstanding amount less the early payment discount until {date}.",
 			),
 		)
-		self.assertEqual(candidate.key, (False, True, True, True, False, False, True))
+		self.assertEqual(candidate.key, (False, True, True, True, False, False, False, True))
 
 	def test_ranks_like_the_exact_amount(self):
 		full = data.sales_invoice(name="RE-2027-0009", outstanding=1166.20)
@@ -650,9 +651,15 @@ class NameReasonTest(TestCase):
 		)
 		self.assertEqual(
 			[(item.candidate.name, item.rank, item.unique) for item in ranked],
-			[("RE-2027-0003", 1, True), ("RE-2027-0009", 2, True)],
+			[("RE-2027-0003", 1, True), ("RE-2027-0009", 2, False)],
 		)
 		self.assertEqual(codes(ranked[0].candidate)[:2], ["amount_equals_outstanding", "name_matches"])
+		# The name fits another party: the amount alone of this one is no longer evidence of it.
+		self.assertEqual(
+			codes(ranked[1].candidate),
+			["amount_equals_outstanding", "within_payment_terms", "name_of_other_party"],
+		)
+		self.assertTrue(ranked[1].weak)
 
 	def test_a_name_of_several_parties_is_no_evidence_but_a_note(self):
 		index = names(CUSTOMER, ("Supplier", "70009", "Example Customer"))

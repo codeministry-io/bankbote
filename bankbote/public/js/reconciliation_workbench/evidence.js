@@ -39,8 +39,8 @@ const MARKS = [
 	{
 		code: "date",
 		short: () => __("Term"),
-		label: () => __("The bank date is within the payment terms or the transfer window"),
-		reasons: ["within_payment_terms", "within_transfer_window"],
+		label: () => __("The bank date is within the payment terms or the transfer window, or the text names the month"),
+		reasons: ["within_payment_terms", "within_transfer_window", "period_in_text", "due_closest"],
 	},
 	{
 		code: "name",

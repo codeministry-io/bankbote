@@ -258,6 +258,22 @@ class SelectionAndDatesTest(TestCase):
 		self.assertIn("list.selected", store)
 		self.assertIn("selected", declared("VIEW_KEYS")["list"])
 
+	def test_a_row_opened_by_a_link_brings_the_page_to_its_company(self):
+		store = (BUNDLE / "store.js").read_text(encoding="utf-8")
+		self.assertIn("this.follow_company(name, detail.company)", store)
+		follow = store[store.index("follow_company(name, company) {") :]
+		follow = follow[: follow.index("\n\t},")]
+		for line in (
+			"this.company = company;",
+			'this.bank_account = "";',
+			"this.requested = name;",
+			"this.reload();",
+		):
+			with self.subTest(line=line):
+				self.assertIn(line, follow)
+		self.assertIn("frappe.msgprint(", follow)
+		self.assertIn("company", declared("VIEW_KEYS")["detail"])
+
 	def test_the_proposal_chip_and_the_group_come_from_the_row(self):
 		for key in ("group", "has_proposal"):
 			with self.subTest(key=key):

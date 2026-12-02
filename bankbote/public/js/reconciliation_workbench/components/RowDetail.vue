@@ -34,7 +34,8 @@
 					/>
 					<button
 						type="button"
-						class="btn btn-default btn-xs"
+						class="btn btn-xs"
+						:class="document_missing ? 'btn-primary' : 'btn-default'"
 						:disabled="pending || store.capture_state === 'uploading'"
 						@click="picker.click()"
 					>
@@ -61,7 +62,7 @@
 			<!-- While a document is captured, its form takes the place of the candidates and the kinds below. -->
 			<template v-if="!store.capture_open">
 				<div v-if="other_notes.length" class="bankbote-notes" role="note">
-					<p v-for="sentence in other_notes" :key="sentence.code">{{ sentence_text(sentence) }}</p>
+					<p v-for="(sentence, index) in other_notes" :key="`${sentence.code}-${index}`">{{ sentence_text(sentence) }}</p>
 				</div>
 
 				<ProposalView v-if="!pending && detail.row.state === 'proposal' && store.provider.available" />
@@ -329,6 +330,12 @@ function notes_of(detail) {
 const notes = computed(() => notes_of(in_view.value.detail));
 const why_nothing = computed(() => notes.value.filter((sentence) => NOTHING_FOUND_NOTES.includes(sentence.code)));
 const other_notes = computed(() => notes.value.filter((sentence) => !NOTHING_FOUND_NOTES.includes(sentence.code)));
+// Money out whose text names a document no open invoice carries: capturing that document is the first thing to do.
+const document_missing = computed(
+	() =>
+		in_view.value.detail?.row.direction === "out" &&
+		notes.value.some((sentence) => sentence.code === "named_number_not_open")
+);
 
 function dates_text(candidate) {
 	return candidate_dates(candidate);
