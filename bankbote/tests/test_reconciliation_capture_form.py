@@ -152,6 +152,56 @@ class EditTest(TestCase):
 
 
 @skipUnless(NODE, "Node is not installed")
+class SupplierNameTest(TestCase):
+	"""Under the supplier field the form names the supplier: by the label the server sent with the form, or, for a
+	supplier the person chose, by the label the server reads for them; nothing where the label is the id alone."""
+
+	def named(self, **changes) -> dict:
+		return form(supplier_label="Muster Supplier GmbH (70006)", **changes) | {
+			"fields": {**form()["fields"], "supplier": value("70006", "bank_account")}
+		}
+
+	def test_the_label_the_server_sent_is_shown_while_the_supplier_is_the_one_it_names(self):
+		result = run(
+			"form_rules.js",
+			"[supplier_name_text('70006', 'Muster Supplier GmbH (70006)'), supplier_name_text('70006', '70006'), "
+			"supplier_name_text('70006', ''), supplier_name_text('', ''), supplier_name_text('70006', undefined)]",
+		)
+		self.assertEqual(result, ["Muster Supplier GmbH (70006)", "", "", "", ""])
+
+	def test_another_supplier_drops_the_label_and_the_same_one_or_another_field_keeps_it(self):
+		result = run(
+			"form_rules.js",
+			f"(() => {{ const f = {js(self.named())}; edit_field(f, 'supplier', '70006'); edit_field(f, 'bill_no', 'R-2'); "
+			"const kept = f.supplier_label; edit_field(f, 'supplier', '70007'); const other = f.supplier_label; "
+			"edit_field(f, 'supplier', ''); return [kept, other, f.supplier_label]; })()",
+		)
+		self.assertEqual(result, ["Muster Supplier GmbH (70006)", "", ""])
+
+	def test_the_name_is_read_only_for_a_supplier_without_a_label(self):
+		result = run(
+			"form_rules.js",
+			f"(() => {{ const f = {js(self.named())}; const known = wants_supplier_name(f); "
+			"edit_field(f, 'supplier', '70007'); const chosen = wants_supplier_name(f); "
+			"edit_field(f, 'supplier', ''); return [known, chosen, wants_supplier_name(f)]; })()",
+		)
+		self.assertEqual(result, [False, True, False])
+
+	def test_a_label_read_is_taken_only_while_its_supplier_is_still_in_the_field(self):
+		result = run(
+			"form_rules.js",
+			f"(() => {{ const f = {js(self.named())}; edit_field(f, 'supplier', '70007'); "
+			"take_supplier_name(f, '70008', 'Other (70008)'); const late = f.supplier_label; "
+			"take_supplier_name(f, '70007', 'Muster Paper (70007)'); return [late, f.supplier_label, wants_supplier_name(f)]; })()",
+		)
+		self.assertEqual(result, ["", "Muster Paper (70007)", False])
+
+	def test_the_label_is_not_sent_to_the_server(self):
+		result = run("form_rules.js", f"payload({js(self.named())})")
+		self.assertNotIn("supplier_label", result)
+
+
+@skipUnless(NODE, "Node is not installed")
 class CompletenessTest(TestCase):
 	def missing(self, changed) -> list:
 		return run("form_rules.js", f"(() => {{ const f = {js(changed)}; return missing(f); }})()")

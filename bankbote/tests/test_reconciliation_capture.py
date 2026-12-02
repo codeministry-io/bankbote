@@ -322,6 +322,32 @@ class SupplierByEvidenceTest(TestCase):
 		)
 
 
+class SupplierLabelTest(TestCase):
+	"""The form carries the label of the supplier it is pre-filled with, so the page can name the supplier under
+	its field wherever the site shows link fields by their id."""
+
+	def test_the_supplier_chosen_is_labelled_by_its_name_with_its_id_behind_it(self):
+		titles = {"70006": "Muster Office Supply", "70002": "Muster Stationer"}
+		self.assertEqual(
+			form(suppliers={"iban_owners": ["70006"], "party": "70002", "titles": titles})["supplier_label"],
+			"Muster Office Supply (70006)",
+		)
+		self.assertEqual(
+			form(suppliers={"party": "70002", "titles": titles})["supplier_label"], "Muster Stationer (70002)"
+		)
+		self.assertEqual(
+			form(suppliers={"e_invoice": "70006", "titles": titles})["supplier_label"],
+			"Muster Office Supply (70006)",
+		)
+
+	def test_a_supplier_without_a_known_name_is_labelled_by_its_id_and_no_supplier_by_nothing(self):
+		self.assertEqual(form(suppliers={"named": "Muster Supplier"})["supplier_label"], "Muster Supplier")
+		self.assertEqual(
+			form(suppliers={"named": "70009", "titles": {"70009": "70009"}})["supplier_label"], "70009"
+		)
+		self.assertEqual(form()["supplier_label"], "")
+
+
 class PickTemplateTest(TestCase):
 	def test_the_last_template_for_a_row_without_a_rate(self):
 		self.assertEqual(capture.pick_template(None, LAST, TEMPLATES), ("VAT 19", "last_invoice"))

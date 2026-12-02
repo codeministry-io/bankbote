@@ -168,6 +168,15 @@ class FixturesTest(Answers):
 			],
 		)
 
+	def test_the_completed_form_names_its_supplier_and_each_supplier_can_be_named(self):
+		"""The form under its supplier field, and a supplier the person chooses in the harness, read as the server
+		names them."""
+		label = f"{fixtures.PARTY_NAMES[fixtures.CAPTURED_SUPPLIER]} ({fixtures.CAPTURED_SUPPLIER})"
+		form = self.answers["captures"][fixtures.PENDING_RATES]["documents"][0]["form"]
+		self.assertEqual(form["supplier_label"], label)
+		self.assertEqual(self.answers["supplier_labels"][fixtures.CAPTURED_SUPPLIER], label)
+		self.assertIn(fixtures.SUGGESTED_SUPPLIER, self.answers["supplier_labels"])
+
 	def test_a_payment_less_its_discount_after_the_period_offers_the_discount_to_the_person(self):
 		"""The amount is the invoice less its early payment discount, paid after the discount's last day: the
 		invoice is a candidate by that amount, and its preview books a partial payment and offers the discount."""
