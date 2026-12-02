@@ -192,7 +192,7 @@ class Site:
 	_by_amount: dict | None = None
 	_service_rows: list = field(default_factory=list)
 	names: ranking.NameIndex | None = None
-	banked: frozenset = frozenset()
+	banked: dict = field(default_factory=dict)
 
 	def index(self) -> ranking.InvoiceIndex:
 		if self._index is None:
@@ -456,13 +456,13 @@ def _parties(company: str, rows: Iterable[BankRow]) -> list[PartyBankAccount]:
 	return _party_accounts(company, rows)[0]
 
 
-def _party_accounts(company: str, rows: Iterable[BankRow]) -> tuple[list[PartyBankAccount], frozenset]:
+def _party_accounts(company: str, rows: Iterable[BankRow]) -> tuple[list[PartyBankAccount], dict]:
 	"""Bank accounts of enabled customers and suppliers whose IBAN is exactly a counterparty IBAN of the rows;
-	a bank account that names a company counts only for this one. Besides, the parties that have a bank account
-	with an IBAN on record at all, from the same query: a row whose IBAN is none of theirs speaks against them."""
+	a bank account that names a company counts only for this one. Besides, from the same query, the IBANs on record
+	of each party that has one: a row whose IBAN is none of them speaks against the party."""
 	ibans = {normalise_iban(row.counterparty_iban) for row in rows if has_value(row.counterparty_iban)}
 	if not ibans:
-		return [], frozenset()
+		return [], {}
 	every = frappe.get_list(
 		"Bank Account",
 		filters=[
@@ -475,7 +475,11 @@ def _party_accounts(company: str, rows: Iterable[BankRow]) -> tuple[list[PartyBa
 		fields=["party_type", "party", "iban"],
 		limit_page_length=MAX_PARTY_ACCOUNTS,
 	)
-	banked = frozenset((account.party_type, account.party) for account in every if account.party)
+	banked: dict[tuple[str, str], set[str]] = {}
+	for account in every:
+		if account.party:
+			banked.setdefault((account.party_type, account.party), set()).add(normalise_iban(account.iban))
+	banked = {key: frozenset(ibans) for key, ibans in banked.items()}
 	accounts = [account for account in every if account.party and normalise_iban(account.iban) in ibans]
 	names = {}
 	for party_type, title in (("Customer", "customer_name"), ("Supplier", "supplier_name")):

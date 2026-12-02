@@ -9,7 +9,7 @@ import re
 import string
 import unicodedata
 from collections import Counter
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import date
 from decimal import Decimal
@@ -506,11 +506,12 @@ def _against(
 	accounts: Sequence[PartyBankAccount],
 	fits: dict,
 	fit_names: dict,
-	banked: frozenset = frozenset(),
+	banked: Mapping[tuple[str, str], frozenset[str]] | None = None,
 	service_ibans: frozenset = frozenset(),
 ) -> list[Reason]:
 	"""What points to another party: the row's IBAN is recorded only for other parties, or for no party while the
-	party has bank accounts on record (``banked``; not the IBAN of a payment service, which pays for others), or,
+	party has bank accounts on record and none of them is the row's (``banked``, the IBANs of each party; not the IBAN
+	of a payment service, which pays for others), or,
 	without the party's own IBAN, the counterparty's name fits another party."""
 	label = f"{party_name} ({party})"
 	found = []
@@ -525,7 +526,12 @@ def _against(
 				party=label,
 			)
 		)
-	elif not owners and iban and iban not in service_ibans and (party_type, party) in banked:
+	elif (
+		not owners
+		and iban
+		and iban not in service_ibans
+		and iban not in (banked or {}).get((party_type, party), {iban})
+	):
 		found.append(reason(IBAN_NOT_OF_PARTY, iban=group_iban(iban), party=label))
 	elif fits and (party_type, party) not in fits and not any(item.code == PARTY_IBAN for item in reasons):
 		((key, _match),) = fits.items()
@@ -547,10 +553,10 @@ def invoice_candidates(
 	settings: Settings,
 	fits: dict | None = None,
 	fit_names: dict | None = None,
-	banked: frozenset = frozenset(),
+	banked: Mapping[tuple[str, str], frozenset[str]] | None = None,
 ) -> tuple[Candidate, ...]:
 	"""Open invoices of the row's direction and currency, each with the reasons it has and those against it;
-	``banked`` are the parties with a bank account on record."""
+	``banked`` are the IBANs on record of each party that has one."""
 	parties = tuple(parties)
 	accounts = parties_of_iban(row, parties)
 	owners = _accounts_of_iban(row, parties)
@@ -1031,7 +1037,7 @@ def candidates(
 	others: Iterable[Candidate] = (),
 	strong_only: bool = False,
 	names: NameIndex | None = None,
-	banked: frozenset = frozenset(),
+	banked: Mapping[tuple[str, str], frozenset[str]] | None = None,
 ) -> tuple[Ranked, ...]:
 	"""All candidates of a row ranked together: invoices, vouchers and the transfer candidates of transfers.py.
 	``names`` gives the name reasons; ``invoices`` may be an InvoiceIndex of them; with ``strong_only`` only the strong candidates come back, and
