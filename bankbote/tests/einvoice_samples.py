@@ -127,9 +127,11 @@ def cii(
 	preceding: str = "",
 	transfer: bool = True,
 	lines: int = 2,
+	attachment: str = "",
 ) -> bytes:
 	"""An invoice of 1,100.00 net in two lines, a document allowance of 100.00, VAT of 19 % and 7 %, 78.00 paid
-	in advance; by credit transfer or by SEPA direct debit."""
+	in advance; by credit transfer or by SEPA direct debit; with ``attachment``, an additional document of that file
+	name, as an e-invoice names the PDF it is sent with."""
 	means = (
 		x(
 			"ram:SpecifiedTradeSettlementPaymentMeans",
@@ -243,6 +245,23 @@ def cii(
 				x("ram:SellerOrderReferencedDocument", x("ram:IssuerAssignedID", "SO-9")),
 				x("ram:BuyerOrderReferencedDocument", x("ram:IssuerAssignedID", "PO-2027-11")),
 				x("ram:ContractReferencedDocument", x("ram:IssuerAssignedID", "CONTRACT-3")),
+				*(
+					[
+						x(
+							"ram:AdditionalReferencedDocument",
+							x("ram:IssuerAssignedID", number),
+							x("ram:TypeCode", "916"),
+							x(
+								"ram:AttachmentBinaryObject",
+								"JVBERi0=",
+								mimeCode="application/pdf",
+								filename=attachment,
+							),
+						)
+					]
+					if attachment
+					else []
+				),
 				x(
 					"ram:SpecifiedProcuringProject",
 					x("ram:ID", "PROJECT-8"),
@@ -459,8 +478,9 @@ def ubl(
 	credit_note: bool = False,
 	debit: bool = False,
 	preceding: str = "",
+	attachment: str = "",
 ) -> bytes:
-	"""The same invoice as ``cii`` in UBL, or as a credit note."""
+	"""The same invoice as ``cii`` in UBL, or as a credit note; ``attachment`` as in ``cii``."""
 	line, quantity = (
 		("cac:CreditNoteLine", "cbc:CreditedQuantity")
 		if credit_note
@@ -520,6 +540,25 @@ def ubl(
 			else []
 		),
 		x("cac:ContractDocumentReference", x("cbc:ID", "CONTRACT-3")),
+		*(
+			[
+				x(
+					"cac:AdditionalDocumentReference",
+					x("cbc:ID", number),
+					x(
+						"cac:Attachment",
+						x(
+							"cbc:EmbeddedDocumentBinaryObject",
+							"JVBERi0=",
+							mimeCode="application/pdf",
+							filename=attachment,
+						),
+					),
+				)
+			]
+			if attachment
+			else []
+		),
 		*([] if credit_note else [x("cac:ProjectReference", x("cbc:ID", "PROJECT-8"))]),
 		_ubl_party(
 			"cac:AccountingSupplierParty",
