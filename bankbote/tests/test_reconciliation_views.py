@@ -881,6 +881,7 @@ class DiscountPreviewTest(TestCase):
 					"invoice": "RE-2027-0003",
 					"amount": "23.80",
 					"until": "2027-01-12",
+					"after_period": False,
 					"parts": [
 						{
 							"account": d.GRANTED_19,
@@ -955,10 +956,60 @@ class DiscountPreviewTest(TestCase):
 			[(note["code"], note["params"]) for note in value["notes"]],
 			[
 				("invoice_stays_open", {"amount": "23.80", "invoice": "RE-2027-0003"}),
-				("discount_period_ended", {"invoice": "RE-2027-0003", "date": "2027-01-12"}),
+				(
+					"discount_period_ended_offered",
+					{"invoice": "RE-2027-0003", "date": "2027-01-12", "discount": "23.80"},
+				),
 			],
 		)
-		self.assertEqual(value["notes"][1]["template"], discount.TEMPLATES["discount_period_ended"])
+		self.assertEqual(value["notes"][1]["template"], discount.TEMPLATES["discount_period_ended_offered"])
+
+	def test_a_discount_taken_after_its_period_says_so_in_the_discount_and_in_a_note(self):
+		row = d.deposit(1166.20, date=d.UNTIL + timedelta(days=5))
+		settlement = discount.settle(row, [d.sale_19()], d.SKR03, late=frozenset({"RE-2027-0003"}))
+		value = views.payment_preview(
+			row,
+			settlement.allocation,
+			data.GIRO,
+			discounts=settlement.discounts,
+			refusals=settlement.refusals,
+		)
+		keys_of("preview", value, self)
+		self.assertEqual(
+			[
+				(item["invoice"], item["amount"], item["until"], item["after_period"])
+				for item in value["discounts"]
+			],
+			[("RE-2027-0003", "23.80", "2027-01-12", True)],
+		)
+		self.assertEqual(
+			[(note["code"], note["params"]) for note in value["notes"]],
+			[
+				("discount_settles", {}),
+				("discount_after_period", {"invoice": "RE-2027-0003", "date": "2027-01-12"}),
+				("discount_tax_month", {"month": "01/2027"}),
+			],
+		)
+		self.assertEqual(
+			value["notes"][1]["template"],
+			"The early payment discount of invoice {invoice} ran until {date}; it is taken because you said the "
+			"other party accepts it.",
+		)
+
+	def test_after_the_period_the_preview_offers_the_discount_as_a_note_to_decide_on(self):
+		row = d.deposit(1166.20, date=d.UNTIL + timedelta(days=5))
+		value = discounted_preview(row, [d.sale_19()])
+		self.assertEqual(value["discounts"], [])
+		self.assertEqual(
+			[(note["code"], note["params"]) for note in value["notes"]],
+			[
+				("invoice_stays_open", {"amount": "23.80", "invoice": "RE-2027-0003"}),
+				(
+					"discount_period_ended_offered",
+					{"invoice": "RE-2027-0003", "date": "2027-01-12", "discount": "23.80"},
+				),
+			],
+		)
 
 	def test_a_preview_without_discounts_has_an_empty_list(self):
 		row = data.row()
@@ -966,7 +1017,7 @@ class DiscountPreviewTest(TestCase):
 		self.assertEqual(value["discounts"], [])
 
 	def test_every_new_text_is_a_text_to_translate(self):
-		for code in (views.DISCOUNT_SETTLES, views.DISCOUNT_TAX_MONTH):
+		for code in (views.DISCOUNT_SETTLES, views.DISCOUNT_TAX_MONTH, views.DISCOUNT_AFTER_PERIOD):
 			with self.subTest(code=code):
 				self.assertIn(views.TEMPLATES[code], views.TEXTS)
 

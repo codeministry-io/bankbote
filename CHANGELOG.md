@@ -2,6 +2,12 @@
 
 All notable changes to Bankbote are documented in this file. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/). Each release gets a section `## [X.Y.Z] - YYYY-MM-DD`; the Release workflow copies it into the release notes.
 
+## [Unreleased]
+
+### Added
+
+- **Reconciliation Workbench: an early payment discount after its period is offered, and taken only when the person says so.** When a bank transaction pays an invoice less its discount after the discount's last day, the invoice is a candidate by that amount (reason `amount_equals_discounted_after_period`), and the preview shows the partial payment with the sentence that the period ended and the button **The other party accepts it: take the discount**. Pressed, the invoice is settled in full with its discount on the discount account of the rate and the VAT corrected, exactly as within the period, and the preview says that it is taken after its period. A shortfall that is no agreed discount stays a partial payment. See [After its period](docs/reconciliation.md#after-its-period).
+
 ## [0.12.1] - 2026-12-02
 
 ### Fixed

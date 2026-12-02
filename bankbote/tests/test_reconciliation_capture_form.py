@@ -380,6 +380,25 @@ def german(script: str):
 
 
 @skipUnless(NODE, "Node is not installed")
+class SentenceAmountTest(TestCase):
+	"""The amounts a sentence of the server names show in the person's format, the discount of an invoice too."""
+
+	def test_the_amount_and_the_discount_of_a_sentence_are_money(self):
+		script = (
+			'sentence_text({template: "{amount} and {discount} on {invoice}", '
+			'params: {amount: "2.38", discount: "1234.50", invoice: "4711"}}, "EUR")'
+		)
+		self.assertEqual(
+			german(
+				"(() => { globalThis.format_currency = (n) => `${n.toFixed(2)} EUR`; return "
+				+ script
+				+ "; })()"
+			),
+			"2.38 EUR and 1234.50 EUR on 4711",
+		)
+
+
+@skipUnless(NODE, "Node is not installed")
 class AmountInputTest(TestCase):
 	"""An amount of the form is shown and typed in the person's number format and kept as the exact decimal text
 	the server reads."""

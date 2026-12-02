@@ -1586,12 +1586,21 @@ def _settlement(
 	row: BankRow, company: str, company_currency: str, settings: Settings, choice: dict
 ) -> discount.Settlement:
 	"""The payment of the chosen invoices, with the early payment discounts they allow on the bank date. The
-	details are read for every chosen invoice with a discount term, also to say why one gets none."""
+	details are read for every chosen invoice with a discount term, also to say why one gets none.
+	``late_discounts`` names the chosen invoices whose discount the person accepts after its period."""
 	chosen = choice.get("invoices")
 	if not isinstance(chosen, list) or not all(isinstance(item, dict) for item in chosen):
 		raise refuse("invalid_choice", INVALID_CHOICE)
 	wanted = [(_text(item.get("doctype")), _text(item.get("name"))) for item in chosen]
 	if any(doctype not in INVOICE_QUERIES or not name for doctype, name in wanted):
+		raise refuse("invalid_choice", INVALID_CHOICE)
+	late = choice.get("late_discounts", [])
+	names = {name for _doctype, name in wanted}
+	if (
+		not isinstance(late, list)
+		or not all(isinstance(name, str) and name in names for name in late)
+		or len(set(late)) != len(late)
+	):
 		raise refuse("invalid_choice", INVALID_CHOICE)
 	found = {}
 	for doctype in INVOICE_QUERIES:
@@ -1605,7 +1614,7 @@ def _settlement(
 		company, company_currency, [found[key] for key in wanted], lambda invoice, terms: True
 	)
 	try:
-		return discount.settle(row, chosen, settings)
+		return discount.settle(row, chosen, settings, frozenset(late))
 	except allocation.Refused as refused:
 		raise refuse_sentence(refused.code, allocation.TEMPLATES[refused.code], refused.params) from None
 

@@ -163,7 +163,7 @@ export const VIEW_KEYS = {
 	data_payment: ["means_code", "means", "means_text", "reference", "terms", "due_date", "credit_transfers", "direct_debit", "discounts"],
 	data_preceding: ["number", "date"],
 	data_difference: ["subject", "posted", "document"],
-	discount: ["invoice", "amount", "until", "parts"],
+	discount: ["invoice", "amount", "until", "after_period", "parts"],
 	discount_part: ["account", "tax_accounts", "rate", "net", "tax"],
 	allocation: ["doctype", "invoice", "outstanding", "allocated", "remainder"],
 	check: ["passed", "sentence"],

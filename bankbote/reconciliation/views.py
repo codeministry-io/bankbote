@@ -138,6 +138,7 @@ CHECKS = {
 }
 DISCOUNT_SETTLES = "discount_settles"
 DISCOUNT_TAX_MONTH = "discount_tax_month"
+DISCOUNT_AFTER_PERIOD = "discount_after_period"
 TEMPLATES = {
 	NO_FEE_ACCOUNT: "No fee account is set in the Reconciliation Settings.",
 	NO_TRANSIT_ACCOUNT: "No transit account is set in the Reconciliation Settings.",
@@ -196,6 +197,7 @@ TEMPLATES = {
 	),
 	DISCOUNT_SETTLES: "The amount settles the selected invoices with the early payment discount.",
 	DISCOUNT_TAX_MONTH: "The tax on the early payment discount is corrected in {month} (§ 17 (1) sentence 8 UStG).",
+	DISCOUNT_AFTER_PERIOD: "The early payment discount of invoice {invoice} ran until {date}; it is taken because you said the other party accepts it.",
 }
 
 TEXTS = tuple(
@@ -427,6 +429,7 @@ class DiscountView:
 	invoice: str
 	amount: str
 	until: str
+	after_period: bool
 	parts: list[DiscountPartView]
 
 
@@ -1063,6 +1066,7 @@ def _discount(item: discount.Discount) -> DiscountView:
 		invoice=item.invoice.name,
 		amount=money.text(item.amount),
 		until=item.until.isoformat(),
+		after_period=item.after_period,
 		parts=[
 			DiscountPartView(
 				account=part.group.net_account,
@@ -1121,6 +1125,11 @@ def payment_preview(
 	if not notes:
 		notes.append(_sentence(DISCOUNT_SETTLES if discounts else SELECTION_EQUALS_AMOUNT))
 	notes += [SentenceView(refusal.code, refusal.template, dict(refusal.params)) for refusal in refusals]
+	notes += [
+		_sentence(DISCOUNT_AFTER_PERIOD, invoice=item.invoice.name, date=item.until.isoformat())
+		for item in discounts
+		if item.after_period
+	]
 	if discounts:
 		notes.append(_sentence(DISCOUNT_TAX_MONTH, month=row.date.strftime("%m/%Y")))
 	return _preview(

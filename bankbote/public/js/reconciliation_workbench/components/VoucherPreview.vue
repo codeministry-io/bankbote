@@ -115,6 +115,16 @@
 						<strong>{{ discount.invoice }}</strong>
 						{{ money(discount.amount, currency) }}
 						<span class="bankbote-muted">{{ __("until {0}", [date_text(discount.until)]) }}</span>
+						<template v-if="discount.after_period">
+							<span class="bankbote-late">{{ __("Taken after its period") }}</span>
+							<button
+								class="btn btn-default btn-xs"
+								:disabled="store.preview_state === 'posting'"
+								@click="store.set_late_discount(discount.invoice, false)"
+							>
+								{{ __("Do not take it") }}
+							</button>
+						</template>
 					</p>
 					<table class="bankbote-table">
 						<thead>
@@ -149,7 +159,18 @@
 			</section>
 
 			<ul v-if="preview.notes.length" class="bankbote-sentences">
-				<li v-for="sentence in preview.notes" :key="sentence.code + sentence_text(sentence)">{{ sentence_text(sentence, currency) }}</li>
+				<li v-for="sentence in preview.notes" :key="sentence.code + sentence_text(sentence)">
+					{{ sentence_text(sentence, currency) }}
+					<!-- After its period the discount is the person's decision: offered, never taken on its own. -->
+					<button
+						v-if="sentence.code === 'discount_period_ended_offered'"
+						class="btn btn-default btn-xs bankbote-take-late"
+						:disabled="store.preview_state === 'posting'"
+						@click="store.set_late_discount(sentence.params.invoice, true)"
+					>
+						{{ __("The other party accepts it: take the discount") }}
+					</button>
+				</li>
 			</ul>
 
 			<h5 class="bankbote-heading">{{ __("Checks") }}</h5>
@@ -320,6 +341,18 @@ function retry() {
 	border-left: 3px solid var(--border-color);
 	background: var(--subtle-accent);
 	border-radius: var(--border-radius-sm);
+}
+
+.bankbote-late {
+	padding: 0 var(--padding-xs);
+	border-radius: var(--border-radius-sm);
+	background: var(--alert-bg-warning);
+	color: var(--alert-text-warning);
+	font-size: var(--text-xs);
+}
+
+.bankbote-take-late {
+	margin-left: var(--margin-xs);
 }
 
 .bankbote-discounts .bankbote-heading {

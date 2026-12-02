@@ -3,7 +3,9 @@ discount").
 
 A discount is offered only in the plain case: one discount term, the bank date within its period, nothing of the
 invoice paid, credited or discounted before, and a payment of exactly the outstanding amounts less the discounts.
-Everything else is refused with a stable code and a sentence that points to a manual voucher.
+Everything else is refused with a stable code and a sentence that points to a manual voucher. After its period a
+discount is the person's decision: when the amount is exactly the outstanding amounts less it, the refusal offers it,
+and it is taken only for the invoices the person names as accepted.
 
 The discount D of an invoice is spread over the groups of its lines that carry the same tax rows, in proportion to
 their gross amounts, to the cent and with the cents left over going to the largest remainders. The parts of all
@@ -42,6 +44,7 @@ SEVERAL_TERMS = "discount_several_terms"
 ALREADY_DISCOUNTED = "discount_already_taken"
 NO_DISCOUNT_DATE = "discount_without_date"
 PERIOD_ENDED = "discount_period_ended"
+PERIOD_ENDED_OFFERED = "discount_period_ended_offered"
 CREDIT_NOTE = "discount_after_credit_note"
 EARLIER_PAYMENT = "discount_after_payment"
 INSTALMENTS = "discount_instalments"
@@ -69,6 +72,9 @@ TEMPLATES = {
 	NO_DISCOUNT_DATE: "The early payment discount of invoice {invoice} has no last day. " + _MANUAL,
 	PERIOD_ENDED: "The early payment discount of invoice {invoice} ran until {date}; the bank date is later, so "
 	"no discount is booked. " + _MANUAL,
+	PERIOD_ENDED_OFFERED: "The early payment discount of {discount} on invoice {invoice} ran until {date}; the bank "
+	"date is later, and the amount is the outstanding amount less this discount. Take the discount only if the other "
+	"party accepts it; otherwise the rest stays open, or book it with a manual voucher.",
 	CREDIT_NOTE: "Invoice {invoice} has a credit note; no early payment discount is booked after a credit note. "
 	+ _MANUAL,
 	EARLIER_PAYMENT: "Part of invoice {invoice} is already paid or settled; no early payment discount is booked "
@@ -162,12 +168,13 @@ class Group:
 @dataclass(frozen=True)
 class Offer:
 	"""The early payment discount one invoice allows on the bank date: ``amount`` until ``until``, spread over the
-	groups of its lines."""
+	groups of its lines; ``after_period`` when the bank date is later and the person accepted it."""
 
 	invoice: OpenInvoice
 	amount: Decimal
 	until: date
 	portions: tuple[tuple[Group, Decimal], ...]
+	after_period: bool = False
 
 
 @dataclass(frozen=True)
@@ -208,12 +215,13 @@ class Part:
 
 @dataclass(frozen=True)
 class Discount:
-	"""The early payment discount of one invoice in a payment."""
+	"""The early payment discount of one invoice in a payment; ``after_period`` when taken after its last day."""
 
 	invoice: OpenInvoice
 	amount: Decimal
 	until: date
 	parts: tuple[Part, ...]
+	after_period: bool = False
 
 	def adjustments(self) -> tuple[Adjustment, ...]:
 		return tuple(adjustment for part in self.parts for adjustment in part.adjustments())
@@ -245,13 +253,13 @@ def _discount_terms(details: InvoiceDetails) -> list[PaymentTerm]:
 
 
 def _check_invoice(
-	invoice: OpenInvoice, details: InvoiceDetails, term: PaymentTerm, bank_date: date
+	invoice: OpenInvoice, details: InvoiceDetails, term: PaymentTerm, bank_date: date, late: bool
 ) -> Refusal | None:
 	if term.discounted_amount > 0:
 		return _refusal(invoice, ALREADY_DISCOUNTED)
 	if term.discount_date is None:
 		return _refusal(invoice, NO_DISCOUNT_DATE)
-	if bank_date > term.discount_date:
+	if bank_date > term.discount_date and not late:
 		return _refusal(invoice, PERIOD_ENDED, date=term.discount_date.isoformat())
 	if details.credited > 0:
 		return _refusal(invoice, CREDIT_NOTE)
@@ -329,9 +337,12 @@ def _groups(
 	return sorted(gross.items(), key=lambda item: (-item[0].rate, item[0].key, item[0].net_account))
 
 
-def offer(invoice: OpenInvoice, bank_date: date, settings: Settings) -> Offer | Refusal | None:
+def offer(
+	invoice: OpenInvoice, bank_date: date, settings: Settings, *, late: bool = False
+) -> Offer | Refusal | None:
 	"""The early payment discount the invoice allows when paid in full on the bank date, a refusal saying why it
-	allows none, or None when it has no discount term at all."""
+	allows none, or None when it has no discount term at all. With ``late`` the person accepted the discount also
+	after its period."""
 	details = invoice.details
 	if details is None or invoice.outstanding <= 0:
 		return None
@@ -348,7 +359,7 @@ def offer(invoice: OpenInvoice, bank_date: date, settings: Settings) -> Offer | 
 	if len(terms) > 1:
 		return _refusal(invoice, SEVERAL_TERMS)
 	(term,) = terms
-	refused = _check_invoice(invoice, details, term, bank_date)
+	refused = _check_invoice(invoice, details, term, bank_date, late)
 	if refused is not None:
 		return refused
 	amount = expected_discount(details.grand_total, term)
@@ -361,7 +372,11 @@ def offer(invoice: OpenInvoice, bank_date: date, settings: Settings) -> Offer | 
 		return groups
 	portions = spread(amount, [gross for _, gross in groups])
 	return Offer(
-		invoice, amount, term.discount_date, tuple(zip((g for g, _ in groups), portions, strict=True))
+		invoice,
+		amount,
+		term.discount_date,
+		tuple(zip((g for g, _ in groups), portions, strict=True)),
+		after_period=bank_date > term.discount_date,
 	)
 
 
@@ -405,17 +420,49 @@ def discounts(offers: Sequence[Offer]) -> tuple[Discount, ...]:
 			item.amount,
 			item.until,
 			tuple(parts[(index, group)] for group, _ in item.portions),
+			after_period=item.after_period,
 		)
 		for index, item in enumerate(offers)
 	)
 
 
-def settle(row: BankRow, invoices: Sequence[OpenInvoice], settings: Settings) -> Settlement:
+def _offered_after_period(
+	row: BankRow,
+	invoices: Sequence[OpenInvoice],
+	outcomes: Sequence[Offer | Refusal | None],
+	settings: Settings,
+) -> dict[str, Refusal]:
+	"""The refusals that offer the discount after its period, by invoice: only when taking every such discount
+	would make the amount exactly the outstanding amounts less all the discounts."""
+	late = [
+		offer(invoice, row.date, settings, late=True)
+		for invoice, outcome in zip(invoices, outcomes, strict=True)
+		if isinstance(outcome, Refusal) and outcome.code == PERIOD_ENDED
+	]
+	possible = [item for item in late if isinstance(item, Offer)]
+	taken = [item for item in outcomes if isinstance(item, Offer)]
+	needed = money.total(invoice.outstanding for invoice in invoices) - money.total(
+		item.amount for item in (*taken, *possible)
+	)
+	if not possible or row.unallocated != needed:
+		return {}
+	return {
+		item.invoice.name: _refusal(
+			item.invoice, PERIOD_ENDED_OFFERED, date=item.until.isoformat(), discount=money.text(item.amount)
+		)
+		for item in possible
+	}
+
+
+def settle(
+	row: BankRow, invoices: Sequence[OpenInvoice], settings: Settings, late: frozenset[str] = frozenset()
+) -> Settlement:
 	"""The payment of the row to the invoices in their order. When the amount is exactly the outstanding amounts
 	less the discounts the invoices allow, each invoice is settled in full with its discount; otherwise the
-	payment is allocated without any discount. Refusals are kept for the invoices that stay partly open."""
+	payment is allocated without any discount. ``late`` names the invoices whose discount the person accepts after
+	its period. Refusals are kept for the invoices that stay partly open."""
 	plain = allocation.allocate(row, invoices)
-	outcomes = [offer(invoice, row.date, settings) for invoice in invoices]
+	outcomes = [offer(invoice, row.date, settings, late=invoice.name in late) for invoice in invoices]
 	offers = [item for item in outcomes if isinstance(item, Offer)]
 	refusals = [item for item in outcomes if isinstance(item, Refusal)]
 	result, taken = plain, ()
@@ -433,6 +480,9 @@ def settle(row: BankRow, invoices: Sequence[OpenInvoice], settings: Settings) ->
 		else:
 			code = PARTIAL_PAYMENT if row.unallocated < needed else AMOUNT_MISMATCH
 			refusals += [_refusal(item.invoice, code, discount=money.text(item.amount)) for item in offers]
+	if not taken:
+		offered = _offered_after_period(row, invoices, outcomes, settings)
+		refusals = [offered.get(refusal.invoice, refusal) for refusal in refusals]
 	still_open = {share.invoice.name for share in result.shares if share.remainder > 0}
 	return Settlement(result, taken, tuple(refusal for refusal in refusals if refusal.invoice in still_open))
 

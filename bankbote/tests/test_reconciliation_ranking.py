@@ -315,6 +315,38 @@ class DiscountReasonTest(TestCase):
 				(candidate,) = self.find(row, settings=settings)
 				self.assertNotIn("amount_equals_discounted", codes(candidate))
 
+	def test_the_amount_less_a_discount_whose_period_ended_is_a_reason_that_leaves_the_decision_open(self):
+		(candidate,) = self.find(d.deposit(1166.20, date=d.UNTIL + timedelta(days=5)))
+		self.assertNotIn("amount_equals_discounted", codes(candidate))
+		found = next(
+			item for item in candidate.reasons if item.code == "amount_equals_discounted_after_period"
+		)
+		self.assertEqual(
+			(found.tier, found.as_dict()["params"], found.template),
+			(
+				3,
+				{"date": "2027-01-12"},
+				"The amount equals the outstanding amount less the early payment discount that ran until "
+				"{date}; whether it is still granted is for you to decide.",
+			),
+		)
+
+	def test_a_purchase_paid_late_less_its_discount_is_found_by_the_amount_alone(self):
+		row = replace(d.withdrawal(1154.30, description="Payment"), date=d.UNTIL + timedelta(days=5))
+		(candidate,) = ranking.invoice_candidates(row, [d.purchase_19()], (), d.SKR03)
+		self.assertEqual(codes(candidate)[0], "amount_equals_discounted_after_period")
+
+	def test_no_reason_after_the_period_for_another_amount_or_a_discount_that_cannot_be_booked(self):
+		late = d.UNTIL + timedelta(days=5)
+		for row, settings in (
+			(d.deposit(1166.21, date=late), d.SKR03),
+			(d.deposit(1166.20, date=late), Settings()),
+			(d.deposit(1166.20), d.SKR03),
+		):
+			with self.subTest(amount=row.unallocated, date=row.date):
+				(candidate,) = self.find(row, settings=settings)
+				self.assertNotIn("amount_equals_discounted_after_period", codes(candidate))
+
 	def test_an_invoice_without_a_discount_term_has_none(self):
 		(candidate,) = self.find(d.deposit(1166.20), data.sales_invoice())
 		self.assertEqual(codes(candidate), ["invoice_number_in_text", "party_iban", "within_payment_terms"])

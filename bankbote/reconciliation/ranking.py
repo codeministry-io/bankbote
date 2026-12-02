@@ -39,6 +39,7 @@ OWN_ACCOUNT_IBAN = "own_account_iban"
 AMOUNT_EQUALS_OUTSTANDING = "amount_equals_outstanding"
 AMOUNT_EQUALS_DOCUMENT = "amount_equals_document"
 AMOUNT_EQUALS_DISCOUNTED = "amount_equals_discounted"
+AMOUNT_EQUALS_DISCOUNTED_AFTER_PERIOD = "amount_equals_discounted_after_period"
 PARTY_IBAN = "party_iban"
 WITHIN_PAYMENT_TERMS = "within_payment_terms"
 WITHIN_TRANSFER_WINDOW = "within_transfer_window"
@@ -74,6 +75,7 @@ TEMPLATES = {
 	AMOUNT_EQUALS_OUTSTANDING: "The amount equals the outstanding amount of {amount}.",
 	AMOUNT_EQUALS_DOCUMENT: "The amount equals the amount of {document}.",
 	AMOUNT_EQUALS_DISCOUNTED: "The amount equals the outstanding amount less the early payment discount until {date}.",
+	AMOUNT_EQUALS_DISCOUNTED_AFTER_PERIOD: "The amount equals the outstanding amount less the early payment discount that ran until {date}; whether it is still granted is for you to decide.",
 	PARTY_IBAN: "The IBAN is a bank account of {party}.",
 	WITHIN_PAYMENT_TERMS: "The bank date is on or before the due date {due_date}.",
 	WITHIN_TRANSFER_WINDOW: "The two dates are {days} days apart, within the window of {window} days.",
@@ -103,7 +105,7 @@ TEXTS = tuple(TEMPLATES.values())
 
 # The tier of each reason of a candidate, in the order of the ranking: (1) a voucher names the row, (2) a number
 # or reference in the text, or the own account by its IBAN, (3) the exact amount, also less an early payment
-# discount the invoice allows on the bank date, (4) the IBAN of the party, (5) the name of the party by all its
+# discount the invoice allows on the bank date or allowed until before it, (4) the IBAN of the party, (5) the name of the party by all its
 # words, (6) by all its words but an initial, (7) the month the text names, (8) the date. A reason of tier 7 or 8
 # only supports: alone, it does not make a candidate.
 TIERS = {
@@ -115,6 +117,7 @@ TIERS = {
 	AMOUNT_EQUALS_OUTSTANDING: 3,
 	AMOUNT_EQUALS_DOCUMENT: 3,
 	AMOUNT_EQUALS_DISCOUNTED: 3,
+	AMOUNT_EQUALS_DISCOUNTED_AFTER_PERIOD: 3,
 	PARTY_IBAN: 4,
 	NAME_MATCHES: 5,
 	PARTY_NAME_IN_COUNTERPARTY: 5,
@@ -546,6 +549,19 @@ def _against(
 	return found
 
 
+def _discount_reasons(row: BankRow, invoice: OpenInvoice, settings: Settings) -> list[Reason]:
+	"""Whether the amount is the outstanding amount less the discount of the invoice: within its period, or after
+	it, which leaves to the person whether it is still granted."""
+	offer = discount.offer(invoice, row.date, settings)
+	code = AMOUNT_EQUALS_DISCOUNTED
+	if isinstance(offer, discount.Refusal) and offer.code == discount.PERIOD_ENDED:
+		offer = discount.offer(invoice, row.date, settings, late=True)
+		code = AMOUNT_EQUALS_DISCOUNTED_AFTER_PERIOD
+	if isinstance(offer, discount.Offer) and invoice.outstanding - offer.amount == row.unallocated:
+		return [reason(code, date=offer.until.isoformat())]
+	return []
+
+
 def invoice_candidates(
 	row: BankRow,
 	invoices: Iterable[OpenInvoice],
@@ -580,9 +596,7 @@ def invoice_candidates(
 			reasons.append(reason(INVOICE_NUMBER_IN_TEXT, number=number))
 		if invoice.outstanding == row.unallocated:
 			reasons.append(reason(AMOUNT_EQUALS_OUTSTANDING, amount=money.text(invoice.outstanding)))
-		offer = discount.offer(invoice, row.date, settings)
-		if isinstance(offer, discount.Offer) and invoice.outstanding - offer.amount == row.unallocated:
-			reasons.append(reason(AMOUNT_EQUALS_DISCOUNTED, date=offer.until.isoformat()))
+		reasons += _discount_reasons(row, invoice, settings)
 		reasons += _party_reasons(invoice.party_type, invoice.party, accounts)
 		reasons += _name_reason(row, invoice.party_type, invoice.party, invoice.party_name, fits or {})
 		if (invoice.issued.year, invoice.issued.month) in named:

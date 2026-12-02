@@ -764,6 +764,15 @@ const store = reactive({
 		this.ask_preview("pay_invoices", { invoices }, "invoices");
 	},
 
+	// A discount after its period is taken only for the invoices the person says the other party accepts it for.
+	set_late_discount(invoice, taken) {
+		if (this.choice?.kind !== "pay_invoices") return;
+		const late = (this.choice.choice.late_discounts || []).filter((name) => name !== invoice);
+		if (taken) late.push(invoice);
+		const { late_discounts: _dropped, ...choice } = this.choice.choice;
+		this.ask_preview("pay_invoices", late.length ? { ...choice, late_discounts: late } : choice, this.choice.key);
+	},
+
 	choose_kind(code, extra = {}) {
 		if (!this.allows.includes("post")) return;
 		this.invoices = [];

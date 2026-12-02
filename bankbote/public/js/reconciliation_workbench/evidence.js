@@ -28,7 +28,12 @@ const MARKS = [
 		code: "amount",
 		short: () => __("Amt."),
 		label: () => __("The amount is exactly the open amount"),
-		reasons: ["amount_equals_outstanding", "amount_equals_document", "amount_equals_discounted"],
+		reasons: [
+			"amount_equals_outstanding",
+			"amount_equals_document",
+			"amount_equals_discounted",
+			"amount_equals_discounted_after_period",
+		],
 	},
 	{
 		code: "iban",

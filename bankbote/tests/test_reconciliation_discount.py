@@ -221,13 +221,19 @@ class TestCaseListTest(TestCase):
 		self.assertEqual(lines(settlement), [(d.GRANTED_19, "8.40"), (d.OUTPUT_19, "1.60")])
 
 	def test_t13_after_the_period_the_amount_less_the_discount_is_a_partial_payment(self):
+		"""Unless the person accepts the discount, which the refusal offers (AfterThePeriodTest)."""
 		row = d.deposit(1166.20, date=d.UNTIL + timedelta(days=1))
 		settlement = discount.settle(row, [d.sale_19()], d.SKR03)
 		self.assertEqual(lines(settlement), [])
 		self.assertEqual(settled(settlement), [("RE-2027-0003", Decimal("1166.20"), Decimal("23.80"))])
 		self.assertEqual(
 			refusals(settlement),
-			[("discount_period_ended", {"invoice": "RE-2027-0003", "date": "2027-01-12"})],
+			[
+				(
+					"discount_period_ended_offered",
+					{"invoice": "RE-2027-0003", "date": "2027-01-12", "discount": "23.80"},
+				)
+			],
 		)
 
 	def test_t14_the_last_day_of_the_period_is_in_time(self):
@@ -670,3 +676,116 @@ class InvoiceCurrencyTest(TestCase):
 		self.assertEqual(
 			discount.offer(d.sale_19(invoice_currency="EUR"), d.UNTIL, d.SKR03).amount, Decimal("23.80")
 		)
+
+
+class AfterThePeriodTest(TestCase):
+	"""A discount after its period is the person's decision: offered when the amount is the outstanding amount
+	less it, taken only for the invoices the person names, and never for an amount that is no agreed discount."""
+
+	LATE = d.UNTIL + timedelta(days=5)
+
+	def test_the_amount_less_the_discount_after_the_period_offers_the_discount_and_books_none(self):
+		settlement = discount.settle(d.deposit(1166.20, date=self.LATE), [d.sale_19()], d.SKR03)
+		self.assertEqual(lines(settlement), [])
+		self.assertEqual(settled(settlement), [("RE-2027-0003", Decimal("1166.20"), Decimal("23.80"))])
+		self.assertEqual(
+			refusals(settlement),
+			[
+				(
+					"discount_period_ended_offered",
+					{"invoice": "RE-2027-0003", "date": "2027-01-12", "discount": "23.80"},
+				)
+			],
+		)
+
+	def test_taken_after_the_period_when_the_person_accepts_it(self):
+		settlement = discount.settle(
+			d.deposit(1166.20, date=self.LATE), [d.sale_19()], d.SKR03, late=frozenset({"RE-2027-0003"})
+		)
+		self.assertEqual(lines(settlement), [(d.GRANTED_19, "20.00"), (d.OUTPUT_19, "3.80")])
+		self.assertEqual(settled(settlement), [("RE-2027-0003", Decimal("1166.20"), 0)])
+		(item,) = settlement.discounts
+		self.assertEqual((item.amount, item.until, item.after_period), (Decimal("23.80"), d.UNTIL, True))
+		self.assertEqual(settlement.refusals, ())
+
+	def test_a_purchase_after_the_period_corrects_the_input_tax_when_accepted(self):
+		row = dataclasses.replace(d.withdrawal(1154.30), date=self.LATE)
+		offered = discount.settle(row, [d.purchase_19()], d.SKR03)
+		self.assertEqual([code for code, _ in refusals(offered)], ["discount_period_ended_offered"])
+		taken = discount.settle(row, [d.purchase_19()], d.SKR03, late=frozenset({"ACC-PINV-2027-00011"}))
+		self.assertEqual(lines(taken, "out"), [(d.RECEIVED_19, "-30.00"), (d.INPUT_19, "-5.70")])
+
+	def test_within_the_period_the_acceptance_changes_nothing(self):
+		settlement = discount.settle(
+			d.deposit(1166.20), [d.sale_19()], d.SKR03, late=frozenset({"RE-2027-0003"})
+		)
+		(item,) = settlement.discounts
+		self.assertFalse(item.after_period)
+		self.assertEqual(lines(settlement), [(d.GRANTED_19, "20.00"), (d.OUTPUT_19, "3.80")])
+
+	def test_a_shortfall_that_is_no_agreed_discount_is_never_booked_as_one(self):
+		for late in (frozenset(), frozenset({"RE-2027-0003"})):
+			with self.subTest(accepted=bool(late)):
+				settlement = discount.settle(
+					d.deposit(1150.00, date=self.LATE), [d.sale_19()], d.SKR03, late=late
+				)
+				self.assertEqual(lines(settlement), [])
+				self.assertEqual(settled(settlement), [("RE-2027-0003", Decimal(1150), Decimal(40))])
+		plain = discount.settle(d.deposit(1150.00, date=self.LATE), [d.sale_19()], d.SKR03)
+		self.assertEqual(
+			refusals(plain), [("discount_period_ended", {"invoice": "RE-2027-0003", "date": "2027-01-12"})]
+		)
+
+	def test_no_offer_when_the_discount_could_not_be_booked_anyway(self):
+		settings = Settings(discount_accounts=tuple(r for r in d.SKR03_TABLE if r.tax_account != d.OUTPUT_19))
+		settlement = discount.settle(d.deposit(1166.20, date=self.LATE), [d.sale_19()], settings)
+		self.assertEqual(
+			refusals(settlement),
+			[("discount_period_ended", {"invoice": "RE-2027-0003", "date": "2027-01-12"})],
+		)
+
+	def test_two_invoices_one_late_one_within_settle_together_once_the_late_one_is_accepted(self):
+		late = named("RE-2027-0004", d.sale_19(net=500.0, tax=95.0, until=d.UNTIL - timedelta(days=1)))
+		row = d.deposit(1190.0 - 23.80 + 595.0 - 11.90)
+		offered = discount.settle(row, [d.sale_19(), late], d.SKR03)
+		self.assertEqual([code for code, _ in refusals(offered)], ["discount_period_ended_offered"])
+		taken = discount.settle(row, [d.sale_19(), late], d.SKR03, late=frozenset({"RE-2027-0004"}))
+		self.assertEqual(lines(taken), [(d.GRANTED_19, "30.00"), (d.OUTPUT_19, "5.70")])
+		self.assertEqual([item.after_period for item in taken.discounts], [False, True])
+
+	def test_the_offer_alone_after_the_period_when_asked_for(self):
+		self.assertEqual(discount.offer(d.sale_19(), self.LATE, d.SKR03).code, discount.PERIOD_ENDED)
+		result = discount.offer(d.sale_19(), self.LATE, d.SKR03, late=True)
+		self.assertEqual(
+			(result.amount, result.until, result.after_period), (Decimal("23.80"), d.UNTIL, True)
+		)
+
+
+class ItemTaxTemplateTest(TestCase):
+	"""A German chart with item tax templates: the tax rows of the invoice carry the rate 0 and each line takes its
+	rate from its item tax template, as the item-wise tax details give it."""
+
+	def test_the_rate_of_the_line_splits_the_discount_and_not_the_rate_0_of_the_tax_row(self):
+		invoice = d.invoice(
+			grand_total=916.0,
+			taxes=(InvoiceTax(d.OUTPUT_19, 0), InvoiceTax(d.OUTPUT_7, 0)),
+			items=(
+				d.line(d.REVENUE_19, 500.0, (0, 19, 95.0), (1, 0, 0)),
+				d.line(d.REVENUE_7, 300.0, (0, 0, 0), (1, 7, 21.0)),
+			),
+		)
+		settlement = discount.settle(d.deposit(897.68), [invoice], d.SKR03)
+		self.assertEqual(
+			lines(settlement),
+			[(d.GRANTED_19, "10.00"), (d.OUTPUT_19, "1.90"), (d.GRANTED_7, "6.00"), (d.OUTPUT_7, "0.42")],
+		)
+
+	def test_a_purchase_of_100_at_19_percent_paid_with_116_62(self):
+		invoice = d.invoice(
+			grand_total=119.0,
+			taxes=(InvoiceTax(d.INPUT_19, 0), InvoiceTax(d.INPUT_7, 0)),
+			items=(d.line(d.GOODS_19, 100.0, (0, 19, 19.0), (1, 0, 0)),),
+			purchase=True,
+		)
+		settlement = discount.settle(d.withdrawal(116.62), [invoice], d.SKR03)
+		self.assertEqual(lines(settlement, "out"), [(d.RECEIVED_19, "-2.00"), (d.INPUT_19, "-0.38")])
