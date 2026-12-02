@@ -277,8 +277,10 @@ def invoice_number(invoice: OpenInvoice, settings: Settings) -> str | None:
 # Numbers and months the text names
 
 # A number counts as the form of a party's invoice numbers only with at least this many digits, so a short
-# number of a text (a day, a count) never reads as an invoice number.
-MIN_NUMBER_DIGITS = 5
+# number of a text (a day, a count) never reads as an invoice number. Dates and years are left out of the search.
+MIN_NUMBER_DIGITS = 3
+_FULL_DATE = re.compile(r"(?<!\d)\d{1,2}\.\d{1,2}\.(?:\d{4}|\d{2})(?!\d)|(?<!\d)\d{4}-\d{2}-\d{2}(?!\d)")
+_YEAR = re.compile(r"(?:19|20)\d{2}")
 _RUN = re.compile(r"\d+|[^\W\d_]+")
 
 
@@ -295,19 +297,36 @@ def _spans(text: str) -> list[tuple[str, int, int]]:
 	return [(match.group().casefold(), match.start(), match.end()) for match in _TOKEN.finditer(text)]
 
 
+def _kinds(token: tuple[tuple[str, int | str], ...]) -> tuple[int | str, ...]:
+	"""A token's runs with their letters as written and their digits as digits, whatever their count."""
+	return tuple("digits" if kind == "digits" else value for kind, value in token)
+
+
 def numbers_of_shape(texts: Iterable[str], shape: tuple) -> list[str]:
-	"""The numbers of the texts that have the form, as written, each once, in their order."""
-	found: dict[str, None] = {}
+	"""The numbers of the texts that have the form, as written, each once: first those of exactly the form, then
+	those of several tokens whose first token has the form and whose others differ only in their count of digits
+	(`1612015922/08` and `1691031714/8`). Dates and, for a form of one four-digit token, years are no numbers."""
+	exact: dict[str, None] = {}
+	near: dict[str, None] = {}
 	size = len(shape)
 	for text in texts:
+		text = _FULL_DATE.sub(lambda match: " " * len(match.group()), text)
 		spans = _spans(text)
 		for start in range(len(spans) - size + 1):
 			window = spans[start : start + size]
-			if all(
-				number_shape_token(token) == part for (token, _a, _b), part in zip(window, shape, strict=True)
+			if size == 1 and shape == ((("digits", 4),),) and _YEAR.fullmatch(window[0][0]):
+				continue
+			parts = [number_shape_token(token) for token, _a, _b in window]
+			written = text[window[0][1] : window[-1][2]]
+			if parts == list(shape):
+				exact.setdefault(written, None)
+			elif (
+				size > 1
+				and parts[0] == shape[0]
+				and all(_kinds(part) == _kinds(want) for part, want in zip(parts[1:], shape[1:], strict=True))
 			):
-				found.setdefault(text[window[0][1] : window[-1][2]], None)
-	return list(found)
+				near.setdefault(written, None)
+	return [*exact, *(number for number in near if number not in exact)]
 
 
 def number_shape_token(token: str) -> tuple[tuple[str, int | str], ...]:
