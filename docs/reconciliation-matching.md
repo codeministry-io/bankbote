@@ -271,6 +271,7 @@ Every view model is a dict that `json.dumps` accepts. Dates are ISO texts (`"202
 | `description`, `reference` | facts, as the bank gave them |
 | `transaction_id`, `transaction_type` | facts |
 | `suggested_party_type`, `suggested_party` | facts: the party ERPNext's own matching set; shown, never a reason |
+| `suggested_party_label` | fact: the name of the party with its id behind it, `"Example Supplier (70002)"`, and the id alone where the name is the id or not known (`party_names.label`); the name is read with the image of the party, in the same query for the whole page |
 | `fields` | list of field |
 | `state`, `state_label` | see the table of states |
 | `possible_duplicate` | boolean; the page labels it "Possible duplicate" |
@@ -298,6 +299,7 @@ Every view model is a dict that `json.dumps` accepts. Dates are ISO texts (`"202
 | `opening` | whether the invoice is an opening item (its posting date is then the opening date, and `invoice_date` the original one where the document holds it) |
 | `amount` | outstanding amount of an invoice (the page labels it "Outstanding amount"), amount of anything else |
 | `party_type`, `party`, `party_name` | `""` where there is none |
+| `party_label` | the name of the party with its id behind it, `"Example Supplier (70002)"`, and the id alone where the name is the id or not known (`party_names.label`) |
 | `reasons` | list of sentence, in the order of their tiers |
 | `weak` | `true` when the candidate is weak (only the party's IBAN, its name and a date, or its amount against evidence that points elsewhere) |
 | `name_words` | the words of the row's counterparty name, as the row writes them, that a name reason matched, for the page to mark; `[]` without a name reason |
@@ -323,6 +325,7 @@ Every view model is a dict that `json.dumps` accepts. Dates are ISO texts (`"202
 | `reference_no`, `reference_date` | the name of the bank transaction and the bank date; for an assignment, the voucher's reference number and the bank date |
 | `remark` | sentence `remark`: `Bank reconciliation, bank transaction {bank_transaction}` |
 | `party_type`, `party` | the party of a payment, `""` for a bank entry |
+| `party_label` | the name of the party with its id behind it, `"Example Supplier (70002)"`, and the id alone where the name is the id or not known (`party_names.label`) |
 | `lines` | list of line, debit lines first |
 | `total_debit`, `total_credit`, `balanced` | sums of the lines and whether they are equal |
 | `allocations` | list of allocation, in the order chosen |
@@ -333,7 +336,7 @@ Every view model is a dict that `json.dumps` accepts. Dates are ISO texts (`"202
 | `checks` | list of check, empty until the reading adds them |
 | `preview_digest` | SHA-256 (hex) of the preview without `checks` and `preview_digest`, `""` until the reading adds it; the same voucher gives the same digest |
 
-**line**: `account`, `debit`, `credit` (amounts, `"0.00"` on the other side), `party_type`, `party` (`""` for a line without a party).
+**line**: `account`, `debit`, `credit` (amounts, `"0.00"` on the other side), `party_type`, `party` (`""` for a line without a party), `party_label` (the name of the party with its id behind it, the id alone where the name is the id or not known).
 
 **allocation**: `doctype`, `invoice`, `outstanding`, `allocated`, `remainder`. For an assignment, the one allocation is the voucher: `invoice` is its name, `outstanding` the amount of it still unallocated on the bank's ledger account, `allocated` what goes to the row (at most the row's unallocated amount, as ERPNext allocates it), `remainder` what stays for other rows.
 

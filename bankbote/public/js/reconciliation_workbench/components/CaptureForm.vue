@@ -167,7 +167,7 @@
 						<h5 class="bankbote-heading">{{ __("Purchase Invoice") }}</h5>
 						<div v-for="capture_invoice in store.capture_preview.invoices" :key="capture_invoice.bill_no" class="bankbote-capture-invoice">
 							<p class="bankbote-voucher-head">
-								<strong>{{ capture_invoice.supplier }} · {{ capture_invoice.bill_no }}</strong>
+								<strong>{{ party_text("", capture_invoice.supplier, capture_invoice.supplier_label) }} · {{ capture_invoice.bill_no }}</strong>
 								<span>{{ __("Posting date") }} {{ date_text(capture_invoice.posting_date) }}</span>
 								<span v-if="capture_invoice.due_date">{{ __("Due Date") }} {{ date_text(capture_invoice.due_date) }}</span>
 							</p>
@@ -207,7 +207,7 @@
 							</thead>
 							<tbody>
 								<tr v-for="(line, index) in store.capture_preview.payment.lines" :key="index">
-									<td>{{ line.account }}<div v-if="line.party" class="bankbote-muted">{{ line.party }}</div></td>
+									<td>{{ line.account }}<div v-if="line.party" class="bankbote-muted">{{ party_text("", line.party, line.party_label) }}</div></td>
 									<td class="number">{{ is_zero(line.debit) ? "" : money(line.debit, currency) }}</td>
 									<td class="number">{{ is_zero(line.credit) ? "" : money(line.credit, currency) }}</td>
 								</tr>
@@ -326,7 +326,7 @@ import { computed, nextTick, onMounted, ref, watch } from "vue";
 import { useStore } from "../store.js";
 import { NAMES, origin_label } from "../capture_names.js";
 import { add_line, edit_field, edit_line as edit_line_of, full_form_route, missing, rate_options, remove_line, set_tax_included, signature, takes_item_rate } from "../form_rules.js";
-import { add_amounts, amount_input_text, canonical_amount, date_text, fact_text, is_zero, money, percent, sentence_text, shortened } from "../format.js";
+import { add_amounts, amount_input_text, canonical_amount, date_text, fact_text, is_zero, money, party_text, percent, sentence_text, shortened } from "../format.js";
 import BrandIcon from "./BrandIcon.vue";
 import CopyRowButton from "./CopyRowButton.vue";
 import DeskControl from "./DeskControl.vue";
@@ -556,7 +556,7 @@ const targets = computed(() => {
 		.map((candidate) => ({
 			doctype: candidate.doctype,
 			name: candidate.name,
-			label: `${candidate.party_name || candidate.party} · ${money(candidate.amount, currency.value)}`,
+			label: `${party_text("", candidate.party, candidate.party_label)} · ${money(candidate.amount, currency.value)}`,
 		}));
 });
 const picked = computed(() => {

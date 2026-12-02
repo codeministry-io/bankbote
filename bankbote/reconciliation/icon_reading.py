@@ -1,5 +1,6 @@
 """What the icons of a page need from the site (icons.py), read for the whole page at once: two
-queries (customers and suppliers) when a party appears, one for the images attached to the banks, and the logo
+queries (customers and suppliers) when a party appears, which also read the names of the parties for their labels
+(party_names.py), one more for the names of employees when an employee appears, one for the images attached to the banks, and the logo
 of the company; when the company switched a logo provider on, one more for the logos the provider job cached
 (logo_job.py). The number of queries does not grow with the number of rows. Every read goes through
 ``frappe.get_list``, so a person who may not read a party gets its initials and never its image."""
@@ -14,6 +15,8 @@ from bankbote.reconciliation.facts import BankRow, OwnBankAccount, PartyBankAcco
 
 # The field of a party DocType that tells a natural person from a company.
 PARTY_KINDS = {"Customer": "customer_type", "Supplier": "supplier_type"}
+# The field that holds the name of a party, of every party type a row or a candidate may name.
+NAME_FIELDS = {"Customer": "customer_name", "Supplier": "supplier_name", "Employee": "employee_name"}
 INDIVIDUAL = "Individual"
 SETTINGS = "Reconciliation Settings"
 
@@ -31,11 +34,11 @@ def lookups(
 	wanted = {
 		(row.party_type, row.party)
 		for row in rows
-		if has_value(row.party_type) and has_value(row.party) and row.party_type in PARTY_KINDS
+		if has_value(row.party_type) and has_value(row.party) and row.party_type in NAME_FIELDS
 	}
 	wanted |= {party for iban, party in by_iban.items() if iban in page_ibans}
-	wanted |= {party for party in extra_parties if party[0] in PARTY_KINDS and party[1]}
-	images, individuals, websites = _parties(wanted)
+	wanted |= {party for party in extra_parties if party[0] in NAME_FIELDS and party[1]}
+	images, individuals, websites, names = _parties(wanted)
 	on = logos_on(company)
 	own_ibans = frozenset(normalise_iban(account.iban) for account in accounts if has_value(account.iban))
 	return icons.Lookups(
@@ -49,6 +52,7 @@ def lookups(
 		aliases=icons.brand_table(),
 		domain_logos=cached_logos(company) if on else {},
 		party_domains=_party_domains(websites, individuals) if on else {},
+		party_names=names,
 	)
 
 
@@ -112,27 +116,42 @@ def bank_logos(accounts: Iterable[Mapping]) -> dict[str, str]:
 	return found
 
 
-def _parties(wanted: Collection[tuple[str, str]]) -> tuple[dict[tuple[str, str], str], frozenset, dict]:
+def _parties(
+	wanted: Collection[tuple[str, str]],
+) -> tuple[dict[tuple[str, str], str], frozenset, dict, dict[tuple[str, str], str]]:
 	images: dict[tuple[str, str], object] = {}
 	websites: dict[tuple[str, str], object] = {}
+	names: dict[tuple[str, str], str] = {}
 	individuals = set()
+	customers_and_suppliers = {party for party in wanted if party[0] in PARTY_KINDS}
 	for party_type, kind_field in PARTY_KINDS.items():
-		if not wanted:
+		if not customers_and_suppliers:
 			break
 		# Both kinds are asked for whenever a party appears, so that the cost of a page is the same whichever
 		# kinds its rows happen to have.
-		names = sorted(party for kind, party in wanted if kind == party_type) or [""]
+		chosen = sorted(party for kind, party in wanted if kind == party_type) or [""]
+		name_field = NAME_FIELDS[party_type]
 		for values in frappe.get_list(
 			party_type,
-			filters={"name": ["in", names]},
-			fields=["name", "image", "website", kind_field],
+			filters={"name": ["in", chosen]},
+			fields=["name", "image", "website", kind_field, name_field],
 			limit_page_length=0,
 		):
 			images[(party_type, values.name)] = values.get("image")
 			websites[(party_type, values.name)] = values.get("website")
+			names[(party_type, values.name)] = values.get(name_field) or ""
 			if values.get(kind_field) == INDIVIDUAL:
 				individuals.add((party_type, values.name))
-	return icons.safe_images(images), frozenset(individuals), websites
+	employees = sorted(party for kind, party in wanted if kind == "Employee")
+	if employees:
+		for values in frappe.get_list(
+			"Employee",
+			filters={"name": ["in", employees]},
+			fields=["name", NAME_FIELDS["Employee"]],
+			limit_page_length=0,
+		):
+			names[("Employee", values.name)] = values.get(NAME_FIELDS["Employee"]) or ""
+	return icons.safe_images(images), frozenset(individuals), websites, names
 
 
 def bank_images(banks: Collection[str]) -> dict[str, str]:

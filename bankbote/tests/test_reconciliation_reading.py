@@ -310,6 +310,75 @@ class IconTest(ReadingCase):
 		self.assertEqual(queries(), few)
 
 
+class PartyNameTest(ReadingCase):
+	"""The party ERPNext suggests for a row is named with its id behind its name, read with the images of the
+	parties of the page in the same queries."""
+
+	NAME = "Bankbote Beispielkunde GmbH"
+
+	def test_the_suggested_party_of_a_row_is_named_in_the_list_and_in_the_detail(self):
+		frappe.db.set_value("Customer", s.CUSTOMER, "customer_name", self.NAME)
+		name = s.bank_row(self.site.giro, 50.0, name="Other Name", party_type="Customer", party=s.CUSTOMER)
+		label = {"known": True, "value": f"{self.NAME} ({s.CUSTOMER})"}
+		(row,) = self.rows()["rows"]
+		self.assertEqual((row["suggested_party"]["value"], row["suggested_party_label"]), (s.CUSTOMER, label))
+		self.assertEqual(self.detail(name)["row"]["suggested_party_label"], label)
+
+	def test_a_party_whose_name_is_its_id_or_that_is_gone_is_named_by_its_id(self):
+		same = s.bank_row(self.site.giro, 50.0, party_type="Customer", party=s.CUSTOMER, transaction_id="n-1")
+		gone = s.bank_row(self.site.giro, 60.0, transaction_id="n-2")
+		frappe.db.set_value(
+			"Bank Transaction", gone, {"party_type": "Supplier", "party": "Bankbote Gibt Es Nicht"}
+		)
+		self.assertEqual(self.detail(same)["row"]["suggested_party_label"]["value"], s.CUSTOMER)
+		self.assertEqual(self.detail(gone)["row"]["suggested_party_label"]["value"], "Bankbote Gibt Es Nicht")
+
+	def test_an_employee_is_named_too(self):
+		employee = (
+			frappe.get_doc(
+				{
+					"doctype": "Employee",
+					"first_name": "Erika",
+					"last_name": "Beispiel",
+					"company": s.COMPANY,
+					"status": "Active",
+					"gender": "Female",
+					"date_of_birth": "1990-01-01",
+					"date_of_joining": "2020-01-01",
+				}
+			)
+			.insert(ignore_permissions=True, ignore_links=True, ignore_mandatory=True)
+			.name
+		)
+		name = s.bank_row(self.site.giro, -50.0, party_type="Employee", party=employee)
+		self.assertEqual(
+			self.detail(name)["row"]["suggested_party_label"]["value"], f"Erika Beispiel ({employee})"
+		)
+
+	def test_the_names_of_a_list_cost_the_same_queries_for_few_and_for_many_rows(self):
+		frappe.db.set_value("Customer", s.CUSTOMER, "customer_name", self.NAME)
+
+		def queries() -> int:
+			self.rows(group="nothing_found")
+			with mock.patch.object(frappe.db, "sql", wraps=frappe.db.sql) as sql:
+				self.rows(group="nothing_found")
+			return sql.call_count
+
+		s.bank_row(self.site.giro, 10.0, party_type="Customer", party=s.CUSTOMER, transaction_id="p-0")
+		few = queries()
+		for index in range(30):
+			s.bank_row(
+				self.site.giro,
+				100.0 + index,
+				party_type="Customer",
+				party=s.CUSTOMER,
+				transaction_id=f"p-{index + 1}",
+			)
+		self.assertEqual(queries(), few)
+		labels = {row["suggested_party_label"]["value"] for row in self.rows(group="nothing_found")["rows"]}
+		self.assertEqual(labels, {f"{self.NAME} ({s.CUSTOMER})"})
+
+
 class StateTest(ReadingCase):
 	def test_rows_with_the_same_transaction_id_on_one_account_are_possible_duplicates(self):
 		first = s.bank_row(self.site.giro, 50.0, transaction_id="b1-r-0001", days_ago=5)

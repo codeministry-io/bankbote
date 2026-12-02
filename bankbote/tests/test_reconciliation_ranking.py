@@ -90,6 +90,13 @@ class InvoiceCandidatesTest(TestCase):
 	def find(self, row, invoices, settings=None):
 		return ranking.invoice_candidates(row, invoices, data.PARTIES, settings or Settings())
 
+	def test_the_iban_of_a_party_whose_name_is_its_id_names_the_id_alone(self):
+		parties = (replace(data.CUSTOMER_ACCOUNT, party_name="10001"),)
+		(candidate,) = ranking.invoice_candidates(
+			data.row(), [data.sales_invoice(party_name="10001")], parties, Settings()
+		)
+		self.assertIn({"party": "10001"}, [item.as_dict()["params"] for item in candidate.reasons])
+
 	def test_number_amount_iban_and_due_date(self):
 		(candidate,) = self.find(data.row(), [data.sales_invoice()])
 		self.assertEqual(
@@ -835,6 +842,14 @@ class NothingFoundTest(TestCase):
 		self.assertEqual(
 			self.explain(data.row(), []),
 			[("party_without_open_items", {"party": "Example Customer (10001)", "kind": "sales invoice"})],
+		)
+
+	def test_a_party_whose_name_is_its_id_is_named_by_its_id_alone(self):
+		parties = (replace(data.CUSTOMER_ACCOUNT, party_name="10001"),)
+		invoice = data.purchase_invoice(party="10001", party_type="Customer", party_name="10001")
+		self.assertEqual(
+			self.explain(data.row(), [invoice], parties=parties),
+			[("party_only_other_direction", {"party": "10001", "kind": "sales invoice"})],
 		)
 
 	def test_the_party_has_only_invoices_of_the_other_direction(self):

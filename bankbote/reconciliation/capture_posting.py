@@ -16,7 +16,7 @@ import frappe
 from frappe import _
 from frappe.utils import getdate
 
-from bankbote.reconciliation import capture, money, posting, reading
+from bankbote.reconciliation import capture, money, party_names, posting, reading
 from bankbote.reconciliation import capture_bundle as bundle
 from bankbote.reconciliation import capture_names as names
 from bankbote.reconciliation import capture_reading as capturing
@@ -475,7 +475,9 @@ def make_invoice(
 			"supplier_invoice_exists",
 			SUPPLIER_INVOICE_EXISTS,
 			invoice.bill_no,
-			invoice.supplier,
+			party_names.label(
+				invoice.supplier, frappe.db.get_value("Supplier", invoice.supplier, "supplier_name")
+			),
 			capturing.invoice_of_supplier(invoice.supplier, invoice.bill_no) or _(PURCHASE_INVOICE),
 		)
 	doc.insert()
@@ -490,6 +492,7 @@ def _summary(invoice_id: str, doc) -> dict:
 	return {
 		"id": invoice_id,
 		"supplier": doc.supplier,
+		"supplier_label": party_names.label(doc.supplier, doc.supplier_name),
 		"bill_no": doc.bill_no,
 		"posting_date": str(getdate(doc.posting_date)),
 		"due_date": str(getdate(doc.due_date)) if doc.due_date else "",

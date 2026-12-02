@@ -93,6 +93,14 @@ class FixturesTest(Answers):
 		)
 		self.assertTrue(any(row["possible_duplicate"] for row in self.rows))
 
+	def test_a_suggested_party_is_named_with_its_id_behind_its_name(self):
+		labels = {
+			row["suggested_party"]["value"]: row["suggested_party_label"]["value"]
+			for row in self.rows
+			if row["suggested_party"]["known"] and row["suggested_party"]["value"]
+		}
+		self.assertEqual(labels["10002"], f"{fixtures.LONG_NAME} (10002)")
+
 	def test_a_waiting_document_on_each_kind_of_chart_and_one_form_complete_with_its_preview(self):
 		"""One chart keeps its rates in Item Tax Templates, so its line asks for the rate; the other keeps them
 		on the rows of its templates, and its form is complete, so the page shows what would be booked."""

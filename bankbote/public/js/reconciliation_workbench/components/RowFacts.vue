@@ -91,7 +91,7 @@
 				:class="{ unknown: !is_known(row.suggested_party) }"
 				:title="__('Party suggested by ERPNext') + ' ' + __('(shown only, never a reason)')"
 			>
-				<span class="bankbote-one-line">{{ suggested_party }}</span>
+				<span class="bankbote-one-line" :title="__('Party: {0}', [suggested_party])">{{ suggested_party }}</span>
 				<OpenLink
 					v-if="is_known(row.suggested_party) && is_known(row.suggested_party_type)"
 					:doctype="row.suggested_party_type.value"
@@ -160,7 +160,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue"
 import { useStore } from "../store.js";
 import { clamp_state } from "../description_clamp.js";
 import { found_texts, marked_pieces, names_iban } from "../evidence.js";
-import { date_text, fact_text, is_known, money, signed_money } from "../format.js";
+import { date_text, fact_text, is_known, money, party_text, signed_money } from "../format.js";
 import { entries_of } from "../copying.js";
 import { entry_of } from "../copy.js";
 import BrandIcon from "./BrandIcon.vue";
@@ -209,7 +209,7 @@ function entry(key) {
 	return entry_of(entries.value, key)?.value || "";
 }
 
-const suggested_party = computed(() => party_text(props.detail.row));
+const suggested_party = computed(() => suggested_party_text(props.detail.row));
 
 // The description shows its first lines and offers the rest; what the control says is measured, because only
 // the browser knows where a line ends (description_clamp.js). Every row starts with the description closed.
@@ -244,10 +244,10 @@ watch(
 	() => nextTick(() => measure())
 );
 
-function party_text(row) {
+function suggested_party_text(row) {
 	if (!is_known(row.suggested_party)) return fact_text(row.suggested_party);
-	const type = is_known(row.suggested_party_type) ? `${__(row.suggested_party_type.value)} ` : "";
-	return `${type}${row.suggested_party.value}`;
+	const type = is_known(row.suggested_party_type) ? row.suggested_party_type.value : "";
+	return party_text(type, row.suggested_party.value, row.suggested_party_label?.value);
 }
 </script>
 

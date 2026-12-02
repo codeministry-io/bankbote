@@ -109,6 +109,7 @@ LOOKUPS = icons.Lookups(
 	individuals=frozenset({("Customer", "10003"), ("Customer", "10006"), ("Customer", "10007")}),
 	own_ibans=frozenset({GIRO.iban, SAVINGS.iban}),
 	aliases=ALIASES,
+	party_names={(kind, party): name for kind, party, name, _ in PARTY_LIST},
 )
 
 

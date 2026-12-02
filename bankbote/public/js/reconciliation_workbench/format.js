@@ -32,6 +32,13 @@ export function fact_text(fact) {
 	return fact.value === "" ? __("Not given") : fact.value;
 }
 
+// A party as a person reads it: its kind, then its name with its id behind it as the server labels it
+// (party_names.py), or the id alone where the server gives no label.
+export function party_text(party_type, party, label) {
+	if (!party) return "";
+	return [party_type ? __(party_type) : "", label || party].filter(Boolean).join(" ");
+}
+
 export function is_known(fact) {
 	return Boolean(fact && fact.known && fact.value !== "");
 }

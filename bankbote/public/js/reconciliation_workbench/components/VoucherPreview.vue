@@ -33,7 +33,7 @@
 					<OpenLink :doctype="in_view.doctype" :name="in_view.name" :text="in_view.name" />
 				</strong>
 				<BrandIcon :icon="in_view.icon" />
-				{{ in_view.party_name || in_view.party }}
+				{{ party_text("", in_view.party, in_view.party_label) }}
 				<strong class="bankbote-amount">{{ money(in_view.amount, currency) }}</strong>
 			</p>
 			<p class="bankbote-muted">
@@ -50,7 +50,7 @@
 			<p class="bankbote-voucher-head">
 				<strong>{{ __(preview.doctype) }} {{ preview.voucher_name }}</strong>
 				<span>{{ __("Posting date") }} {{ date_text(preview.posting_date) }}</span>
-				<span v-if="preview.party">{{ __(preview.party_type) }} {{ preview.party }}</span>
+				<span v-if="preview.party">{{ party_text(preview.party_type, preview.party, preview.party_label) }}</span>
 			</p>
 			<table class="bankbote-table">
 				<thead>
@@ -64,7 +64,7 @@
 					<tr v-for="(line, index) in preview.lines" :key="index">
 						<td>
 							{{ line.account }}
-							<div v-if="line.party" class="bankbote-muted">{{ line.party }}</div>
+							<div v-if="line.party" class="bankbote-muted">{{ party_text("", line.party, line.party_label) }}</div>
 						</td>
 						<td class="number">{{ is_zero(line.debit) ? "" : money(line.debit, currency) }}</td>
 						<td class="number">{{ is_zero(line.credit) ? "" : money(line.credit, currency) }}</td>
@@ -219,7 +219,7 @@
 <script setup>
 import { computed } from "vue";
 import { useStore } from "../store.js";
-import { date_text, is_zero, money, percent, sentence_text } from "../format.js";
+import { date_text, is_zero, money, party_text, percent, sentence_text } from "../format.js";
 import ActionForm from "./ActionForm.vue";
 import BrandIcon from "./BrandIcon.vue";
 import OpenLink from "./OpenLink.vue";

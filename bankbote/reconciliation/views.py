@@ -20,7 +20,7 @@ from dataclasses import dataclass
 from decimal import Decimal
 
 from bankbote import bank_transaction_fields
-from bankbote.reconciliation import discount, icons, money
+from bankbote.reconciliation import discount, icons, money, party_names
 from bankbote.reconciliation import document_data as dd
 from bankbote.reconciliation.allocation import Allocation
 from bankbote.reconciliation.facts import (
@@ -276,6 +276,7 @@ class RowView:
 	transaction_type: FactView
 	suggested_party_type: FactView
 	suggested_party: FactView
+	suggested_party_label: FactView
 	fields: list[FieldView]
 	state: str
 	state_label: str
@@ -320,6 +321,7 @@ class CandidateView:
 	party_type: str
 	party: str
 	party_name: str
+	party_label: str
 	reasons: list[SentenceView]
 	weak: bool
 	closeness: int
@@ -391,6 +393,7 @@ class LineView:
 	credit: str
 	party_type: str
 	party: str
+	party_label: str
 
 
 @dataclass(frozen=True)
@@ -444,6 +447,7 @@ class PreviewView:
 	remark: SentenceView
 	party_type: str
 	party: str
+	party_label: str
 	lines: list[LineView]
 	total_debit: str
 	total_credit: str
@@ -680,6 +684,11 @@ def _row(
 		transaction_type=_fact(row.transaction_type),
 		suggested_party_type=_fact(row.party_type),
 		suggested_party=_fact(row.party),
+		suggested_party_label=_fact(
+			party_names.of(lookups.party_names, row.party_type, row.party)
+			if is_known(row.party)
+			else row.party
+		),
 		fields=_fields(row),
 		state=state,
 		state_label=STATE_LABELS[state],
@@ -892,6 +901,7 @@ def _candidate(
 		party_type=candidate.party_type,
 		party=candidate.party,
 		party_name=candidate.party_name,
+		party_label=party_names.label(candidate.party, candidate.party_name),
 		reasons=[_reason(reason) for reason in candidate.reasons],
 		weak=item.weak,
 		closeness=candidate.closeness,
@@ -1014,8 +1024,22 @@ def detail_view(
 	)
 
 
-def _line(account: str, debit: Decimal, credit: Decimal, party_type: str = "", party: str = "") -> LineView:
-	return LineView(account, money.text(debit), money.text(credit), party_type, party)
+def _line(
+	names: Mapping[tuple[str, str], str],
+	account: str,
+	debit: Decimal,
+	credit: Decimal,
+	party_type: str = "",
+	party: str = "",
+) -> LineView:
+	return LineView(
+		account,
+		money.text(debit),
+		money.text(credit),
+		party_type,
+		party,
+		party_names.of(names, party_type, party),
+	)
 
 
 def _preview(
@@ -1026,6 +1050,7 @@ def _preview(
 	lines: list[tuple[str, Decimal, Decimal, str, str]],
 	party_type: str = "",
 	party: str = "",
+	party_name: str = "",
 	allocations: Sequence[AllocationView] = (),
 	unallocated: Decimal = money.ZERO,
 	discounts: Sequence[DiscountView] = (),
@@ -1035,6 +1060,7 @@ def _preview(
 ) -> dict:
 	debit = money.total(line[1] for line in lines)
 	credit = money.total(line[2] for line in lines)
+	names = {(party_type, party): party_name} if party else {}
 	return _plain(
 		PreviewView(
 			kind=kind,
@@ -1046,7 +1072,8 @@ def _preview(
 			remark=_sentence(REMARK, bank_transaction=row.name),
 			party_type=party_type,
 			party=party,
-			lines=[_line(*line) for line in lines],
+			party_label=party_names.label(party, party_name),
+			lines=[_line(names, *line) for line in lines],
 			total_debit=money.text(debit),
 			total_credit=money.text(credit),
 			balanced=debit == credit,
@@ -1114,7 +1141,7 @@ def payment_preview(
 			_sentence(
 				UNALLOCATED_CREDIT,
 				amount=money.text(allocation.unallocated),
-				party=f"{allocation.party_name} ({allocation.party})",
+				party=party_names.label(allocation.party, allocation.party_name),
 			)
 		)
 	notes += [
@@ -1139,6 +1166,7 @@ def payment_preview(
 		lines=lines,
 		party_type=allocation.party_type,
 		party=allocation.party,
+		party_name=allocation.party_name,
 		allocations=[
 			AllocationView(
 				share.invoice.doctype,
@@ -1209,6 +1237,7 @@ def assignment_preview(row: BankRow, voucher: PostedVoucher, allocable: object) 
 		lines=[],
 		party_type=voucher.party_type,
 		party=voucher.party,
+		party_name=voucher.party_name,
 		allocations=[
 			AllocationView(
 				voucher.doctype,

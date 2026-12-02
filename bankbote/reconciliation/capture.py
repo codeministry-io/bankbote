@@ -16,7 +16,7 @@ from datetime import date
 from decimal import ROUND_HALF_UP, Decimal
 
 from bankbote.reconciliation import capture_names as names
-from bankbote.reconciliation import money
+from bankbote.reconciliation import money, party_names
 from bankbote.reconciliation.capture_names import sentence
 from bankbote.reconciliation.facts import IN, ON_NET_TOTAL, OUT
 
@@ -275,7 +275,7 @@ def choose_supplier(suppliers: Mapping) -> tuple[dict, list[dict]]:
 	``suppliers`` holds what the reading found, each a Supplier or empty: ``e_invoice`` the seller of the
 	e-invoice, ``iban_owners`` the enabled suppliers whose bank account carries the row's IBAN, ``party`` the
 	supplier ERPNext's own matching wrote on the row, ``named`` the one supplier named like the counterparty, and
-	``titles`` the name of each supplier for the sentences. The order: the seller of the e-invoice; else the one
+	``titles`` the name of each supplier, which the sentences put before its id. The order: the seller of the e-invoice; else the one
 	owner of the IBAN; else the party, which ERPNext may have guessed from a name or the purpose text, only where no
 	owner of the IBAN speaks against it, and then said to be its suggestion; else, without a party, the supplier
 	named like the counterparty. Never a guess among several."""
@@ -283,6 +283,10 @@ def choose_supplier(suppliers: Mapping) -> tuple[dict, list[dict]]:
 	owners = sorted(set(suppliers.get("iban_owners") or ()))
 	party = suppliers.get("party") or ""
 	titles = suppliers.get("titles") or {}
+
+	def called(supplier: str) -> str:
+		return party_names.label(supplier, titles.get(supplier, ""))
+
 	owner = owners[0] if len(owners) == 1 else ""
 	notes = []
 	if from_document:
@@ -291,31 +295,21 @@ def choose_supplier(suppliers: Mapping) -> tuple[dict, list[dict]]:
 		supplier = value(owner, names.FROM_BANK_ACCOUNT)
 	elif party and not owners:
 		supplier = value(party, names.FROM_PARTY)
-		notes.append(sentence(names.PARTY_SUGGESTED, party=titles.get(party, party)))
+		notes.append(sentence(names.PARTY_SUGGESTED, party=called(party)))
 	elif not party and not owners:
 		supplier = value(suppliers.get("named") or "", names.FROM_ROW)
 	else:
 		supplier = value("", "")
 	chosen = supplier["value"]
 	if owner and owner != chosen:
-		notes.append(
-			sentence(
-				names.IBAN_OWNER_DIFFERS, owner=titles.get(owner, owner), supplier=titles.get(chosen, chosen)
-			)
-		)
+		notes.append(sentence(names.IBAN_OWNER_DIFFERS, owner=called(owner), supplier=called(chosen)))
 	if len(owners) > 1:
-		notes.append(
-			sentence(names.IBAN_OWNERS_SEVERAL, owners=", ".join(titles.get(name, name) for name in owners))
-		)
+		notes.append(sentence(names.IBAN_OWNERS_SEVERAL, owners=", ".join(called(name) for name in owners)))
 	if party and party != chosen:
 		if chosen:
-			notes.append(
-				sentence(
-					names.PARTY_OVERRULED, party=titles.get(party, party), supplier=titles.get(chosen, chosen)
-				)
-			)
+			notes.append(sentence(names.PARTY_OVERRULED, party=called(party), supplier=called(chosen)))
 		else:
-			notes.append(sentence(names.PARTY_CONTRADICTED, party=titles.get(party, party)))
+			notes.append(sentence(names.PARTY_CONTRADICTED, party=called(party)))
 	return supplier, notes
 
 

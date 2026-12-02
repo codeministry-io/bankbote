@@ -144,11 +144,12 @@ class IconView:
 
 @dataclass(frozen=True)
 class Lookups:
-	"""What the icons of one page need, read in a few queries: ``party_images`` the image file of a party by
+	"""What the icons and the names of the parties of one page need, read in a few queries: ``party_images`` the image file of a party by
 	(party type, party), ``party_by_iban`` the one party of a counterparty IBAN, ``individuals`` the parties that
 	are natural persons, ``own_ibans`` the IBANs of the company's own accounts, ``company_logo`` the logo of the
 	company, ``aliases`` the table of brands, ``domain_logos`` the logo a provider job cached for a domain (a file
-	of the site) and ``party_domains`` the domain of the website of a party that is a company."""
+	of the site), ``party_domains`` the domain of the website of a party that is a company and ``party_names`` the
+	name of a party, read in the same query as its image, for the label beside its id (party_names.py)."""
 
 	party_images: Mapping[tuple[str, str], str] = field(default_factory=dict)
 	party_by_iban: Mapping[str, tuple[str, str]] = field(default_factory=dict)
@@ -158,6 +159,7 @@ class Lookups:
 	aliases: tuple[brands.Alias, ...] = ()
 	domain_logos: Mapping[str, str] = field(default_factory=dict)
 	party_domains: Mapping[tuple[str, str], str] = field(default_factory=dict)
+	party_names: Mapping[tuple[str, str], str] = field(default_factory=dict)
 
 
 NO_LOOKUPS = Lookups()

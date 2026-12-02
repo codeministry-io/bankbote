@@ -15,7 +15,7 @@ from datetime import date
 from decimal import Decimal
 from itertools import pairwise
 
-from bankbote.reconciliation import discount, money
+from bankbote.reconciliation import discount, money, party_names
 from bankbote.reconciliation.facts import (
 	IN,
 	OUT,
@@ -414,7 +414,7 @@ def notes(
 	found = []
 	accounts = _accounts_of_iban(row, parties)
 	if _several(accounts):
-		named = dict.fromkeys(f"{account.party_name} ({account.party})" for account in accounts)
+		named = dict.fromkeys(party_names.label(account.party, account.party_name) for account in accounts)
 		found.append(
 			reason(
 				IBAN_OF_SEVERAL_PARTIES,
@@ -430,7 +430,7 @@ def notes(
 
 def _party_reasons(party_type: str, party: str, accounts: Sequence[PartyBankAccount]) -> list[Reason]:
 	return [
-		reason(PARTY_IBAN, party=f"{account.party_name} ({account.party})")
+		reason(PARTY_IBAN, party=party_names.label(account.party, account.party_name))
 		for account in accounts
 		if (account.party_type, account.party) == (party_type, party)
 	][:1]
@@ -516,7 +516,7 @@ def _against(
 	party has bank accounts on record and none of them is the row's (``banked``, the IBANs of each party; not the IBAN
 	of a payment service, which pays for others), or,
 	without the party's own IBAN, the counterparty's name fits another party."""
-	label = f"{party_name} ({party})"
+	label = party_names.label(party, party_name)
 	found = []
 	owners = {(account.party_type, account.party): account.party_name for account in accounts}
 	iban = normalise_iban(row.counterparty_iban) if has_value(row.counterparty_iban) else ""
@@ -525,7 +525,7 @@ def _against(
 			reason(
 				IBAN_OF_OTHER_PARTY,
 				iban=group_iban(iban),
-				parties=", ".join(f"{name} ({key[1]})" for key, name in sorted(owners.items())),
+				parties=", ".join(party_names.label(key[1], name) for key, name in sorted(owners.items())),
 				party=label,
 			)
 		)
@@ -542,7 +542,7 @@ def _against(
 			reason(
 				NAME_OF_OTHER_PARTY,
 				name=row.counterparty_name.strip(),
-				other=f"{fit_names.get(key, key[1])} ({key[1]})",
+				other=party_names.label(key[1], fit_names.get(key, key[1])),
 				party=label,
 			)
 		)
@@ -884,7 +884,7 @@ class NameIndex:
 		best = self._best(row)
 		if len(best) < 2:
 			return None
-		named = ", ".join(f"{self.parties[key].party_name} ({key[1]})" for key in sorted(best))
+		named = ", ".join(party_names.label(key[1], self.parties[key].party_name) for key in sorted(best))
 		return reason(NAME_OF_SEVERAL_PARTIES, name=row.counterparty_name.strip(), parties=named)
 
 
@@ -903,7 +903,7 @@ def _name_reason(
 		reason(
 			match.code,
 			name=row.counterparty_name.strip(),
-			party=f"{party_name} ({party})",
+			party=party_names.label(party, party_name),
 			words=", ".join(match.words),
 		),
 	)
@@ -942,7 +942,7 @@ def _single_out_due(candidates: Sequence[Candidate]) -> list[Candidate]:
 				*item.reasons,
 				reason(
 					DUE_CLOSEST,
-					party=f"{item.party_name} ({item.party})",
+					party=party_names.label(item.party, item.party_name),
 					invoice=item.name,
 					due_date=item.due_date.isoformat(),
 				),
@@ -998,7 +998,9 @@ def number_notes(ranked: Iterable[Ranked]) -> tuple[Reason, ...]:
 			if item.code == OTHER_NUMBER_NAMED:
 				number = dict(item.params)["number"]
 				if tokens(number) not in carried:
-					found.setdefault(number, f"{entry.candidate.party_name} ({entry.candidate.party})")
+					found.setdefault(
+						number, party_names.label(entry.candidate.party, entry.candidate.party_name)
+					)
 	return tuple(reason(NAMED_NUMBER_NOT_OPEN, number=number, party=party) for number, party in found.items())
 
 
@@ -1115,7 +1117,7 @@ def explain(
 		)
 	else:
 		party_type, party_id, party_name = party
-		label = f"{party_name} ({party_id})"
+		label = party_names.label(party_id, party_name)
 		own = [index.invoices[at] for at in index.parties.get((party_type, party_id), ())]
 		usable = [
 			invoice

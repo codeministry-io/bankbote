@@ -366,6 +366,16 @@ class PreviewTest(CaptureCase):
 		self.assertEqual(len(answer["capture_digest"]), 64)
 		self.assertEqual(self.counts(), before)
 
+	def test_the_preview_names_the_supplier_with_its_id_behind_its_name(self):
+		frappe.db.set_value("Supplier", s.SUPPLIER, "supplier_name", "Bankbote Lieferant GmbH")
+		row, documents = self.prepared()
+		answer = self.preview(row, documents)
+		self.assertTrue(answer["ok"], answer)
+		label = f"Bankbote Lieferant GmbH ({s.SUPPLIER})"
+		self.assertEqual(answer["invoices"][0]["supplier_label"], label)
+		self.assertEqual(answer["payment"]["party_label"], label)
+		self.assertIn(label, [line["party_label"] for line in answer["payment"]["lines"]])
+
 	def test_the_same_form_gives_the_same_digest_every_time(self):
 		row, documents = self.prepared()
 		self.assertEqual(
@@ -411,6 +421,14 @@ class PreviewTest(CaptureCase):
 		answer = self.preview(row, documents)
 		self.assertEqual(answer["reason"], "supplier_invoice_exists")
 		self.assertIn(booked, answer["message"])
+
+	def test_the_refusal_of_a_booked_invoice_number_names_the_supplier_with_its_id_behind_its_name(self):
+		s.purchase_invoice(50.0, bill_no="R-2027-0042", days_ago=30)
+		frappe.db.set_value("Supplier", s.SUPPLIER, "supplier_name", "Bankbote Lieferant GmbH")
+		row, documents = self.prepared()
+		answer = self.preview(row, documents)
+		self.assertEqual(answer["reason"], "supplier_invoice_exists")
+		self.assertIn(f"Bankbote Lieferant GmbH ({s.SUPPLIER})", answer["message"])
 
 	def test_a_person_without_the_right_to_write_bank_transactions_is_refused(self):
 		row, documents = self.prepared()

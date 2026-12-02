@@ -304,20 +304,20 @@ class SupplierByEvidenceTest(TestCase):
 			({"value": "Owner Supplier", "origin": "bank_account"}, []),
 		)
 
-	def test_the_sentences_name_each_supplier_by_its_title(self):
+	def test_the_sentences_name_each_supplier_by_its_name_with_its_id_behind_it(self):
 		_supplier, notes = capture.choose_supplier(
 			{
 				"e_invoice": "70001",
 				"iban_owners": ["70002"],
 				"party": "70003",
-				"titles": {"70001": "Muster Software", "70002": "Owner Supplier"},
+				"titles": {"70001": "Muster Software", "70002": "Owner Supplier", "70003": "70003"},
 			}
 		)
 		self.assertEqual(
 			[note["params"] for note in notes],
 			[
-				{"owner": "Owner Supplier", "supplier": "Muster Software"},
-				{"party": "70003", "supplier": "Muster Software"},
+				{"owner": "Owner Supplier (70002)", "supplier": "Muster Software (70001)"},
+				{"party": "70003", "supplier": "Muster Software (70001)"},
 			],
 		)
 

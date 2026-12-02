@@ -35,7 +35,7 @@
 					<dt>{{ __("Party") }}</dt>
 					<dd class="bankbote-with-icon">
 						<BrandIcon :icon="candidate.icon" />
-						<span>{{ candidate.party_name || candidate.party }}</span>
+						<span>{{ party_text("", candidate.party, candidate.party_label) }}</span>
 						<OpenLink v-if="candidate.party_type" :doctype="candidate.party_type" :name="candidate.party" />
 					</dd>
 					<dt>{{ __("Dates") }}</dt>
@@ -52,7 +52,7 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from "vue";
 import { useStore } from "../store.js";
-import { candidate_dates, date_text, fact_text, money, signed_money } from "../format.js";
+import { candidate_dates, date_text, fact_text, money, party_text, signed_money } from "../format.js";
 import BrandIcon from "./BrandIcon.vue";
 import DocumentView from "./DocumentView.vue";
 import OpenLink from "./OpenLink.vue";
