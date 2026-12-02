@@ -147,7 +147,8 @@ class ErpNextPayPalIT {
             TlsContexts.trustingAuthorities(paypal.certificate()),
             Duration.ofSeconds(10),
             Duration.ofSeconds(30),
-            Duration.ZERO);
+            Duration.ZERO,
+            Clock.systemUTC());
     ErpNextClient erp =
         new ErpNextClient(
             "company-a",
