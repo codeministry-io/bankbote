@@ -108,7 +108,7 @@
 				<template v-else>
 					<ol class="bankbote-candidates">
 						<li
-							v-for="(candidate, index) in store.visible_candidates"
+							v-for="{ candidate, index } in store.numbered_candidates"
 							:key="candidate.doctype + candidate.name"
 							class="bankbote-candidate"
 							:class="{
@@ -202,11 +202,18 @@
 						</li>
 					</ol>
 					<button
-						v-if="detail.more_count && !store.show_more"
+						v-if="detail.more_count && !store.show_more && !store.showing_chosen"
 						class="btn btn-link btn-xs"
 						@click="store.show_more = true"
 					>
 						{{ __("More ({0})", [detail.more_count]) }}
+					</button>
+					<button
+						v-else-if="store.showing_chosen"
+						class="btn btn-link btn-xs"
+						@click="store.show_more = true"
+					>
+						{{ __("Show all candidates ({0})", [detail.candidates.length]) }}
 					</button>
 				</template>
 				<div v-if="store.invoices.length" class="bankbote-meeting" :class="sum_state">
@@ -295,8 +302,7 @@ const pending = computed(() => in_view.value.pending);
 const can_post = computed(() => store.allows.includes("post"));
 
 function is_chosen(candidate) {
-	if (candidate.kind === "invoice") return store.invoices.some((invoice) => invoice.name === candidate.name);
-	return store.choice?.key === candidate.name;
+	return store.is_chosen(candidate);
 }
 
 function party_of(candidate) {

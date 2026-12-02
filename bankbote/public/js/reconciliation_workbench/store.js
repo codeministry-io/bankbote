@@ -254,11 +254,46 @@ const store = reactive({
 		return this.detail ? this.detail.row.actions : [];
 	},
 
-	// The candidates on screen: as many as the server shows at once, the rest after "More".
+	is_chosen(candidate) {
+		if (candidate.kind === "invoice") return this.invoices.some((invoice) => invoice.name === candidate.name);
+		return Boolean(this.choice) && this.choice.key === candidate.name;
+	},
+
+	// The candidates on screen: as many as the server shows at once, the rest after "More". Once one is chosen,
+	// only the chosen ones, so that the preview and its button stand right below them; "Show all candidates"
+	// brings the rest back.
 	get visible_candidates() {
 		if (!this.detail) return [];
 		const candidates = this.detail.candidates;
-		return this.show_more ? candidates : candidates.slice(0, this.detail.shown_count);
+		if (this.show_more) return candidates;
+		const chosen = candidates.filter((candidate) => this.is_chosen(candidate));
+		return chosen.length ? chosen : candidates.slice(0, this.detail.shown_count);
+	},
+
+	// Whether the list is cut to the chosen candidates, with others left out.
+	get showing_chosen() {
+		return Boolean(this.detail) && !this.show_more && this.visible_candidates.length < this.detail.candidates.length
+			&& this.detail.candidates.some((candidate) => this.is_chosen(candidate));
+	},
+
+	// The candidates on screen with their place in the whole list, which their number and key are, so the numbers
+	// do not shift when the list is cut to the chosen ones.
+	get numbered_candidates() {
+		const candidates = this.detail ? this.detail.candidates : [];
+		return this.visible_candidates.map((candidate) => ({ candidate, index: candidates.indexOf(candidate) }));
+	},
+
+	// The candidate a number key chooses: by its place in the whole list, among the first the server shows, the
+	// chosen ones and, after "More", all.
+	keyed_candidate(index) {
+		const candidate = this.detail ? this.detail.candidates[index] : null;
+		if (!candidate) return null;
+		return this.show_more || index < this.detail.shown_count || this.is_chosen(candidate) ? candidate : null;
+	},
+
+	key_of(candidate) {
+		const index = candidate && this.detail ? this.detail.candidates.indexOf(candidate) : -1;
+		return index >= 0 && index < 9 && this.keyed_candidate(index) === candidate ? String(index + 1) : "";
 	},
 
 	// Whose document the document pane shows: the candidate the person chose or pointed at last, otherwise the

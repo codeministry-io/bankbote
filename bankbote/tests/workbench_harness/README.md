@@ -40,7 +40,7 @@ node shoot.mjs --out /tmp/workbench --lang de --sizes 1800x916 --only overview,c
 nix shell nixpkgs#chromium -c node shoot.mjs --out /tmp/workbench    # where no Chromium is installed
 ```
 
-`shoot.mjs` builds the bundle again, starts the server and one browser and stops both when it ends. It finds `chromium` on the `PATH`, or takes `--chromium <path>` or the variable `CHROMIUM`. Each scenario of `SCENARIOS` in `shoot.mjs` is one state of the page (a row of each kind, a chosen candidate, an open description, dragged separators, the large document, the capture form) and one file `<language>-<size>-<scenario>.png`.
+`shoot.mjs` builds the bundle again, starts the server and one browser and stops both when it ends. It finds `chromium` on the `PATH`, or takes `--chromium <path>` or the variable `CHROMIUM`. Each scenario of `SCENARIOS` in `shoot.mjs` is one state of the page (a row of each kind, a chosen candidate, one chosen of twenty, an open description, dragged separators, the large document, the capture form) and one file `<language>-<size>-<scenario>.png`.
 
 `measure` selects five bank transactions with candidates one after the other, from a short text to the longest and one of a payment service, and writes where the heading of the candidates stands within the pane for each, how tall the rows of the list are and how wide the panes are, to `measurements.json`, with a crop of the pane per row. The spread of the heading is what a person sees move.
 
