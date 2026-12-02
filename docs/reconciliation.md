@@ -945,7 +945,7 @@ A document that totals less or more than the open amount of the row is not refus
 
 | When | What happens |
 |---|---|
-| The same file (by content) is already attached to an invoice or voucher the person may read | the file is deleted again and the sentence names that document |
+| The same file (by content) is already attached to an invoice or voucher the person may read that is not cancelled (a cancelled document keeps its attachment, and the file can be captured again, as its own File) | the file is deleted again, and the capture form stays open with the sentence that names that document |
 | The supplier's invoice number is already booked for that supplier | refused `supplier_invoice_exists`, naming the invoice; the document can be attached to it |
 | The e-invoice is in another currency than the company's, or is a credit note | the form says so and offers **Open in the Full Form**; the file keeps waiting until it is attached to the invoice |
 | The person may not create and submit purchase invoices | the file is deleted again with the sentence |

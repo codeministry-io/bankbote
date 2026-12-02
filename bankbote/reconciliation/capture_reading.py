@@ -38,20 +38,32 @@ def ensure_folder(bank_transaction: str) -> str:
 	return parent
 
 
-def _captured_elsewhere(file: dict) -> bool:
-	"""Whether a file of the same content is attached to an invoice or voucher already: a file left at the bank
-	transaction by an earlier version, which ERPNext will not let the workbench delete, is then done with."""
-	return bool(
-		file.content_hash
-		and frappe.db.exists(
-			"File",
-			{
-				"content_hash": file.content_hash,
-				"name": ["!=", file.name],
-				"attached_to_doctype": ["in", sorted(views.DOCUMENTS)],
-			},
-		)
+def _attachments_in_force(file: dict, limit: int) -> list[dict]:
+	"""The invoices and vouchers that carry a file of the same content and are not cancelled. A cancelled document
+	keeps its attachment, but its document is no longer booked: the file is free to be captured again."""
+	if not file.content_hash:
+		return []
+	found = frappe.get_all(
+		"File",
+		filters={
+			"content_hash": file.content_hash,
+			"name": ["!=", file.name],
+			"attached_to_doctype": ["in", sorted(views.DOCUMENTS)],
+		},
+		fields=["attached_to_doctype", "attached_to_name"],
+		limit_page_length=limit,
 	)
+	return [
+		attachment
+		for attachment in found
+		if frappe.db.get_value(attachment.attached_to_doctype, attachment.attached_to_name, "docstatus") != 2
+	]
+
+
+def _captured_elsewhere(file: dict) -> bool:
+	"""Whether a file of the same content is attached to an invoice or voucher in force already: a file left at the
+	bank transaction by an earlier version, which ERPNext will not let the workbench delete, is then done with."""
+	return bool(_attachments_in_force(file, 20))
 
 
 def pending_files(bank_transaction: str) -> list[dict]:
@@ -322,19 +334,9 @@ def tax_templates(company: str) -> tuple[list[dict], dict[str, list[dict]], list
 
 
 def already_attached(file: dict) -> dict | None:
-	"""The invoice or voucher that carries a file of the same content, which the person may read."""
-	if not file.content_hash:
-		return None
-	for found in frappe.get_all(
-		"File",
-		filters={
-			"content_hash": file.content_hash,
-			"name": ["!=", file.name],
-			"attached_to_doctype": ["in", sorted(views.DOCUMENTS)],
-		},
-		fields=["attached_to_doctype", "attached_to_name"],
-		limit_page_length=20,
-	):
+	"""The invoice or voucher in force that carries a file of the same content, which the person may read; a
+	cancelled one does not count."""
+	for found in _attachments_in_force(file, 20):
 		if frappe.has_permission(found.attached_to_doctype, "read", doc=found.attached_to_name):
 			return {"doctype": found.attached_to_doctype, "name": found.attached_to_name}
 	return None

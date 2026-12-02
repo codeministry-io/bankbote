@@ -1036,11 +1036,12 @@ const store = reactive({
 			for (const file of files) uploaded.push(await upload_file(file, prepared.folder));
 			const answer = await this.call_write("drop_file", { bank_transaction: name, files: JSON.stringify(uploaded) });
 			if (answer && this.selected === name) {
-				for (const refused of answer.refused) {
-					frappe.show_alert({ message: refused.message, indicator: "orange" }, 10);
-				}
 				this.take_capture(answer);
-				this.capture_open = answer.documents.length > 0;
+				// A refused file is deleted again, so the form stays open to say why, even with no document left.
+				if (answer.refused.length) {
+					this.refusal = { ok: false, reason: "refused", message: answer.refused.map((refused) => refused.message).join(" ") };
+				}
+				this.capture_open = answer.documents.length > 0 || answer.refused.length > 0;
 			}
 		} catch (error) {
 			this.refusal = { ok: false, reason: "failed", message: server_sentence(error) || __("The file could not be uploaded.") };
