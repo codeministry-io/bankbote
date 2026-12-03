@@ -34,7 +34,8 @@
 					/>
 					<button
 						type="button"
-						class="btn btn-default btn-xs"
+						class="btn btn-xs"
+						:class="document_missing ? 'btn-primary' : 'btn-default'"
 						:disabled="pending || store.capture_state === 'uploading'"
 						@click="picker.click()"
 					>
@@ -61,7 +62,7 @@
 			<!-- While a document is captured, its form takes the place of the candidates and the kinds below. -->
 			<template v-if="!store.capture_open">
 				<div v-if="other_notes.length" class="bankbote-notes" role="note">
-					<p v-for="sentence in other_notes" :key="sentence.code">{{ sentence_text(sentence) }}</p>
+					<p v-for="(sentence, index) in other_notes" :key="`${sentence.code}-${index}`">{{ sentence_text(sentence) }}</p>
 				</div>
 
 				<ProposalView v-if="!pending && detail.row.state === 'proposal' && store.provider.available" />
@@ -107,7 +108,7 @@
 				<template v-else>
 					<ol class="bankbote-candidates">
 						<li
-							v-for="(candidate, index) in store.visible_candidates"
+							v-for="{ candidate, index } in store.numbered_candidates"
 							:key="candidate.doctype + candidate.name"
 							class="bankbote-candidate"
 							:class="{
@@ -144,7 +145,8 @@
 										v-html="FILE_ICON"
 									></button>
 									<BrandIcon class="bankbote-party-icon" :icon="candidate.icon" />
-									<span class="bankbote-party" :title="__('Party: {0}', [party_of(candidate)])">{{ party_name(candidate) }}</span>
+									<span class="bankbote-party" :title="__('Party: {0}', [party_of(candidate)])" aria-hidden="true">{{ party_name(candidate) }}</span>
+									<span class="sr-only">{{ __("Party: {0}", [party_of(candidate)]) }}</span>
 									<OpenLink
 										v-if="candidate.party_type && candidate.party"
 										:doctype="candidate.party_type"
@@ -201,11 +203,18 @@
 						</li>
 					</ol>
 					<button
-						v-if="detail.more_count && !store.show_more"
+						v-if="detail.more_count && !store.show_more && !store.showing_chosen"
 						class="btn btn-link btn-xs"
 						@click="store.show_more = true"
 					>
 						{{ __("More ({0})", [detail.more_count]) }}
+					</button>
+					<button
+						v-else-if="store.showing_chosen"
+						class="btn btn-link btn-xs"
+						@click="store.show_more = true"
+					>
+						{{ __("Show all candidates ({0})", [detail.candidates.length]) }}
 					</button>
 				</template>
 				<div v-if="store.invoices.length" class="bankbote-meeting" :class="sum_state">
@@ -269,7 +278,7 @@ import { computed, nextTick, ref, watch } from "vue";
 import { useStore } from "../store.js";
 import { KIND_KEYS } from "../keyboard.js";
 import { counter_account_df } from "../store.js";
-import { add_amounts, compare_amounts, date_text, money, sentence_text, subtract_amounts } from "../format.js";
+import { add_amounts, compare_amounts, date_text, money, party_text, sentence_text, subtract_amounts } from "../format.js";
 import { NOTHING_FOUND_NOTES, dated_after_payment, evidence_legend, evidence_marks } from "../evidence.js";
 import { candidate_dates, candidate_dates_short } from "../format.js";
 import { NAMES } from "../capture_names.js";
@@ -294,13 +303,11 @@ const pending = computed(() => in_view.value.pending);
 const can_post = computed(() => store.allows.includes("post"));
 
 function is_chosen(candidate) {
-	if (candidate.kind === "invoice") return store.invoices.some((invoice) => invoice.name === candidate.name);
-	return store.choice?.key === candidate.name;
+	return store.is_chosen(candidate);
 }
 
 function party_of(candidate) {
-	if (!candidate.party) return "";
-	return candidate.party_name ? `${candidate.party_name} (${candidate.party})` : candidate.party;
+	return party_text("", candidate.party, candidate.party_label);
 }
 
 // The name of the party alone; its number is in the tooltip and behind its link.
@@ -329,6 +336,12 @@ function notes_of(detail) {
 const notes = computed(() => notes_of(in_view.value.detail));
 const why_nothing = computed(() => notes.value.filter((sentence) => NOTHING_FOUND_NOTES.includes(sentence.code)));
 const other_notes = computed(() => notes.value.filter((sentence) => !NOTHING_FOUND_NOTES.includes(sentence.code)));
+// Money out whose text names a document no open invoice carries: capturing that document is the first thing to do.
+const document_missing = computed(
+	() =>
+		in_view.value.detail?.row.direction === "out" &&
+		notes.value.some((sentence) => sentence.code === "named_number_not_open")
+);
 
 function dates_text(candidate) {
 	return candidate_dates(candidate);

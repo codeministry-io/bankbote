@@ -73,6 +73,13 @@
 							:model-value="field_value(capture_form, name)"
 							@update:model-value="(text) => edit(name, text)"
 						/>
+						<span
+							v-if="name === 'supplier' && supplier_name(capture_form)"
+							class="bankbote-capture-supplier-name"
+							:title="__('Supplier: {0}', [supplier_name(capture_form)])"
+						>
+							{{ supplier_name(capture_form) }}
+						</span>
 						<span v-if="origin_of(capture_form, name)" class="bankbote-origin" :title="origin_note(origin_of(capture_form, name)).label">
 							{{ origin_note(origin_of(capture_form, name)).label }}
 						</span>
@@ -167,7 +174,7 @@
 						<h5 class="bankbote-heading">{{ __("Purchase Invoice") }}</h5>
 						<div v-for="capture_invoice in store.capture_preview.invoices" :key="capture_invoice.bill_no" class="bankbote-capture-invoice">
 							<p class="bankbote-voucher-head">
-								<strong>{{ capture_invoice.supplier }} · {{ capture_invoice.bill_no }}</strong>
+								<strong>{{ party_text("", capture_invoice.supplier, capture_invoice.supplier_label) }} · {{ capture_invoice.bill_no }}</strong>
 								<span>{{ __("Posting date") }} {{ date_text(capture_invoice.posting_date) }}</span>
 								<span v-if="capture_invoice.due_date">{{ __("Due Date") }} {{ date_text(capture_invoice.due_date) }}</span>
 							</p>
@@ -207,7 +214,7 @@
 							</thead>
 							<tbody>
 								<tr v-for="(line, index) in store.capture_preview.payment.lines" :key="index">
-									<td>{{ line.account }}<div v-if="line.party" class="bankbote-muted">{{ line.party }}</div></td>
+									<td>{{ line.account }}<div v-if="line.party" class="bankbote-muted">{{ party_text("", line.party, line.party_label) }}</div></td>
 									<td class="number">{{ is_zero(line.debit) ? "" : money(line.debit, currency) }}</td>
 									<td class="number">{{ is_zero(line.credit) ? "" : money(line.credit, currency) }}</td>
 								</tr>
@@ -325,15 +332,15 @@
 import { computed, nextTick, onMounted, ref, watch } from "vue";
 import { useStore } from "../store.js";
 import { NAMES, origin_label } from "../capture_names.js";
-import { add_line, edit_field, edit_line as edit_line_of, full_form_route, missing, rate_options, remove_line, set_tax_included, signature, takes_item_rate } from "../form_rules.js";
-import { add_amounts, amount_input_text, canonical_amount, date_text, fact_text, is_zero, money, percent, sentence_text, shortened } from "../format.js";
+import { add_line, edit_field, edit_line as edit_line_of, full_form_route, missing, rate_options, remove_line, set_tax_included, signature, supplier_name_text, takes_item_rate } from "../form_rules.js";
+import { add_amounts, amount_input_text, canonical_amount, date_text, fact_text, is_zero, money, party_text, percent, sentence_text, shortened } from "../format.js";
 import BrandIcon from "./BrandIcon.vue";
 import CopyRowButton from "./CopyRowButton.vue";
 import DeskControl from "./DeskControl.vue";
 
 const store = useStore();
 
-const FIELDS = ["supplier", "bill_no", "bill_date", "due_date", "cost_center"];
+const FIELDS = ["supplier", "bill_no", "bill_date", "posting_date", "due_date", "cost_center"];
 const PART_LABELS = {
 	both: __("Data and view"),
 	data: __("Data"),
@@ -390,6 +397,7 @@ const LABELS = {
 	supplier: () => __("Supplier"),
 	bill_no: () => __("Invoice no."),
 	bill_date: () => __("Invoice date"),
+	posting_date: () => __("Posting date"),
 	due_date: () => __("Due date"),
 	cost_center: () => __("Cost Center"),
 };
@@ -397,9 +405,22 @@ const LONG_LABELS = {
 	supplier: { label: __("Supplier") },
 	bill_no: { label: __("Supplier Invoice No") },
 	bill_date: { label: __("Supplier Invoice Date") },
+	posting_date: { label: __("Posting date") },
 	due_date: { label: __("Due Date") },
 	cost_center: { label: __("Cost Center") },
 };
+
+// The supplier's name under its field, also where the site shows a Link to Supplier by its id alone.
+function supplier_name(capture_form) {
+	return supplier_name_text(capture_form.fields.supplier.value, capture_form.supplier_label);
+}
+watch(
+	() => current_form.value && current_form.value.fields.supplier.value,
+	() => {
+		if (current_form.value) store.name_capture_supplier(current_form.value);
+	},
+	{ immediate: true }
+);
 
 function origin_note(origin) {
 	return { label: origin_label(origin) };
@@ -554,7 +575,7 @@ const targets = computed(() => {
 		.map((candidate) => ({
 			doctype: candidate.doctype,
 			name: candidate.name,
-			label: `${candidate.party_name || candidate.party} · ${money(candidate.amount, currency.value)}`,
+			label: `${party_text("", candidate.party, candidate.party_label)} · ${money(candidate.amount, currency.value)}`,
 		}));
 });
 const picked = computed(() => {
@@ -664,6 +685,14 @@ function attach() {
 	font-size: var(--text-xs);
 	white-space: nowrap;
 	text-overflow: ellipsis;
+}
+
+/* The supplier's name wraps rather than losing its id at the end. */
+.bankbote-capture-supplier-name {
+	display: block;
+	color: var(--text-muted);
+	font-size: var(--text-xs);
+	overflow-wrap: anywhere;
 }
 
 .bankbote-capture-included {

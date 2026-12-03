@@ -1,6 +1,6 @@
 # Operation
 
-> Bankbote has not yet run against a real Hibiscus Server or a real ERPNext. This page describes the intended operation; the steps that can only be checked with real systems are named as such.
+> This page describes operation as the tests check it, against a running Hibiscus Server and a running ERPNext 16 in the CI; the steps that only real systems can confirm are named as such. The first production use of Bankbote is still ahead, see the [status](../README.md#bankbote).
 
 ## The image
 

@@ -168,6 +168,7 @@ public final class PayPalClient {
    * @param connectTimeout the limit for a connection
    * @param requestTimeout the limit for one answer
    * @param rateLimitWait the longest time one call waits in total for HTTP 429
+   * @param clock the clock that says when now is
    */
   public PayPalClient(
       String merchantId,
@@ -177,7 +178,8 @@ public final class PayPalClient {
       SSLContext tls,
       Duration connectTimeout,
       Duration requestTimeout,
-      Duration rateLimitWait) {
+      Duration rateLimitWait,
+      Clock clock) {
     this(
         merchantId,
         url,
@@ -187,7 +189,7 @@ public final class PayPalClient {
         connectTimeout,
         requestTimeout,
         rateLimitWait,
-        Clock.systemUTC(),
+        clock,
         Thread::sleep,
         DEFAULT_MAX_BYTES);
   }

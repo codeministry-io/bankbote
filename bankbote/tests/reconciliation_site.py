@@ -42,6 +42,7 @@ class Site:
 	fee: str
 	rent: str
 	tax: str
+	tax_payments: str
 	receivable: str
 	payable: str
 	cost_center: str
@@ -197,6 +198,7 @@ def make_site() -> Site:
 		fee=_account("Bankgebühren", "Indirect Expenses", "Expense"),
 		rent=_account("Miete", "Indirect Expenses", "Expense"),
 		tax=_account("Umsatzsteuer Test", "Duties and Taxes", "Liability", "Tax"),
+		tax_payments=_account("Umsatzsteuer-Vorauszahlungen Test", "Duties and Taxes", "Liability", "Tax"),
 		receivable=frappe.db.get_value("Company", COMPANY, "default_receivable_account"),
 		payable=frappe.db.get_value("Company", COMPANY, "default_payable_account"),
 		cost_center=frappe.db.get_value("Company", COMPANY, "cost_center"),
@@ -228,6 +230,28 @@ def make_site() -> Site:
 	helpers.make_user(ACCOUNTANT_HERE_ONLY, ["Accounts User"], company=COMPANY)
 	frappe.db.commit()  # nosemgrep: frappe-manual-commit -- the requests of the tests run in their own connection
 	return site
+
+
+def tax_template_account(site: Site) -> str:
+	"""The tax account of the site, named by a sales tax template, as the tax account of invoices is."""
+	name = f"Umsatzsteuer Test - {ABBR}"
+	if not frappe.db.exists("Sales Taxes and Charges Template", name):
+		frappe.get_doc(
+			{
+				"doctype": "Sales Taxes and Charges Template",
+				"title": "Umsatzsteuer Test",
+				"company": COMPANY,
+				"taxes": [
+					{
+						"charge_type": "On Net Total",
+						"account_head": site.tax,
+						"description": "Umsatzsteuer Test",
+						"rate": 19,
+					}
+				],
+			}
+		).insert(ignore_permissions=True)
+	return site.tax
 
 
 def day(days_ago: int) -> date:

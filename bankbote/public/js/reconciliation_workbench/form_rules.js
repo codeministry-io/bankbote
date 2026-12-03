@@ -18,6 +18,23 @@ function typed(value) {
 export function edit_field(form, name, text) {
 	if (form.fields[name].value === text) return;
 	form.fields[name] = typed(text);
+	if (name === "supplier") form.supplier_label = "";
+}
+
+// Under the supplier field, the supplier as the server labels it, "Name (id)"; nothing where the label is the id
+// alone, as for a supplier whose name is its id or that the person may not read.
+export function supplier_name_text(supplier, label) {
+	return supplier && label && label !== supplier ? label : "";
+}
+
+// A supplier without a label, one the person put into the field, is named once the server has read it.
+export function wants_supplier_name(form) {
+	return Boolean(form.fields.supplier.value) && !form.supplier_label;
+}
+
+// A label read for a supplier the field no longer holds is dropped.
+export function take_supplier_name(form, supplier, label) {
+	if (form.fields.supplier.value === supplier) form.supplier_label = label;
 }
 
 // The account of a line fills the lines that have none yet, so a new supplier's account is chosen once.
@@ -107,6 +124,7 @@ export function payload(form) {
 		supplier: form.fields.supplier.value.trim(),
 		bill_no: form.fields.bill_no.value.trim(),
 		bill_date: form.fields.bill_date.value,
+		posting_date: form.fields.posting_date ? form.fields.posting_date.value : "",
 		due_date: form.fields.due_date.value,
 		cost_center: form.fields.cost_center.value,
 		tax_included: form.tax_included,

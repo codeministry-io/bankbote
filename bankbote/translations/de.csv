@@ -193,7 +193,7 @@ No transit account is set in the Reconciliation Settings. Ask an Accounts Manage
 Bank transaction {0} is not a bank transaction of {1} you may read.,"Die Banktransaktion {0} ist keine Banktransaktion von {1}, die Sie lesen dürfen."
 The account {0} is not an account of {1} you may read. Choose another one.,"Das Konto {0} ist kein Konto von {1}, das Sie lesen dürfen. Ein anderes wählen."
 The account {0} is a group or disabled account. Choose an account that takes entries.,Das Konto {0} ist ein Gruppenkonto oder deaktiviert. Ein bebuchbares Konto wählen.
-"The account {0} is a {1} account. The workbench books no tax, party, bank, cash or stock lines: pay an invoice, book a transfer leg, or enter an expense with input tax as a paid purchase invoice.","Das Konto {0} ist ein Konto der Art {1}. Der Bankabgleich bucht keine Steuer-, Partei-, Bank-, Kassen- oder Lagerzeilen: eine Rechnung bezahlen, eine Umbuchung buchen oder eine Ausgabe mit Vorsteuer als bezahlte Eingangsrechnung erfassen."
+"The account {0} is a {1} account. The workbench books no party, bank, cash or stock lines: pay an invoice, book a transfer leg, or enter an expense with input tax as a paid purchase invoice.","Das Konto {0} ist ein Konto der Art {1}. Der Bankabgleich bucht keine Partei-, Bank-, Kassen- oder Lagerzeilen: eine Rechnung bezahlen, eine Umbuchung buchen oder eine Ausgabe mit Vorsteuer als bezahlte Eingangsrechnung erfassen."
 The account {0} is kept in {1}. Choose an account in {2}.,Das Konto {0} wird in {1} geführt. Ein Konto in {2} wählen.
 This bank transaction has nothing left to reconcile.,Diese Banktransaktion hat nichts mehr abzugleichen.
 "More than one installed app provides rule proposals, and the workbench works with one only, so no proposals are shown. Reconcile by hand and ask your administrator to keep one of these apps.","Mehr als eine installierte App liefert Regelvorschläge, und der Bankabgleich arbeitet nur mit einer, daher werden keine Vorschläge angezeigt. Von Hand abgleichen und den Administrator bitten, nur eine dieser Apps zu behalten."
@@ -439,7 +439,7 @@ Tax,Steuer
 until {0},bis {0}
 More than {limit} open invoices match an amount less an early payment discount; the reason is given only for the first {limit}. Narrow the date range.,Mehr als {limit} offene Rechnungen passen zu einem Betrag abzüglich Skonto; der Grund wird nur für die ersten {limit} angegeben. Den Zeitraum eingrenzen.
 Accounts of {0} that take entries; no bank or cash accounts.,Bebuchbare Konten von {0}; keine Bank- oder Kassenkonten.
-"Accounts of {0} that take entries; no tax, receivable, payable, bank, cash or stock accounts.","Bebuchbare Konten von {0}; keine Steuer-, Forderungs-, Verbindlichkeits-, Bank-, Kassen- oder Lagerkonten."
+"Accounts of {0} that take entries; no receivable, payable, bank, cash or stock accounts, and tax accounts only when no tax template uses them, such as for a payment to the tax office.","Bebuchbare Konten von {0}; keine Forderungs-, Verbindlichkeits-, Bank-, Kassen- oder Lagerkonten, und Steuerkonten nur, wenn keine Steuervorlage sie verwendet, etwa für eine Zahlung an das Finanzamt."
 "Asset or liability accounts of {0} that take entries, such as tax accounts; no bank, cash, receivable or payable accounts.","Bebuchbare Aktiv- oder Passivkonten von {0}, etwa Steuerkonten; keine Bank-, Kassen-, Forderungs- oder Verbindlichkeitskonten."
 Cancel as a duplicate,Als Dublette stornieren
 Cancel the bank transaction,Banktransaktion stornieren
@@ -474,6 +474,7 @@ Files of the document,Dateien des Dokuments
 Money in,Eingang
 Money out,Ausgang
 More ({0}),Weitere ({0})
+Show all candidates ({0}),Alle Kandidaten zeigen ({0})
 Next file of the document,Nächste Datei des Dokuments
 No document is attached to {0}.,An {0} hängt kein Dokument.
 No original is attached to this purchase invoice.,An dieser Eingangsrechnung hängt kein Original.
@@ -506,11 +507,11 @@ Term,Frist
 The invoice or reference number is in the bank text,Die Rechnungs- oder Referenznummer steht im Banktext
 The amount is exactly the open amount,Der Betrag ist genau der offene Betrag
 The IBAN is a bank account of the party,Die IBAN ist ein Bankkonto der Partei
-The bank date is within the payment terms or the transfer window,Das Bankdatum liegt im Zahlungsziel oder im Zeitfenster der Umbuchung
 What the marks mean,Was die Zeichen bedeuten
 Pale and without a tick: this evidence is missing.,Blass und ohne Haken: Dieser Hinweis fehlt.
 Counterparty: {0},Gegenseite: {0}
 Party: {0},Partei: {0}
+Supplier: {0},Lieferant: {0}
 Name,Name
 The transit account {0} is an account of the kind {1}. Choose an asset account for money in transit.,Das Transitkonto {0} ist ein Konto der Art {1}. Ein Aktivkonto für Geldtransit wählen.
 The transit account {0} is not an asset account. Choose an asset account for money in transit.,Das Transitkonto {0} ist kein Aktivkonto. Ein Aktivkonto für Geldtransit wählen.
@@ -751,6 +752,8 @@ From the bank transaction,Aus der Banktransaktion
 From the e-invoice,Aus der E-Rechnung
 It is not clear which file belongs to {file}. It is captured on its own.,"Es ist nicht klar, welche Datei zu {file} gehört. Sie wird für sich erfasst."
 Like the last invoice of this supplier,Wie die letzte Rechnung dieses Lieferanten
+By the IBAN on record,Über die hinterlegte IBAN
+Suggested by ERPNext,Von ERPNext vorgeschlagen
 Nothing to attach it to has been found. Choose a document below.,Es wurde nichts zum Anhängen gefunden. Wählen Sie unten einen Beleg.
 Open in the Full Form,Im vollen Formular öffnen
 Open it in the full form; the file stays at the bank transaction until you attach it to the invoice.,"Öffnen Sie sie im vollen Formular; die Datei bleibt an der Banktransaktion, bis Sie sie an die Rechnung anhängen."
@@ -776,7 +779,16 @@ The document is a credit note. The workbench captures only invoices.,Der Beleg i
 "The document is in {currency}, the company books in {company_currency}. The workbench captures only invoices in the currency of the company.","Der Beleg lautet auf {currency}, die Firma bucht in {company_currency}. Der Bankabgleich erfasst nur Rechnungen in der Währung der Firma."
 The document totals,Der Beleg summiert sich auf
 The due date is not a date.,Das Fälligkeitsdatum ist kein Datum.
-"The e-invoice names {seller}, the bank transaction is matched with {party}. The supplier of the bank transaction is used.","Die E-Rechnung nennt {seller}, die Banktransaktion ist {party} zugeordnet. Es gilt der Lieferant der Banktransaktion."
+The posting date is not a date.,Das Buchungsdatum ist kein Datum.
+"The document is dated {date}, after the payment of {bank_date}. Choose the posting date: the bank date books the invoice on the day of the payment; the document's date books the payment first, as a prepayment on the supplier's account, and the invoice on its date.","Der Beleg ist vom {date}, nach der Zahlung vom {bank_date}. Wählen Sie das Buchungsdatum: Das Bankdatum bucht die Rechnung am Tag der Zahlung; das Datum des Belegs bucht zuerst die Zahlung, als Anzahlung auf dem Konto des Lieferanten, und die Rechnung an ihrem Datum."
+"The document's date {date} lies in another fiscal year than the payment of {bank_date}. Choose the posting date: the document's date books the invoice in its own fiscal year, the bank date in the year of the payment.","Das Datum des Belegs, {date}, liegt in einem anderen Geschäftsjahr als die Zahlung vom {bank_date}. Wählen Sie das Buchungsdatum: Das Datum des Belegs bucht die Rechnung in ihrem eigenen Geschäftsjahr, das Bankdatum im Jahr der Zahlung."
+"The date {date} lies in a closed period of the books. Choose a posting date in an open period, such as the bank date.","Das Datum {date} liegt in einem abgeschlossenen Zeitraum der Bücher. Wählen Sie ein Buchungsdatum in einem offenen Zeitraum, etwa das Bankdatum."
+"The invoice is posted on {date}, after the payment of {bank_date}: the payment is booked on {bank_date} against the invoice, so until {date} it stands as a prepayment on the supplier's account.","Die Rechnung wird am {date} gebucht, nach der Zahlung vom {bank_date}: Die Zahlung wird am {bank_date} gegen die Rechnung gebucht und steht deshalb bis zum {date} als Anzahlung auf dem Konto des Lieferanten."
+"{party} is the party ERPNext's own matching suggested for the bank transaction; no e-invoice and no bank account on record confirm it. Check the supplier.","{party} ist die Partei, die der Abgleich von ERPNext für die Banktransaktion vorgeschlagen hat; keine E-Rechnung und kein hinterlegtes Bankkonto bestätigen sie. Prüfen Sie den Lieferanten."
+"ERPNext's own matching suggested {party} for the bank transaction. {supplier} is pre-filled: the stronger evidence names it.","Der Abgleich von ERPNext hat {party} für die Banktransaktion vorgeschlagen. Vorausgefüllt ist {supplier}: Ihn nennt der stärkere Nachweis."
+"ERPNext's own matching suggested {party} for the bank transaction, but the IBAN of the bank transaction is on record for other suppliers as well. Choose the supplier.","Der Abgleich von ERPNext hat {party} für die Banktransaktion vorgeschlagen, aber die IBAN der Banktransaktion ist auch für andere Lieferanten hinterlegt. Wählen Sie den Lieferanten."
+"The IBAN of the bank transaction is on record for {owner}, the e-invoice names {supplier}. The supplier of the e-invoice is pre-filled.","Die IBAN der Banktransaktion ist für {owner} hinterlegt, die E-Rechnung nennt {supplier}. Vorausgefüllt ist der Lieferant der E-Rechnung."
+The IBAN of the bank transaction is on record for several suppliers: {owners}.,Die IBAN der Banktransaktion ist für mehrere Lieferanten hinterlegt: {owners}.
 The file could not be uploaded.,Die Datei konnte nicht hochgeladen werden.
 The files of this document differ in the date or in the gross amount of the invoice. The first file was used.,Die Dateien dieses Belegs weichen im Datum oder im Bruttobetrag der Rechnung voneinander ab. Es gilt die erste Datei.
 The form is not complete: {0},Das Formular ist nicht vollständig: {0}
@@ -804,9 +816,15 @@ the supplier,den Lieferanten
 {0} The invoice was not created.,{0} Die Rechnung wurde nicht angelegt.
 {0} is not a document waiting at bank transaction {1}. Reload it.,"{0} ist kein Beleg, der an der Banktransaktion {1} wartet. Laden Sie sie neu."
 {0} was not added: the same file is already attached to {1} {2}.,{0} wurde nicht hinzugefügt: Dieselbe Datei hängt schon an {1} {2}.
+{0} was not added: the same file already waits at this bank transaction as {1}.,{0} wurde nicht hinzugefügt: Dieselbe Datei wartet an dieser Banktransaktion schon als {1}.
 {0} {1} was not found among the documents of {2} that you may change.,"{0} {1} wurde unter den Belegen von {2}, die Sie ändern dürfen, nicht gefunden."
 {file} belongs to this document by its file name only. Check that it is the same invoice.,"{file} gehört nur nach dem Dateinamen zu diesem Beleg. Prüfen Sie, dass es dieselbe Rechnung ist."
 {file} belongs to this document: its text names the invoice number.,{file} gehört zu diesem Beleg: Der Text nennt die Rechnungsnummer.
+{file} belongs to this document: its text names the invoice number and the gross total.,{file} gehört zu diesem Beleg: Der Text nennt die Rechnungsnummer und den Bruttobetrag.
+{file} belongs to this document: the e-invoice names it as the document it is sent with.,"{file} gehört zu diesem Beleg: Die E-Rechnung nennt sie als das Dokument, mit dem sie geschickt wird."
+"The e-invoice names {file} as the document it is sent with, but the text of {file} names another invoice of this drop. They are captured apart.","Die E-Rechnung nennt {file} als das Dokument, mit dem sie geschickt wird, aber der Text von {file} nennt eine andere Rechnung dieser Ablage. Sie werden getrennt erfasst."
+{file} is the e-invoice that {pdf} carries inside; both are attached to the invoice.,"{file} ist die E-Rechnung, die {pdf} in sich trägt; beide werden an die Rechnung angehängt."
+"{file} has the file name of {other}, but holds another invoice. It is captured on its own.","{file} hat den Dateinamen von {other}, enthält aber eine andere Rechnung. Sie wird für sich erfasst."
 "Amounts that include tax can be captured with one tax template for all lines. Use one template, or enter the amounts without tax.",Beträge mit enthaltener Steuer lassen sich mit einer Steuervorlage für alle Zeilen erfassen. Nehmen Sie eine Vorlage oder geben Sie die Beträge ohne Steuer ein.
 "{0} was dropped by an earlier version and hangs on the bank transaction, whose DocType protects its attached files, so it cannot be removed here. Capture it, or ask a person who may change the property Protect Attached Files.","{0} wurde von einer früheren Version abgelegt und hängt an der Banktransaktion, deren DocType ihre angehängten Dateien schützt; sie kann hier nicht entfernt werden. Erfassen Sie sie oder bitten Sie eine Person, die die Eigenschaft Protect Attached Files ändern darf."
 Width of the list,Breite der Liste
@@ -826,6 +844,8 @@ Show the first lines of the description,Die ersten Zeilen der Beschreibung zeige
 The Item Tax Template {template} of line {position} is not offered for this company.,Die Artikelsteuervorlage {template} von Zeile {position} wird für diese Firma nicht angeboten.
 "The document has a VAT rate of {rate} %, and the company has no Item Tax Template with that rate. Open it in the full form.","Der Beleg hat einen Steuersatz von {rate} %, und die Firma hat keine Artikelsteuervorlage mit diesem Satz. Öffnen Sie ihn im vollen Formular."
 "The invoice would carry no tax, because no rate was chosen. Choose the Item Tax Template that carries the rate (a zero rate on purpose is a template of rate 0), or a tax template without tax rows.","Die Rechnung hätte keine Steuer, weil kein Satz gewählt wurde. Wählen Sie die Artikelsteuervorlage mit dem Satz (ein Satz von 0 mit Absicht ist eine Vorlage mit Satz 0) oder eine Steuervorlage ohne Steuerzeilen."
+"Line {position} has the tax rate 0, but {template} adds the input tax and deducts the tax owed: the company owes the tax of an intra-community acquisition or a reverse charge itself, so no tax would be booked. Choose the German rate of the supply, 19 % or 7 %, not the 0 % the document prints.","Zeile {position} hat den Steuersatz 0, aber {template} fügt die Vorsteuer hinzu und zieht die geschuldete Steuer ab: Die Firma schuldet die Steuer eines innergemeinschaftlichen Erwerbs oder einer Leistung, für die sie Steuerschuldner ist, selbst, so würde keine Steuer gebucht. Wählen Sie den deutschen Steuersatz der Leistung, 19 % oder 7 %, nicht die 0 %, die der Beleg ausweist."
+"{template} adds the input tax and deducts the tax owed, but the invoice would book 0.00 for both. Choose for each line the German rate of the supply, 19 % or 7 %, with an Item Tax Template that rates the accounts of the template.","{template} fügt die Vorsteuer hinzu und zieht die geschuldete Steuer ab, aber die Rechnung würde für beide 0,00 buchen. Wählen Sie für jede Zeile den deutschen Steuersatz der Leistung, 19 % oder 7 %, mit einer Artikelsteuervorlage, die den Konten der Steuervorlage einen Satz gibt."
 "The tax of the invoice, {computed}, is not the tax of the document's own breakdown, {expected}. Check the tax rate of each line.","Die Steuer der Rechnung, {computed}, ist nicht die Steuer der eigenen Aufteilung des Belegs, {expected}. Prüfen Sie den Steuersatz jeder Zeile."
 Choose the rate: without it no tax is booked.,Wählen Sie den Satz: Ohne ihn wird keine Steuer gebucht.
 the tax rate of line {0},den Steuersatz von Zeile {0}
@@ -833,3 +853,19 @@ The document's tax,Die Steuer des Belegs
 Choose the tax rate of each line.,Steuersatz je Zeile wählen.
 Invoice no.,Rechnungsnr.
 Lines,Zeilen
+"The bank date is within the payment terms or the transfer window, or the text names the month","Das Bankdatum liegt im Zahlungsziel oder im Zeitfenster der Umbuchung, oder der Text nennt den Monat"
+"The text names {period}, the month of {invoice}.","Der Text nennt {period}, den Monat von {invoice}."
+"Of the open invoices of {party} with the same evidence, {invoice} fell due last before the bank date, on {due_date}.","Von den offenen Rechnungen von {party} mit denselben Belegen wurde {invoice} als letzte vor dem Bankdatum fällig, am {due_date}."
+"The text names {number}, not {own}, the number of this invoice.","Der Text nennt {number}, nicht {own}, die Nummer dieser Rechnung."
+"The IBAN {iban} is a bank account of {parties}, not of {party}.","Die IBAN {iban} ist ein Bankkonto von {parties}, nicht von {party}."
+"The counterparty's name {name} fits {other}, not {party}.","Der Name der Gegenseite {name} passt zu {other}, nicht zu {party}."
+"The text names {number}, which no open invoice of {party} carries: the document is not in the books, or it is paid.",Der Text nennt {number}; keine offene Rechnung von {party} trägt diese Nummer: Der Beleg ist nicht in den Büchern oder schon bezahlt.
+"Bank transaction {0} belongs to {1}, which the Reconciliation Workbench does not offer you.",Die Banktransaktion {0} gehört zu {1}; der Bankabgleich bietet Ihnen dieses Unternehmen nicht an.
+"The account {0} is a tax account of the tax template {1}. The workbench books no tax of its own: enter the expense or income with its tax as an invoice. A tax account no tax template uses, such as the account of a payment to the tax office, can be booked here.","Das Konto {0} ist ein Steuerkonto der Steuervorlage {1}. Der Bankabgleich bucht keine eigene Steuer: Erfassen Sie den Aufwand oder Ertrag mit seiner Steuer als Rechnung. Ein Steuerkonto, das keine Steuervorlage verwendet, etwa das Konto einer Zahlung an das Finanzamt, kann hier gebucht werden."
+"The IBAN {iban} is no bank account of {party}, which has other bank accounts on record.",Die IBAN {iban} ist kein Bankkonto von {party}; dort sind andere Bankkonten hinterlegt.
+"The early payment discount of {discount} on invoice {invoice} ran until {date}; the bank date is later, and the amount is the outstanding amount less this discount. Take the discount only if the other party accepts it; otherwise the rest stays open, or book it with a manual voucher.","Die Skontofrist für {discount} auf Rechnung {invoice} lief bis {date}; das Bankdatum liegt später, und der Betrag ist der offene Betrag abzüglich dieses Skontos. Das Skonto nur abziehen, wenn die andere Seite es anerkennt; sonst bleibt der Rest offen, oder es mit einem manuellen Beleg buchen."
+The amount equals the outstanding amount less the early payment discount that ran until {date}; whether it is still granted is for you to decide.,"Der Betrag ist der offene Betrag abzüglich des Skontos, dessen Frist bis {date} lief; ob es noch gewährt wird, entscheiden Sie."
+The early payment discount of invoice {invoice} ran until {date}; it is taken because you said the other party accepts it.,"Die Skontofrist der Rechnung {invoice} lief bis {date}; das Skonto wird abgezogen, weil Sie angegeben haben, dass die andere Seite es anerkennt."
+Taken after its period,Nach Fristablauf abgezogen
+Do not take it,Nicht abziehen
+The other party accepts it: take the discount,Die andere Seite erkennt es an: Skonto abziehen

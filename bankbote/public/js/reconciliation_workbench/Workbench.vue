@@ -110,7 +110,7 @@ const actions = {
 		store.post();
 	},
 	candidate(index) {
-		const candidate = store.visible_candidates[index];
+		const candidate = store.keyed_candidate(index);
 		if (!candidate) return false;
 		store.focus = "detail";
 		store.choose_candidate(candidate);

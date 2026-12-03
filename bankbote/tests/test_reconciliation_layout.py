@@ -706,6 +706,35 @@ class DetailTest(TestCase):
 		self.assertIn('@click="legend_open = !legend_open"', heading)
 		self.assertNotIn("bankbote-candidate-legend", self.view)
 
+	def test_with_a_candidate_chosen_show_all_takes_the_place_of_more(self):
+		buttons = self.template[
+			self.template.index("</ol>") : self.template.index('<div v-if="store.invoices.length"')
+		]
+		self.assertIn('v-if="detail.more_count && !store.show_more && !store.showing_chosen"', buttons)
+		show_all = buttons[buttons.index('v-else-if="store.showing_chosen"') :]
+		show_all = show_all[: show_all.index("</button>")]
+		self.assertIn('@click="store.show_more = true"', show_all)
+		self.assertIn('{{ __("Show all candidates ({0})", [detail.candidates.length]) }}', show_all)
+
+	def test_the_candidates_are_numbered_by_their_place_in_the_whole_list(self):
+		self.assertIn('v-for="{ candidate, index } in store.numbered_candidates"', self.template)
+		self.assertNotIn("(candidate, index) in store.visible_candidates", self.template)
+		self.assertIn("const candidate = store.keyed_candidate(index);", source("Workbench.vue"))
+		self.assertIn("store.key_of(in_view.value)", source("components/VoucherPreview.vue"))
+
+	def test_the_heading_of_the_candidates_stays_where_it_is_when_the_list_is_cut_to_the_chosen(self):
+		heading = self.template[
+			self.template.index('<h5 class="bankbote-heading bankbote-candidates-heading">') :
+		]
+		heading = heading[: heading.index("</h5>")]
+		for name in ("visible_candidates", "show_more", "showing_chosen", "numbered_candidates"):
+			with self.subTest(name=name):
+				self.assertNotIn(name, heading)
+		self.assertLess(
+			self.template.index("bankbote-candidates-heading"),
+			self.template.index("store.numbered_candidates"),
+		)
+
 	def test_a_candidate_is_two_lines_of_one_structure(self):
 		areas = re.findall(r'"([a-z ]+)"', rule(self.view, ".bankbote-candidate-line"))
 		self.assertEqual(areas, ["pick main amount", "pick evidence evidence"])
@@ -850,6 +879,74 @@ class CandidateDatesTest(TestCase):
 		self.assertIn("candidate_dates_short(candidate)", row_detail)
 
 
+CANDIDATES = """
+const candidates = ["C1", "C2", "C3", "C4", "C5", "C6"].map((name, index) => ({
+	name, doctype: "Purchase Invoice", kind: index === 1 ? "payment" : "invoice", amount: "10.00", weak: false,
+}));
+store.detail = { row: { actions: ["post"] }, candidates, shown_count: 3, more_count: 3 };
+store.ask_preview = (kind, choice, key) => { store.choice = { kind, choice, key }; };
+const names = (list) => list.map((candidate) => candidate.name);
+"""
+
+
+@skipUnless(NODE, "Node is not installed")
+class ChosenCandidatesTest(TestCase):
+	"""With a candidate chosen, the list shows only the chosen ones, so the preview and its button stand right
+	below them; the numbers stay those of the whole list."""
+
+	def store(self, script: str):
+		return run_store(f"(() => {{ {CANDIDATES} return {script}; }})()")
+
+	def test_nothing_chosen_shows_as_many_as_the_server_shows_at_once(self):
+		self.assertEqual(self.store("names(store.visible_candidates)"), ["C1", "C2", "C3"])
+		self.assertFalse(self.store("store.showing_chosen"))
+
+	def test_a_chosen_candidate_is_shown_alone_with_its_number_in_the_whole_list(self):
+		shown = self.store(
+			"(store.choose_candidate(candidates[1]), [names(store.visible_candidates), store.numbered_candidates"
+			".map(({ candidate, index }) => [candidate.name, index]), store.showing_chosen])"
+		)
+		self.assertEqual(shown, [["C2"], [["C2", 1]], True])
+
+	def test_chosen_invoices_are_shown_in_the_order_of_the_list_whatever_the_order_they_were_chosen_in(self):
+		shown = self.store(
+			"(store.show_more = true, store.choose_candidate(candidates[4]), store.choose_candidate(candidates[0]),"
+			" store.show_more = false, names(store.visible_candidates))"
+		)
+		self.assertEqual(shown, ["C1", "C5"])
+
+	def test_show_all_brings_every_candidate_back_with_the_choice_kept(self):
+		shown = self.store(
+			"(store.choose_candidate(candidates[0]), store.show_more = true,"
+			" [names(store.visible_candidates), store.showing_chosen, store.invoices.length])"
+		)
+		self.assertEqual(shown, [["C1", "C2", "C3", "C4", "C5", "C6"], False, 1])
+
+	def test_taking_the_last_choice_out_shows_the_first_candidates_again(self):
+		shown = self.store(
+			"(store.choose_candidate(candidates[0]), store.choose_candidate(candidates[0]), names(store.visible_candidates))"
+		)
+		self.assertEqual(shown, ["C1", "C2", "C3"])
+
+	def test_a_number_key_keeps_choosing_by_the_place_in_the_whole_list(self):
+		keyed = self.store(
+			"(store.choose_candidate(candidates[2]),"
+			" [0, 1, 2, 3, 6].map((index) => store.keyed_candidate(index)?.name || null))"
+		)
+		self.assertEqual(keyed, ["C1", "C2", "C3", None, None])
+		self.assertEqual(
+			self.store("(store.show_more = true, store.keyed_candidate(5).name)"),
+			"C6",
+		)
+
+	def test_the_key_of_a_candidate_is_its_place_in_the_whole_list(self):
+		keys = self.store(
+			"(store.choose_candidate(candidates[2]), [store.key_of(candidates[2]), store.key_of(candidates[4]),"
+			" store.key_of(null)])"
+		)
+		self.assertEqual(keys, ["3", "", ""])
+
+
 class HeaderTest(TestCase):
 	def setUp(self):
 		self.view = source("components/WorkbenchHeader.vue")
@@ -986,6 +1083,25 @@ class CaptureLayoutTest(TestCase):
 			self.assertIn(declaration, origin)
 		self.assertIn("function line_note(capture_form, capture_line)", self.view)
 		self.assertIn(".bankbote-capture .prefilled input", self.view)
+
+	def test_the_supplier_is_named_in_a_muted_line_directly_under_its_field(self):
+		"""Where the site shows a Link to Supplier by its id, the line under the field says who it is; a long
+		name wraps, so its id at the end is never cut off."""
+		field = self.template[
+			self.template.index('v-for="name in FIELDS"') : self.template.index("bankbote-capture-included")
+		]
+		line = field.index('class="bankbote-capture-supplier-name"')
+		self.assertLess(field.index("<DeskControl"), line)
+		self.assertLess(line, field.index('class="bankbote-origin"'))
+		self.assertIn("v-if=\"name === 'supplier' && supplier_name(capture_form)\"", field)
+		name = rule(self.view, ".bankbote-capture-supplier-name")
+		self.assertIn("color: var(--text-muted)", name)
+		self.assertIn("overflow-wrap: anywhere", name)
+		self.assertNotIn("text-overflow", name)
+
+	def test_the_name_of_a_supplier_the_person_chooses_is_read_from_the_server(self):
+		self.assertIn("store.name_capture_supplier(", self.view)
+		self.assertIn('read("supplier_label", { supplier })', source("store.js"))
 
 	def test_the_rate_is_asked_for_as_an_instruction(self):
 		self.assertIn('__("Choose the tax rate of each line.")', self.template)

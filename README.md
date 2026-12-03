@@ -6,9 +6,9 @@ Bankbote delivers bank transactions from a [Hibiscus Server](https://github.com/
 
 The name is German: "Bank" means bank, and "Bote" means messenger.
 
-As a second source, Bankbote can read **PayPal business accounts** through PayPal's Reporting API and deliver each currency of an account to a bank account without an IBAN in the company's ERPNext, with one row per payment and one per fee, see [PayPal](docs/paypal.md). **The PayPal source has run against one real business account so far, with a test installation of ERPNext as its target.**
+As a second source, Bankbote can read **PayPal business accounts** through PayPal's Reporting API and deliver each currency of an account to a bank account without an IBAN in the company's ERPNext, with one row per payment and one per fee, see [PayPal](docs/paypal.md). **The PayPal source has read one real business account so far**; what that showed and what is still unchecked is under [PayPal](docs/paypal.md#observed-in-a-real-account).
 
-> **Status: in development, not yet ready for production.** Bankbote is tested against fake servers, against a running Hibiscus Server with accounts and transactions that the test writes into its database itself, and against a running ERPNext 16 with invented companies, including the whole chain. **Bankbote has never run against a real bank and a production ERPNext.** What depends on that is listed under [What is tested and what is not](#what-is-tested-and-what-is-not). Please do not run it with real accounts yet, except to try it out with a copy of ERPNext.
+> **Status: before 1.0, first production use still ahead.** The connector and the modules of the app without Frappe are covered by unit tests with 100% line and branch coverage, the connector also as a whole service against fake servers. In the CI, the app's tests also run in a Frappe site with ERPNext 16, and the connector runs against a running Hibiscus Server from the image of [hibiscus-server-image](https://github.com/encircle360-oss/hibiscus-server-image), with accounts and transactions the test writes into its database, against a running ERPNext 16 with invented companies, and through the whole chain from Hibiscus Server through Bankbote into ERPNext. What only a real bank and a real ERPNext installation can show is listed under [What is tested and what is not](#what-is-tested-and-what-is-not). Configuration keys, the app's documents and its interfaces may still change before 1.0. Before relying on Bankbote, try it with a copy of your ERPNext site, and keep reconciling the delivered transactions with your bank's statements.
 
 ## Who it is for
 
@@ -94,7 +94,7 @@ Two targets with the same name, two targets with the same address, an account wi
 
 ## Quick start
 
-> Only to try it out against a copy of ERPNext, see the status above.
+> Try it with a copy of your ERPNext site first, see the status above.
 
 1. In every ERPNext, create a service user with the role from [Operation](docs/operation.md#the-service-user-in-erpnext), generate an API key and secret and write each into a file. For every account, ERPNext must have exactly one bank account of the company with that IBAN.
 2. Check the service in the Hibiscus Server: the JSON beans under `/webadmin/rest/` need Jameica's web admin with HTTPS and login (the default). Store the server's certificate as a PEM file, see [Operation](docs/operation.md#the-certificate-of-the-hibiscus-server), and write the master password into a file.
@@ -173,7 +173,9 @@ Against a **running ERPNext 16.61** with MariaDB and Redis in containers, with t
 - the whole chain: running Hibiscus Server with fixtures → Bankbote → running ERPNext;
 - PayPal through the fake server into bank accounts without an IBAN, found through `bank_account_no`, with ledger accounts in EUR and USD: gross and fee rows with sign, date, reference, type and counterparty, submitted; a hold and its release become no row, the card payment after it becomes one; ERPNext rejects a row into a ledger account of another currency, and Bankbote counts it as failed; a second run delivers nothing.
 
-Against **PayPal** in the CI only with the fake server `FakePayPal`, which follows PayPal's documentation. Outside the CI, Bankbote has read one real business account and delivered it into a test installation of ERPNext; what that showed is under [Observed in a real account](docs/paypal.md#observed-in-a-real-account), what is still unchecked under [Not checked against a real PayPal account](docs/paypal.md#not-checked-against-a-real-paypal-account).
+The **app**, with its Reconciliation Workbench, is tested without a bench (its modules without Frappe to 100%) and in a Frappe site with ERPNext 16 on every change to it: installation, migration and removal, the role and its permissions, the API for the connector, and every kind of booking, refusal and undo of the workbench as the person who posts. What each test proves is listed in [App](docs/app.md#what-is-documented) and [Reconciliation Workbench](docs/reconciliation.md#what-is-tested).
+
+Against **PayPal** in the CI only with the fake server `FakePayPal`, which follows PayPal's documentation. Outside the CI, Bankbote has read one real business account and delivered its rows into an ERPNext 16 site; what that showed is under [Observed in a real account](docs/paypal.md#observed-in-a-real-account), what is still unchecked under [Not checked against a real PayPal account](docs/paypal.md#not-checked-against-a-real-paypal-account).
 
 **Not tested**, because it is only possible with real systems:
 
@@ -193,7 +195,7 @@ Against **PayPal** in the CI only with the fake server `FakePayPal`, which follo
 - **No deleting, no changing.** What is in ERPNext once, Bankbote does not change, not even when it is changed or deleted in the Hibiscus Server. A transaction cancelled in ERPNext stays cancelled.
 - **The notification of the Hibiscus Server is a hint.** It comes per account after the balance fetch, not after the transaction fetch, and only when the balance is synchronised too. The schedule catches what it misses.
 - **Purpose texts as Hibiscus stores them.** The lines are joined; SEPA markers such as `EREF+` stay in place.
-- **No automatic reconciliation.** Bankbote creates Bank Transactions; a person reconciles them with payments and invoices, in ERPNext's own tools. The app's [Reconciliation Workbench](docs/reconciliation.md) is being built for that and does not reconcile yet.
+- **Reconciliation by a person, not automatic.** The connector creates Bank Transactions and reconciles nothing. With the app, a person reconciles them on the [Reconciliation Workbench](docs/reconciliation.md): candidates with the reasons why they fit, the payment posted and reconciled in one step, an early payment discount within its period and, when the person accepts it, after it, a missing purchase invoice captured from a dropped document with the supplier pre-filled by evidence, holding a row and undoing a booking. Nothing is booked without a person's confirmation; proposals of rules come only from an optional app, see [Rule proposals](docs/reconciliation.md#rule-proposals). ERPNext's own reconciliation tools keep working beside it.
 - **Statements as attachments need Write on the bank account.** This applies to `statement-mode: attachment`, the default; with the Bankbote app and `document`, its role is enough. Frappe attaches a file only to a document that the user may write. Whoever switches on statements shares the bank accounts with the service user for writing; the key can then also change these bank accounts. See [Operation](docs/operation.md#permissions-for-statements).
 - **Pending transactions of a card account cannot be recognised.** The Hibiscus Server currently does not flag them for an account without an IBAN; Bankbote delivers them like booked ones, and a transaction that the bank changes when booking it is in ERPNext twice, see [Hibiscus Server](docs/hibiscus.md#accounts-without-an-iban). There are no statements for an account without an IBAN.
 - **Statements only from files.** Hibiscus Server has no interface for them; Bankbote needs the folder into which Hibiscus stores them, and its default folder template `${iban}/${jahr}`. The fetch interval cannot be set in the server's web console.
@@ -203,7 +205,7 @@ Against **PayPal** in the CI only with the fake server `FakePayPal`, which follo
 The repository holds two parts with one version and one tag:
 
 - **Bankbote Connector** under `connector/`: the service as described above, as the image `ghcr.io/encircle360-oss/bankbote-connector` and, for running without containers, as an executable jar and a native program for Linux on the GitHub release, see [Running without containers](docs/without-containers.md). For transactions, ERPNext needs nothing else.
-- **The Frappe app `bankbote`** in the root directory, optional: it gives ERPNext 16 a document type of its own for electronic statements (`Bank Statement`), the role `Bankbote` for the service user, fields for structured bank data on Bank Transaction, an API through which the connector delivers statements, and the [Reconciliation Workbench](docs/reconciliation.md), a page for reconciling bank transactions that is being built up. Installation with `bench get-app` and `bench install-app`, see [App](docs/app.md). With `statement-mode: document`, the connector delivers statements to the app; without it, it attaches them to the bank account as before, see [Operation](docs/operation.md#attachment-or-document).
+- **The Frappe app `bankbote`** in the root directory, optional: it gives ERPNext 16 a document type of its own for electronic statements (`Bank Statement`), the role `Bankbote` for the service user, fields for structured bank data on Bank Transaction, an API through which the connector delivers statements, and the [Reconciliation Workbench](docs/reconciliation.md), a page on which a person reconciles bank transactions with invoices and vouchers, posts payments, fees and transfers and captures missing purchase invoices from their documents. Installation with `bench get-app` and `bench install-app`, see [App](docs/app.md). With `statement-mode: document`, the connector delivers statements to the app; without it, it attaches them to the bank account as before, see [Operation](docs/operation.md#attachment-or-document).
 
 ## The Reconciliation Workbench in pictures
 
@@ -222,18 +224,22 @@ The pictures come from the [harness of the workbench](bankbote/tests/workbench_h
   </tr>
   <tr>
     <td align="center" valign="top">
-      <a href="docs/bilder/abgleich-beleg-erfassen.png"><img src="docs/bilder/abgleich-beleg-erfassen.png" width="400" alt="Capturing a purchase invoice from a waiting document: supplier, invoice number and date, three lines with description, gross amount, expense account and tax rate 7 % or 19 %, below them the purchase invoice that would be booked; beside it the PDF of the receipt"></a><br>
-      A waiting document becomes a purchase invoice beside its PDF: a line per position, each with its tax rate, and what would be booked.
+      <a href="docs/bilder/abgleich-skonto-nach-frist.png"><img src="docs/bilder/abgleich-skonto-nach-frist.png" width="400" alt="An incoming payment of 1,516.06 EUR for an invoice of 1,547.00 EUR less its 2 % early payment discount, paid after the discount's last day; the invoice chosen as the one candidate, the preview books a partial payment with 30.94 EUR left open, says that the discount period ended on 14.01.2027 and offers a button to take the discount when the other party accepts it; beside it the print of the invoice"></a><br>
+      A discount after its period: the payment is booked as a partial payment, and the discount is taken only when the person confirms that the other party accepts it.
+    </td>
+    <td align="center" valign="top">
+      <a href="docs/bilder/abgleich-ohne-kandidat.png"><img src="docs/bilder/abgleich-ohne-kandidat.png" width="400" alt="The group of bank transactions without a candidate, each with the brand or category icon of its counterparty; an account fee of the bank, booked as a bank fee with one key, with the journal entry it would post and the checks it passed"></a><br>
+      Without a candidate: the counterparties by their icons, and a bank fee booked with one key after its preview.
+    </td>
+  </tr>
+  <tr>
+    <td align="center" valign="top">
+      <a href="docs/bilder/abgleich-beleg-erfassen.png"><img src="docs/bilder/abgleich-beleg-erfassen.png" width="400" alt="Capturing a purchase invoice from a waiting document: the supplier found by the IBAN on record, named by its name under its field, with the note that ERPNext had suggested another supplier and the stronger evidence is pre-filled; invoice number, invoice and posting date, three lines with description, gross amount, expense account and tax rate 7 % or 19 %; beside it the PDF of the receipt"></a><br>
+      A waiting document becomes a purchase invoice beside its PDF: the supplier by the stronger evidence, a line per position, each with its tax rate.
     </td>
     <td align="center" valign="top">
       <a href="docs/bilder/abgleich-e-rechnung.png"><img src="docs/bilder/abgleich-e-rechnung.png" width="400" alt="The data of an e-invoice in the large view: seller and buyer with VAT ids, three lines with quantity, unit price, rate and net amount, the VAT breakdown at 19 % and 7 %, the totals, payment terms and the account to pay to; on the left the bank transaction and the candidate in view"></a><br>
       The data of an attached e-invoice, large: parties, lines, the VAT breakdown per rate and the totals, beside the bank transaction.
-    </td>
-  </tr>
-  <tr>
-    <td align="center" valign="top" colspan="2">
-      <a href="docs/bilder/abgleich-ohne-kandidat.png"><img src="docs/bilder/abgleich-ohne-kandidat.png" width="400" alt="The group of bank transactions without a candidate, each with the brand or category icon of its counterparty; an account fee of the bank, booked as a bank fee with one key, with the journal entry it would post and the checks it passed"></a><br>
-      Without a candidate: the counterparties by their icons, and a bank fee booked with one key after its preview.
     </td>
   </tr>
 </table>

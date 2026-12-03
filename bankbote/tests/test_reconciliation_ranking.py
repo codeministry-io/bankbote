@@ -82,13 +82,20 @@ class ReasonTest(TestCase):
 				names = {name for _, name, _, _ in string.Formatter().parse(template) if name}
 				self.assertTrue(all(name.isidentifier() for name in names))
 		self.assertLessEqual(set(ranking.TIERS), set(ranking.TEMPLATES))
-		self.assertEqual(set(ranking.TIERS.values()), {1, 2, 3, 4, 5, 6, 7})
+		self.assertEqual(set(ranking.TIERS.values()), {1, 2, 3, 4, 5, 6, 7, 8})
 		self.assertEqual(ranking.TEXTS, tuple(ranking.TEMPLATES.values()))
 
 
 class InvoiceCandidatesTest(TestCase):
 	def find(self, row, invoices, settings=None):
 		return ranking.invoice_candidates(row, invoices, data.PARTIES, settings or Settings())
+
+	def test_the_iban_of_a_party_whose_name_is_its_id_names_the_id_alone(self):
+		parties = (replace(data.CUSTOMER_ACCOUNT, party_name="10001"),)
+		(candidate,) = ranking.invoice_candidates(
+			data.row(), [data.sales_invoice(party_name="10001")], parties, Settings()
+		)
+		self.assertIn({"party": "10001"}, [item.as_dict()["params"] for item in candidate.reasons])
 
 	def test_number_amount_iban_and_due_date(self):
 		(candidate,) = self.find(data.row(), [data.sales_invoice()])
@@ -109,7 +116,7 @@ class InvoiceCandidatesTest(TestCase):
 			(candidate.kind, candidate.doctype, candidate.name, candidate.amount, candidate.party),
 			("invoice", "Sales Invoice", "RE-2027-0003", Decimal(1190), "10001"),
 		)
-		self.assertEqual(candidate.key, (False, True, True, True, False, False, True))
+		self.assertEqual(candidate.key, (False, True, True, True, False, False, False, True))
 
 	def test_compares_the_unallocated_amount_of_a_partly_reconciled_row(self):
 		row = data.row(unallocated=595.0, description="")
@@ -229,7 +236,8 @@ class RankTest(TestCase):
 		ranked = ranking.rank(candidates)
 		self.assertEqual([item.candidate.name for item in ranked], ["A", "B", "F", "C", "E", "D"])
 		self.assertEqual([item.rank for item in ranked], [1, 2, 3, 4, 5, 6])
-		self.assertTrue(all(item.unique for item in ranked))
+		# The amount alone is a possible candidate, never a unique one.
+		self.assertEqual([item.unique for item in ranked], [True, True, True, False, True, True])
 
 	def test_equal_reasons_are_an_equal_rank_and_not_unique_ordered_by_closeness(self):
 		candidates = [
@@ -288,7 +296,7 @@ class DiscountReasonTest(TestCase):
 				"The amount equals the outstanding amount less the early payment discount until {date}.",
 			),
 		)
-		self.assertEqual(candidate.key, (False, True, True, True, False, False, True))
+		self.assertEqual(candidate.key, (False, True, True, True, False, False, False, True))
 
 	def test_ranks_like_the_exact_amount(self):
 		full = data.sales_invoice(name="RE-2027-0009", outstanding=1166.20)
@@ -313,6 +321,38 @@ class DiscountReasonTest(TestCase):
 			with self.subTest(amount=row.unallocated, date=row.date):
 				(candidate,) = self.find(row, settings=settings)
 				self.assertNotIn("amount_equals_discounted", codes(candidate))
+
+	def test_the_amount_less_a_discount_whose_period_ended_is_a_reason_that_leaves_the_decision_open(self):
+		(candidate,) = self.find(d.deposit(1166.20, date=d.UNTIL + timedelta(days=5)))
+		self.assertNotIn("amount_equals_discounted", codes(candidate))
+		found = next(
+			item for item in candidate.reasons if item.code == "amount_equals_discounted_after_period"
+		)
+		self.assertEqual(
+			(found.tier, found.as_dict()["params"], found.template),
+			(
+				3,
+				{"date": "2027-01-12"},
+				"The amount equals the outstanding amount less the early payment discount that ran until "
+				"{date}; whether it is still granted is for you to decide.",
+			),
+		)
+
+	def test_a_purchase_paid_late_less_its_discount_is_found_by_the_amount_alone(self):
+		row = replace(d.withdrawal(1154.30, description="Payment"), date=d.UNTIL + timedelta(days=5))
+		(candidate,) = ranking.invoice_candidates(row, [d.purchase_19()], (), d.SKR03)
+		self.assertEqual(codes(candidate)[0], "amount_equals_discounted_after_period")
+
+	def test_no_reason_after_the_period_for_another_amount_or_a_discount_that_cannot_be_booked(self):
+		late = d.UNTIL + timedelta(days=5)
+		for row, settings in (
+			(d.deposit(1166.21, date=late), d.SKR03),
+			(d.deposit(1166.20, date=late), Settings()),
+			(d.deposit(1166.20), d.SKR03),
+		):
+			with self.subTest(amount=row.unallocated, date=row.date):
+				(candidate,) = self.find(row, settings=settings)
+				self.assertNotIn("amount_equals_discounted_after_period", codes(candidate))
 
 	def test_an_invoice_without_a_discount_term_has_none(self):
 		(candidate,) = self.find(d.deposit(1166.20), data.sales_invoice())
@@ -650,9 +690,15 @@ class NameReasonTest(TestCase):
 		)
 		self.assertEqual(
 			[(item.candidate.name, item.rank, item.unique) for item in ranked],
-			[("RE-2027-0003", 1, True), ("RE-2027-0009", 2, True)],
+			[("RE-2027-0003", 1, True), ("RE-2027-0009", 2, False)],
 		)
 		self.assertEqual(codes(ranked[0].candidate)[:2], ["amount_equals_outstanding", "name_matches"])
+		# The name fits another party: the amount alone of this one is no longer evidence of it.
+		self.assertEqual(
+			codes(ranked[1].candidate),
+			["amount_equals_outstanding", "within_payment_terms", "name_of_other_party"],
+		)
+		self.assertTrue(ranked[1].weak)
 
 	def test_a_name_of_several_parties_is_no_evidence_but_a_note(self):
 		index = names(CUSTOMER, ("Supplier", "70009", "Example Customer"))
@@ -796,6 +842,14 @@ class NothingFoundTest(TestCase):
 		self.assertEqual(
 			self.explain(data.row(), []),
 			[("party_without_open_items", {"party": "Example Customer (10001)", "kind": "sales invoice"})],
+		)
+
+	def test_a_party_whose_name_is_its_id_is_named_by_its_id_alone(self):
+		parties = (replace(data.CUSTOMER_ACCOUNT, party_name="10001"),)
+		invoice = data.purchase_invoice(party="10001", party_type="Customer", party_name="10001")
+		self.assertEqual(
+			self.explain(data.row(), [invoice], parties=parties),
+			[("party_only_other_direction", {"party": "10001", "kind": "sales invoice"})],
 		)
 
 	def test_the_party_has_only_invoices_of_the_other_direction(self):

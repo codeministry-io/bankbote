@@ -33,12 +33,23 @@ def text_pdf(text: str) -> bytes:
 	return bytes(pdf)
 
 
-def item(name: str, file_name: str, content: bytes) -> bundle.Item:
-	"""A file of the drop as the reading makes it: its kind, its e-invoice and, for a PDF, its text."""
+def item(name: str, file_name: str, content: bytes, dropped: str = "") -> bundle.Item:
+	"""A file of the drop as the reading makes it: its kind, its e-invoice, for a PDF its text, for an XML the
+	documents it names, and the name it was dropped with when the site stored it under another."""
 	kind = bundle.kind_of(file_name)
 	result = einvoice.read(content) if kind != bundle.OTHER else einvoice.Result(None, "")
 	text = bundle.pdf_text(content) if kind == bundle.PDF and not result.data else ""
-	return bundle.Item(name, file_name, kind, result.data, result.reason if kind == bundle.XML else "", text)
+	references = einvoice.attached_names(content) if kind == bundle.XML else ()
+	return bundle.Item(
+		name,
+		file_name,
+		kind,
+		result.data,
+		result.reason if kind == bundle.XML else "",
+		text,
+		dropped_name=dropped,
+		references=references,
+	)
 
 
 def shape(groups: list[bundle.Group]) -> list[list[tuple[str, str]]]:
@@ -96,7 +107,13 @@ class SameInvoiceTest(TestCase):
 	def test_a_pdf_with_the_xml_inside_and_the_same_xml_beside_it_are_one_document(self):
 		groups = bundle.pair([item("f1", "invoice.pdf", EMBEDDED), item("f2", "invoice.xml", XML)])
 		self.assertEqual(shape(groups), [[("f1", bundle.BOTH), ("f2", bundle.DATA)]])
-		self.assertEqual(groups[0].notes, [])
+		self.assertEqual(codes(groups[0]), [names.SAME_AS_EMBEDDED])
+		self.assertEqual(groups[0].notes[0]["params"], {"file": "invoice.xml", "pdf": "invoice.pdf"})
+
+	def test_the_separate_xml_is_named_as_the_twin_of_the_embedded_one_whichever_comes_first(self):
+		groups = bundle.pair([item("f1", "data.xml", XML), item("f2", "scan.pdf", EMBEDDED)])
+		self.assertEqual(shape(groups), [[("f1", bundle.DATA), ("f2", bundle.BOTH)]])
+		self.assertEqual(groups[0].notes[0]["params"], {"file": "data.xml", "pdf": "scan.pdf"})
 
 	def test_files_of_the_same_number_that_differ_in_the_gross_amount_say_so(self):
 		other = samples.cii("R-2027-0042").replace(b"1178.00", b"1179.00")
@@ -199,6 +216,209 @@ class PairingTest(TestCase):
 	def test_an_image_is_never_paired(self):
 		groups = bundle.pair([item("f1", "invoice.png", b"x"), item("f2", "invoice.xml", XML)])
 		self.assertEqual(len(groups), 2)
+
+
+HASH = "0123456789abcdef0123456789a1b2c3"
+
+
+class DroppedNameTest(TestCase):
+	"""Frappe stores a file under another name when one of that name is already on disk: the name with six
+	characters before the extension, the last six of the content hash when it can."""
+
+	def test_the_name_frappe_gave_a_file_is_read_back_to_the_name_it_was_dropped_with(self):
+		self.assertEqual(bundle.as_dropped("invoicea1b2c3.pdf", HASH), "invoice.pdf")
+		self.assertEqual(bundle.as_dropped("R-2027-0042a1b2c3.XML", HASH), "R-2027-0042.XML")
+
+	def test_a_name_without_the_suffix_of_its_content_stays_as_it_is(self):
+		for file_name, content_hash in (
+			("invoice.pdf", HASH),
+			("invoiceffffff.pdf", HASH),
+			("a1b2c3.pdf", HASH),
+			("invoicea1b2c3.pdf", ""),
+			("invoicea1b2c3", HASH),
+		):
+			with self.subTest(file_name=file_name):
+				self.assertEqual(bundle.as_dropped(file_name, content_hash), file_name)
+
+	def test_a_name_the_page_dropped_is_taken_only_for_the_file_frappe_stored_under_it(self):
+		self.assertTrue(bundle.stored_as("invoice.pdf", "invoice.pdf"))
+		self.assertTrue(bundle.stored_as("invoice.pdf", "invoice9f8e7d.pdf"))
+		for stored in (
+			"other.pdf",
+			"invoice9f8e7d.xml",
+			"invoice9f8e7.pdf",
+			"invoiceXYZXYZ.pdf",
+			"xinvoice.pdf",
+		):
+			with self.subTest(stored=stored):
+				self.assertFalse(bundle.stored_as("invoice.pdf", stored))
+		self.assertFalse(bundle.stored_as("", "invoice.pdf"))
+		self.assertFalse(bundle.stored_as("dir/invoice.pdf", "invoice.pdf"))
+
+
+class RenamedTest(TestCase):
+	"""Files dropped together are paired by what they are and by the names they were dropped with, never by the
+	names the site stored them under."""
+
+	def test_a_scan_and_its_xml_stored_under_other_names_pair_by_the_names_they_were_dropped_with(self):
+		groups = bundle.pair(
+			[
+				item("f1", "R-2027-0042a1b2c3.pdf", samples.pdf(), dropped="R-2027-0042.pdf"),
+				item("f2", "R-2027-0042d4e5f6.xml", XML, dropped="R-2027-0042.xml"),
+			]
+		)
+		self.assertEqual(shape(groups), [[("f2", bundle.DATA), ("f1", bundle.VIEW)]])
+		self.assertEqual(codes(groups[0]), [names.PAIRED_BY_NAME])
+		self.assertEqual(groups[0].notes[0]["params"], {"file": "R-2027-0042a1b2c3.pdf"})
+
+	def test_two_scans_and_two_xmls_pair_each_by_its_name(self):
+		groups = bundle.pair(
+			[
+				item("p1", "onea1b2c3.pdf", samples.pdf(), dropped="one.pdf"),
+				item("p2", "two.pdf", samples.pdf()),
+				item("x2", "twod4e5f6.xml", OTHER_XML, dropped="two.xml"),
+				item("x1", "one.xml", XML),
+			]
+		)
+		self.assertEqual(
+			shape(groups),
+			[[("x1", bundle.DATA), ("p1", bundle.VIEW)], [("x2", bundle.DATA), ("p2", bundle.VIEW)]],
+		)
+
+	def test_two_scans_and_two_xmls_whose_names_do_not_answer_each_other_stay_apart(self):
+		groups = bundle.pair(
+			[
+				item("p1", "one.pdf", samples.pdf()),
+				item("p2", "two.pdf", samples.pdf()),
+				item("x1", "one.xml", XML),
+				item("x2", "three.xml", OTHER_XML),
+			]
+		)
+		self.assertEqual(len(groups), 4)
+		self.assertEqual(codes(next(group for group in groups if group.id == "x1")), [names.PAIRING_UNCLEAR])
+
+	def test_files_of_one_name_with_different_invoice_numbers_are_never_one_document_and_say_why(self):
+		groups = bundle.pair(
+			[
+				item("f1", "invoice.xml", XML),
+				item("f2", "invoicea1b2c3.xml", OTHER_XML, dropped="invoice.xml"),
+			]
+		)
+		self.assertEqual(shape(groups), [[("f1", bundle.DATA)], [("f2", bundle.DATA)]])
+		self.assertEqual(codes(groups[1]), [names.OTHER_INVOICE])
+		self.assertEqual(groups[1].notes[0]["params"], {"file": "invoicea1b2c3.xml", "other": "invoice.xml"})
+
+
+class ReferenceTest(TestCase):
+	"""An e-invoice that names the PDF it is sent with is paired with the PDF dropped under that name."""
+
+	def test_the_pdf_the_xml_names_belongs_to_it_whatever_its_text_says(self):
+		xml = samples.cii("R-2027-0042", attachment="Invoice R-2027-0042.pdf")
+		groups = bundle.pair(
+			[
+				item(
+					"f1",
+					"Invoice R-2027-0042a1b2c3.pdf",
+					text_pdf("Terms"),
+					dropped="Invoice R-2027-0042.pdf",
+				),
+				item("f2", "data.xml", xml),
+			]
+		)
+		self.assertEqual(shape(groups), [[("f2", bundle.DATA), ("f1", bundle.VIEW)]])
+		self.assertEqual(codes(groups[0]), [names.PAIRED_BY_REFERENCE])
+		self.assertEqual(groups[0].notes[0]["params"], {"file": "Invoice R-2027-0042a1b2c3.pdf"})
+
+	def test_the_name_the_xml_gives_is_compared_without_its_case_and_its_folder(self):
+		xml = samples.ubl("R-2027-0042", attachment="docs/INVOICE.PDF")
+		groups = bundle.pair([item("f1", "invoice.pdf", samples.pdf()), item("f2", "x.xml", xml)])
+		self.assertEqual(codes(groups[0]), [names.PAIRED_BY_REFERENCE])
+
+	def test_a_named_pdf_whose_text_names_another_invoice_is_not_paired_with_it(self):
+		xml = samples.cii("R-2027-0042", attachment="invoice.pdf")
+		groups = bundle.pair(
+			[
+				item("f1", "invoice.pdf", text_pdf("Invoice R-2027-0099")),
+				item("f2", "a.xml", xml),
+				item("f3", "b.xml", OTHER_XML),
+			]
+		)
+		self.assertEqual(shape(groups), [[("f3", bundle.DATA), ("f1", bundle.VIEW)], [("f2", bundle.DATA)]])
+		self.assertEqual(codes(groups[0]), [names.PAIRED_BY_NUMBER])
+		self.assertEqual(codes(groups[1]), [names.REFERENCE_CONTRADICTED])
+		self.assertEqual(groups[1].notes[0]["params"], {"file": "invoice.pdf"})
+
+	def test_a_named_pdf_whose_text_names_the_invoice_of_another_pdf_is_not_paired_with_it(self):
+		xml = samples.cii("R-2027-0042", attachment="invoice.pdf")
+		embedded = samples.pdf(("factur-x.xml", OTHER_XML))
+		groups = bundle.pair(
+			[
+				item("f1", "invoice.pdf", text_pdf("Copy of R-2027-0099")),
+				item("f2", "a.xml", xml),
+				item("f3", "b.pdf", embedded),
+			]
+		)
+		self.assertEqual(len(groups), 3)
+		self.assertEqual(codes(groups[1]), [names.REFERENCE_CONTRADICTED])
+
+	def test_a_name_two_xmls_give_pairs_neither(self):
+		first = samples.cii("R-2027-0042", attachment="invoice.pdf")
+		second = samples.cii("R-2027-0099", attachment="invoice.pdf")
+		groups = bundle.pair(
+			[
+				item("f1", "invoice.pdf", samples.pdf()),
+				item("f2", "a.xml", first),
+				item("f3", "b.xml", second),
+			]
+		)
+		self.assertEqual(len(groups), 3)
+		self.assertEqual(
+			[codes(group) for group in groups if group.data],
+			[[names.PAIRING_UNCLEAR], [names.PAIRING_UNCLEAR]],
+		)
+
+
+class GrossTotalTest(TestCase):
+	"""Where the invoice number alone leaves the pairing open, the gross total in the text of the PDF decides."""
+
+	def test_a_pdf_that_names_two_invoices_and_the_gross_total_of_one_belongs_to_that_one(self):
+		other = samples.cii("R-2027-0099").replace(b"1178.00", b"2380.00")
+		for printed in ("1.178,00", "1,178.00", "1178.00", "1 178,00 EUR"):
+			with self.subTest(printed=printed):
+				pdf = text_pdf(f"Invoice R-2027-0042, see also R-2027-0099. Total {printed}")
+				groups = bundle.pair(
+					[item("f1", "a.pdf", pdf), item("f2", "b.xml", XML), item("f3", "c.xml", other)]
+				)
+				self.assertEqual(
+					shape(groups), [[("f2", bundle.DATA), ("f1", bundle.VIEW)], [("f3", bundle.DATA)]]
+				)
+				self.assertEqual(codes(groups[0]), [names.PAIRED_BY_NUMBER_AND_TOTAL])
+
+	def test_a_longer_amount_that_ends_like_the_total_is_not_the_total(self):
+		other = samples.cii("R-2027-0099").replace(b"1178.00", b"2380.00")
+		pdf = text_pdf("R-2027-0042 R-2027-0099 Total 11178.00 and 1178.005")
+		groups = bundle.pair([item("f1", "a.pdf", pdf), item("f2", "b.xml", XML), item("f3", "c.xml", other)])
+		self.assertEqual(len(groups), 3)
+
+	def test_of_two_pdfs_that_name_one_invoice_the_one_with_its_total_belongs_to_it(self):
+		groups = bundle.pair(
+			[
+				item("f1", "a.pdf", text_pdf("Delivery note for R-2027-0042")),
+				item("f2", "b.pdf", text_pdf("Invoice R-2027-0042 total 1.178,00")),
+				item("f3", "c.xml", XML),
+			]
+		)
+		self.assertEqual(
+			shape(groups), [[("f1", bundle.DOCUMENT)], [("f3", bundle.DATA), ("f2", bundle.VIEW)]]
+		)
+		self.assertEqual(codes(groups[1]), [names.PAIRED_BY_NUMBER_AND_TOTAL])
+
+	def test_without_a_gross_total_in_the_e_invoice_the_total_decides_nothing(self):
+		xml = XML.replace(b"<ram:GrandTotalAmount>1178.00</ram:GrandTotalAmount>", b"")
+		pdf = text_pdf("Invoice R-2027-0042 total 1178.00")
+		groups = bundle.pair([item("f1", "a.pdf", pdf), item("f2", "b.pdf", pdf), item("f3", "c.xml", xml)])
+		self.assertEqual(len(groups), 3)
+		self.assertEqual(codes(next(group for group in groups if group.data)), [names.PAIRING_UNCLEAR] * 2)
 
 
 class UnreadableXmlTest(TestCase):

@@ -7,6 +7,8 @@ const TRANSLATED_PARAMETERS = ["kind"];
 
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
 const AMOUNT = /^-?\d+\.\d+$/;
+// Parameters that name an amount of money.
+const AMOUNT_PARAMETERS = ["amount", "discount"];
 
 // A sentence of the server is an English template with named placeholders; the desk translates the template
 // (each has a German row in translations/de.csv) and the page fills in the values afterwards, dates and
@@ -19,7 +21,7 @@ export function sentence_text(sentence, currency = "") {
 		const value = String(params[name]);
 		if (TRANSLATED_PARAMETERS.includes(name)) return __(value);
 		if (ISO_DATE.test(value)) return date_text(value);
-		if (name === "amount" && AMOUNT.test(value)) return money(value, currency);
+		if (AMOUNT_PARAMETERS.includes(name) && AMOUNT.test(value)) return money(value, currency);
 		return value;
 	});
 }
@@ -28,6 +30,13 @@ export function sentence_text(sentence, currency = "") {
 export function fact_text(fact) {
 	if (!fact || !fact.known) return __("Not known");
 	return fact.value === "" ? __("Not given") : fact.value;
+}
+
+// A party as a person reads it: its kind, then its name with its id behind it as the server labels it
+// (party_names.py), or the id alone where the server gives no label.
+export function party_text(party_type, party, label) {
+	if (!party) return "";
+	return [party_type ? __(party_type) : "", label || party].filter(Boolean).join(" ");
 }
 
 export function is_known(fact) {

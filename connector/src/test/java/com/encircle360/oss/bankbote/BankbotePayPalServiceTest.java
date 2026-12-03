@@ -20,13 +20,14 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
-import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Optional;
+import java.util.regex.Pattern;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.MethodOrderer;
 import org.junit.jupiter.api.Order;
@@ -37,9 +38,11 @@ import org.junit.jupiter.api.io.TempDir;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.SpringBootTest.WebEnvironment;
+import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.boot.test.web.server.LocalServerPort;
+import org.springframework.context.annotation.Bean;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import tools.jackson.databind.JsonNode;
@@ -64,8 +67,19 @@ class BankbotePayPalServiceTest {
   static final String CLIENT_B = "client-id-of-company-b-R8";
   static final String SECRET_B = "client-secret-of-company-b-V5";
   static final ZoneId BERLIN = ZoneId.of("Europe/Berlin");
-  static final LocalDate TODAY = LocalDate.now(BERLIN);
-  static final Instant NOW = Instant.now().truncatedTo(ChronoUnit.SECONDS);
+
+  /**
+   * The start of the one clock of the service and of both fake PayPal accounts: how many pieces a
+   * range takes depends on the time of day and on a change of summer time inside the range.
+   */
+  static final Instant START = Instant.parse("2026-12-01T11:00:00Z");
+
+  /** Runs on from {@link #START}, since runs and tokens tell each other apart by their times. */
+  static final Clock CLOCK =
+      Clock.offset(Clock.system(BERLIN), Duration.between(Instant.now(), START));
+
+  static final LocalDate TODAY = LocalDate.ofInstant(START, BERLIN);
+  static final Instant NOW = START;
 
   /** Every PayPal value of the test that must never reach a log or the health output. */
   static final List<String> PAYPAL_VALUES =
@@ -128,6 +142,14 @@ class BankbotePayPalServiceTest {
   @Autowired RunCoordinator coordinator;
   @LocalServerPort int port;
 
+  @TestConfiguration
+  static class StartedClock {
+    @Bean
+    Clock clock() {
+      return CLOCK;
+    }
+  }
+
   static String at(long days) {
     return NOW.minus(Duration.ofDays(days)).toString();
   }
@@ -140,6 +162,7 @@ class BankbotePayPalServiceTest {
             .booked("1", "101", TODAY.minusDays(1).toString(), "10.0");
     paypalA =
         new FakePayPal(Files.createDirectory(dir.resolve("a")), CLIENT_A, SECRET_A)
+            .clock(CLOCK)
             .balance("EUR", "4242.42", "4242.42", "0.00")
             .balance("USD", "1717.17", "1717.17", "0.00")
             .balance("GBP", "5.00", "5.00", "0.00");
@@ -167,6 +190,7 @@ class BankbotePayPalServiceTest {
     paypalA.transaction("5AB34567CD890123E", at(4), "5.00", "GBP");
     paypalB =
         new FakePayPal(Files.createDirectory(dir.resolve("b")), CLIENT_B, SECRET_B)
+            .clock(CLOCK)
             .accountId(M2)
             .balance("EUR", "77.00", "77.00", "0.00");
     paypalB.transaction("6AB34567CD890123E", at(5), "77.00", "EUR");
@@ -293,8 +317,17 @@ class BankbotePayPalServiceTest {
         .orElseThrow();
   }
 
+  /**
+   * The time stamp at the start of a line of the log: at second 44 and millisecond 440, it reads
+   * like the amount 44.44.
+   */
+  private static final Pattern LOG_TIME =
+      Pattern.compile("(?m)^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d+(Z|[+-]\\d{2}:\\d{2})");
+
   private static void assertNothingOfPayPal(String text) {
-    assertThat(text).doesNotContain(PAYPAL_VALUES).doesNotContain(MASTER_PASSWORD, A1);
+    assertThat(LOG_TIME.matcher(text).replaceAll(""))
+        .doesNotContain(PAYPAL_VALUES)
+        .doesNotContain(MASTER_PASSWORD, A1);
   }
 
   @Test

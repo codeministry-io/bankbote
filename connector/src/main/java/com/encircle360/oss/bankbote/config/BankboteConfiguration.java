@@ -37,28 +37,33 @@ import org.springframework.scheduling.annotation.EnableScheduling;
 /**
  * Builds Bankbote from its checked configuration: Hibiscus Server as the source {@value
  * Delivery.Source#HIBISCUS}, and after it every further source in the context, each a bean of type
- * {@link Delivery.Source} with a name of its own.
+ * {@link Delivery.Source} with a name of its own. Every part reads the time from one clock: the
+ * system clock, or a bean of type {@link Clock} in the context.
  */
 @Configuration(proxyBeanMethods = false)
 @EnableScheduling
 public class BankboteConfiguration {
 
   private final List<Delivery.Source> furtherSources;
+  private final Clock clock;
 
-  /** Bankbote with Hibiscus Server as its only source. */
+  /** Bankbote with Hibiscus Server as its only source, on the system clock. */
   public BankboteConfiguration() {
     this.furtherSources = List.of();
+    this.clock = Clock.systemUTC();
   }
 
   @Autowired
-  public BankboteConfiguration(ObjectProvider<Delivery.Source> furtherSources) {
+  public BankboteConfiguration(
+      ObjectProvider<Delivery.Source> furtherSources, ObjectProvider<Clock> clock) {
     this.furtherSources = furtherSources.orderedStream().toList();
+    this.clock = clock.getIfAvailable(Clock::systemUTC);
   }
 
   @Bean
   RunCoordinator runCoordinator(BankboteProperties properties) {
-    ConfigurationCheck.requireValid(properties, Clock.systemUTC());
-    Clock clock = Clock.system(ZoneId.of(properties.timeZone()));
+    ConfigurationCheck.requireValid(properties, this.clock);
+    Clock clock = this.clock.withZone(ZoneId.of(properties.timeZone()));
     List<Delivery.Source> sources = new ArrayList<>();
     Hibiscus hibiscus = properties.hibiscus();
     if (hibiscus != null) {
@@ -137,7 +142,8 @@ public class BankboteConfiguration {
                   : TlsContexts.trustingAuthorities(paypal.certificateAuthorities()),
               paypal.connectTimeout(),
               paypal.requestTimeout(),
-              paypal.rateLimitWait());
+              paypal.rateLimitWait(),
+              clock);
       Set<String> currencies =
           accounts.stream()
               .filter(account -> id.equals(account.paypal()))

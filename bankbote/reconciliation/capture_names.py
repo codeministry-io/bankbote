@@ -14,12 +14,16 @@ ATTACH_DOCUMENT = "attach_document"
 FROM_ROW = "row"
 FROM_E_INVOICE = "e_invoice"
 FROM_LAST_INVOICE = "last_invoice"
+FROM_BANK_ACCOUNT = "bank_account"
+FROM_PARTY = "party_suggested"
 TYPED = "typed"
 
 ORIGIN_LABELS = {
 	FROM_ROW: "From the bank transaction",
 	FROM_E_INVOICE: "From the e-invoice",
 	FROM_LAST_INVOICE: "Like the last invoice of this supplier",
+	FROM_BANK_ACCOUNT: "By the IBAN on record",
+	FROM_PARTY: "Suggested by ERPNext",
 	TYPED: "Typed in",
 }
 
@@ -28,6 +32,11 @@ BILL_NO_MISSING = "bill_no_missing"
 BILL_DATE_MISSING = "bill_date_missing"
 BILL_DATE_INVALID = "bill_date_invalid"
 DUE_DATE_INVALID = "due_date_invalid"
+POSTING_DATE_INVALID = "posting_date_invalid"
+POSTING_AFTER_PAYMENT = "posting_after_payment"
+POSTING_OTHER_FISCAL_YEAR = "posting_other_fiscal_year"
+POSTING_PERIOD_CLOSED = "posting_period_closed"
+PAID_BEFORE_POSTING = "paid_before_posting"
 LINES_MISSING = "lines_missing"
 TOO_MANY_LINES = "too_many_lines"
 LINE_ACCOUNT_MISSING = "line_account_missing"
@@ -40,13 +49,24 @@ ITEM_TAX_TEMPLATE_MISSING = "item_tax_template_missing"
 ITEM_TAX_TEMPLATE_NOT_OFFERED = "item_tax_template_not_offered"
 ITEM_TEMPLATE_FOR_RATE_MISSING = "item_template_for_rate_missing"
 TAX_IS_ZERO = "tax_is_zero"
+REVERSE_CHARGE_ZERO_RATE = "reverse_charge_zero_rate"
+REVERSE_CHARGE_WITHOUT_TAX = "reverse_charge_without_tax"
 TAX_BREAKDOWN_DIFFERS = "tax_breakdown_differs"
-SUPPLIER_DIFFERS = "supplier_differs"
+PARTY_SUGGESTED = "party_suggested"
+PARTY_OVERRULED = "party_overruled"
+PARTY_CONTRADICTED = "party_contradicted"
+IBAN_OWNER_DIFFERS = "iban_owner_differs"
+IBAN_OWNERS_SEVERAL = "iban_owners_several"
 FILES_DIFFER = "files_differ"
 XML_UNREADABLE = "xml_unreadable"
 PAIRING_UNCLEAR = "pairing_unclear"
 PAIRED_BY_NUMBER = "paired_by_number"
 PAIRED_BY_NAME = "paired_by_name"
+PAIRED_BY_REFERENCE = "paired_by_reference"
+PAIRED_BY_NUMBER_AND_TOTAL = "paired_by_number_and_total"
+REFERENCE_CONTRADICTED = "reference_contradicted"
+SAME_AS_EMBEDDED = "same_as_embedded"
+OTHER_INVOICE = "other_invoice"
 FOREIGN_CURRENCY = "foreign_currency"
 CREDIT_NOTE = "credit_note"
 INVOICE_TOTAL_DIFFERS = "invoice_total_differs"
@@ -62,6 +82,24 @@ TEMPLATES = {
 	BILL_DATE_MISSING: "Enter the date of the invoice.",
 	BILL_DATE_INVALID: "The date of the invoice is not a date.",
 	DUE_DATE_INVALID: "The due date is not a date.",
+	POSTING_DATE_INVALID: "The posting date is not a date.",
+	POSTING_AFTER_PAYMENT: (
+		"The document is dated {date}, after the payment of {bank_date}. Choose the posting date: the bank date "
+		"books the invoice on the day of the payment; the document's date books the payment first, as a prepayment "
+		"on the supplier's account, and the invoice on its date."
+	),
+	POSTING_OTHER_FISCAL_YEAR: (
+		"The document's date {date} lies in another fiscal year than the payment of {bank_date}. Choose the posting "
+		"date: the document's date books the invoice in its own fiscal year, the bank date in the year of the payment."
+	),
+	POSTING_PERIOD_CLOSED: (
+		"The date {date} lies in a closed period of the books. Choose a posting date in an open period, such as the "
+		"bank date."
+	),
+	PAID_BEFORE_POSTING: (
+		"The invoice is posted on {date}, after the payment of {bank_date}: the payment is booked on {bank_date} "
+		"against the invoice, so until {date} it stands as a prepayment on the supplier's account."
+	),
 	LINES_MISSING: "Add at least one line.",
 	TOO_MANY_LINES: "A document has at most {limit} lines.",
 	LINE_ACCOUNT_MISSING: "Choose the expense account of line {position}.",
@@ -92,14 +130,37 @@ TEMPLATES = {
 		"The invoice would carry no tax, because no rate was chosen. Choose the Item Tax Template that carries the "
 		"rate (a zero rate on purpose is a template of rate 0), or a tax template without tax rows."
 	),
+	REVERSE_CHARGE_ZERO_RATE: (
+		"Line {position} has the tax rate 0, but {template} adds the input tax and deducts the tax owed: the "
+		"company owes the tax of an intra-community acquisition or a reverse charge itself, so no tax would be booked. "
+		"Choose the German rate of the supply, 19 % or 7 %, not the 0 % the document prints."
+	),
+	REVERSE_CHARGE_WITHOUT_TAX: (
+		"{template} adds the input tax and deducts the tax owed, but the invoice would book 0.00 for both. Choose for "
+		"each line the German rate of the supply, 19 % or 7 %, with an Item Tax Template that rates the accounts of "
+		"the template."
+	),
 	TAX_BREAKDOWN_DIFFERS: (
 		"The tax of the invoice, {computed}, is not the tax of the document's own breakdown, {expected}. Check "
 		"the tax rate of each line."
 	),
-	SUPPLIER_DIFFERS: (
-		"The e-invoice names {seller}, the bank transaction is matched with {party}. "
-		"The supplier of the bank transaction is used."
+	PARTY_SUGGESTED: (
+		"{party} is the party ERPNext's own matching suggested for the bank transaction; no e-invoice and no bank "
+		"account on record confirm it. Check the supplier."
 	),
+	PARTY_OVERRULED: (
+		"ERPNext's own matching suggested {party} for the bank transaction. {supplier} is pre-filled: the stronger "
+		"evidence names it."
+	),
+	PARTY_CONTRADICTED: (
+		"ERPNext's own matching suggested {party} for the bank transaction, but the IBAN of the bank transaction is on "
+		"record for other suppliers as well. Choose the supplier."
+	),
+	IBAN_OWNER_DIFFERS: (
+		"The IBAN of the bank transaction is on record for {owner}, the e-invoice names {supplier}. "
+		"The supplier of the e-invoice is pre-filled."
+	),
+	IBAN_OWNERS_SEVERAL: "The IBAN of the bank transaction is on record for several suppliers: {owners}.",
 	FILES_DIFFER: (
 		"The files of this document differ in the date or in the gross amount of the invoice. "
 		"The first file was used."
@@ -111,6 +172,16 @@ TEMPLATES = {
 	PAIRING_UNCLEAR: "It is not clear which file belongs to {file}. It is captured on its own.",
 	PAIRED_BY_NUMBER: "{file} belongs to this document: its text names the invoice number.",
 	PAIRED_BY_NAME: "{file} belongs to this document by its file name only. Check that it is the same invoice.",
+	PAIRED_BY_REFERENCE: "{file} belongs to this document: the e-invoice names it as the document it is sent with.",
+	PAIRED_BY_NUMBER_AND_TOTAL: (
+		"{file} belongs to this document: its text names the invoice number and the gross total."
+	),
+	REFERENCE_CONTRADICTED: (
+		"The e-invoice names {file} as the document it is sent with, but the text of {file} names another "
+		"invoice of this drop. They are captured apart."
+	),
+	SAME_AS_EMBEDDED: "{file} is the e-invoice that {pdf} carries inside; both are attached to the invoice.",
+	OTHER_INVOICE: "{file} has the file name of {other}, but holds another invoice. It is captured on its own.",
 	FOREIGN_CURRENCY: (
 		"The document is in {currency}, the company books in {company_currency}. "
 		"The workbench captures only invoices in the currency of the company."

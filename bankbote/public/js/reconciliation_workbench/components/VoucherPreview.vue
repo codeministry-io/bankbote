@@ -33,7 +33,7 @@
 					<OpenLink :doctype="in_view.doctype" :name="in_view.name" :text="in_view.name" />
 				</strong>
 				<BrandIcon :icon="in_view.icon" />
-				{{ in_view.party_name || in_view.party }}
+				{{ party_text("", in_view.party, in_view.party_label) }}
 				<strong class="bankbote-amount">{{ money(in_view.amount, currency) }}</strong>
 			</p>
 			<p class="bankbote-muted">
@@ -50,7 +50,7 @@
 			<p class="bankbote-voucher-head">
 				<strong>{{ __(preview.doctype) }} {{ preview.voucher_name }}</strong>
 				<span>{{ __("Posting date") }} {{ date_text(preview.posting_date) }}</span>
-				<span v-if="preview.party">{{ __(preview.party_type) }} {{ preview.party }}</span>
+				<span v-if="preview.party">{{ party_text(preview.party_type, preview.party, preview.party_label) }}</span>
 			</p>
 			<table class="bankbote-table">
 				<thead>
@@ -64,7 +64,7 @@
 					<tr v-for="(line, index) in preview.lines" :key="index">
 						<td>
 							{{ line.account }}
-							<div v-if="line.party" class="bankbote-muted">{{ line.party }}</div>
+							<div v-if="line.party" class="bankbote-muted">{{ party_text("", line.party, line.party_label) }}</div>
 						</td>
 						<td class="number">{{ is_zero(line.debit) ? "" : money(line.debit, currency) }}</td>
 						<td class="number">{{ is_zero(line.credit) ? "" : money(line.credit, currency) }}</td>
@@ -115,6 +115,16 @@
 						<strong>{{ discount.invoice }}</strong>
 						{{ money(discount.amount, currency) }}
 						<span class="bankbote-muted">{{ __("until {0}", [date_text(discount.until)]) }}</span>
+						<template v-if="discount.after_period">
+							<span class="bankbote-late">{{ __("Taken after its period") }}</span>
+							<button
+								class="btn btn-default btn-xs"
+								:disabled="store.preview_state === 'posting'"
+								@click="store.set_late_discount(discount.invoice, false)"
+							>
+								{{ __("Do not take it") }}
+							</button>
+						</template>
 					</p>
 					<table class="bankbote-table">
 						<thead>
@@ -149,7 +159,18 @@
 			</section>
 
 			<ul v-if="preview.notes.length" class="bankbote-sentences">
-				<li v-for="sentence in preview.notes" :key="sentence.code + sentence_text(sentence)">{{ sentence_text(sentence, currency) }}</li>
+				<li v-for="sentence in preview.notes" :key="sentence.code + sentence_text(sentence)">
+					{{ sentence_text(sentence, currency) }}
+					<!-- After its period the discount is the person's decision: offered, never taken on its own. -->
+					<button
+						v-if="sentence.code === 'discount_period_ended_offered'"
+						class="btn btn-default btn-xs bankbote-take-late"
+						:disabled="store.preview_state === 'posting'"
+						@click="store.set_late_discount(sentence.params.invoice, true)"
+					>
+						{{ __("The other party accepts it: take the discount") }}
+					</button>
+				</li>
 			</ul>
 
 			<h5 class="bankbote-heading">{{ __("Checks") }}</h5>
@@ -198,7 +219,7 @@
 <script setup>
 import { computed } from "vue";
 import { useStore } from "../store.js";
-import { date_text, is_zero, money, percent, sentence_text } from "../format.js";
+import { date_text, is_zero, money, party_text, percent, sentence_text } from "../format.js";
 import ActionForm from "./ActionForm.vue";
 import BrandIcon from "./BrandIcon.vue";
 import OpenLink from "./OpenLink.vue";
@@ -208,11 +229,8 @@ const store = useStore();
 const preview = computed(() => store.preview);
 const in_view = computed(() => store.candidate_in_view);
 const is_proposal = computed(() => store.detail?.row.state === "proposal" && Boolean(store.proposal));
-// The key that chooses the candidate in view, when it is one of the first nine on screen.
-const in_view_key = computed(() => {
-	const index = store.visible_candidates.indexOf(in_view.value);
-	return index >= 0 && index < 9 ? String(index + 1) : "";
-});
+// The key that chooses the candidate in view, when it is one of the first nine of the list.
+const in_view_key = computed(() => store.key_of(in_view.value));
 const currency = computed(() => store.detail?.row.currency || "");
 const failed_check = computed(() => store.preview.checks.some((check) => !check.passed));
 const can_post = computed(
@@ -323,6 +341,18 @@ function retry() {
 	border-left: 3px solid var(--border-color);
 	background: var(--subtle-accent);
 	border-radius: var(--border-radius-sm);
+}
+
+.bankbote-late {
+	padding: 0 var(--padding-xs);
+	border-radius: var(--border-radius-sm);
+	background: var(--alert-bg-warning);
+	color: var(--alert-text-warning);
+	font-size: var(--text-xs);
+}
+
+.bankbote-take-late {
+	margin-left: var(--margin-xs);
 }
 
 .bankbote-discounts .bankbote-heading {

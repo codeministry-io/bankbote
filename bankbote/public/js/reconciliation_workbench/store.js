@@ -7,6 +7,8 @@ import {
 	copy_form,
 	payload,
 	signature,
+	take_supplier_name,
+	wants_supplier_name,
 } from "./form_rules.js";
 import { SEPARATORS, clamped_share, limited_share, saved_shares } from "./layout.js";
 import { ZOOM_RESET, stepped_zoom } from "./zoom.js";
@@ -16,7 +18,7 @@ const PROVIDER = "bankbote.reconciliation.provider_api.";
 export const PAGE_SIZE = 50;
 export const BULK_LIMIT = 100;
 // The account types the server refuses for a booking on a counter account (docs/reconciliation.md).
-export const COUNTER_ACCOUNT_EXCLUDED = ["Tax", "Receivable", "Payable", "Bank", "Cash", "Stock"];
+export const COUNTER_ACCOUNT_EXCLUDED = ["Receivable", "Payable", "Bank", "Cash", "Stock"];
 
 // The field of a counter account: the desk would list its filters with their English values, so it gets a
 // sentence of its own.
@@ -26,7 +28,7 @@ export function counter_account_df(company, extra = {}) {
 		options: "Account",
 		label: __("Counter account"),
 		filter_description: __(
-			"Accounts of {0} that take entries; no tax, receivable, payable, bank, cash or stock accounts.",
+			"Accounts of {0} that take entries; no receivable, payable, bank, cash or stock accounts, and tax accounts only when no tax template uses them, such as for a payment to the tax office.",
 			[company]
 		),
 		get_query: () => ({
@@ -254,11 +256,46 @@ const store = reactive({
 		return this.detail ? this.detail.row.actions : [];
 	},
 
-	// The candidates on screen: as many as the server shows at once, the rest after "More".
+	is_chosen(candidate) {
+		if (candidate.kind === "invoice") return this.invoices.some((invoice) => invoice.name === candidate.name);
+		return Boolean(this.choice) && this.choice.key === candidate.name;
+	},
+
+	// The candidates on screen: as many as the server shows at once, the rest after "More". Once one is chosen,
+	// only the chosen ones, so that the preview and its button stand right below them; "Show all candidates"
+	// brings the rest back.
 	get visible_candidates() {
 		if (!this.detail) return [];
 		const candidates = this.detail.candidates;
-		return this.show_more ? candidates : candidates.slice(0, this.detail.shown_count);
+		if (this.show_more) return candidates;
+		const chosen = candidates.filter((candidate) => this.is_chosen(candidate));
+		return chosen.length ? chosen : candidates.slice(0, this.detail.shown_count);
+	},
+
+	// Whether the list is cut to the chosen candidates, with others left out.
+	get showing_chosen() {
+		return Boolean(this.detail) && !this.show_more && this.visible_candidates.length < this.detail.candidates.length
+			&& this.detail.candidates.some((candidate) => this.is_chosen(candidate));
+	},
+
+	// The candidates on screen with their place in the whole list, which their number and key are, so the numbers
+	// do not shift when the list is cut to the chosen ones.
+	get numbered_candidates() {
+		const candidates = this.detail ? this.detail.candidates : [];
+		return this.visible_candidates.map((candidate) => ({ candidate, index: candidates.indexOf(candidate) }));
+	},
+
+	// The candidate a number key chooses: by its place in the whole list, among the first the server shows, the
+	// chosen ones and, after "More", all.
+	keyed_candidate(index) {
+		const candidate = this.detail ? this.detail.candidates[index] : null;
+		if (!candidate) return null;
+		return this.show_more || index < this.detail.shown_count || this.is_chosen(candidate) ? candidate : null;
+	},
+
+	key_of(candidate) {
+		const index = candidate && this.detail ? this.detail.candidates.indexOf(candidate) : -1;
+		return index >= 0 && index < 9 && this.keyed_candidate(index) === candidate ? String(index + 1) : "";
 	},
 
 	// Whose document the document pane shows: the candidate the person chose or pointed at last, otherwise the
@@ -601,6 +638,7 @@ const store = reactive({
 		try {
 			const detail = await read("row", { bank_transaction: name });
 			if (this.selected !== name) return;
+			if (this.follow_company(name, detail.company)) return;
 			this.detail = detail;
 			this.detail_state = "ready";
 			if (detail.row.state === "proposal" && this.provider.available) this.load_proposal(name);
@@ -609,6 +647,31 @@ const store = reactive({
 		} catch (error) {
 			if (this.selected === name) this.detail_state = "failed";
 		}
+	},
+
+	// A row opened by a link may be of another company than the one in the header: the page switches to that
+	// company (all its bank accounts) and opens the row there, so the list, the accounts the forms offer and the
+	// row are always of one company. A company the page does not offer is refused with a sentence.
+	follow_company(name, company) {
+		if (!company || company === this.company) return false;
+		this.selected = null;
+		this.detail = null;
+		this.detail_state = "idle";
+		if (!this.companies.some((offered) => offered.name === company)) {
+			frappe.msgprint(
+				__("Bank transaction {0} belongs to {1}, which the Reconciliation Workbench does not offer you.", [
+					name,
+					company,
+				])
+			);
+			return true;
+		}
+		this.company = company;
+		this.bank_account = "";
+		this.remember_filters();
+		this.requested = name;
+		this.reload();
+		return true;
 	},
 
 	reopen() {
@@ -701,6 +764,15 @@ const store = reactive({
 		if (!this.invoices.length) return this.clear_choice();
 		const invoices = this.invoices.map(({ doctype, name }) => ({ doctype, name }));
 		this.ask_preview("pay_invoices", { invoices }, "invoices");
+	},
+
+	// A discount after its period is taken only for the invoices the person says the other party accepts it for.
+	set_late_discount(invoice, taken) {
+		if (this.choice?.kind !== "pay_invoices") return;
+		const late = (this.choice.choice.late_discounts || []).filter((name) => name !== invoice);
+		if (taken) late.push(invoice);
+		const { late_discounts: _dropped, ...choice } = this.choice.choice;
+		this.ask_preview("pay_invoices", late.length ? { ...choice, late_discounts: late } : choice, this.choice.key);
 	},
 
 	choose_kind(code, extra = {}) {
@@ -1033,14 +1105,17 @@ const store = reactive({
 			const prepared = await this.call_write("prepare_drop", { bank_transaction: name });
 			if (!prepared) return;
 			const uploaded = [];
-			for (const file of files) uploaded.push(await upload_file(file, prepared.folder));
+			// With each file the name it was dropped with: Frappe stores a file under another name when its name is
+			// taken, and the server pairs a PDF with its XML by what they are and the names they came with.
+			for (const file of files) uploaded.push({ name: await upload_file(file, prepared.folder), file_name: file.name });
 			const answer = await this.call_write("drop_file", { bank_transaction: name, files: JSON.stringify(uploaded) });
 			if (answer && this.selected === name) {
-				for (const refused of answer.refused) {
-					frappe.show_alert({ message: refused.message, indicator: "orange" }, 10);
-				}
 				this.take_capture(answer);
-				this.capture_open = answer.documents.length > 0;
+				// A refused file is deleted again, so the form stays open to say why, even with no document left.
+				if (answer.refused.length) {
+					this.refusal = { ok: false, reason: "refused", message: answer.refused.map((refused) => refused.message).join(" ") };
+				}
+				this.capture_open = answer.documents.length > 0 || answer.refused.length > 0;
 			}
 		} catch (error) {
 			this.refusal = { ok: false, reason: "failed", message: server_sentence(error) || __("The file could not be uploaded.") };
@@ -1060,6 +1135,18 @@ const store = reactive({
 
 	set_capture_tab(index) {
 		this.capture_tab = index;
+	},
+
+	// The name of a supplier the person put into a form, as the server lets them read it; a name that cannot be
+	// read is not shown.
+	async name_capture_supplier(form) {
+		if (!wants_supplier_name(form)) return;
+		const supplier = form.fields.supplier.value;
+		try {
+			take_supplier_name(form, supplier, await read("supplier_label", { supplier }));
+		} catch (error) {
+			return;
+		}
 	},
 
 	// What would be booked, asked again only when the forms ask the server something new.

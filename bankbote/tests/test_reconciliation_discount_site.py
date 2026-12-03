@@ -490,7 +490,10 @@ class TestCasesInASiteTest(DiscountCase):
 			[(note["code"], note["params"]) for note in preview["notes"]],
 			[
 				("invoice_stays_open", {"amount": "23.80", "invoice": invoice}),
-				(discount.PERIOD_ENDED, {"invoice": invoice, "date": str(s.day(10))}),
+				(
+					discount.PERIOD_ENDED_OFFERED,
+					{"invoice": invoice, "date": str(s.day(10)), "discount": "23.80"},
+				),
 			],
 		)
 		self.assert_posted(self.post(row, "pay_invoices", self.pay(row, ("Sales Invoice", invoice))))
@@ -638,6 +641,115 @@ class TestCasesInASiteTest(DiscountCase):
 		preview, _version = self.shown(row, "pay_invoices", self.pay(row, ("Sales Invoice", invoice)))
 		self.assertEqual(preview["discounts"], [])
 		self.assertIn(discount.CASH_ACCOUNTING, [note["code"] for note in preview["notes"]])
+
+
+class AfterThePeriodSiteTest(DiscountCase):
+	"""After its period the discount is offered and taken only when the person accepts it in the choice."""
+
+	def late_sale(self) -> tuple[str, str]:
+		invoice = self.sale(days_ago=40, due_in=30)
+		return invoice, s.bank_row(self.site.giro, 1166.20, iban=data.CUSTOMER_IBAN)
+
+	def test_the_preview_offers_the_discount_and_books_none_until_it_is_accepted(self):
+		invoice, row = self.late_sale()
+		preview, _version = self.shown(row, "pay_invoices", self.pay(row, ("Sales Invoice", invoice)))
+		self.assertEqual(preview["discounts"], [])
+		self.assertEqual(
+			[(note["code"], note["params"]) for note in preview["notes"]][-1],
+			(
+				discount.PERIOD_ENDED_OFFERED,
+				{"invoice": invoice, "date": str(s.day(10)), "discount": "23.80"},
+			),
+		)
+
+	def test_accepted_it_settles_the_invoice_in_full_with_the_tax_corrected(self):
+		invoice, row = self.late_sale()
+		choice = self.pay(row, ("Sales Invoice", invoice)) | {"late_discounts": [invoice]}
+		preview, _version = self.shown(row, "pay_invoices", choice)
+		self.assertEqual(
+			[(item["invoice"], item["after_period"]) for item in preview["discounts"]], [(invoice, True)]
+		)
+		voucher = self.assert_posted(self.post(row, "pay_invoices", choice))["name"]
+		self.assertEqual(
+			self.ledger(voucher),
+			sorted(
+				[
+					(self.accounts.granted_19, 20.0, 0.0),
+					(self.accounts.output_19, 3.8, 0.0),
+					(self.site.giro_ledger, 1166.2, 0.0),
+					(self.site.receivable, 0.0, 1190.0),
+				]
+			),
+		)
+		self.assertEqual(self.outstanding("Sales Invoice", invoice), 0)
+
+	def test_an_acceptance_must_name_a_chosen_invoice(self):
+		invoice, row = self.late_sale()
+		for late in (["RE-OTHER"], [invoice, invoice], "everything", [{"name": invoice}]):
+			with self.subTest(late=late):
+				choice = self.pay(row, ("Sales Invoice", invoice)) | {"late_discounts": late}
+				self.assert_refused(self.preview(row, "pay_invoices", choice), "invalid_choice")
+
+	def test_a_shortfall_that_is_no_agreed_discount_stays_open_also_when_accepted(self):
+		invoice = self.sale(days_ago=40, due_in=30)
+		row = s.bank_row(self.site.giro, 1150.00, iban=data.CUSTOMER_IBAN)
+		choice = self.pay(row, ("Sales Invoice", invoice)) | {"late_discounts": [invoice]}
+		voucher = self.assert_posted(self.post(row, "pay_invoices", choice))["name"]
+		self.assertEqual(
+			self.ledger(voucher),
+			sorted([(self.site.giro_ledger, 1150.0, 0.0), (self.site.receivable, 0.0, 1150.0)]),
+		)
+		self.assertEqual(self.outstanding("Sales Invoice", invoice), 40.0)
+
+
+class ItemTaxTemplateSiteTest(DiscountCase):
+	"""A German chart with item tax templates: the tax rows of the invoice carry the rate 0 and ERPNext takes the
+	rate of each line from its item tax template."""
+
+	def test_a_sale_at_19_and_7_percent_with_tax_rows_at_0_is_split_by_the_rates_of_its_lines(self):
+		a = self.accounts
+		invoice = s.sales_invoice(
+			800.0,
+			payment_terms_template="Bankbote 2 % 30 days",
+			disable_rounded_total=1,
+			items=[
+				{"item_code": ITEM_19, "qty": 1, "rate": 500.0, "income_account": a.revenue},
+				{"item_code": ITEM_7, "qty": 1, "rate": 300.0, "income_account": a.revenue_7},
+			],
+			taxes=[
+				{
+					"charge_type": "On Net Total",
+					"account_head": a.output_19,
+					"rate": 0,
+					"description": "USt 19 %",
+				},
+				{
+					"charge_type": "On Net Total",
+					"account_head": a.output_7,
+					"rate": 0,
+					"description": "USt 7 %",
+				},
+			],
+		)
+		document = frappe.get_doc("Sales Invoice", invoice)
+		self.assertEqual([(tax.rate, tax.tax_amount) for tax in document.taxes], [(0.0, 95.0), (0.0, 21.0)])
+		row = s.bank_row(self.site.giro, 897.68, iban=data.CUSTOMER_IBAN)
+		voucher = self.assert_posted(
+			self.post(row, "pay_invoices", self.pay(row, ("Sales Invoice", invoice)))
+		)["name"]
+		self.assertEqual(
+			self.ledger(voucher),
+			sorted(
+				[
+					(self.site.giro_ledger, 897.68, 0.0),
+					(a.granted_19, 10.0, 0.0),
+					(a.output_19, 1.9, 0.0),
+					(a.granted_7, 6.0, 0.0),
+					(a.output_7, 0.42, 0.0),
+					(self.site.receivable, 0.0, 916.0),
+				]
+			),
+		)
 
 
 class CandidatesTest(DiscountCase):

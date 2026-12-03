@@ -14,14 +14,16 @@ The Frappe app `bankbote` lives at the root of the repository, next to the servi
 | Role | `Bankbote` | the role of the service user, see [The role Bankbote](#the-role-bankbote) |
 | Fields on Bank Transaction | section "Structured Bank Data" | SEPA references, codes of the bank and references from PayPal, see [Structured bank data](#structured-bank-data) |
 | API | `bankbote.api.ping`, `bankbote.api.deliver_statement` | see [API](#api) |
-| Methods of the page | `bankbote.reconciliation.api.context` | for the page only, refused to the role `Bankbote`, see [Reconciliation Workbench](reconciliation.md#permissions) |
+| Methods of the page | `bankbote.reconciliation.api.context`, `rows`, `row`, `preview`, `transit`, `post`, `post_many`, `undo_options`, `undo`, `draft`, `hold`, `release`, `duplicate_options`, `settle_duplicate`, `capture_options`, `supplier_label`, `prepare_drop`, `drop_file`, `remove_file`, `capture_preview`, `capture_post`, `attach_document` | for the page only, refused to the role `Bankbote`, see [Reconciliation Workbench](reconciliation.md#permissions) |
+| Methods of the settings | `propose_discount_accounts`, `logo_status` of `Reconciliation Settings` | the proposal of discount accounts and how many logos the logo job has cached, for the form of the settings, see [Settings](reconciliation.md#settings) |
 | Methods of the page for rule proposals | `bankbote.reconciliation.provider_api.status`, `proposals`, `confirm`, `reject`, `rule_draft` | pass on the answers of an optional app that provides rule proposals, see [Rule proposals](reconciliation.md#rule-proposals) |
+| Scheduled job | `bankbote.reconciliation.logo_job.run`, hourly in the long queue | caches the logos of the logo provider an operator switched on; without one it does nothing, see [Logos from an outside service](reconciliation.md#logos-from-an-outside-service) |
 | Hook read by the app | `bankbote_reconciliation_providers` | where an app that provides rule proposals names its provider; Bankbote reads it and defines no entry itself, see [Interface for a provider of rule proposals](#interface-for-a-provider-of-rule-proposals) |
 | Connections on the bank account | group "Statements" | the statements of a bank account in the form of the bank account, next to what ERPNext shows there |
 | Workspace | Bankbote | Bank Statements, Bank Transactions and Bank Accounts, then the Reconciliation Workbench and its settings, below them the "About Bankbote" block with the installed version |
 | Sidebar | Bankbote | the same lists, the page and the workspace, each with an icon, reached through an entry in the ERPNext dock |
 
-Apart from that, the app changes nothing on ERPNext's own documents: no further fields, no scripts in their forms. It has no scheduled jobs and sends no emails. Its own page and its own DocType for the reconciliation have their own form script and Vue components; they act only when a person opens them. The sidebars and workspaces of ERPNext stay unchanged; the app brings its own, so that an ERPNext update does not overwrite them.
+Apart from that, the app changes nothing on ERPNext's own documents: no further fields, no scripts in their forms. It sends no emails, and its one scheduled job does nothing unless an operator switched a logo provider on. Its own page and its own DocType for the reconciliation have their own form script and Vue components; they act only when a person opens them. The sidebars and workspaces of ERPNext stay unchanged; the app brings its own, so that an ERPNext update does not overwrite them.
 
 ## Installation
 
@@ -115,7 +117,7 @@ Both methods need a logged-in user; for the connector, the API key and secret of
 ### `GET /api/method/bankbote.api.ping`
 
 ```json
-{"message": {"app": "bankbote", "version": "0.7.0", "api": 1,
+{"message": {"app": "bankbote", "version": "0.12.1", "api": 1,
              "bank_transaction_fields": ["bankbote_end_to_end_id", "bankbote_mandate_reference",
                                          "bankbote_creditor_id", "bankbote_transaction_code",
                                          "bankbote_transaction_code_addition", "bankbote_purpose_code",
@@ -123,7 +125,7 @@ Both methods need a logged-in user; for the connector, the API key and secret of
                                          "bankbote_original_currency", "bankbote_original_amount"]}}
 ```
 
-`version` is the installed version of the app, during development for example `0.11.1.dev0`. `api` changes only with an incompatible change to the methods. `bank_transaction_fields` names, in this order, the fields of the [structured bank data](#structured-bank-data) that the site has as fields of the app, without the section; a field of the same name created by hand is missing from it. The list is a compatible addition: `api` stays 1, and an app without it is older. The connector sends a value only into a field this list names ([Architecture](architecture.md#structured-bank-data)). `GET` only; every logged-in user gets the response.
+`version` is the installed version of the app, during development for example `0.13.1.dev0`. `api` changes only with an incompatible change to the methods. `bank_transaction_fields` names, in this order, the fields of the [structured bank data](#structured-bank-data) that the site has as fields of the app, without the section; a field of the same name created by hand is missing from it. The list is a compatible addition: `api` stays 1, and an app without it is older. The connector sends a value only into a field this list names ([Architecture](architecture.md#structured-bank-data)). `GET` only; every logged-in user gets the response.
 
 ### `POST /api/method/bankbote.api.deliver_statement`
 
@@ -267,4 +269,4 @@ The [Reconciliation Workbench](reconciliation.md) reads and posts through ERPNex
 | Reconciliation Workbench: settings, page, methods, bundle | see [Reconciliation Workbench](reconciliation.md#what-is-tested) |
 | Interface for a provider of rule proposals | see [Reconciliation Workbench](reconciliation.md#what-is-tested) |
 
-The app has not yet run against a production ERPNext or against the connector in document mode.
+Against the connector, document mode is checked in the CI by `ErpNextStatementDocumentsIT` on a site with the app. The first production use of the app is still ahead, see the [status](../README.md#bankbote).

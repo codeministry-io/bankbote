@@ -28,7 +28,12 @@ const MARKS = [
 		code: "amount",
 		short: () => __("Amt."),
 		label: () => __("The amount is exactly the open amount"),
-		reasons: ["amount_equals_outstanding", "amount_equals_document", "amount_equals_discounted"],
+		reasons: [
+			"amount_equals_outstanding",
+			"amount_equals_document",
+			"amount_equals_discounted",
+			"amount_equals_discounted_after_period",
+		],
 	},
 	{
 		code: "iban",
@@ -39,8 +44,8 @@ const MARKS = [
 	{
 		code: "date",
 		short: () => __("Term"),
-		label: () => __("The bank date is within the payment terms or the transfer window"),
-		reasons: ["within_payment_terms", "within_transfer_window"],
+		label: () => __("The bank date is within the payment terms or the transfer window, or the text names the month"),
+		reasons: ["within_payment_terms", "within_transfer_window", "period_in_text", "due_closest"],
 	},
 	{
 		code: "name",

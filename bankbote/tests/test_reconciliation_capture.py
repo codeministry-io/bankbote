@@ -13,7 +13,7 @@ from bankbote.reconciliation.capture import Invoice, Line
 from bankbote.tests import einvoice_samples as samples
 
 ROW = {"amount": Decimal("1100.00")}
-NOTHING = {"row": "", "e_invoice": ""}
+NOTHING = {}
 LAST = {"expense_account": "6300 - Software - EX", "cost_center": "Main - EX", "taxes_and_charges": "VAT 19"}
 TEMPLATES = [
 	{"name": "VAT 19", "rate": Decimal("19")},
@@ -73,9 +73,10 @@ class PrefillFromTheRowTest(TestCase):
 		self.assertEqual(result["stop"], None)
 		self.assertEqual(origins(result["fields"]), dict.fromkeys(result["fields"], ""))
 
-	def test_the_supplier_the_row_is_matched_with_comes_from_the_row(self):
-		result = form(suppliers={"row": "Muster Supplier", "e_invoice": ""})
+	def test_the_one_supplier_named_like_the_counterparty_comes_from_the_row(self):
+		result = form(suppliers={"named": "Muster Supplier"})
 		self.assertEqual(result["fields"]["supplier"], {"value": "Muster Supplier", "origin": "row"})
+		self.assertEqual(result["notes"], [])
 
 	def test_the_last_invoice_of_the_supplier_gives_account_cost_center_and_tax_template(self):
 		result = form(last_invoice=LAST)
@@ -98,7 +99,7 @@ class PrefillFromTheEInvoiceTest(TestCase):
 	def setUp(self):
 		self.result = form(
 			document=document(data=data()),
-			suppliers={"row": "", "e_invoice": "Muster Software"},
+			suppliers={"e_invoice": "Muster Software"},
 			last_invoice=LAST,
 		)
 
@@ -141,27 +142,26 @@ class PrefillFromTheEInvoiceTest(TestCase):
 		self.assertEqual(result["lines"][0]["account"], capture.value("", ""))
 		self.assertEqual(result["fields"]["cost_center"], capture.value("", ""))
 
-	def test_the_supplier_of_the_row_wins_over_the_e_invoices_and_the_difference_is_said(self):
-		result = form(
-			document=document(data=data()), suppliers={"row": "Paid Supplier", "e_invoice": "Muster Software"}
-		)
-		self.assertEqual(result["fields"]["supplier"], {"value": "Paid Supplier", "origin": "row"})
-		self.assertEqual([note["code"] for note in result["notes"]], [names.SUPPLIER_DIFFERS])
-		self.assertEqual(
-			result["notes"][0]["params"], {"seller": "Muster Software GmbH", "party": "Paid Supplier"}
-		)
-
-	def test_the_same_supplier_from_row_and_e_invoice_is_no_difference(self):
+	def test_the_seller_of_the_e_invoice_wins_over_the_party_erpnext_suggested_and_the_difference_is_said(
+		self,
+	):
 		result = form(
 			document=document(data=data()),
-			suppliers={"row": "Muster Software", "e_invoice": "Muster Software"},
+			suppliers={"party": "Paid Supplier", "e_invoice": "Muster Software"},
+		)
+		self.assertEqual(result["fields"]["supplier"], {"value": "Muster Software", "origin": "e_invoice"})
+		self.assertEqual([note["code"] for note in result["notes"]], [names.PARTY_OVERRULED])
+		self.assertEqual(
+			result["notes"][0]["params"], {"party": "Paid Supplier", "supplier": "Muster Software"}
+		)
+
+	def test_the_same_supplier_from_the_party_and_the_e_invoice_is_no_difference(self):
+		result = form(
+			document=document(data=data()),
+			suppliers={"party": "Muster Software", "e_invoice": "Muster Software"},
 		)
 		self.assertEqual(result["notes"], [])
-		self.assertEqual(result["fields"]["supplier"]["origin"], "row")
-
-	def test_a_supplier_of_the_row_and_an_unknown_seller_is_no_difference(self):
-		result = form(document=document(data=data()), suppliers={"row": "Paid Supplier", "e_invoice": ""})
-		self.assertEqual(result["notes"], [])
+		self.assertEqual(result["fields"]["supplier"]["origin"], "e_invoice")
 
 	def test_the_notes_of_the_bundle_stay(self):
 		note = {"code": "x", "template": "t", "params": {}}
@@ -220,6 +220,132 @@ class PrefillFromTheEInvoiceTest(TestCase):
 		bare = {"number": "N-1", "vat": [], "totals": {"net": "10.00"}, "lines": []}
 		result = form(document=document(data=bare), last_invoice=None)
 		self.assertEqual(result["lines"][0]["tax_template"], capture.value("", ""))
+
+
+class SupplierByEvidenceTest(TestCase):
+	"""The supplier is chosen by evidence: the seller of the e-invoice, the one supplier whose bank account carries
+	the row's IBAN, the party ERPNext's own matching suggested only where nothing speaks against it, the one
+	supplier named like the counterparty. The last invoice follows the supplier chosen."""
+
+	def chosen(self, **suppliers) -> tuple[dict, list[str]]:
+		supplier, notes = capture.choose_supplier(suppliers)
+		return supplier, [note["code"] for note in notes]
+
+	def test_a_party_that_differs_from_the_owner_of_the_iban_gives_way_to_the_owner(self):
+		result = form(suppliers={"party": "Guessed Supplier", "iban_owners": ["Owner Supplier"]})
+		self.assertEqual(result["fields"]["supplier"], {"value": "Owner Supplier", "origin": "bank_account"})
+		self.assertEqual([note["code"] for note in result["notes"]], [names.PARTY_OVERRULED])
+		self.assertEqual(
+			result["notes"][0]["params"], {"party": "Guessed Supplier", "supplier": "Owner Supplier"}
+		)
+
+	def test_a_party_that_differs_from_the_seller_of_the_e_invoice_gives_way_to_the_seller(self):
+		self.assertEqual(
+			self.chosen(party="Guessed Supplier", e_invoice="Muster Software"),
+			({"value": "Muster Software", "origin": "e_invoice"}, [names.PARTY_OVERRULED]),
+		)
+
+	def test_a_party_without_other_evidence_is_pre_filled_as_erpnexts_suggestion(self):
+		result = form(suppliers={"party": "Guessed Supplier"})
+		self.assertEqual(
+			result["fields"]["supplier"], {"value": "Guessed Supplier", "origin": "party_suggested"}
+		)
+		self.assertEqual([note["code"] for note in result["notes"]], [names.PARTY_SUGGESTED])
+		self.assertEqual(result["notes"][0]["params"], {"party": "Guessed Supplier"})
+
+	def test_a_party_the_name_of_the_counterparty_does_not_contradict_stays_the_suggestion(self):
+		self.assertEqual(
+			self.chosen(party="Guessed Supplier", named="Named Supplier"),
+			({"value": "Guessed Supplier", "origin": "party_suggested"}, [names.PARTY_SUGGESTED]),
+		)
+
+	def test_a_row_without_a_party_takes_the_owner_of_the_iban_else_the_name_else_nothing(self):
+		self.assertEqual(
+			self.chosen(iban_owners=["Owner Supplier"], named="Named Supplier"),
+			({"value": "Owner Supplier", "origin": "bank_account"}, []),
+		)
+		self.assertEqual(
+			self.chosen(named="Named Supplier"), ({"value": "Named Supplier", "origin": "row"}, [])
+		)
+		self.assertEqual(self.chosen(), ({"value": "", "origin": ""}, []))
+
+	def test_a_party_among_several_owners_of_the_iban_is_contradicted_and_nothing_is_pre_filled(self):
+		supplier, notes = capture.choose_supplier(
+			{"party": "Owner A", "iban_owners": ["Owner B", "Owner A"], "named": "Owner A"}
+		)
+		self.assertEqual(supplier, {"value": "", "origin": ""})
+		self.assertEqual(
+			[(note["code"], note["params"]) for note in notes],
+			[
+				(names.IBAN_OWNERS_SEVERAL, {"owners": "Owner A, Owner B"}),
+				(names.PARTY_CONTRADICTED, {"party": "Owner A"}),
+			],
+		)
+
+	def test_the_e_invoice_wins_over_the_owner_of_the_iban_and_the_difference_is_said(self):
+		supplier, notes = capture.choose_supplier(
+			{"e_invoice": "Muster Software", "iban_owners": ["Owner Supplier"]}
+		)
+		self.assertEqual(supplier, {"value": "Muster Software", "origin": "e_invoice"})
+		self.assertEqual(
+			[(note["code"], note["params"]) for note in notes],
+			[(names.IBAN_OWNER_DIFFERS, {"owner": "Owner Supplier", "supplier": "Muster Software"})],
+		)
+
+	def test_sources_that_agree_say_nothing(self):
+		self.assertEqual(
+			self.chosen(
+				e_invoice="Muster Software", iban_owners=["Muster Software"], party="Muster Software"
+			),
+			({"value": "Muster Software", "origin": "e_invoice"}, []),
+		)
+		self.assertEqual(
+			self.chosen(iban_owners=["Owner Supplier"], party="Owner Supplier"),
+			({"value": "Owner Supplier", "origin": "bank_account"}, []),
+		)
+
+	def test_the_sentences_name_each_supplier_by_its_name_with_its_id_behind_it(self):
+		_supplier, notes = capture.choose_supplier(
+			{
+				"e_invoice": "70001",
+				"iban_owners": ["70002"],
+				"party": "70003",
+				"titles": {"70001": "Muster Software", "70002": "Owner Supplier", "70003": "70003"},
+			}
+		)
+		self.assertEqual(
+			[note["params"] for note in notes],
+			[
+				{"owner": "Owner Supplier (70002)", "supplier": "Muster Software (70001)"},
+				{"party": "70003", "supplier": "Muster Software (70001)"},
+			],
+		)
+
+
+class SupplierLabelTest(TestCase):
+	"""The form carries the label of the supplier it is pre-filled with, so the page can name the supplier under
+	its field wherever the site shows link fields by their id."""
+
+	def test_the_supplier_chosen_is_labelled_by_its_name_with_its_id_behind_it(self):
+		titles = {"70006": "Muster Office Supply", "70002": "Muster Stationer"}
+		self.assertEqual(
+			form(suppliers={"iban_owners": ["70006"], "party": "70002", "titles": titles})["supplier_label"],
+			"Muster Office Supply (70006)",
+		)
+		self.assertEqual(
+			form(suppliers={"party": "70002", "titles": titles})["supplier_label"], "Muster Stationer (70002)"
+		)
+		self.assertEqual(
+			form(suppliers={"e_invoice": "70006", "titles": titles})["supplier_label"],
+			"Muster Office Supply (70006)",
+		)
+
+	def test_a_supplier_without_a_known_name_is_labelled_by_its_id_and_no_supplier_by_nothing(self):
+		self.assertEqual(form(suppliers={"named": "Muster Supplier"})["supplier_label"], "Muster Supplier")
+		self.assertEqual(
+			form(suppliers={"named": "70009", "titles": {"70009": "70009"}})["supplier_label"], "70009"
+		)
+		self.assertEqual(form()["supplier_label"], "")
 
 
 class PickTemplateTest(TestCase):
@@ -543,7 +669,14 @@ class NamesTest(TestCase):
 	def test_every_origin_the_form_gives_has_a_label(self):
 		self.assertEqual(
 			set(names.ORIGIN_LABELS),
-			{names.FROM_ROW, names.FROM_E_INVOICE, names.FROM_LAST_INVOICE, names.TYPED},
+			{
+				names.FROM_ROW,
+				names.FROM_E_INVOICE,
+				names.FROM_LAST_INVOICE,
+				names.FROM_BANK_ACCOUNT,
+				names.FROM_PARTY,
+				names.TYPED,
+			},
 		)
 
 	def test_the_texts_hold_each_label_and_template_once(self):
@@ -751,3 +884,208 @@ class CarriesNoRateTest(TestCase):
 	def test_whether_a_template_deducts(self):
 		self.assertTrue(capture.has_deduction([ACCOUNT_19, ACCOUNT_7 | {"add_deduct_tax": "Deduct"}]))
 		self.assertFalse(capture.has_deduction([ACCOUNT_19]))
+
+
+# A template as ERPNext's German set-up has it for an intra-community acquisition: it adds the input tax and deducts
+# the tax owed, both at rate 0 on the rows, and takes the rate from the Item Tax Template of each line.
+REVERSE = {"name": "EU goods", "rate": None, "item_mode": True, "deducts": True}
+GOODS = "3400 - Goods - EX"
+REVERSE_LAST = {
+	"name": "PI-1",
+	"expense_account": GOODS,
+	"cost_center": "",
+	"taxes_and_charges": "EU goods",
+	"item_tax_template": "19 %",
+	"item_tax_templates": {GOODS: "19 %", "6300 - Software - EX": "7 %"},
+}
+# The e-invoice of an intra-community supply prints no tax: the buyer owes it.
+REVERSE_DATA = {
+	"number": "AT-2027-7",
+	"issue_date": "2027-01-15",
+	"currency": "EUR",
+	"lines": [{"item": "Tools", "vat_rate": "0"}],
+	"vat": [{"rate": "0", "taxable_amount": "200.00", "tax_amount": "0.00"}],
+	"totals": {"net": "200.00", "vat": "0.00", "gross": "200.00"},
+}
+
+
+def reverse_form(**changes) -> dict:
+	values = {"document": document(data=REVERSE_DATA), "templates": [ITEM_MODE_TEMPLATES[0], REVERSE]}
+	return item_form(**(values | changes))
+
+
+class ReverseChargePrefillTest(TestCase):
+	"""Under a template that adds and deducts, the rate of a line is the German rate of the supply, never the 0 the
+	document prints: the form proposes what the supplier's last invoice posted under that template, or nothing."""
+
+	def test_a_repeat_supplier_gets_the_item_template_its_last_invoice_posted_not_the_printed_zero(self):
+		result = reverse_form(last_invoice=REVERSE_LAST)
+		line = result["lines"][0]
+		self.assertEqual(line["tax_template"], {"value": "EU goods", "origin": "last_invoice"})
+		self.assertEqual(line["item_tax_template"], {"value": "19 %", "origin": "last_invoice"})
+		self.assertIsNone(result["stop"])
+
+	def test_the_item_template_is_the_one_the_last_invoice_posted_on_the_account_of_the_line(self):
+		result = reverse_form(last_invoice=REVERSE_LAST | {"expense_account": "6300 - Software - EX"})
+		self.assertEqual(result["lines"][0]["item_tax_template"], {"value": "7 %", "origin": "last_invoice"})
+
+	def test_a_last_invoice_with_no_line_on_the_account_proposes_nothing(self):
+		result = reverse_form(
+			last_invoice=REVERSE_LAST | {"item_tax_templates": {"4900 - Other - EX": "19 %"}}
+		)
+		self.assertEqual(result["lines"][0]["item_tax_template"], capture.value("", ""))
+
+	def test_a_zero_rate_the_last_invoice_posted_is_not_carried_over(self):
+		for last in (
+			REVERSE_LAST | {"item_tax_templates": {GOODS: "0 %"}},
+			REVERSE_LAST | {"item_tax_templates": {GOODS: "16 %"}},
+		):
+			with self.subTest(last=last["item_tax_templates"]):
+				result = reverse_form(last_invoice=last)
+				self.assertEqual(result["lines"][0]["item_tax_template"], capture.value("", ""))
+				self.assertIsNone(result["stop"])
+
+	def test_a_last_invoice_without_the_table_of_its_lines_counts_with_its_first_line(self):
+		last = {key: item for key, item in REVERSE_LAST.items() if key != "item_tax_templates"}
+		result = reverse_form(last_invoice=last)
+		self.assertEqual(result["lines"][0]["item_tax_template"]["value"], "19 %")
+
+	def test_the_first_reverse_charge_of_a_supplier_chooses_no_rate_and_does_not_stop_the_form(self):
+		result = reverse_form(templates=[REVERSE], last_invoice=ITEM_LAST | {"item_tax_template": "19 %"})
+		line = result["lines"][0]
+		self.assertEqual(line["tax_template"], {"value": "EU goods", "origin": "e_invoice"})
+		self.assertEqual(line["item_tax_template"], capture.value("", ""))
+		self.assertIsNone(result["stop"])
+
+	def test_a_paper_document_of_a_repeat_supplier_takes_what_the_last_invoice_posted_but_never_a_zero(self):
+		paper = {"document": document(), "templates": [ITEM_MODE_TEMPLATES[0], REVERSE]}
+		line = item_form(**paper, last_invoice=REVERSE_LAST)["lines"][0]
+		self.assertEqual(line["item_tax_template"], {"value": "19 %", "origin": "last_invoice"})
+		zero = REVERSE_LAST | {"item_tax_template": "0 %", "item_tax_templates": {GOODS: "0 %"}}
+		line = item_form(**paper, last_invoice=zero)["lines"][0]
+		self.assertEqual(line["item_tax_template"], capture.value("", ""))
+
+
+def reverse_invoice(item: str, gross: str = "200.00", taxes=()) -> capture.Invoice:
+	return Invoice(
+		"S",
+		"AT-2027-7",
+		date(2027, 1, 15),
+		None,
+		False,
+		"",
+		(Line("Tools", GOODS, Decimal("200.00"), "EU goods", item),),
+		Decimal(gross) if gross else None,
+		(),
+		tuple(Decimal(tax) for tax in taxes),
+	)
+
+
+ITEM_MODE = {"Domestic", "EU goods"}
+PAIRS = {"EU goods"}
+
+
+class ReverseChargeProblemsTest(TestCase):
+	"""A template that adds and deducts owes the tax at the German rate and deducts it again: a pair of 0.00 is never
+	what ERPNext's German set-up books, whatever was chosen."""
+
+	def problems(self, invoice, amounts, gross="200.00"):
+		found = capture.tax_problems(invoice, amounts, gross, RATES, ITEM_MODE, PAIRS)
+		return [item["code"] for item in found]
+
+	def test_the_german_rate_adds_and_deducts_the_same_tax_and_equals_the_documents_breakdown_of_nothing(
+		self,
+	):
+		self.assertEqual(self.problems(reverse_invoice("19 %"), ["38.00", "0.00", "-38.00", "0.00"]), [])
+		self.assertEqual(self.problems(reverse_invoice("7 %"), ["0.00", "14.00", "0.00", "-14.00"]), [])
+
+	def test_a_zero_rate_on_a_line_stops_the_invoice_and_says_what_to_choose(self):
+		(found,) = capture.tax_problems(
+			reverse_invoice("0 %"), ["0.00", "0.00", "0.00", "0.00"], "200.00", RATES, ITEM_MODE, PAIRS
+		)
+		self.assertEqual(found["code"], names.REVERSE_CHARGE_ZERO_RATE)
+		self.assertEqual(found["params"], {"position": "1", "template": "EU goods"})
+
+	def test_a_pair_of_nothing_stops_the_invoice_whatever_item_template_was_chosen(self):
+		(found,) = capture.tax_problems(
+			reverse_invoice("19 %"), ["0.00", "0.00"], "200.00", RATES, ITEM_MODE, PAIRS
+		)
+		self.assertEqual(found["code"], names.REVERSE_CHARGE_WITHOUT_TAX)
+		self.assertEqual(found["params"], {"template": "EU goods"})
+
+	def test_the_net_tax_of_the_pair_is_compared_with_the_tax_the_document_prints(self):
+		self.assertEqual(
+			self.problems(reverse_invoice("19 %", taxes=["5.00"]), ["38.00", "-38.00"]),
+			[names.TAX_BREAKDOWN_DIFFERS],
+		)
+		(found,) = capture.tax_problems(
+			reverse_invoice("19 %", taxes=["5.00"]), ["38.00", "-38.00"], "200.00", RATES, ITEM_MODE, PAIRS
+		)
+		self.assertEqual(found["params"], {"computed": "0.00", "expected": "5.00"})
+		self.assertEqual(self.problems(reverse_invoice("19 %", gross=""), ["38.00", "-38.00"]), [])
+
+	def test_a_document_without_a_breakdown_is_compared_by_its_total_only(self):
+		self.assertEqual(self.problems(an_invoice("19 %"), ["19.00", "0.00"], "119.00"), [])
+
+	def test_a_template_that_only_adds_keeps_a_zero_rate_chosen_on_purpose(self):
+		self.assertEqual(self.problems(an_invoice("0 %", gross=None), ["0.00"]), [])
+
+
+BANK_DAY = date(2027, 1, 20)
+YEAR_2027 = (date(2027, 1, 1), date(2027, 12, 31))
+
+
+def reasons(closed_through: date | None = None):
+	"""Why a posting date needs a choice, for a payment on BANK_DAY in fiscal year 2027."""
+	return lambda day: capture.posting_reason(
+		day, BANK_DAY, YEAR_2027, closed_through is not None and day <= closed_through
+	)
+
+
+class PostingDateTest(TestCase):
+	"""The supplier's date is the bill date; the posting date is the bookkeeper's and is proposed only where nothing
+	speaks against it."""
+
+	def test_the_documents_date_is_proposed_when_it_is_open_and_not_after_the_payment(self):
+		result = form(document=document(data=data()), posting=reasons())
+		fields = result["fields"]
+		self.assertEqual(fields["bill_date"], {"value": "2027-01-15", "origin": "e_invoice"})
+		self.assertEqual(fields["posting_date"], {"value": "2027-01-15", "origin": "e_invoice"})
+		self.assertEqual(result["notes"], [])
+
+	def test_a_document_dated_after_the_payment_leaves_the_choice_with_the_reason(self):
+		later = data() | {"issue_date": "2027-02-03"}
+		result = form(document=document(data=later), posting=reasons())
+		self.assertEqual(result["fields"]["bill_date"]["value"], "2027-02-03")
+		self.assertEqual(result["fields"]["posting_date"], capture.value("", ""))
+		(note,) = result["notes"]
+		self.assertEqual(note["code"], names.POSTING_AFTER_PAYMENT)
+		self.assertEqual(note["params"], {"date": "2027-02-03", "bank_date": "2027-01-20"})
+
+	def test_each_reason_for_a_choice(self):
+		self.assertEqual(reasons()(date(2027, 1, 20)), None)
+		self.assertEqual(reasons()(date(2027, 1, 21))["code"], names.POSTING_AFTER_PAYMENT)
+		self.assertEqual(reasons()(date(2026, 12, 30))["code"], names.POSTING_OTHER_FISCAL_YEAR)
+		self.assertEqual(
+			reasons()(date(2026, 12, 30))["params"], {"date": "2026-12-30", "bank_date": "2027-01-20"}
+		)
+		closed = reasons(date(2027, 1, 16))(date(2027, 1, 15))
+		self.assertEqual(
+			(closed["code"], closed["params"]), (names.POSTING_PERIOD_CLOSED, {"date": "2027-01-15"})
+		)
+		self.assertIsNone(capture.posting_reason(date(2026, 12, 30), BANK_DAY, None, False))
+
+	def test_a_paper_document_or_a_form_without_the_site_proposes_the_bill_date_only_when_it_is_known(self):
+		self.assertEqual(form(posting=reasons())["fields"]["posting_date"], capture.value("", ""))
+		result = form(document=document(data=data()))
+		self.assertEqual(result["fields"]["posting_date"], {"value": "2027-01-15", "origin": "e_invoice"})
+
+	def test_the_posting_date_is_read_from_the_form_and_is_none_when_left_empty(self):
+		invoice, problems = capture.parse(values(posting_date="2027-01-20"))
+		self.assertEqual((problems, invoice.posting_date), ([], date(2027, 1, 20)))
+		self.assertIsNone(capture.parse(values(posting_date=""))[0].posting_date)
+		self.assertIsNone(capture.parse(values())[0].posting_date)
+		self.assertEqual(capture.parse(values())[0].posted_on, date(2027, 1, 15))
+		self.assertEqual(invoice.posted_on, date(2027, 1, 20))
+		_invoice, problems = capture.parse(values(posting_date="20.01.2027"))
+		self.assertEqual([problem["code"] for problem in problems], [names.POSTING_DATE_INVALID])

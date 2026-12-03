@@ -21,6 +21,8 @@ export function origin_label(origin) {
 			row: __("From the bank transaction"),
 			e_invoice: __("From the e-invoice"),
 			last_invoice: __("Like the last invoice of this supplier"),
+			bank_account: __("By the IBAN on record"),
+			party_suggested: __("Suggested by ERPNext"),
 			typed: __("Typed in"),
 		}[origin] || origin
 	);

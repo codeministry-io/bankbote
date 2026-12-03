@@ -353,6 +353,50 @@ class PostedTest(TestCase):
 		)
 		self.assertEqual((data["totals"]["prepaid"], data["totals"]["rounding"]), ("", ""))
 
+	def test_a_tax_row_shows_the_rate_and_base_erpnext_computed_per_item(self):
+		# A chart that keeps its rates in Item Tax Templates: every row of the template carries rate 0, and ERPNext
+		# writes the rate and the base of each row and item into its item-wise tax details, in company currency.
+		row = {"rate": 0.0, "charge_type": "On Net Total"}
+		taxes = [
+			row
+			| {
+				"description": "Input 19",
+				"tax_amount": 19.0,
+				"computed": [{"rate": 19.0, "taxable_amount": 200.0}],
+			},
+			row
+			| {
+				"description": "Input 7",
+				"tax_amount": 3.5,
+				"computed": [{"rate": 7.0, "taxable_amount": 100.0}],
+			},
+			row
+			| {
+				"description": "Owed 19",
+				"tax_amount": 19.0,
+				"computed": [{"rate": 19.0, "taxable_amount": -200.0}],
+			},
+			row
+			| {
+				"description": "Both",
+				"tax_amount": 22.5,
+				"computed": [{"rate": 19.0, "taxable_amount": 200.0}, {"rate": 7.0, "taxable_amount": 100.0}],
+			},
+			row | {"description": "Not applied", "tax_amount": 0.0, "computed": []},
+		]
+		data = dd.posted("Purchase Invoice", invoice(net_total=150.0, conversion_rate=2.0), ITEMS, taxes)
+		assert data is not None
+		self.assertEqual(
+			[(row["rate"], row["taxable_amount"], row["tax_amount"]) for row in data["vat"]],
+			[
+				("19.00", "100.00", "19.00"),
+				("7.00", "50.00", "3.50"),
+				("19.00", "100.00", "19.00"),
+				("", "150.00", "22.50"),
+				("", "150.00", "0.00"),
+			],
+		)
+
 	def test_an_advance_a_rounding_and_a_discount_show_when_they_are_not_zero(self):
 		data = dd.posted(
 			"Purchase Invoice",

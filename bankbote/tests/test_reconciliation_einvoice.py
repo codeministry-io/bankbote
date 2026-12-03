@@ -643,6 +643,26 @@ class PdfTest(TestCase):
 		self.assertEqual(einvoice.read(samples.pdf(*files))[1], einvoice.NOT_AN_EINVOICE)
 
 
+class AttachedNamesTest(TestCase):
+	"""The file names of the documents an e-invoice says it is sent with (BG-24, BT-125-2): the evidence that
+	pairs a separate PDF with its XML whatever name the site stores the PDF under."""
+
+	def test_the_file_name_of_the_attached_document_of_cii_and_ubl(self):
+		self.assertEqual(
+			einvoice.attached_names(samples.cii(attachment="Invoice 42.pdf")), ("Invoice 42.pdf",)
+		)
+		self.assertEqual(einvoice.attached_names(samples.ubl(attachment="invoice.pdf")), ("invoice.pdf",))
+
+	def test_an_e_invoice_that_names_no_document_names_none(self):
+		self.assertEqual(einvoice.attached_names(samples.cii()), ())
+		self.assertEqual(einvoice.attached_names(samples.cii(attachment="   ")), ())
+
+	def test_what_is_no_e_invoice_names_none_and_never_raises(self):
+		for content in (b"not xml", b"<root/>", b"<!DOCTYPE d><d/>", b" " * (einvoice.MAX_BYTES + 1), None):
+			with self.subTest(content=content):
+				self.assertEqual(einvoice.attached_names(content), ())
+
+
 class RefusalTest(TestCase):
 	def test_what_is_no_xml(self):
 		for content in (b"", b"plain text", b"<unclosed>", b"\xff\xfe\x00", b"<a>&undefined;</a>"):

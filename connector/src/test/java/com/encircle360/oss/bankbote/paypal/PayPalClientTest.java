@@ -689,7 +689,8 @@ class PayPalClientTest {
                   TlsContexts.system(),
                   Duration.ofSeconds(1),
                   Duration.ofSeconds(1),
-                  Duration.ZERO))
+                  Duration.ZERO,
+                  clock))
           .as(id)
           .hasMessage("the merchant id is not a PayPal account id");
     }
@@ -702,7 +703,8 @@ class PayPalClientTest {
                 TlsContexts.system(),
                 Duration.ofSeconds(1),
                 Duration.ofSeconds(1),
-                Duration.ZERO))
+                Duration.ZERO,
+                clock))
         .isInstanceOf(IllegalArgumentException.class);
   }
 
@@ -1290,7 +1292,8 @@ class PayPalClientTest {
             TlsContexts.trustingAuthorities(paypal.certificate()),
             Duration.ofSeconds(5),
             Duration.ofSeconds(5),
-            Duration.ofSeconds(5));
+            Duration.ofSeconds(5),
+            Clock.systemUTC());
     long started = System.nanoTime();
 
     assertThat(real.balances(null).accountId()).isEqualTo(MERCHANT);

@@ -173,6 +173,8 @@ class ListTest(ReadingCase):
 		self.assertEqual(names(search="example saas"), [giro])
 		self.assertEqual(names(search="1234,50"), [savings])
 		self.assertEqual(names(search="1234.5"), [savings])
+		self.assertEqual(names(search="1.234,50"), [savings])
+		self.assertEqual(names(search="\u2212 1.234,50 €"), [savings])
 		self.assertEqual(names(search="49"), [giro])
 		self.assertEqual(names(search="  "), sorted([giro, savings]))
 		self.assertEqual(names(bank_account=self.site.savings), [savings])
@@ -263,6 +265,12 @@ class IconTest(ReadingCase):
 		(row,) = self.rows()["rows"]
 		self.assertEqual((row["icon"]["kind"], row["icon"]["name"]), ("icon", "arrow-left-right"))
 
+	def test_the_detail_names_the_company_of_the_row(self):
+		name = s.bank_row(self.site.giro, 50.0, name="Example Payer")
+		self.assertEqual(
+			self.detail(name)["company"], frappe.db.get_value("Bank Transaction", name, "company")
+		)
+
 	def test_the_detail_shows_the_images_of_the_row_and_of_its_candidates(self):
 		frappe.db.set_value("Customer", s.CUSTOMER, "image", self.LOGO)
 		invoice = s.sales_invoice(1190.0)
@@ -300,6 +308,75 @@ class IconTest(ReadingCase):
 				transaction_id=f"r-{index}",
 			)
 		self.assertEqual(queries(), few)
+
+
+class PartyNameTest(ReadingCase):
+	"""The party ERPNext suggests for a row is named with its id behind its name, read with the images of the
+	parties of the page in the same queries."""
+
+	NAME = "Bankbote Beispielkunde GmbH"
+
+	def test_the_suggested_party_of_a_row_is_named_in_the_list_and_in_the_detail(self):
+		frappe.db.set_value("Customer", s.CUSTOMER, "customer_name", self.NAME)
+		name = s.bank_row(self.site.giro, 50.0, name="Other Name", party_type="Customer", party=s.CUSTOMER)
+		label = {"known": True, "value": f"{self.NAME} ({s.CUSTOMER})"}
+		(row,) = self.rows()["rows"]
+		self.assertEqual((row["suggested_party"]["value"], row["suggested_party_label"]), (s.CUSTOMER, label))
+		self.assertEqual(self.detail(name)["row"]["suggested_party_label"], label)
+
+	def test_a_party_whose_name_is_its_id_or_that_is_gone_is_named_by_its_id(self):
+		same = s.bank_row(self.site.giro, 50.0, party_type="Customer", party=s.CUSTOMER, transaction_id="n-1")
+		gone = s.bank_row(self.site.giro, 60.0, transaction_id="n-2")
+		frappe.db.set_value(
+			"Bank Transaction", gone, {"party_type": "Supplier", "party": "Bankbote Gibt Es Nicht"}
+		)
+		self.assertEqual(self.detail(same)["row"]["suggested_party_label"]["value"], s.CUSTOMER)
+		self.assertEqual(self.detail(gone)["row"]["suggested_party_label"]["value"], "Bankbote Gibt Es Nicht")
+
+	def test_an_employee_is_named_too(self):
+		employee = (
+			frappe.get_doc(
+				{
+					"doctype": "Employee",
+					"first_name": "Erika",
+					"last_name": "Beispiel",
+					"company": s.COMPANY,
+					"status": "Active",
+					"gender": "Female",
+					"date_of_birth": "1990-01-01",
+					"date_of_joining": "2020-01-01",
+				}
+			)
+			.insert(ignore_permissions=True, ignore_links=True, ignore_mandatory=True)
+			.name
+		)
+		name = s.bank_row(self.site.giro, -50.0, party_type="Employee", party=employee)
+		self.assertEqual(
+			self.detail(name)["row"]["suggested_party_label"]["value"], f"Erika Beispiel ({employee})"
+		)
+
+	def test_the_names_of_a_list_cost_the_same_queries_for_few_and_for_many_rows(self):
+		frappe.db.set_value("Customer", s.CUSTOMER, "customer_name", self.NAME)
+
+		def queries() -> int:
+			self.rows(group="nothing_found")
+			with mock.patch.object(frappe.db, "sql", wraps=frappe.db.sql) as sql:
+				self.rows(group="nothing_found")
+			return sql.call_count
+
+		s.bank_row(self.site.giro, 10.0, party_type="Customer", party=s.CUSTOMER, transaction_id="p-0")
+		few = queries()
+		for index in range(30):
+			s.bank_row(
+				self.site.giro,
+				100.0 + index,
+				party_type="Customer",
+				party=s.CUSTOMER,
+				transaction_id=f"p-{index + 1}",
+			)
+		self.assertEqual(queries(), few)
+		labels = {row["suggested_party_label"]["value"] for row in self.rows(group="nothing_found")["rows"]}
+		self.assertEqual(labels, {f"{self.NAME} ({s.CUSTOMER})"})
 
 
 class StateTest(ReadingCase):
@@ -742,23 +819,23 @@ class PreviewTest(ReadingCase):
 			(
 				withdrawal,
 				"bank_entry",
-				{"account": self.site.tax},
-				"account_not_a_counter_account",
-				"books no tax",
+				{"account": s.tax_template_account(self.site)},
+				"tax_account_of_a_template",
+				"is a tax account of the tax template",
 			),
 			(
 				withdrawal,
 				"bank_entry",
 				{"account": self.site.payable},
 				"account_not_a_counter_account",
-				"books no tax",
+				"books no party",
 			),
 			(
 				withdrawal,
 				"bank_entry",
 				{"account": self.site.savings_ledger},
 				"account_not_a_counter_account",
-				"books no tax",
+				"books no party",
 			),
 			(
 				withdrawal,
@@ -789,6 +866,15 @@ class PreviewTest(ReadingCase):
 			self.as_user(s.ACCOUNTANT, api.preview, deposit, "bank_fee", "[1]"),
 			"invalid_choice",
 			reading.INVALID_CHOICE,
+		)
+
+	def test_a_tax_account_no_tax_template_uses_is_a_counter_account(self):
+		row = s.bank_row(self.site.giro, -1234.56, name="Finanzamt Beispielstadt")
+		preview = self.preview(row, "bank_entry", {"account": self.site.tax_payments})
+		self.assertTrue(preview.get("ok", True), preview)
+		self.assertEqual(
+			[(line["account"], line["debit"], line["credit"]) for line in preview["lines"]],
+			[(self.site.tax_payments, "1234.56", "0.00"), (self.site.giro_ledger, "0.00", "1234.56")],
 		)
 
 	def test_a_voucher_already_assigned_to_the_row_and_a_row_already_reconciled(self):

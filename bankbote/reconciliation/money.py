@@ -2,6 +2,7 @@
 Decimal of its shortest decimal representation, which is the number the desk showed, and every comparison and sum
 after that is exact. Nothing here rounds."""
 
+import re
 from collections.abc import Iterable
 from decimal import Context, Decimal, InvalidOperation
 
@@ -51,3 +52,24 @@ def text(value: object) -> str:
 	if amount.as_tuple().exponent > -2:
 		amount = amount.quantize(_CENTS, context=_WIDE)
 	return f"{amount:f}"
+
+
+_CURRENCY = re.compile(r"(?i)\s*(?:€|eur)\s*$")
+_GROUPED = re.compile(r"(\d{1,3}(?:([.,])\d{3})+)(?:([.,])(\d+))?")
+_PLAIN = re.compile(r"(\d+)(?:[.,](\d+))?")
+
+
+def searched_amounts(text: str) -> frozenset[Decimal]:
+	"""The amounts a search text can mean, as a person types it or copies it from the list: with a sign, with the
+	currency after it, with a decimal comma or point, with points or commas between thousands. "1.234" can be
+	either, so both count. Empty when the text is no amount."""
+	value = _CURRENCY.sub("", text.strip()).lstrip("+-\u2212\u2013 ")
+	found = set()
+	grouped = _GROUPED.fullmatch(value)
+	if grouped and grouped.group(3) != grouped.group(2):
+		decimals = grouped.group(4)
+		found.add(Decimal(re.sub(r"[.,]", "", grouped.group(1)) + (f".{decimals}" if decimals else "")))
+	plain = _PLAIN.fullmatch(value)
+	if plain:
+		found.add(Decimal(plain.group(1) + (f".{plain.group(2)}" if plain.group(2) else "")))
+	return frozenset(found)

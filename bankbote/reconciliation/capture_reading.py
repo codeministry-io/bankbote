@@ -5,7 +5,7 @@ capture_bundle.py, which have no Frappe."""
 
 import frappe
 
-from bankbote.reconciliation import capture, document_sources, einvoice, money, reading, views
+from bankbote.reconciliation import capture, document_sources, einvoice, money, party_names, reading, views
 from bankbote.reconciliation import capture_bundle as bundle
 from bankbote.reconciliation import capture_names as names
 from bankbote.reconciliation import document_data as dd
@@ -38,20 +38,32 @@ def ensure_folder(bank_transaction: str) -> str:
 	return parent
 
 
-def _captured_elsewhere(file: dict) -> bool:
-	"""Whether a file of the same content is attached to an invoice or voucher already: a file left at the bank
-	transaction by an earlier version, which ERPNext will not let the workbench delete, is then done with."""
-	return bool(
-		file.content_hash
-		and frappe.db.exists(
-			"File",
-			{
-				"content_hash": file.content_hash,
-				"name": ["!=", file.name],
-				"attached_to_doctype": ["in", sorted(views.DOCUMENTS)],
-			},
-		)
+def _attachments_in_force(file: dict, limit: int) -> list[dict]:
+	"""The invoices and vouchers that carry a file of the same content and are not cancelled. A cancelled document
+	keeps its attachment, but its document is no longer booked: the file is free to be captured again."""
+	if not file.content_hash:
+		return []
+	found = frappe.get_all(
+		"File",
+		filters={
+			"content_hash": file.content_hash,
+			"name": ["!=", file.name],
+			"attached_to_doctype": ["in", sorted(views.DOCUMENTS)],
+		},
+		fields=["attached_to_doctype", "attached_to_name"],
+		limit_page_length=limit,
 	)
+	return [
+		attachment
+		for attachment in found
+		if frappe.db.get_value(attachment.attached_to_doctype, attachment.attached_to_name, "docstatus") != 2
+	]
+
+
+def _captured_elsewhere(file: dict) -> bool:
+	"""Whether a file of the same content is attached to an invoice or voucher in force already: a file left at the
+	bank transaction by an earlier version, which ERPNext will not let the workbench delete, is then done with."""
+	return bool(_attachments_in_force(file, 20))
 
 
 def pending_files(bank_transaction: str) -> list[dict]:
@@ -90,23 +102,39 @@ def pending_files(bank_transaction: str) -> list[dict]:
 
 
 def read_items(files: list[dict]) -> list[bundle.Item]:
-	"""Each file as the pairing needs it: its kind, the data of the e-invoice it holds and, for a PDF without
-	one, its text."""
+	"""Each file as the pairing needs it: its kind, the data of the e-invoice it holds, for a PDF without one its
+	text, for an XML the documents it names, and the name it was dropped with where Frappe stored it under
+	another."""
 	items = []
 	for file in files:
 		file_name = file.file_name or file.name
 		kind = bundle.kind_of(file_name)
+		dropped = bundle.as_dropped(file_name, file.content_hash or "")
 		content = document_sources.file_content(file.name) if kind != bundle.OTHER else None
 		if content is None:
 			items.append(
-				bundle.Item(file.name, file_name, kind, None, NO_CONTENT if kind == bundle.XML else "")
+				bundle.Item(
+					file.name,
+					file_name,
+					kind,
+					None,
+					NO_CONTENT if kind == bundle.XML else "",
+					dropped_name=dropped,
+				)
 			)
 			continue
 		result = einvoice.read(content)
 		text = bundle.pdf_text(content) if kind == bundle.PDF and not result.data else ""
 		items.append(
 			bundle.Item(
-				file.name, file_name, kind, result.data, result.reason if kind == bundle.XML else "", text
+				file.name,
+				file_name,
+				kind,
+				result.data,
+				result.reason if kind == bundle.XML else "",
+				text,
+				dropped_name=dropped,
+				references=einvoice.attached_names(content) if kind == bundle.XML else (),
 			)
 		)
 	return items
@@ -132,22 +160,21 @@ def _enabled(names_: list[str]) -> list[str]:
 	return frappe.get_all("Supplier", filters={"name": ["in", names_ or [""]], "disabled": 0}, pluck="name")
 
 
-def supplier_of_row(company: str, values: dict) -> str:
-	"""The supplier the bank transaction is matched with: the party ERPNext's own matching set, else the one
-	supplier whose bank account carries the counterparty's IBAN, else the one supplier named like the
-	counterparty. Never a guess among several."""
+def suppliers_of_row(company: str, values: dict) -> dict:
+	"""What the bank transaction says of its supplier, as capture.choose_supplier weighs it: ``party`` the enabled
+	supplier ERPNext's own matching wrote on the row, which may be a guess; ``iban_owners`` the enabled suppliers
+	whose bank account carries the counterparty's IBAN; ``named`` the one supplier named like the counterparty,
+	looked up only where neither is there."""
 	row = reading.bank_row(values)
+	party = ""
 	if row.party_type == "Supplier" and has_value(row.party):
-		found = _enabled([row.party])
-		if found:
-			return found[0]
-	suppliers = sorted(
+		party = _only(_enabled([row.party]))
+	owners = sorted(
 		{account.party for account in reading._parties(company, [row]) if account.party_type == "Supplier"}
 	)
-	if suppliers:
-		return _only(suppliers)
-	if has_value(row.counterparty_name):
-		return _only(
+	named = ""
+	if not party and not owners and has_value(row.counterparty_name):
+		named = _only(
 			frappe.get_all(
 				"Supplier",
 				filters={"supplier_name": row.counterparty_name.strip(), "disabled": 0},
@@ -155,7 +182,30 @@ def supplier_of_row(company: str, values: dict) -> str:
 				limit_page_length=2,
 			)
 		)
-	return ""
+	return {"party": party, "iban_owners": owners, "named": named}
+
+
+def supplier_titles(suppliers: list[str]) -> dict[str, str]:
+	"""The name of each supplier, for the sentences of the form."""
+	wanted = sorted({name for name in suppliers if name})
+	if not wanted:
+		return {}
+	return {
+		supplier.name: supplier.supplier_name or supplier.name
+		for supplier in frappe.get_all(
+			"Supplier", filters={"name": ["in", wanted]}, fields=["name", "supplier_name"]
+		)
+	}
+
+
+def supplier_label(supplier: str) -> str:
+	"""A supplier the person put into the form, named by its name with its id behind it; the id alone where the
+	supplier does not exist or the person may not read it, so the page shows no name it was not allowed to read."""
+	if not supplier or not frappe.db.exists("Supplier", supplier):
+		return party_names.label(supplier)
+	if not frappe.has_permission("Supplier", "read", doc=supplier):
+		return party_names.label(supplier)
+	return party_names.label(supplier, frappe.db.get_value("Supplier", supplier, "supplier_name"))
 
 
 def supplier_of_document(data: dict | None) -> str:
@@ -190,7 +240,8 @@ def supplier_of_document(data: dict | None) -> str:
 
 
 def last_invoice(company: str, supplier: str) -> dict | None:
-	"""Account, cost center and tax template of the supplier's most recent submitted invoice."""
+	"""Account, cost center and tax template of the supplier's most recent submitted invoice, from its first line,
+	and the Item Tax Template each expense account of its lines posted, the first line of an account counting."""
 	if not supplier:
 		return None
 	found = frappe.get_all(
@@ -207,14 +258,18 @@ def last_invoice(company: str, supplier: str) -> dict | None:
 		filters={"parent": found[0].name, "parenttype": PURCHASE_INVOICE},
 		fields=["expense_account", "cost_center", "item_tax_template"],
 		order_by="idx asc",
-		limit_page_length=1,
+		limit_page_length=capture.MAX_LINES,
 	)
+	posted: dict[str, str] = {}
+	for line in item:
+		posted.setdefault(line.expense_account or "", line.item_tax_template or "")
 	return {
 		"name": found[0].name,
 		"taxes_and_charges": found[0].taxes_and_charges or "",
 		"expense_account": item[0].expense_account if item else "",
 		"cost_center": item[0].cost_center if item else "",
 		"item_tax_template": (item[0].item_tax_template or "") if item else "",
+		"item_tax_templates": posted,
 	}
 
 
@@ -286,8 +341,9 @@ def tax_templates(company: str) -> tuple[list[dict], dict[str, list[dict]], list
 	"""The enabled purchase tax templates of the company with the rate each takes from the net total (None where
 	it takes none that way), their rows, and the Item Tax Templates. A template is ``item_mode`` where its rows
 	carry no rate (every row is on the net total with rate 0, adding or deducting) and an Item Tax Template of the company names one of its tax accounts: the
-	rate then comes from the Item Tax Template of each line. That is read from the data of the company, never
-	from names."""
+	rate then comes from the Item Tax Template of each line. A template ``deducts`` where a row deducts, as one for a
+	reverse charge or an intra-community acquisition adds the input tax and deducts the tax owed. That is read from
+	the data of the company, never from names."""
 	found = frappe.get_all(
 		TEMPLATE, filters={"company": company, "disabled": 0}, pluck="name", order_by="name asc"
 	)
@@ -300,7 +356,14 @@ def tax_templates(company: str) -> tuple[list[dict], dict[str, list[dict]], list
 		item_mode = capture.carries_no_rate(rows[name]) and any(
 			row["account_head"] in named for row in rows[name]
 		)
-		templates.append({"name": name, "rate": rate, "item_mode": item_mode})
+		templates.append(
+			{
+				"name": name,
+				"rate": rate,
+				"item_mode": item_mode,
+				"deducts": capture.has_deduction(rows[name]),
+			}
+		)
 	return templates, rows, items
 
 
@@ -309,19 +372,9 @@ def tax_templates(company: str) -> tuple[list[dict], dict[str, list[dict]], list
 
 
 def already_attached(file: dict) -> dict | None:
-	"""The invoice or voucher that carries a file of the same content, which the person may read."""
-	if not file.content_hash:
-		return None
-	for found in frappe.get_all(
-		"File",
-		filters={
-			"content_hash": file.content_hash,
-			"name": ["!=", file.name],
-			"attached_to_doctype": ["in", sorted(views.DOCUMENTS)],
-		},
-		fields=["attached_to_doctype", "attached_to_name"],
-		limit_page_length=20,
-	):
+	"""The invoice or voucher in force that carries a file of the same content, which the person may read; a
+	cancelled one does not count."""
+	for found in _attachments_in_force(file, 20):
 		if frappe.has_permission(found.attached_to_doctype, "read", doc=found.attached_to_name):
 			return {"doctype": found.attached_to_doctype, "name": found.attached_to_name}
 	return None
