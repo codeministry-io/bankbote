@@ -29,7 +29,8 @@ Every input is a frozen dataclass. A fact the site does not have, because the fi
 | `PostedVoucher` | `doctype` (Payment Entry or Journal Entry), `name`, `posting_date`, `direction` of its line on the bank's ledger account, `amount`, `currency`, `reference_no` (`cheque_no` of a Journal Entry), `party_type`, `party`, `party_name` |
 | `OwnBankAccount` | `name`, `gl_account`, `iban`, `account_number`; an account whose Bank Account No begins with `PAYPAL:` is the balance at a payment service |
 | `PartyBankAccount` | `party_type`, `party`, `party_name`, `iban` of a bank account of an enabled customer or supplier |
-| `Settings` | `transfer_window_days` (5), `transit_account`, `fee_account`, `sales_invoice_pattern`, `purchase_invoice_pattern`, `payment_service_ibans`, `discount_accounts` (rows of `DiscountAccount`), `cash_accounting` |
+| `Settings` | `transfer_window_days` (5), `transit_account`, `fee_account`, `sales_invoice_pattern`, `purchase_invoice_pattern`, `payment_service_ibans`, `discount_accounts` (rows of `DiscountAccount`), `cash_accounting` (taxed on payments received: no discount, and each payment to a sales invoice transfers the output tax it contains), `vat_transfer_pairs` (rows of `VatTransferPair`, one account in one pair only) |
+| `VatTransferPair` | `not_due` (the account of output tax not yet due), `due` (the account of output tax due), `rate` (the tax rate of both, above 0); see [Cash accounting](reconciliation.md#cash-accounting) |
 | `DiscountAccount` | `side` (`Granted to customers` or `Received from suppliers`), `tax_account` or `item_account` (the key), `discount_account`, or instead `use_item_account` (only received, keyed by a tax account); one row per side and key |
 
 A bank row is either a deposit (direction `in`) or a withdrawal (direction `out`). Its amount is the deposit or the withdrawal; its allocated amount is the amount minus the unallocated amount.
@@ -331,7 +332,7 @@ Every view model is a dict that `json.dumps` accepts. Dates are ISO texts (`"202
 | `allocations` | list of allocation, in the order chosen |
 | `unallocated` | what stays with the party as credit |
 | `discounts` | list of discount, one per invoice settled with an early payment discount; empty without |
-| `notes` | list of sentence: `unallocated_credit` (`{amount} stays with {party} as unallocated credit.`), `invoice_stays_open` (`{amount} of invoice {invoice} stays outstanding.`), or, when neither applies, `discount_settles` (`The amount settles the selected invoices with the early payment discount.`) with discounts and `selection_equals_amount` (`The selected invoices add up to the amount.`) without; then the refusals of the invoices that stay partly open (codes and templates of `discount.TEMPLATES`); then, for each discount taken after its period, `discount_after_period` (`The early payment discount of invoice {invoice} ran until {date}; it is taken because you said the other party accepts it.`); then, with discounts, `discount_tax_month` (`The tax on the early payment discount is corrected in {month} (§ 17 (1) sentence 8 UStG).`, `{month}` as `01/2027`); for a transfer leg whose other leg is named, `counter_leg`; for an assignment, `voucher_stays_open` and `row_stays_open` |
+| `notes` | list of sentence: `unallocated_credit` (`{amount} stays with {party} as unallocated credit.`), `invoice_stays_open` (`{amount} of invoice {invoice} stays outstanding.`), or, when neither applies, `discount_settles` (`The amount settles the selected invoices with the early payment discount.`) with discounts and `selection_equals_amount` (`The selected invoices add up to the amount.`) without; then the refusals of the invoices that stay partly open (codes and templates of `discount.TEMPLATES`); then, for each discount taken after its period, `discount_after_period` (`The early payment discount of invoice {invoice} ran until {date}; it is taken because you said the other party accepts it.`); then, with discounts, `discount_tax_month` (`The tax on the early payment discount is corrected in {month} (§ 17 (1) sentence 8 UStG).`, `{month}` as `01/2027`); for a transfer leg whose other leg is named, `counter_leg`; for an assignment, `voucher_stays_open` and `row_stays_open`; for a company taxed on payments received, per invoice and rate whose output tax the payment transfers, `vat_transfer`, and then once `vat_transfer_bank_pair` |
 | `user_remark` | what the person adds to the remark of a booking on a counter account, `""` otherwise |
 | `checks` | list of check, empty until the reading adds them |
 | `preview_digest` | SHA-256 (hex) of the preview without `checks` and `preview_digest`, `""` until the reading adds it; the same voucher gives the same digest |
@@ -348,7 +349,7 @@ Every view model is a dict that `json.dumps` accepts. Dates are ISO texts (`"202
 
 | Key | Value |
 |---|---|
-| `code` | `period`, `row` or `currency` |
+| `code` | `period`, `row`, `currency` or `vat_transfer` |
 | `passed` | boolean |
 | `sentence` | sentence of the outcome, see below |
 
@@ -357,6 +358,7 @@ Every view model is a dict that `json.dumps` accepts. Dates are ISO texts (`"202
 | `period` (not for an assignment, which posts nothing) | `period_open` | `accounts_frozen`, `books_closed`, `accounting_period_closed` |
 | `row` | `row_free` | `row_duplicate`, `row_held`, `row_reserved` (in this order of precedence), `row_reconciled` |
 | `currency` | `currency_matches` | `foreign_currency` |
+| `vat_transfer` (only for an assignment, for a company taxed on payments received, when the voucher settles a sales invoice with tax to transfer) | `vat_transfer_carried` | `vat_transfer_missing`, `vat_transfer_no_pairs` |
 
 **transit**: `account` (the transit account of the settings, `""` without one), `balances` (list of balance, by currency), `open_legs` (list of leg, see [The legs on the transit account](#the-legs-on-the-transit-account)), `notes` (`no_transit_account`, `too_many_legs`).
 
@@ -387,6 +389,11 @@ Every view model is a dict that `json.dumps` accepts. Dates are ISO texts (`"202
 | `row_duplicate` | `The bank transaction may be a duplicate. Settle it as a duplicate or as not a duplicate first.` |
 | `currency_matches` | `The bank transaction is in the currency of the company, {currency}.` |
 | `foreign_currency` | `The bank transaction is in {currency}, the company books in {company_currency}. The workbench posts only in the currency of the company.` |
+| `vat_transfer` | `{amount} of the tax of invoice {invoice} at {rate} % is due with this payment and is transferred from {not_due} to {due} (§ 13 (1) no. 1 (b) UStG).` |
+| `vat_transfer_bank_pair` | `Each transfer of tax adds a debit and a credit of the same amount on {account}, which cancel out: ERPNext books the counter line of every tax row of a payment on its bank account.` |
+| `vat_transfer_carried` | `{voucher} carries the transfer of the output tax of the sales invoices it settles.` |
+| `vat_transfer_missing` | `{voucher} settles invoice {invoice} but does not carry the transfer of its output tax from not yet due to due, which a company taxed on payments received books with each payment. Book the payment with the workbench, or correct the voucher, before you assign it.` |
+| `vat_transfer_no_pairs` | `{voucher} settles invoice {invoice}, whose output tax a company taxed on payments received transfers from not yet due to due with each payment, but the Reconciliation Settings have no VAT transfer accounts. Enter the VAT transfer accounts in the Reconciliation Settings, or let Propose VAT transfer accounts propose them, before you assign it.` |
 
 `views.shown(preview, checks)` adds the checks and the digest; `views.digest` computes the digest, `views.failed` returns the checks that did not pass. `views.duplicate_names` finds possible duplicates from (name, bank account, transaction id) as a query returns them.
 
@@ -411,4 +418,4 @@ Every view model is a dict that `json.dumps` accepts. Dates are ISO texts (`"202
 | `net` | its net part |
 | `tax` | its tax, on each of the tax accounts (corrected the other way on the one that deducts) |
 
-A payment received debits the bank's ledger account and credits the party's account; a payment made debits the party's account and credits the bank. With an early payment discount, the party's line carries what the invoices are settled by (the payment plus the discounts) and the deduction lines book the discounts, debit for a payment received and credit for a payment made, except a tax row that deducts, which goes the other way. A bank entry books the unallocated amount between the bank's ledger account and the counter account: the fee account for a bank fee, the transit account for a transfer leg, the account the person chooses for a counter account.
+A payment received debits the bank's ledger account and credits the party's account; a payment made debits the party's account and credits the bank. With an early payment discount, the party's line carries what the invoices are settled by (the payment plus the discounts) and the deduction lines book the discounts, debit for a payment received and credit for a payment made, except a tax row that deducts, which goes the other way. The transfer of output tax of a company taxed on payments received (`cash_accounting.py`) debits the account not yet due and credits the due account of each pair, one line per account with the transfers of all invoices added, and the bank's ledger account carries per row of the transfer the counter line ERPNext books for it, not netted, so that the preview is the voucher as it is read back. The refusals of the transfer are the codes and templates of `cash_accounting.TEMPLATES` ([What cash accounting refuses](reconciliation.md#what-cash-accounting-refuses)). A bank entry books the unallocated amount between the bank's ledger account and the counter account: the fee account for a bank fee, the transit account for a transfer leg, the account the person chooses for a counter account.
