@@ -132,6 +132,19 @@ Before the installation, the job `frappe` in `app.yml` creates the role `Bankbot
 
 **Icons:** `bankbote/tests/desk_symbols.txt` lists the symbols of the sprites of Frappe 16.61.0 and ERPNext 16.61.0. For a new version, list the `<symbol>` elements with `id` `icon-…` or `es-…` again from the files under `app_include_icons` in their `hooks.py`.
 
+### Golden previews
+
+`bankbote/tests/reconciliation_golden_previews.json` holds what the workbench showed and cost before a change to it: the previews of every kind of voucher of a company with their digests (`GoldenPreviewTest` in `test_reconciliation_posting.py`) and the absolute number of queries of the list of 3 and of 33 rows, the detail of a row and the preview of 1 and of 10 invoices (`GoldenQueriesTest` in `test_reconciliation_reading.py`). The tests compare character for character and count for count; nothing is normalised. Fixed document names (the `docname` of the helpers in `tests/reconciliation_site.py`, passed to `insert(set_name=…)`) and a frozen day (`IntegrationTestCase.freeze_time` of Frappe, `frappe/tests/classes/context_managers.py`, which needs `freezegun` from `bench setup requirements --dev`) keep every value the same from run to run. Without a bench, `PreviewAsOnUpstreamTest` in `test_reconciliation_views.py` pins the digests of payment previews built from invented data the same way.
+
+The file names the commit it was recorded on (`upstream_commit`), the versions of Frappe and ERPNext and the day of the recording. A site on other versions fails the comparison with that reason instead of passing quietly, because a preview of another version may differ for reasons of that version. To record, check out the named commit with only the tests of the change on top (the app's own code unchanged), then run both classes with the variable `BANKBOTE_RECORD_GOLDEN=1`, which writes the file instead of comparing:
+
+```bash
+BANKBOTE_RECORD_GOLDEN=1 bench --site <site> run-tests --app bankbote --module bankbote.tests.test_reconciliation_posting --case GoldenPreviewTest
+BANKBOTE_RECORD_GOLDEN=1 bench --site <site> run-tests --app bankbote --module bankbote.tests.test_reconciliation_reading --case GoldenQueriesTest
+```
+
+The file in the repository was recorded on the image `frappe/erpnext:v16.61.0` (Frappe 16.62.0, ERPNext 16.61.0), on a bench whose `sites/assets` points to the image's built assets. The CI job `frappe` builds `version-16`; there the comparison fails with the reason above until the file is recorded again on that state.
+
 ### The harness of the workbench
 
 `bankbote/tests/workbench_harness/` shows the Reconciliation Workbench in a browser without a bench: the real page script and the real components, built with the esbuild and Vue versions of Frappe 16, against a stand-in for the desk and answers of the server that the modules of the reconciliation build from invented data. It is for looking at a change of the page before it reaches a site and for screenshots of the documentation; it is development tooling that the app neither imports nor bundles, and the only place of the repository with a `package.json`. How to run it, what its fixtures cover and how it measures the jump between two bank transactions is in its [README](../bankbote/tests/workbench_harness/README.md).
