@@ -556,6 +556,22 @@ class VatTransferSectionTest(TestCase):
 			with self.subTest(words=words):
 				self.assertIn(words, html[0])
 
+	def test_the_dialog_creates_an_account_of_type_tax_and_says_how_to_reach_the_tax_rate(self):
+		"""ERPNext's Account form shows Tax Rate on an account it has saved only when its Account Type is Tax, and
+		ERPNext's SKR04 chart gives its accounts of output tax not yet due no account type (docs/app.md)."""
+		dialog = re.search(r"\nfunction show_vat_transfer_proposal\(.*?\n\}\n", self.script, re.DOTALL)
+		self.assertIn('account_type: "Tax"', dialog[0])
+		html = re.search(r"\nfunction vat_transfer_proposal_html\(.*?\n\}\n", self.script, re.DOTALL)
+		for words in (
+			"An account without a tax rate cannot be saved in a pair. Set the Account Type of the account to Tax, "
+			"which makes ERPNext show the field Tax Rate, and enter its rate there before you save the settings.",
+			"Create them with the number shown and, in the field Tax Rate, the rate in their name; the form opens "
+			"with the Account Type Tax. Then propose again. Nothing is created without you.",
+		):
+			with self.subTest(words=words):
+				self.assertIn(words, html[0])
+		self.assertNotIn("Set its rate in the field Tax Rate of the account", self.script)
+
 
 class VatTransferAccountDefinitionTest(TestCase):
 	def setUp(self):

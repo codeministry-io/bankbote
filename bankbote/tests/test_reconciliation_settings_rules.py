@@ -721,6 +721,15 @@ class VatTransferAccountsTest(TestCase):
 						(pair_row(**{column: chosen}),), settings.VAT_TRANSFER_WITHOUT_RATE, "1", chosen.name
 					)
 
+	def test_the_refusal_of_an_account_without_a_rate_says_to_make_it_a_tax_account_first(self):
+		"""ERPNext's Account form shows Tax Rate on an account it has saved only when its Account Type is Tax, and
+		ERPNext's SKR04 chart gives its accounts of output tax not yet due no account type (docs/app.md)."""
+		self.assertEqual(
+			settings.VAT_TRANSFER_WITHOUT_RATE,
+			"Row {0} of the VAT transfer accounts: the account {1} has no tax rate. Set the Account Type of the "
+			"account to Tax, which makes ERPNext show the field Tax Rate, and enter its rate there.",
+		)
+
 	def test_two_accounts_with_different_rates_are_refused(self):
 		self.assert_refused(
 			(pair_row(due_account=due("1771", 7.0)),),
