@@ -1110,5 +1110,12 @@
 			],
 			"preview_digest": "1491a143d7f751c95f07fdf276f0f6bc203d4fe706ccf95e2929a24b2c61a27c"
 		}
+	},
+	"queries": {
+		"rows_3": 19,
+		"rows_33": 19,
+		"preview_1": 13,
+		"preview_10": 13,
+		"row": 26
 	}
 }
