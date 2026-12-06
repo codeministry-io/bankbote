@@ -1392,8 +1392,8 @@ class CashAccountingPreviewTest(CashAccountingCase):
 
 class CashAccountingDimensionTest(CashAccountingCase):
 	"""A Payment Entry with an accounting dimension and a project, as a company's defaults or a person may set them:
-	the counter lines of the rows of transfer take the cost centre and project of the Payment Entry like its bank
-	line and no dimension of their own, so with similar account heads merged they stay under one key with it."""
+	the counter lines of the rows of transfer take the cost centre, project and dimension of the Payment Entry like
+	its bank line, so with similar account heads merged they stay one line with it."""
 
 	BRANCH = "Bankbote Filiale Nord"
 	PROJECT = "Bankbote Umbuchungsprojekt"
@@ -1448,5 +1448,13 @@ class CashAccountingDimensionTest(CashAccountingCase):
 		)
 		self.assertEqual(
 			[(line.debit, line.credit, line.cost_center, line.project, line.branch) for line in bank],
-			[(1380.0, 190.0, self.site.cost_center, self.project, self.BRANCH)],
+			[
+				(
+					1380.0,
+					190.0,
+					frappe.db.get_value("Payment Entry", voucher, "cost_center"),
+					self.project,
+					self.BRANCH,
+				)
+			],
 		)
