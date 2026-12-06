@@ -33,6 +33,7 @@ from bankbote.reconciliation import (
 	transfers,
 	views,
 )
+from bankbote.reconciliation import settings as rules
 from bankbote.reconciliation.facts import (
 	BANK_TRANSACTION,
 	BY_TAX_ACCOUNT,
@@ -62,6 +63,7 @@ from bankbote.reconciliation.facts import (
 
 SETTINGS = "Reconciliation Settings"
 DISCOUNT_ACCOUNT = "Reconciliation Discount Account"
+VAT_TRANSFER_ACCOUNT = "Reconciliation VAT Transfer Account"
 PAGE_SIZE = 50
 # The open rows one list reads, counts and ranks; with the index of invoices a row costs little, so this is far
 # above any month of a company and stays a bound for a range of years.
@@ -241,7 +243,80 @@ def require_settings(company: str) -> dict:
 		fields=["side", "match_by", "tax_account", "item_account", "discount_account", "use_item_account"],
 		order_by="idx asc",
 	)
+	values.vat_transfer_pairs = _vat_transfer_pairs(company) if values.cash_accounting else ()
 	return values
+
+
+ACCOUNT_FIELDS = (
+	"name",
+	"company",
+	"is_group",
+	"disabled",
+	"account_type",
+	"root_type",
+	"account_number",
+	"account_currency",
+	"tax_rate",
+)
+
+
+def _vat_transfer_pairs(company: str) -> tuple[facts.VatTransferPair, ...]:
+	"""The VAT transfer accounts of a company taxed on payments received, with the accounts as they stand now, in
+	one query. The settings check the rows when they are saved; a row that no longer fits (an account disabled since,
+	a rate changed) or whose account is in an earlier row is left out rather than trusted, like a discount account. A
+	company left without a pair gets its payments with tax to transfer refused (cash_accounting.NO_PAIRS)."""
+	row = frappe.qb.DocType(VAT_TRANSFER_ACCOUNT)
+	not_due = frappe.qb.DocType("Account").as_("not_due")
+	due = frappe.qb.DocType("Account").as_("due")
+	found = (
+		frappe.qb.from_(row)
+		.left_join(not_due)
+		.on(not_due.name == row.not_due_account)
+		.left_join(due)
+		.on(due.name == row.due_account)
+		.select(
+			row.idx,
+			*(not_due[field].as_(f"not_due_{field}") for field in ACCOUNT_FIELDS),
+			*(due[field].as_(f"due_{field}") for field in ACCOUNT_FIELDS),
+		)
+		.where(
+			(row.parenttype == SETTINGS)
+			& (row.parent == company)
+			& (row.parentfield == "vat_transfer_accounts")
+		)
+		.orderby(row.idx)
+	).run(as_dict=True)
+	pairs: list[facts.VatTransferPair] = []
+	used: set[str] = set()
+	for values in found:
+		accounts = [_rule_account(values, side) for side in ("not_due", "due")]
+		try:
+			(pair,) = rules.vat_transfer_accounts(
+				[rules.VatTransferRow(values.idx, *accounts)], company, cash_accounting=True
+			)
+		except rules.Refused:
+			continue
+		if {pair.not_due, pair.due} & used:
+			continue
+		used |= {pair.not_due, pair.due}
+		pairs.append(pair)
+	return tuple(pairs)
+
+
+def _rule_account(values: dict, side: str) -> rules.Account | None:
+	if not values.get(f"{side}_name"):
+		return None
+	return rules.Account(
+		name=values[f"{side}_name"],
+		company=values[f"{side}_company"] or "",
+		is_group=bool(values[f"{side}_is_group"]),
+		disabled=bool(values[f"{side}_disabled"]),
+		account_type=values[f"{side}_account_type"],
+		root_type=values[f"{side}_root_type"],
+		account_number=values[f"{side}_account_number"] or "",
+		account_currency=values[f"{side}_account_currency"] or "",
+		tax_rate=values[f"{side}_tax_rate"],
+	)
 
 
 def _discount_accounts(rows: Iterable[dict]) -> tuple[DiscountAccount, ...]:
@@ -274,6 +349,7 @@ def _settings(values: dict, service_ibans: frozenset[str] = frozenset()) -> Sett
 		payment_service_ibans=service_ibans,
 		discount_accounts=_discount_accounts(values.get("discount_accounts") or ()),
 		cash_accounting=bool(values.get("cash_accounting")),
+		vat_transfer_pairs=tuple(values.get("vat_transfer_pairs") or ()),
 	)
 
 
