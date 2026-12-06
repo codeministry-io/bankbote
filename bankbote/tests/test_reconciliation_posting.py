@@ -12,7 +12,7 @@ from frappe.desk.form import assign_to
 from frappe.permissions import update_permission_property
 from frappe.utils import getdate
 
-from bankbote.reconciliation import api, posting, providers, reading
+from bankbote.reconciliation import api, money, posting, providers, reading
 from bankbote.tests import helpers
 from bankbote.tests import reconciliation_data as data
 from bankbote.tests import reconciliation_site as s
@@ -995,6 +995,55 @@ class GoldenPreviewTest(PostingCase):
 				"Zahlung nicht von nicht fällig auf fällig umgebucht werden. Die Umbuchungskonten in den "
 				"Abgleich-Einstellungen eintragen oder mit „Umbuchungskonten vorschlagen“ vorschlagen lassen.",
 			},
+		)
+
+	def test_a_sale_paid_less_its_discount_with_cash_accounting_and_a_pair_is_the_recording_plus_the_transfer(
+		self,
+	):
+		"""The recorded case with a pair whose account not yet due is the output tax of the invoice: the preview is the
+		recording, character for character, plus the lines and sentences of the transfer of 186.20 and with another
+		digest; the discount is still not booked, and the note says why."""
+		s.set_cash_accounting_on(self.accounts.output_19, self.vat_transfer_accounts)
+		due = self.vat_transfer_accounts.due_for(self.accounts.output_19)
+		with self.freeze_time(s.GOLDEN_TIME):
+			invoice = self.sale("BKB-GOLD-SI-8", 1000.0, payment_terms_template="Bankbote 2 % 30 days")
+			row = self.deposit("BKB-GOLD-BT-8", 1166.2, f"RE {invoice}")
+			preview = self.preview(row, "pay_invoices", self.pay(("Sales Invoice", invoice)))
+		if s.recording_golden():
+			return
+		recorded = s.golden("previews")["sale_cash_accounting"]
+		transfer = [
+			line
+			for line in preview["lines"]
+			if line["account"] in (self.accounts.output_19, due)
+			or (line["account"] == self.site.giro_ledger and "186.20" in (line["debit"], line["credit"]))
+		]
+		self.assertEqual(
+			[(line["account"], line["debit"], line["credit"]) for line in transfer],
+			[
+				(self.accounts.output_19, "186.20", "0.00"),
+				(self.site.giro_ledger, "186.20", "0.00"),
+				(due, "0.00", "186.20"),
+				(self.site.giro_ledger, "0.00", "186.20"),
+			],
+		)
+		codes = [note["code"] for note in preview["notes"]]
+		self.assertIn("discount_cash_accounting", codes)
+		self.assertNotEqual(preview["preview_digest"], recorded["preview_digest"])
+		shown = dict(preview)
+		shown["lines"] = [line for line in preview["lines"] if line not in transfer]
+		shown["notes"] = [
+			note
+			for note in preview["notes"]
+			if note["code"] not in ("vat_transfer", "vat_transfer_bank_pair")
+		]
+		for side in ("debit", "credit"):
+			shown[f"total_{side}"] = money.text(money.total(line[side] for line in shown["lines"]))
+		del shown["preview_digest"]
+		expected = {key: value for key, value in recorded.items() if key != "preview_digest"}
+		self.assertEqual(
+			json.dumps(shown, ensure_ascii=False, indent=1),
+			json.dumps(expected, ensure_ascii=False, indent=1),
 		)
 
 	def test_a_bank_fee(self):
