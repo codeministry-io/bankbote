@@ -245,6 +245,7 @@ class SettingsDefinitionTest(TestCase):
 			"settings.check_fee_account",
 			"settings.transfer_window_days",
 			"settings.invoice_pattern",
+			"settings.vat_transfer_accounts",
 		):
 			with self.subTest(rule=rule):
 				self.assertIn(rule, source)
