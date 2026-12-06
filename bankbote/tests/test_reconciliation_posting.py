@@ -1114,3 +1114,135 @@ class CashAccountingFullPaymentTest(CashAccountingCase):
 		)
 		self.assertEqual(self.balance(self.accounts.skr04_not_due_19, invoice, voucher), 0.0)
 		self.assertEqual(self.balance(self.accounts.skr04_due_19, invoice, voucher), 190.0)
+
+
+class CashAccountingWithoutPairsTest(CashAccountingCase):
+	"""A company that ticked cash accounting before the update and has no VAT transfer accounts after bench
+	migrate: a payment to a sales invoice with tax to transfer is refused with the reason to enter them, never booked
+	without its transfer; everything else stays as it was."""
+
+	NO_PAIRS = "vat_transfer_no_pairs"
+
+	def setUp(self):
+		super().setUp()
+		s.set_cash_accounting_without_pairs()
+
+	def deposit(self, amount: float, *invoices: str) -> str:
+		return s.bank_row(
+			self.site.giro,
+			amount,
+			description="RE " + " ".join(invoices),
+			iban=data.CUSTOMER_IBAN,
+			days_ago=5,
+		)
+
+	def choice(self, *invoices: str) -> dict:
+		return {"invoices": [{"doctype": "Sales Invoice", "name": invoice} for invoice in invoices]}
+
+	def assert_refused_everywhere(self, row: str, choice: dict):
+		"""Preview, post, post_many and draft refuse the payment with the reason, and no Payment Entry stands."""
+		self.assert_refused(self.preview(row, "pay_invoices", choice), self.NO_PAIRS, "VAT transfer accounts")
+		values = {
+			"bank_transaction": row,
+			"kind": "pay_invoices",
+			"choice": json.dumps(choice),
+			"preview_digest": "shown before the update",
+			"row_version": self.detail(row)["row_version"],
+		}
+		self.assert_refused(self.as_user(s.ACCOUNTANT, api.post, **values), self.NO_PAIRS)
+		many = self.as_user(s.ACCOUNTANT, api.post_many, json.dumps([values]))
+		self.assertEqual([item["reason"] for item in many["results"]], [self.NO_PAIRS])
+		self.assert_refused(
+			self.as_user(s.ACCOUNTANT, api.draft, row, "pay_invoices", json.dumps(choice)), self.NO_PAIRS
+		)
+		self.assertEqual(frappe.db.count("Payment Entry", {"company": COMPANY}), 0)
+		self.assertEqual(self.unallocated(row), frappe.db.get_value("Bank Transaction", row, "deposit"))
+
+	def test_a_payment_with_tax_to_transfer_is_refused_and_nothing_is_booked(self):
+		invoice = self.sale(1000.0)
+		self.assert_refused_everywhere(self.deposit(1190.0, invoice), self.choice(invoice))
+		self.assertEqual(frappe.db.get_value("Sales Invoice", invoice, "outstanding_amount"), 1190.0)
+		self.assertEqual(self.balance(self.accounts.not_due_19, invoice), 190.0)
+
+	def test_a_payment_of_an_invoice_with_tax_and_one_without_is_refused(self):
+		taxed = self.sale(1000.0)
+		export = s.sales_invoice(500.0)
+		self.assert_refused_everywhere(self.deposit(1690.0, taxed, export), self.choice(taxed, export))
+
+	def test_a_pair_whose_account_was_disabled_since_counts_as_none(self):
+		s.set_cash_accounting(self.accounts.pairs()[:1])
+		frappe.db.set_value("Account", self.accounts.due_19, "disabled", 1)
+		invoice = self.sale(1000.0)
+		self.assert_refused(
+			self.preview(self.deposit(1190.0, invoice), "pay_invoices", self.choice(invoice)), self.NO_PAIRS
+		)
+
+	def test_list_and_detail_show_the_candidates_and_reasons_as_without_cash_accounting(self):
+		invoice = self.sale(1000.0)
+		row = self.deposit(1190.0, invoice)
+		marked = (self.rows(), self.detail(row))
+		frappe.db.set_value("Reconciliation Settings", COMPANY, "cash_accounting", 0)
+		self.assertEqual(marked, (self.rows(), self.detail(row)))
+		self.assertIn(invoice, [item["name"] for item in marked[1]["candidates"]])
+
+	def test_what_has_no_tax_to_transfer_is_shown_and_booked_as_without_cash_accounting(self):
+		export = s.sales_invoice(500.0)
+		zero = s.sales_invoice(
+			400.0,
+			taxes=[
+				{
+					"charge_type": "On Net Total",
+					"account_head": self.site.tax,
+					"rate": 0,
+					"description": "Steuerschuldnerschaft des Leistungsempfängers",
+				}
+			],
+		)
+		purchase = s.purchase_invoice(595.0, bill_no="4711")
+		cases = [
+			(self.deposit(500.0, export), "pay_invoices", self.choice(export)),
+			(self.deposit(400.0, zero), "pay_invoices", self.choice(zero)),
+			(
+				s.bank_row(self.site.giro, -595.0, description="4711", iban=data.SUPPLIER_IBAN, days_ago=5),
+				"pay_invoices",
+				{"invoices": [{"doctype": "Purchase Invoice", "name": purchase}]},
+			),
+			(s.bank_row(self.site.giro, -7.5, days_ago=5), "bank_fee", None),
+			(
+				s.bank_row(self.site.giro, -20.0, days_ago=5),
+				"bank_entry",
+				{"account": self.site.rent, "remark": "March"},
+			),
+		]
+		out = s.bank_row(self.site.giro, -500.0, iban=data.SAVINGS_IBAN, days_ago=5)
+		into = s.bank_row(self.site.savings, 500.0, iban=data.GIRO_IBAN, days_ago=5)
+		cases.append((out, "transfer_leg", {"counter_row": into}))
+		marked = [self.preview(row, kind, choice) for row, kind, choice in cases]
+		frappe.db.set_value("Reconciliation Settings", COMPANY, "cash_accounting", 0)
+		self.assertEqual(marked, [self.preview(row, kind, choice) for row, kind, choice in cases])
+		s.set_cash_accounting_without_pairs()
+		for (row, kind, choice), shown in zip(cases, marked, strict=True):
+			voucher = self.assert_posted(self.post(row, kind, choice))
+			self.assertEqual(
+				sorted((line[0], line[1], line[2]) for line in self.gl(voucher["doctype"], voucher["name"])),
+				sorted(
+					(line["account"], float(line["debit"] or 0), float(line["credit"] or 0))
+					for line in shown["lines"]
+				),
+			)
+			if voucher["doctype"] == "Payment Entry":
+				self.assertEqual(frappe.get_doc("Payment Entry", voucher["name"]).taxes, [])
+
+	def test_a_payment_booked_before_the_update_is_undone_as_before(self):
+		frappe.db.set_value("Reconciliation Settings", COMPANY, "cash_accounting", 0)
+		invoice = s.sales_invoice(1190.0)
+		row = self.deposit(1190.0, invoice)
+		voucher = self.assert_posted(self.post(row, "pay_invoices", self.choice(invoice)))["name"]
+		s.set_cash_accounting_without_pairs()
+		answer = self.as_user(
+			s.ACCOUNTANT, api.undo, row, "Payment Entry", voucher, "cancel", "Wrong invoice"
+		)
+		self.assertTrue(answer["ok"], answer)
+		self.assertEqual(frappe.db.get_value("Payment Entry", voucher, "docstatus"), 2)
+		self.assertEqual(frappe.db.get_value("Sales Invoice", invoice, "outstanding_amount"), 1190.0)
+		self.assertEqual(self.unallocated(row), 1190.0)
