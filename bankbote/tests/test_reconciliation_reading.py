@@ -1316,6 +1316,7 @@ class GoldenQueriesTest(ReadingCase):
 		super().tearDownClass()
 
 	def assert_golden(self, case: str, method, *args, **kwargs):
+		self.assertFalse(frappe.db.get_value("Reconciliation Settings", COMPANY, "cash_accounting"))
 		method(*args, **kwargs)
 		with mock.patch.object(frappe.db, "sql", wraps=frappe.db.sql) as sql:
 			method(*args, **kwargs)
@@ -1355,6 +1356,91 @@ class GoldenQueriesTest(ReadingCase):
 			"preview_1", self.preview, one, "pay_invoices", {"invoices": choice["invoices"][:1]}
 		)
 		self.assert_golden("preview_10", self.preview, ten, "pay_invoices", choice)
+
+
+class CashAccountingQueriesTest(ReadingCase):
+	"""With cash accounting and its VAT transfer accounts each reading method of the page costs a fixed number of
+	queries, whatever the number of rows, invoices, earlier payments and rows of transfer."""
+
+	@classmethod
+	def setUpClass(cls):
+		super().setUpClass()
+		cls.accounts = s.make_vat_transfer_accounts()
+
+	def setUp(self):
+		super().setUp()
+		s.set_cash_accounting(self.accounts.pairs())
+
+	def queries(self, method, *args, **kwargs) -> int:
+		method(*args, **kwargs)
+		with mock.patch.object(frappe.db, "sql", wraps=frappe.db.sql) as sql:
+			method(*args, **kwargs)
+		return sql.call_count
+
+	def sale(self, net: float) -> str:
+		return s.sales_invoice(net, **s.taxes_of(self.accounts.template_19))
+
+	def rows_with_invoices(self, count: int, prefix: str):
+		for index in range(count):
+			s.bank_row(
+				self.site.giro,
+				11.9 + index,
+				description=f"{prefix} {index}",
+				iban=data.CUSTOMER_IBAN,
+				transaction_id=f"{prefix}-{index}",
+			)
+			self.sale(10.0 + index)
+
+	def paid_in_part(self, invoice: str, index: int):
+		"""A payment of 59.50 the workbench books with the transfer of its 9.50 of tax."""
+		row = s.bank_row(
+			self.site.giro, 59.5, description=f"RE {invoice}", iban=data.CUSTOMER_IBAN, days_ago=8 + index
+		)
+		choice = json.dumps({"invoices": [{"doctype": "Sales Invoice", "name": invoice}]})
+		shown = self.preview(row, "pay_invoices", json.loads(choice))
+		values = {
+			"bank_transaction": row,
+			"kind": "pay_invoices",
+			"choice": choice,
+			"preview_digest": shown["preview_digest"],
+			"row_version": self.detail(row)["row_version"],
+		}
+		frappe.set_user(s.ACCOUNTANT)
+		try:
+			answer = api.post(**values)
+		finally:
+			frappe.set_user("Administrator")
+		self.assertTrue(answer["ok"], answer)
+
+	def test_the_list_of_3_and_of_33_rows(self):
+		self.rows_with_invoices(3, "few")
+		few = self.queries(self.rows)
+		self.rows_with_invoices(30, "many")
+		self.assertEqual(self.queries(self.rows), few)
+
+	def test_the_detail_of_a_row_with_few_and_with_many_invoices(self):
+		invoice = self.sale(1000.0)
+		name = s.bank_row(self.site.giro, 1190.0, description=f"RE {invoice}", iban=data.CUSTOMER_IBAN)
+		# One voucher among the candidates first: the detail reads the vouchers it shows once there is one.
+		self.paid_in_part(self.sale(1000.0), 0)
+		few = self.queries(self.detail, name)
+		for _ in range(10):
+			self.paid_in_part(self.sale(1000.0), 0)
+		self.assertEqual(self.queries(self.detail, name), few)
+
+	def test_a_preview_of_1_and_of_10_invoices_with_earlier_payments_and_their_transfers(self):
+		invoices = [self.sale(100.0 + index) for index in range(10)]
+		for index, invoice in enumerate(invoices):
+			self.paid_in_part(invoice, index)
+		one = s.bank_row(self.site.giro, 59.5, description="One", iban=data.CUSTOMER_IBAN)
+		ten = s.bank_row(self.site.giro, 648.55, description="Ten", iban=data.CUSTOMER_IBAN)
+		choice = [{"doctype": "Sales Invoice", "name": name} for name in invoices]
+		preview = self.preview(ten, "pay_invoices", {"invoices": choice})
+		self.assertEqual([note["code"] for note in preview["notes"]].count("vat_transfer"), 10)
+		self.assertEqual(
+			self.queries(self.preview, one, "pay_invoices", {"invoices": choice[:1]}),
+			self.queries(self.preview, ten, "pay_invoices", {"invoices": choice}),
+		)
 
 
 class GoldenVersionsTest(IntegrationTestCase):
