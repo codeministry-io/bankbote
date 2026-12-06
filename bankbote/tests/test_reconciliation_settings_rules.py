@@ -1,9 +1,10 @@
 """The rules of the Reconciliation Settings of a company, without a bench."""
 
+from decimal import Decimal
 from unittest import TestCase
 
 from bankbote.reconciliation import facts, settings
-from bankbote.reconciliation.settings import Account, ChartAccount, DiscountRow, Refused
+from bankbote.reconciliation.settings import Account, ChartAccount, DiscountRow, Refused, VatTransferRow
 
 COMPANY = "Bankbote Nord GmbH"
 
@@ -619,3 +620,121 @@ class ProposalTest(TestCase):
 				with self.subTest(number=default.discount):
 					self.assertEqual(bool(default.name), bool(default.discount))
 					self.assertLessEqual(len(f"{default.discount} - {default.name} - ABCDEFGHIJ"), 140)
+
+
+def not_due(number: str = "1766", rate=19.0, **values) -> Account:
+	return tax(number, **{"name": f"{number} - Umsatzsteuer nicht fällig - BBN", "tax_rate": rate} | values)
+
+
+def due(number: str = "1776", rate=19.0, **values) -> Account:
+	return tax(number, **{"tax_rate": rate} | values)
+
+
+def pair_row(number: int = 1, **values) -> VatTransferRow:
+	return VatTransferRow(number=number, **({"not_due_account": not_due(), "due_account": due()} | values))
+
+
+class VatTransferAccountsTest(TestCase):
+	"""The rules of the pairs of accounts whose tax a payment transfers from not yet due to due (section 20
+	UStG); the switch they belong to is the company's cash accounting."""
+
+	def checked(self, *rows: VatTransferRow):
+		return settings.vat_transfer_accounts(rows, COMPANY)
+
+	def assert_refused(self, rows, message: str, *arguments: str):
+		with self.assertRaises(Refused) as refused:
+			self.checked(*rows)
+		self.assertEqual((refused.exception.message, refused.exception.arguments), (message, arguments))
+
+	def test_the_pairs_of_skr03_and_skr04_are_taken_with_their_rate(self):
+		rows = (
+			pair_row(1),
+			pair_row(2, not_due_account=not_due("1761", 7.0), due_account=due("1771", 7.0)),
+		)
+		self.assertEqual(
+			self.checked(*rows),
+			(
+				facts.VatTransferPair(
+					"1766 - Umsatzsteuer nicht fällig - BBN", "1776 - Umsatzsteuer - BBN", Decimal("19.0")
+				),
+				facts.VatTransferPair(
+					"1761 - Umsatzsteuer nicht fällig - BBN", "1771 - Umsatzsteuer - BBN", Decimal("7.0")
+				),
+			),
+		)
+		self.assertEqual(self.checked(), ())
+
+	def test_a_row_without_both_accounts_is_refused(self):
+		for values in ({"not_due_account": None}, {"due_account": None}):
+			with self.subTest(values=values):
+				self.assert_refused((pair_row(3, **values),), settings.VAT_TRANSFER_ROW_ACCOUNTS, "3")
+
+	def test_an_account_of_another_company_a_group_or_a_disabled_one_is_refused(self):
+		for column in ("not_due_account", "due_account"):
+			make = not_due if column == "not_due_account" else due
+			for values, message, extra in (
+				({"company": "Bankbote Süd GmbH"}, settings.ACCOUNT_OF_ANOTHER_COMPANY, (COMPANY,)),
+				({"is_group": True}, settings.ACCOUNT_IS_A_GROUP, ()),
+				({"disabled": True}, settings.ACCOUNT_IS_DISABLED, ()),
+			):
+				with self.subTest(column=column, values=values):
+					chosen = make(**values)
+					self.assert_refused((pair_row(**{column: chosen}),), message, chosen.name, *extra)
+
+	def test_an_account_that_is_no_balance_sheet_account_or_of_a_kind_tax_cannot_be_on_is_refused(self):
+		for column in ("not_due_account", "due_account"):
+			make = not_due if column == "not_due_account" else due
+			for values in (
+				{"root_type": "Income"},
+				{"root_type": "Expense"},
+				*({"root_type": "Asset", "account_type": kind} for kind in ("Bank", "Cash", "Receivable")),
+				{"root_type": "Liability", "account_type": "Payable"},
+			):
+				with self.subTest(column=column, values=values):
+					chosen = make(**values)
+					self.assert_refused(
+						(pair_row(2, **{column: chosen}),),
+						settings.VAT_TRANSFER_NOT_A_TAX_ACCOUNT,
+						"2",
+						chosen.name,
+					)
+
+	def test_an_account_without_a_tax_rate_is_refused(self):
+		for column in ("not_due_account", "due_account"):
+			make = not_due if column == "not_due_account" else due
+			for rate in (None, 0, 0.0):
+				with self.subTest(column=column, rate=rate):
+					chosen = make(rate=rate)
+					self.assert_refused(
+						(pair_row(**{column: chosen}),), settings.VAT_TRANSFER_WITHOUT_RATE, "1", chosen.name
+					)
+
+	def test_two_accounts_with_different_rates_are_refused(self):
+		self.assert_refused(
+			(pair_row(due_account=due("1771", 7.0)),),
+			settings.VAT_TRANSFER_RATES_DIFFER,
+			"1",
+			"1766 - Umsatzsteuer nicht fällig - BBN",
+			"1771 - Umsatzsteuer - BBN",
+			"19",
+			"7",
+		)
+
+	def test_the_same_account_on_both_sides_is_refused(self):
+		self.assert_refused(
+			(pair_row(due_account=not_due()),), settings.VAT_TRANSFER_SAME_ACCOUNT, "1", not_due().name
+		)
+
+	def test_an_account_in_two_rows_or_in_both_columns_is_refused(self):
+		seven = {"not_due_account": not_due("1761", 7.0), "due_account": due("1771", 7.0)}
+		for second, account in (
+			(pair_row(2, due_account=due("1771", 19.0)), not_due().name),
+			(pair_row(2, not_due_account=not_due("1761", 19.0)), due().name),
+			(pair_row(2, not_due_account=due(), due_account=due("1777", 19.0)), due().name),
+			(pair_row(2, not_due_account=not_due("1761", 19.0), due_account=not_due()), not_due().name),
+		):
+			with self.subTest(second=second):
+				self.assert_refused(
+					(pair_row(1), second), settings.VAT_TRANSFER_ACCOUNT_TWICE, "1", "2", account
+				)
+		self.assertEqual(len(self.checked(pair_row(1), pair_row(2, **seven))), 2)

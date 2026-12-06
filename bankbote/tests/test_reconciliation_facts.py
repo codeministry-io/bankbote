@@ -260,3 +260,52 @@ class InvoiceDetailsTest(TestCase):
 		self.assertEqual(data.sales_invoice().discount_side, facts.GRANTED)
 		self.assertEqual(data.purchase_invoice().discount_side, facts.RECEIVED)
 		self.assertIsNone(data.sales_invoice().details)
+
+
+class VatTransferPairTest(TestCase):
+	def pair(
+		self,
+		not_due: str = "1766 - USt nicht fällig 19 % - BBN",
+		due: str = "1776 - USt 19 % - BBN",
+		rate=19.0,
+	):
+		return facts.VatTransferPair(not_due=not_due, due=due, rate=rate)
+
+	def test_a_pair_keeps_its_rate_exact(self):
+		self.assertEqual(self.pair(rate=19.0).rate, Decimal("19.0"))
+		with self.assertRaises(dataclasses.FrozenInstanceError):
+			self.pair().rate = Decimal(7)
+
+	def test_a_pair_has_a_rate_above_zero_and_two_accounts(self):
+		for rate in (0, -7):
+			with self.subTest(rate=rate), self.assertRaises(ValueError):
+				self.pair(rate=rate)
+		with self.assertRaises(ValueError):
+			self.pair(due="1766 - USt nicht fällig 19 % - BBN")
+
+	def test_settings_without_pairs_or_without_cash_accounting_transfer_nothing(self):
+		pair = self.pair()
+		self.assertFalse(Settings().vat_transfer)
+		self.assertEqual(Settings().vat_transfer_pairs, ())
+		self.assertFalse(Settings(cash_accounting=True).vat_transfer)
+		self.assertFalse(Settings(vat_transfer_pairs=(pair,)).vat_transfer)
+		self.assertTrue(Settings(cash_accounting=True, vat_transfer_pairs=(pair,)).vat_transfer)
+
+	def test_an_account_is_in_one_pair_only_in_either_column(self):
+		first = self.pair()
+		for second in (
+			self.pair(due="1771 - USt 7 % - BBN", rate=7),
+			self.pair(not_due="1761 - USt nicht fällig 7 % - BBN", rate=7),
+			self.pair(not_due="1776 - USt 19 % - BBN", due="1777 - USt - BBN"),
+		):
+			with self.subTest(second=second), self.assertRaises(ValueError):
+				Settings(vat_transfer_pairs=(first, second))
+
+	def test_the_pair_of_an_account_is_found_by_either_column(self):
+		first = self.pair()
+		second = self.pair("1761 - USt nicht fällig 7 % - BBN", "1771 - USt 7 % - BBN", 7)
+		settings = Settings(cash_accounting=True, vat_transfer_pairs=(first, second))
+		self.assertEqual(settings.vat_transfer_pair("1761 - USt nicht fällig 7 % - BBN"), second)
+		self.assertIsNone(settings.vat_transfer_pair("1771 - USt 7 % - BBN"))
+		self.assertEqual(settings.vat_transfer_due_pair("1771 - USt 7 % - BBN"), second)
+		self.assertIsNone(settings.vat_transfer_due_pair("1761 - USt nicht fällig 7 % - BBN"))
