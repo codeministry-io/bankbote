@@ -395,6 +395,38 @@ def _check_schedules(plan: Plan, before: dict) -> None:
 				raise Mismatch("payment schedule")
 
 
+VAT_TRANSFER_FIELDS = (
+	"charge_type",
+	"account_head",
+	"add_deduct_tax",
+	"tax_amount",
+	"description",
+	"cost_center",
+	"included_in_paid_amount",
+)
+
+
+def _check_vat_transfer_rows(plan: Plan, doc) -> None:
+	"""The taxes of the Payment Entry are exactly the rows of the transfer of output tax, in their order, and add up
+	to nothing; without a transfer it has none, as every payment of the workbench."""
+	booked = [
+		tuple(
+			money.to_decimal(row.get(field) or 0) if field == "tax_amount" else row.get(field)
+			for field in VAT_TRANSFER_FIELDS
+		)
+		for row in doc.get("taxes") or []
+	]
+	shown = [
+		tuple(
+			money.to_decimal(row[field]) if field == "tax_amount" else row[field]
+			for field in VAT_TRANSFER_FIELDS
+		)
+		for row in vat_transfer_rows(plan)
+	]
+	if booked != shown or money.to_decimal(doc.get("total_taxes_and_charges") or 0) != 0:
+		raise Mismatch("taxes")
+
+
 def read_back(
 	plan: Plan, doctype: str, name: str, unallocated_before: Decimal, schedule: dict | None = None
 ) -> None:
@@ -467,8 +499,9 @@ def read_back(
 				(item["account"], money.to_decimal(item["amount"]))
 				for item in deductions(plan.allocation, row.direction, plan.company)
 			)
-			if doc.get("taxes") or booked_deductions != shown_deductions:
+			if booked_deductions != shown_deductions:
 				raise Mismatch("deductions")
+			_check_vat_transfer_rows(plan, doc)
 			_check_schedules(plan, schedule if schedule is not None else {})
 		allocated = unallocated_before
 	else:
