@@ -801,6 +801,7 @@ class GoldenPreviewTest(PostingCase):
 
 	@classmethod
 	def setUpClass(cls):
+		s.require_golden_versions()
 		super().setUpClass()
 		from bankbote.tests import test_reconciliation_discount_site as discounts
 

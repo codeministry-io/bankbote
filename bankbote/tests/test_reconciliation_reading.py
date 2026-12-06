@@ -1305,6 +1305,11 @@ class GoldenQueriesTest(ReadingCase):
 	counted: typing.ClassVar[dict] = {}
 
 	@classmethod
+	def setUpClass(cls):
+		s.require_golden_versions()
+		super().setUpClass()
+
+	@classmethod
 	def tearDownClass(cls):
 		if s.recording_golden() and cls.counted:
 			s.record_golden("queries", cls.counted)

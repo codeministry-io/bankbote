@@ -8,6 +8,7 @@ so a second run finds it; the rows, invoices and vouchers of a test are made ins
 
 import json
 import os
+import unittest
 from dataclasses import dataclass
 from datetime import date, timedelta
 from pathlib import Path
@@ -418,6 +419,7 @@ GOLDEN_COMMIT = "7b57d632e566c2846d296e249ba86323479697ae"
 GOLDEN_DAY = "2026-11-16"
 GOLDEN_TIME = f"{GOLDEN_DAY} 10:00:00"
 RECORD_GOLDEN = "BANKBOTE_RECORD_GOLDEN"
+GOLDEN_REQUIRED = "BANKBOTE_GOLDEN_REQUIRED"
 
 
 def recording_golden() -> bool:
@@ -428,17 +430,41 @@ def site_versions() -> dict:
 	return {"frappe": frappe.__version__, "erpnext": erpnext.__version__}
 
 
-def golden(section: str) -> dict:
-	"""The recorded values of a section, only on the versions of Frappe and ERPNext they were recorded on: a
-	preview of another version may differ for reasons of that version, and comparing it would prove nothing."""
+def golden_required() -> bool:
+	return os.environ.get(GOLDEN_REQUIRED) == "1"
+
+
+def _golden_fixture() -> dict:
 	if not GOLDEN.exists():
 		raise AssertionError(f"{GOLDEN.name} is missing: record it as docs/development.md describes")
-	fixture = json.loads(GOLDEN.read_text(encoding="utf-8"))
-	if fixture["versions"] != site_versions():
-		raise AssertionError(
-			f"{GOLDEN.name} was recorded on {fixture['versions']}, this site runs {site_versions()}: "
-			"record it again on this version from the commit it names, as docs/development.md describes"
-		)
+	return json.loads(GOLDEN.read_text(encoding="utf-8"))
+
+
+def require_golden_versions():
+	"""Skips the comparison on versions of Frappe and ERPNext other than those the fixture was recorded on, with
+	that reason: a preview of another version may differ for reasons of that version, and comparing it would prove
+	nothing. Where the comparison has to run, as in the CI job golden on the recorded versions,
+	BANKBOTE_GOLDEN_REQUIRED=1 makes the difference fail instead, so it cannot pass by being skipped there. A
+	recording writes the versions of the site and is never skipped."""
+	if recording_golden():
+		return
+	recorded = _golden_fixture()["versions"]
+	if recorded == site_versions():
+		return
+	reason = (
+		f"{GOLDEN.name} was recorded on {recorded}, this site runs {site_versions()}: the comparison runs on "
+		"the recorded versions, or record it again on this version from the commit it names, as "
+		"docs/development.md describes"
+	)
+	if golden_required():
+		raise AssertionError(reason)
+	raise unittest.SkipTest(reason)
+
+
+def golden(section: str) -> dict:
+	"""The recorded values of a section, only on the versions of Frappe and ERPNext they were recorded on."""
+	require_golden_versions()
+	fixture = _golden_fixture()
 	if section not in fixture:
 		raise AssertionError(f"{GOLDEN.name} has no section {section!r}: record it")
 	return fixture[section]
