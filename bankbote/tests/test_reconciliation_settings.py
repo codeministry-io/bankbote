@@ -203,6 +203,7 @@ class ReconciliationDiscountAccountsTest(IntegrationTestCase):
 	def setUpClass(cls):
 		super().setUpClass()
 		cls.accounts = helpers.make_discount_accounts()
+		cls.pairs = helpers.make_vat_transfer_accounts()
 		helpers.make_user(helpers.READER, ["Accounts User"])
 
 	def tearDown(self):
@@ -245,6 +246,10 @@ class ReconciliationDiscountAccountsTest(IntegrationTestCase):
 				"use_item_account": 1,
 			},
 			cash_accounting=1,
+			# Cash accounting needs its VAT transfer accounts since it transfers the output tax of each payment.
+			vat_transfer_accounts=[
+				{"not_due_account": self.pairs.not_due_19, "due_account": self.pairs.due_19}
+			],
 		).insert()
 		self.assertEqual(
 			[
