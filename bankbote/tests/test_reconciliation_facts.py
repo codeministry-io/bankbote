@@ -283,13 +283,19 @@ class VatTransferPairTest(TestCase):
 		with self.assertRaises(ValueError):
 			self.pair(due="1766 - USt nicht fällig 19 % - BBN")
 
-	def test_settings_without_pairs_or_without_cash_accounting_transfer_nothing(self):
+	def test_cash_accounting_is_the_one_switch_and_holds_without_pairs_as_after_migrate(self):
 		pair = self.pair()
-		self.assertFalse(Settings().vat_transfer)
 		self.assertEqual(Settings().vat_transfer_pairs, ())
-		self.assertFalse(Settings(cash_accounting=True).vat_transfer)
-		self.assertFalse(Settings(vat_transfer_pairs=(pair,)).vat_transfer)
-		self.assertTrue(Settings(cash_accounting=True, vat_transfer_pairs=(pair,)).vat_transfer)
+		marked = Settings(cash_accounting=True)
+		self.assertTrue(marked.cash_accounting)
+		self.assertEqual(marked.vat_transfer_pairs, ())
+		self.assertEqual(
+			Settings(cash_accounting=True, vat_transfer_pairs=(pair,)).vat_transfer_pairs, (pair,)
+		)
+		# No second switch derived from the pairs: a company marked without pairs is not one without the transfer.
+		for settings in (Settings(), marked):
+			with self.subTest(settings=settings):
+				self.assertFalse(hasattr(settings, "vat_transfer"))
 
 	def test_an_account_is_in_one_pair_only_in_either_column(self):
 		first = self.pair()
