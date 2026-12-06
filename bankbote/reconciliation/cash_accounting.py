@@ -65,6 +65,7 @@ ROUNDING_ADJUSTMENT = "vat_transfer_rounding_adjustment"
 WRITE_OFF = "vat_transfer_write_off"
 POS = "vat_transfer_pos"
 EARLIER_SETTLEMENT = "vat_transfer_earlier_settlement"
+UNMERGED = "vat_transfer_unmerged"
 
 _MANUAL = "Book the payment with a manual voucher that carries the transfer of its tax."
 TEMPLATES = {
@@ -115,6 +116,10 @@ TEMPLATES = {
 	POS: "Invoice {invoice} is a point-of-sale invoice; no tax is transferred on such an invoice. " + _MANUAL,
 	EARLIER_SETTLEMENT: "Invoice {invoice} is settled in part by {voucher}, which is no payment entry; no tax is "
 	"transferred on such an invoice. " + _MANUAL,
+	UNMERGED: "ERPNext books the counter line of each row of the transfer of tax on the bank account, and with Merge "
+	"similar Account Heads off in the Accounts Settings these stay lines of their own, which the bank reconciliation "
+	"adds to the payment, so the payment would never be cleared. Tick Merge similar Account Heads in the Accounts "
+	"Settings.",
 }
 # The rows of a payment carry this description, translated and filled in by the module that posts them; the name of
 # the invoice stands as a word of its own, which is how a row is told to belong to it (named_invoices).
@@ -325,6 +330,31 @@ def carries(transfers: Sequence[VatTransfer], rows: Sequence[TransferRow]) -> bo
 			return False
 		found.append((row.account, row.add_deduct, row.amount, next(iter(names))))
 	return sorted(found) == expected
+
+
+def bank_line_refusal(transfers: Sequence[VatTransfer], merged_heads: bool) -> Refusal | None:
+	"""Why a payment with transfers is refused although its transfers are settled: ERPNext books the counter line of
+	every row of a transfer on the bank account, and its bank reconciliation expects one General Ledger line of a
+	Payment Entry on the bank account and adds up every line there on its own (docs/app.md). Only with similar
+	account heads merged are the counter lines one line with the payment's; otherwise the payment counts as more
+	than it moves, is never cleared and stays open for another bank transaction."""
+	if transfers and not merged_heads:
+		return Refusal("", UNMERGED, ())
+	return None
+
+
+def counted_over(lines: Iterable[tuple[str, Decimal, Decimal]]) -> str | None:
+	"""The first account, in the order of the lines (account, debit, credit) of a voucher on bank accounts, on which
+	ERPNext's bank reconciliation counts the voucher as more than it moves: it adds up |credit - debit| of each line
+	on its own, so lines on one account that go both ways count what cancels out; None when every account counts
+	exactly what it moves."""
+	counted: dict[str, Decimal] = {}
+	moved: dict[str, Decimal] = {}
+	for account, debit, credit in lines:
+		amount = money.to_decimal(debit) - money.to_decimal(credit)
+		counted[account] = counted.get(account, money.ZERO) + abs(amount)
+		moved[account] = moved.get(account, money.ZERO) + amount
+	return next((account for account in counted if counted[account] != abs(moved[account])), None)
 
 
 @dataclass

@@ -358,7 +358,7 @@ Every view model is a dict that `json.dumps` accepts. Dates are ISO texts (`"202
 | `period` (not for an assignment, which posts nothing) | `period_open` | `accounts_frozen`, `books_closed`, `accounting_period_closed` |
 | `row` | `row_free` | `row_duplicate`, `row_held`, `row_reserved` (in this order of precedence), `row_reconciled` |
 | `currency` | `currency_matches` | `foreign_currency` |
-| `vat_transfer` (only for an assignment, for a company taxed on payments received, when the voucher settles a sales invoice with tax to transfer) | `vat_transfer_carried` | `vat_transfer_missing`, `vat_transfer_no_pairs` |
+| `vat_transfer` (only for an assignment, for a company taxed on payments received, when the voucher settles a sales invoice with tax to transfer) | `vat_transfer_carried` | `vat_transfer_missing`, `vat_transfer_no_pairs`, `vat_transfer_unmerged` |
 
 **transit**: `account` (the transit account of the settings, `""` without one), `balances` (list of balance, by currency), `open_legs` (list of leg, see [The legs on the transit account](#the-legs-on-the-transit-account)), `notes` (`no_transit_account`, `too_many_legs`).
 
@@ -394,6 +394,7 @@ Every view model is a dict that `json.dumps` accepts. Dates are ISO texts (`"202
 | `vat_transfer_carried` | `{voucher} carries the transfer of the output tax of the sales invoices it settles.` |
 | `vat_transfer_missing` | `{voucher} settles invoice {invoice} but does not carry the transfer of its output tax from not yet due to due, which a company taxed on payments received books with each payment. Book the payment with the workbench, or correct the voucher, before you assign it.` |
 | `vat_transfer_no_pairs` | `{voucher} settles invoice {invoice}, whose output tax a company taxed on payments received transfers from not yet due to due with each payment, but the Reconciliation Settings have no VAT transfer accounts. Enter the VAT transfer accounts in the Reconciliation Settings, or let Propose VAT transfer accounts propose them, before you assign it.` |
+| `vat_transfer_unmerged` | `{voucher} carries the transfer of the output tax, but ERPNext booked the counter lines of its rows on {account} as lines of their own, which the bank reconciliation adds to the payment, so the voucher would stay open for more than it moves. Tick Merge similar Account Heads in the Accounts Settings, then cancel the voucher and book it again before you assign it.` |
 
 `views.shown(preview, checks)` adds the checks and the digest; `views.digest` computes the digest, `views.failed` returns the checks that did not pass. `views.duplicate_names` finds possible duplicates from (name, bank account, transaction id) as a query returns them.
 

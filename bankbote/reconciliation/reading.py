@@ -1945,7 +1945,7 @@ def _vat_transfers(
 ) -> tuple[cash_accounting.VatTransfer, ...]:
 	"""The transfers of output tax a payment to sales invoices carries for a company taxed on payments received,
 	also one without VAT transfer accounts, whose payment with tax to transfer is refused; nothing is read
-	otherwise."""
+	otherwise. A payment with transfers is refused while ERPNext does not merge similar account heads."""
 	if not settings.cash_accounting or paid.doctype != SALES_INVOICE:
 		return ()
 	details = vat_transfer_details(
@@ -1954,7 +1954,41 @@ def _vat_transfers(
 	found = cash_accounting.vat_transfers(paid, details, settings)
 	if isinstance(found, cash_accounting.Refusal):
 		raise refuse_sentence(found.code, found.template, dict(found.params))
+	refusal = cash_accounting.bank_line_refusal(found, bool(found) and merged_account_heads())
+	if refusal:
+		raise refuse_sentence(refusal.code, refusal.template, dict(refusal.params))
 	return found
+
+
+def merged_account_heads() -> bool:
+	"""Whether ERPNext merges similar account heads when it books a Payment Entry, read as it reads it
+	(payment_entry.py:1542)."""
+	return bool(frappe.get_single_value("Accounts Settings", "merge_similar_account_heads"))
+
+
+def _counted_over(doctype: str, name: str) -> str | None:
+	"""The bank account on which ERPNext's bank reconciliation counts the voucher as more than it moves, None when
+	there is none."""
+	lines = frappe.get_all(
+		"GL Entry",
+		filters={"voucher_type": doctype, "voucher_no": name, "is_cancelled": 0},
+		fields=["account", "debit_in_account_currency", "credit_in_account_currency"],
+		order_by="creation asc, name asc",
+	)
+	if not lines:
+		return None
+	banks = set(
+		frappe.get_all(
+			"Account",
+			filters={"name": ["in", list({line.account for line in lines})], "account_type": "Bank"},
+			pluck="name",
+		)
+	)
+	return cash_accounting.counted_over(
+		(line.account, line.debit_in_account_currency, line.credit_in_account_currency)
+		for line in lines
+		if line.account in banks
+	)
 
 
 def _settled_sales_invoices(doctype: str, name: str) -> tuple[dict[str, Decimal], Decimal]:
@@ -1992,7 +2026,9 @@ def vat_transfer_check(company: str, settings: Settings, doctype: str, name: str
 	voucher passes when it carries what the workbench would have booked: the rule of the transfer applied to the
 	invoices with this voucher as their payment, the other vouchers as earlier ones. A Journal Entry never carries
 	it (the contract knows the rows in the taxes of a Payment Entry only); without VAT transfer accounts the check
-	fails with vat_transfer_no_pairs."""
+	fails with vat_transfer_no_pairs, and a Payment Entry whose counter lines of the rows stand on the bank account
+	apart from its own line, booked without similar account heads merged, fails with vat_transfer_unmerged: the bank
+	reconciliation would count it as more than it moves and leave it open for another bank transaction."""
 	if not settings.cash_accounting or doctype not in (PAYMENT_ENTRY, JOURNAL_ENTRY):
 		return None
 	settled, unallocated = _settled_sales_invoices(doctype, name)
@@ -2058,6 +2094,11 @@ def vat_transfer_check(company: str, settings: Settings, doctype: str, name: str
 	found = cash_accounting.vat_transfers(paid, others, settings)
 	if isinstance(found, cash_accounting.Refusal) or not cash_accounting.carries(found, own_rows):
 		return missing
+	account = _counted_over(doctype, name) if own_rows else None
+	if account:
+		return views.check(
+			views.VAT_TRANSFER_CHECK, views.VAT_TRANSFER_UNMERGED, voucher=name, account=account
+		)
 	return views.check(views.VAT_TRANSFER_CHECK, views.VAT_TRANSFER_CARRIED, voucher=name)
 
 

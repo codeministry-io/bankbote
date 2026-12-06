@@ -40,7 +40,7 @@ def _vat_transfer_refusal(answer: object) -> dict | None:
 	if check is None or check["passed"]:
 		return None
 	sentence = check["sentence"]
-	if sentence["code"] == views.VAT_TRANSFER_NO_PAIRS:
+	if sentence["code"] in (views.VAT_TRANSFER_NO_PAIRS, views.VAT_TRANSFER_UNMERGED):
 		return contract.refusal(sentence["code"], _(sentence["template"]).format(**sentence["params"]))
 	return contract.refusal(
 		CONFIRMED_WITHOUT_TRANSFER, _(CONFIRMED_WITHOUT_TRANSFER_MESSAGE).format(**sentence["params"])

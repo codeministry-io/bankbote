@@ -16,6 +16,7 @@ from decimal import Decimal
 
 import frappe
 from erpnext.accounts.doctype.bank_reconciliation_tool.bank_reconciliation_tool import reconcile_vouchers
+from erpnext.accounts.doctype.bank_transaction.bank_transaction import get_related_bank_gl_entries
 from frappe import _
 from frappe.desk.doctype.tag.tag import DocTags
 from frappe.desk.form import assign_to
@@ -517,6 +518,22 @@ def read_back(
 	)
 	if linked != allocated or money.to_decimal(after.unallocated_amount) != unallocated_before - allocated:
 		raise Mismatch("bank transaction")
+	if plan.kind != "assign_voucher":
+		_check_cleared(plan, doctype, name, allocated)
+
+
+def _check_cleared(plan: Plan, doctype: str, name: str, allocated: Decimal) -> None:
+	"""ERPNext's bank reconciliation counts the voucher the workbench booked as exactly what the row holds of it, so
+	the voucher is cleared on the bank date and left open for no other bank transaction: it adds up each General
+	Ledger line on the bank account on its own and clears a voucher only when the row holds all it counts
+	(bank_transaction.py:202-224, :481-515)."""
+	key = (doctype, name)
+	counted = get_related_bank_gl_entries([key]).get(key, {}).get(plan.account.gl_account)
+	if counted is None or money.to_decimal(counted) != allocated:
+		raise Mismatch("clearance")
+	cleared = frappe.db.get_value(doctype, name, "clearance_date")
+	if not cleared or getdate(cleared) != plan.row.date:
+		raise Mismatch("clearance")
 
 
 # ---------------------------------------------------------------------------------------------------------------

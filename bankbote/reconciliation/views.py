@@ -136,11 +136,17 @@ VAT_TRANSFER_CHECK = "vat_transfer"
 VAT_TRANSFER_CARRIED = "vat_transfer_carried"
 VAT_TRANSFER_MISSING = "vat_transfer_missing"
 VAT_TRANSFER_NO_PAIRS = "vat_transfer_no_pairs"
+VAT_TRANSFER_UNMERGED = "vat_transfer_unmerged"
 CHECKS = {
 	PERIOD: (PERIOD_OPEN, ACCOUNTS_FROZEN, BOOKS_CLOSED, ACCOUNTING_PERIOD_CLOSED),
 	ROW: (ROW_FREE, ROW_RECONCILED, ROW_RESERVED, ROW_HELD, ROW_DUPLICATE),
 	CURRENCY: (CURRENCY_MATCHES, FOREIGN_CURRENCY),
-	VAT_TRANSFER_CHECK: (VAT_TRANSFER_CARRIED, VAT_TRANSFER_MISSING, VAT_TRANSFER_NO_PAIRS),
+	VAT_TRANSFER_CHECK: (
+		VAT_TRANSFER_CARRIED,
+		VAT_TRANSFER_MISSING,
+		VAT_TRANSFER_NO_PAIRS,
+		VAT_TRANSFER_UNMERGED,
+	),
 }
 DISCOUNT_SETTLES = "discount_settles"
 DISCOUNT_TAX_MONTH = "discount_tax_month"
@@ -217,6 +223,12 @@ TEMPLATES = {
 		"not yet due to due with each payment, but the Reconciliation Settings have no VAT transfer accounts. Enter "
 		"the VAT transfer accounts in the Reconciliation Settings, or let Propose VAT transfer accounts propose them, "
 		"before you assign it."
+	),
+	VAT_TRANSFER_UNMERGED: (
+		"{voucher} carries the transfer of the output tax, but ERPNext booked the counter lines of its rows on "
+		"{account} as lines of their own, which the bank reconciliation adds to the payment, so the voucher would "
+		"stay open for more than it moves. Tick Merge similar Account Heads in the Accounts Settings, then cancel the "
+		"voucher and book it again before you assign it."
 	),
 	VAT_TRANSFER: (
 		"{amount} of the tax of invoice {invoice} at {rate} % is due with this payment and is transferred from "
