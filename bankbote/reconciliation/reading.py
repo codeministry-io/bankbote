@@ -1712,6 +1712,7 @@ class Plan:
 	voucher: PostedVoucher | None = None
 	counter_account: str = ""
 	user_remark: str = ""
+	vat_transfers: tuple[cash_accounting.VatTransfer, ...] = ()
 
 
 def _choice(choice: object) -> dict:
@@ -1749,14 +1750,16 @@ def plan(values: dict, kind: str, choice: object, proposals: Proposals = NO_PROP
 		result.voucher = voucher
 		preview = views.assignment_preview(row, voucher, allocable)
 	elif kind == "pay_invoices":
-		settlement = _settlement(row, company, company_currency, settings, choice)
+		settlement, vat_transfers = _settlement(row, company, company_currency, settings, choice)
 		result.allocation = settlement.allocation
+		result.vat_transfers = vat_transfers
 		preview = views.payment_preview(
 			row,
 			settlement.allocation,
 			account,
 			discounts=settlement.discounts,
 			refusals=settlement.refusals,
+			vat_transfers=vat_transfers,
 		)
 	else:
 		counter_row = ""
@@ -1874,10 +1877,11 @@ def period_check(company: str, doctype: str, posting_date: date) -> dict:
 
 def _settlement(
 	row: BankRow, company: str, company_currency: str, settings: Settings, choice: dict
-) -> discount.Settlement:
-	"""The payment of the chosen invoices, with the early payment discounts they allow on the bank date. The
-	details are read for every chosen invoice with a discount term, also to say why one gets none.
-	``late_discounts`` names the chosen invoices whose discount the person accepts after its period."""
+) -> tuple[discount.Settlement, tuple[cash_accounting.VatTransfer, ...]]:
+	"""The payment of the chosen invoices, with the early payment discounts they allow on the bank date and, for a
+	company taxed on payments received, the transfers of the output tax it contains. The details are read for
+	every chosen invoice with a discount term, also to say why one gets none. ``late_discounts`` names the chosen
+	invoices whose discount the person accepts after its period."""
 	chosen = choice.get("invoices")
 	if not isinstance(chosen, list) or not all(isinstance(item, dict) for item in chosen):
 		raise refuse("invalid_choice", INVALID_CHOICE)
@@ -1904,9 +1908,27 @@ def _settlement(
 		company, company_currency, [found[key] for key in wanted], lambda invoice, terms: True
 	)
 	try:
-		return discount.settle(row, chosen, settings, frozenset(late))
+		settlement = discount.settle(row, chosen, settings, frozenset(late))
 	except allocation.Refused as refused:
 		raise refuse_sentence(refused.code, allocation.TEMPLATES[refused.code], refused.params) from None
+	return settlement, _vat_transfers(company, settings, settlement.allocation)
+
+
+def _vat_transfers(
+	company: str, settings: Settings, paid: allocation.Allocation
+) -> tuple[cash_accounting.VatTransfer, ...]:
+	"""The transfers of output tax a payment to sales invoices carries for a company taxed on payments received,
+	also one without VAT transfer accounts, whose payment with tax to transfer is refused; nothing is read
+	otherwise."""
+	if not settings.cash_accounting or paid.doctype != SALES_INVOICE:
+		return ()
+	details = vat_transfer_details(
+		company, [share.invoice.name for share in paid.shares], settings.vat_transfer_pairs
+	)
+	found = cash_accounting.vat_transfers(paid, details, settings)
+	if isinstance(found, cash_accounting.Refusal):
+		raise refuse_sentence(found.code, found.template, dict(found.params))
+	return found
 
 
 def _assignable(
