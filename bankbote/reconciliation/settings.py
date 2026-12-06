@@ -143,6 +143,11 @@ VAT_TRANSFER_SAME_ACCOUNT = (
 	"yet due and another one for the output tax due."
 )
 VAT_TRANSFER_ACCOUNT_TWICE = "Rows {0} and {1} of the VAT transfer accounts both name the account {2}. An account belongs to one pair only."
+VAT_TRANSFER_PAIRS_REQUIRED = (
+	"A company taxed on payments received (cash accounting) transfers the tax of each payment to a sales invoice "
+	"from output tax not yet due to output tax due, and needs the VAT transfer accounts for it. Enter at least one "
+	"pair in the VAT transfer accounts, or let Propose VAT transfer accounts propose them."
+)
 MESSAGES = (
 	ACCOUNT_OF_ANOTHER_COMPANY,
 	ACCOUNT_IS_A_GROUP,
@@ -175,6 +180,7 @@ MESSAGES = (
 	VAT_TRANSFER_RATES_DIFFER,
 	VAT_TRANSFER_SAME_ACCOUNT,
 	VAT_TRANSFER_ACCOUNT_TWICE,
+	VAT_TRANSFER_PAIRS_REQUIRED,
 )
 
 # A tax row books on a balance sheet account; ERPNext's German charts give some of them no account type Tax.
@@ -408,9 +414,18 @@ def _vat_transfer_pair(row: VatTransferRow, company: str) -> facts.VatTransferPa
 	return facts.VatTransferPair(row.not_due_account.name, row.due_account.name, rate)
 
 
-def vat_transfer_accounts(rows: Sequence[VatTransferRow], company: str) -> tuple[facts.VatTransferPair, ...]:
+def vat_transfer_accounts(
+	rows: Sequence[VatTransferRow], company: str, cash_accounting: bool
+) -> tuple[facts.VatTransferPair, ...]:
 	"""The rows of the table as the reconciliation uses them, each checked; an account is in one row at most, in
-	either column, so that every tax row of an invoice and every row of a payment belongs to one pair."""
+	either column, so that every tax row of an invoice and every row of a payment belongs to one pair. Cash
+	accounting is their switch and needs at least one pair, since a payment booked without its transfer would leave
+	due tax on the account not yet due. Without the switch the table is hidden: it is not checked, so that no
+	hidden field blocks saving, and its rows stay for when the switch is ticked again, but give no pairs."""
+	if not cash_accounting:
+		return ()
+	if not rows:
+		raise Refused(VAT_TRANSFER_PAIRS_REQUIRED)
 	checked = []
 	seen: dict[str, int] = {}
 	for row in rows:
