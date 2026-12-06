@@ -220,6 +220,58 @@ def make_discount_accounts() -> DiscountAccounts:
 	return accounts
 
 
+@dataclass(frozen=True)
+class VatTransferAccounts:
+	not_due_19: str
+	due_19: str
+	not_due_7: str
+	due_7: str
+	without_rate: str
+	disabled: str
+	group: str
+	income: str
+	receivable: str
+	not_due_19_south: str
+
+
+def _with_rate(account: str, rate: float) -> str:
+	frappe.db.set_value("Account", account, "tax_rate", rate)
+	return account
+
+
+def make_vat_transfer_accounts() -> VatTransferAccounts:
+	"""Accounts of the company North with the numbers of SKR03 for the table of VAT transfer accounts: output tax
+	not yet due and due at 19 % and 7 % with their tax rates (the due one at 19 % is the output tax of the discount
+	accounts), and an account for each rule of the table: one without a rate, a disabled one, a group, an income
+	and a receivable account, and one of the company South."""
+	make_discount_accounts()
+	accounts = VatTransferAccounts(
+		not_due_19=_with_rate(
+			make_account(NORTH, "Umsatzsteuer nicht fällig 19 %", "Liability", "Tax", number="1766"), 19
+		),
+		due_19=_with_rate(make_account(NORTH, "Umsatzsteuer 19 %", "Liability", "Tax", number="1776"), 19),
+		not_due_7=_with_rate(
+			make_account(NORTH, "Umsatzsteuer nicht fällig 7 %", "Liability", "Tax", number="1761"), 7
+		),
+		# Without the number 1771: the proposal of discount accounts would then miss a discount account for it.
+		due_7=_with_rate(make_account(NORTH, "Umsatzsteuer fällig 7 %", "Liability", "Tax"), 7),
+		without_rate=make_account(NORTH, "Umsatzsteuer ohne Satz", "Liability", "Tax", number="1770"),
+		disabled=_with_rate(
+			make_account(NORTH, "Alte Umsatzsteuer nicht fällig", "Liability", "Tax", disabled=1), 19
+		),
+		group=_root(NORTH, "Liability"),
+		income=make_account(NORTH, "Zinserträge", "Income"),
+		receivable=_with_rate(
+			make_account(NORTH, "Forderungen mit Satz", "Asset", account_type="Receivable"), 19
+		),
+		not_due_19_south=_with_rate(
+			make_account(SOUTH, "Umsatzsteuer nicht fällig 19 %", "Liability", "Tax", number="1766"), 19
+		),
+	)
+	frappe.db.commit()  # nosemgrep: frappe-manual-commit -- the requests of the tests run in their own connection
+	return accounts
+
+
 def make_settings(company: str, enabled: int = 1) -> str:
 	"""Reconciliation Settings of a company, committed, with the window it has by default."""
 	if frappe.db.exists("Reconciliation Settings", company):
