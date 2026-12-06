@@ -660,3 +660,79 @@ def propose(
 				MissingAccount(default.side, default.discount, default.name, key.name, parent, disabled)
 			)
 	return Proposal(chart, tuple(rows), tuple(missing))
+
+
+# The pairs of accounts between which a company taxed on payments received (section 20 UStG) transfers its output
+# tax as payments come in (section 13 (1) no. 1 (b) UStG): the account of the tax not yet due and the account of
+# the tax due, at 19 % and 7 %, as the charts of accounts SKR 03 and SKR 04 number and name them. The charts name no
+# due account for the other accounts of tax not yet due (1760, 1762, 1764 and 3810, 3812, 3814), so none is proposed.
+VAT_TRANSFER_DEFAULTS = {
+	"SKR03": (
+		("1766", "1776", "Umsatzsteuer nicht fällig 19 %", "Umsatzsteuer 19 %"),
+		("1761", "1771", "Umsatzsteuer nicht fällig 7 %", "Umsatzsteuer 7 %"),
+	),
+	"SKR04": (
+		("3816", "3806", "Umsatzsteuer nicht fällig 19 %", "Umsatzsteuer 19 %"),
+		("3811", "3801", "Umsatzsteuer nicht fällig 7 %", "Umsatzsteuer 7 %"),
+	),
+}
+
+
+@dataclass(frozen=True)
+class VatTransferProposedRow:
+	not_due_account: str
+	due_account: str
+
+
+@dataclass(frozen=True)
+class VatTransferMissing:
+	"""An account of a pair the chart lacks: its ``number`` and ``name`` and the group it belongs in, "" when none
+	was found. ``disabled`` names an account with that number that exists but is disabled."""
+
+	number: str
+	name: str
+	parent: str
+	disabled: str = ""
+
+
+@dataclass(frozen=True)
+class VatTransferProposal:
+	"""What "Propose VAT transfer accounts" would add: the chart it recognised (None when it recognised none), the
+	pairs whose accounts both exist, and the accounts missing for the others."""
+
+	chart: str | None
+	rows: tuple[VatTransferProposedRow, ...]
+	missing: tuple[VatTransferMissing, ...]
+
+
+def propose_vat_transfer_accounts(
+	chart_of_accounts: str, accounts: Sequence[ChartAccount], existing: Iterable[str]
+) -> VatTransferProposal:
+	"""The pairs of the company's chart that the table does not have yet, recognised as the discount accounts are
+	(chart_of). A pair one of whose accounts the table already names is left out, so that no row is replaced and no
+	account goes into a second pair. A pair is proposed only when both its accounts exist; otherwise the missing
+	ones are listed with their number, name and group, next to the other tax accounts of the pairs, and nothing is
+	created."""
+	chart = chart_of(chart_of_accounts, accounts)
+	if chart is None:
+		return VatTransferProposal(None, (), ())
+	leaves = {_number(a): a for a in accounts if _number(a) and not a.is_group}
+	usable = {number: a for number, a in leaves.items() if not a.disabled}
+	defaults = VAT_TRANSFER_DEFAULTS[chart]
+	numbers = [number for row in defaults for number in row[:2]]
+	near = next((usable[number].parent for number in numbers if number in usable), "")
+	taken = set(existing)
+	rows, missing = [], []
+	for not_due, due, *names in defaults:
+		found = [usable.get(number) for number in (not_due, due)]
+		if any(account is not None and account.name in taken for account in found):
+			continue
+		if all(found):
+			rows.append(VatTransferProposedRow(found[0].name, found[1].name))
+			continue
+		for number, name, account, other in zip((not_due, due), names, found, reversed(found), strict=True):
+			if account is None:
+				parent = other.parent if other is not None else near
+				disabled = leaves[number].name if number in leaves else ""
+				missing.append(VatTransferMissing(number, name, parent, disabled))
+	return VatTransferProposal(chart, tuple(rows), tuple(missing))
