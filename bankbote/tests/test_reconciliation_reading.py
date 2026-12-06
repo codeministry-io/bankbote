@@ -86,6 +86,8 @@ class ReadingCase(IntegrationTestCase):
 
 
 class ListTest(ReadingCase):
+	LIST_QUERIES = 20
+
 	def test_the_groups_with_their_counts_and_the_rows_of_the_first_group_with_rows(self):
 		invoice = s.sales_invoice(1190.0)
 		found = s.bank_row(self.site.giro, 1190.0, description=f"Invoice {invoice}", days_ago=5)
@@ -227,7 +229,7 @@ class ListTest(ReadingCase):
 			)
 			s.sales_invoice(100.0 + index)
 		self.assertEqual(queries(), few)
-		self.assertLessEqual(few, 20)
+		self.assertLessEqual(few, self.LIST_QUERIES)
 
 
 class IconTest(ReadingCase):
@@ -1528,3 +1530,61 @@ class GoldenVersionsTest(IntegrationTestCase):
 		):
 			GoldenQueriesTest.setUpClass()
 		built.assert_called_once_with()
+
+
+# The tests of the functions the inventory of spec 001 keeps unchanged, again for a company with cash accounting and
+# its VAT transfer accounts (ISC-33).
+
+
+class ListWithCashAccountingTest(s.WithCashAccounting, ListTest):
+	# The VAT transfer accounts are read with the settings: one query more, never one per row (spec 001, Decisions
+	# 2026-12-06).
+	LIST_QUERIES = ListTest.LIST_QUERIES + 1
+
+
+class IconWithCashAccountingTest(s.WithCashAccounting, IconTest):
+	pass
+
+
+class PartyNameWithCashAccountingTest(s.WithCashAccounting, PartyNameTest):
+	pass
+
+
+class StateWithCashAccountingTest(s.WithCashAccounting, StateTest):
+	pass
+
+
+class FactsWithCashAccountingTest(s.WithCashAccounting, FactsTest):
+	pass
+
+
+class CandidatesWithCashAccountingTest(s.WithCashAccounting, CandidatesTest):
+	pass
+
+
+class PermissionWithCashAccountingTest(s.WithCashAccounting, PermissionTest):
+	pass
+
+
+class PreviewWithCashAccountingTest(s.WithCashAccounting, PreviewTest):
+	pass
+
+
+class TransitWithCashAccountingTest(s.WithCashAccounting, TransitTest):
+	pass
+
+
+class WeakCandidatesWithCashAccountingTest(s.WithCashAccounting, WeakCandidatesInASiteTest):
+	pass
+
+
+class AttachmentsWithCashAccountingTest(s.WithCashAccounting, AttachmentsInASiteTest):
+	pass
+
+
+class NamesWithCashAccountingTest(s.WithCashAccounting, NamesInASiteTest):
+	pass
+
+
+class WalkThroughWithCashAccountingTest(s.WithCashAccounting, WalkThroughTest):
+	pass

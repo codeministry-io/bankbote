@@ -2327,3 +2327,43 @@ class CashAccountingMonthTest(CashAccountingCase):
 				with self.subTest(account=due, since=str(s.day(since))):
 					self.assertEqual(self.credits(due, since, until), credited)
 					self.assertEqual(self.transferred(due, since, until), credited)
+
+
+# The tests of the functions the inventory of spec 001 keeps unchanged, again for a company with cash accounting and
+# its VAT transfer accounts (ISC-33).
+
+
+class KindsWithCashAccountingTest(s.WithCashAccounting, KindsTest):
+	pass
+
+
+class RefusalWithCashAccountingTest(s.WithCashAccounting, RefusalTest):
+	pass
+
+
+class PermissionWithCashAccountingTest(s.WithCashAccounting, PermissionTest):
+	pass
+
+
+class ManyWithCashAccountingTest(s.WithCashAccounting, ManyTest):
+	pass
+
+
+class UndoWithCashAccountingTest(s.WithCashAccounting, UndoTest):
+	pass
+
+
+class VouchersOfTheRowWithCashAccountingTest(s.WithCashAccounting, VouchersOfTheRowTest):
+	pass
+
+
+class DraftHoldDuplicateWithCashAccountingTest(s.WithCashAccounting, DraftHoldDuplicateTest):
+	pass
+
+
+class DuplicateOptionsWithCashAccountingTest(s.WithCashAccounting, DuplicateOptionsTest):
+	pass
+
+
+class AfterAWriteWithCashAccountingTest(s.WithCashAccounting, AfterAWriteTest):
+	pass

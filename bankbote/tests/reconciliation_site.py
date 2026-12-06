@@ -429,6 +429,35 @@ def set_cash_accounting(pairs: list[tuple[str, str]], company: str = COMPANY):
 	settings.save(ignore_permissions=True)
 
 
+class WithCashAccounting:
+	"""Mixed in before a test class of a function the workbench keeps unchanged for a company taxed on payments
+	received, it runs every test of the class again for the company with cash accounting and its VAT transfer
+	accounts (spec 001, ISC-33)."""
+
+	@classmethod
+	def setUpClass(cls):
+		super().setUpClass()
+		cls.vat_transfer_accounts = make_vat_transfer_accounts()
+
+	def setUp(self):
+		super().setUp()
+		set_cash_accounting(self.vat_transfer_accounts.pairs())
+
+	def tearDown(self):
+		super().tearDown()
+		# A test that changes the schema (a Property Setter on a column, say) commits implicitly in MariaDB, and
+		# with it the cash accounting of setUp: the classes after it must find the company as before.
+		if frappe.db.get_value(SETTINGS, COMPANY, "cash_accounting"):
+			unset_cash_accounting()
+
+
+def unset_cash_accounting(company: str = COMPANY):
+	"""Cash accounting off and no pair, committed: the settings of the test company as the site set them up."""
+	frappe.db.delete(VAT_TRANSFER_ACCOUNT, {"parenttype": SETTINGS, "parent": company})
+	frappe.db.set_value(SETTINGS, company, "cash_accounting", 0)
+	frappe.db.commit()  # nosemgrep: frappe-manual-commit -- undoes what an implicit commit of a test left
+
+
 def set_cash_accounting_without_pairs(company: str = COMPANY):
 	"""Sets cash accounting without any pair and without the checks of saving, as the settings of a company that
 	ticked it before the update stand after bench migrate; rolled back with the test."""
