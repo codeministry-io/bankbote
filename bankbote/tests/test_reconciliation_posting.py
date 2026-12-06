@@ -1458,3 +1458,32 @@ class CashAccountingDimensionTest(CashAccountingCase):
 				)
 			],
 		)
+
+
+class CashAccountingPartPaymentsTest(CashAccountingCase):
+	def test_three_payments_transfer_the_tax_of_the_invoice_to_the_cent(self):
+		invoice = self.sale(1000.0)
+		vouchers = []
+		for amount, not_due, due, open_amount in (
+			(357.0, 133.0, 57.0, 833.0),
+			(476.0, 57.0, 133.0, 357.0),
+			(357.0, 0.0, 190.0, 0.0),
+		):
+			vouchers.append(self.pay(amount, invoice, days_ago=5 - len(vouchers))["name"])
+			with self.subTest(payment=len(vouchers)):
+				self.assertEqual(self.balance(self.accounts.not_due_19, invoice, *vouchers), not_due)
+				self.assertEqual(self.balance(self.accounts.due_19, invoice, *vouchers), due)
+				self.assertEqual(
+					frappe.db.get_value("Sales Invoice", invoice, "outstanding_amount"), open_amount
+				)
+		self.assertEqual(
+			[
+				frappe.db.get_value(
+					"Advance Taxes and Charges",
+					{"parent": voucher, "add_deduct_tax": "Add"},
+					"tax_amount",
+				)
+				for voucher in vouchers
+			],
+			[57.0, 76.0, 57.0],
+		)
