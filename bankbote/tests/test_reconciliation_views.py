@@ -1670,3 +1670,48 @@ class IconTest(TestCase):
 		)
 		keys_of("detail", value, self)
 		self.assertTrue(all(item["icon"]["kind"] for item in value["candidates"]))
+
+
+class PreviewAsOnUpstreamTest(TestCase):
+	"""A payment preview without a VAT transfer shows what it showed on upstream 7b57d63: every value of the
+	preview goes into its digest (views.digest), so the digests recorded there pin every case, and the keys keep
+	their order."""
+
+	RECORDED: ClassVar[dict[str, str]] = {
+		"sale_paid": "826f895542d2bcefe94c7c7cd93c784fd727c4e3d36f4e90d0ef565377bf511d",
+		"sale_partial": "155b87b96c3ce515d0cb316e4627148da44aa9a0651704b0d330da89b8c96b56",
+		"two_sales": "2d0b684a99337a89f894a6dd2c6033706f23a1e19959a4b69711dbe71cc4d91c",
+		"purchases_with_credit_left": "51033e0093de2bd11720eeaae833475185f9da122848035d3e8d6668956ed208",
+		"sale_discount": "f985dae052fc7f34f49c7e58a7d71b7b8ae6aff07e2720568bb87ef6477b13c8",
+		"sale_discount_cash_accounting": "c41276741b34a8ce2b90b98cc32f2086a888c292ff8a78b0c921d7215ae50b9c",
+	}
+
+	def cases(self):
+		sale = data.sales_invoice()
+		row = data.row(deposit=1190.0, unallocated=1190.0)
+		yield "sale_paid", views.payment_preview(row, allocation.allocate(row, [sale]), data.GIRO)
+		part = data.row(deposit=595.0, unallocated=595.0)
+		yield "sale_partial", views.payment_preview(part, allocation.allocate(part, [sale]), data.GIRO)
+		both = data.row(deposit=1785.0, unallocated=1785.0)
+		two = [sale, data.sales_invoice(name="ACC-SINV-2027-00012", outstanding=595.0)]
+		yield "two_sales", views.payment_preview(both, allocation.allocate(both, two), data.GIRO)
+		out = data.row(deposit=0, withdrawal=1000.0, unallocated=1000.0)
+		bought = [
+			data.purchase_invoice(),
+			data.purchase_invoice(name="ACC-PINV-2027-00012", outstanding=357.0),
+		]
+		yield (
+			"purchases_with_credit_left",
+			views.payment_preview(out, allocation.allocate(out, bought), data.GIRO),
+		)
+		yield "sale_discount", discounted_preview(d.deposit(1166.20), [d.sale_19()])
+		cash = dataclasses.replace(d.SKR03, cash_accounting=True)
+		yield "sale_discount_cash_accounting", discounted_preview(d.deposit(1166.20), [d.sale_19()], cash)
+
+	def test_each_preview_has_the_digest_recorded_on_upstream(self):
+		shown = dict(self.cases())
+		self.assertEqual(set(shown), set(self.RECORDED))
+		for case, value in shown.items():
+			with self.subTest(case=case):
+				self.assertEqual(tuple(value), views.KEYS["preview"])
+				self.assertEqual(views.digest(value), self.RECORDED[case])
