@@ -6,6 +6,7 @@ import typing
 from unittest import mock
 
 import frappe
+from erpnext.accounts.doctype.payment_entry.payment_entry import get_payment_entry
 from frappe.desk.form import assign_to
 from frappe.permissions import update_permission_property
 from frappe.utils import getdate
@@ -1886,3 +1887,162 @@ class CashAccountingRefusalTest(CashAccountingCase):
 
 	def test_a_part_payment_whose_tax_is_not_a_whole_number_of_cents(self):
 		self.refused_everywhere("vat_transfer_share_not_exact", 100.0, self.sale(1000.0))
+
+
+class CashAccountingFurtherRefusalTest(CashAccountingCase):
+	"""The further cases out of the first version: what ERPNext lets happen to an invoice and its payments beside the
+	workbench is refused before a payment, never booked a second time or without its transfer."""
+
+	row = CashAccountingRefusalTest.row
+	refused_everywhere = CashAccountingRefusalTest.refused_everywhere
+
+	def manual_payment(self, invoice: str, amount: float, description: str, submit: bool = True) -> str:
+		"""A Payment Entry booked by hand that pays ``amount`` of the invoice and carries the two rows of a transfer of
+		its share of tax, described as ``description``."""
+		entry = get_payment_entry(
+			"Sales Invoice", invoice, party_amount=amount, bank_account=self.site.giro_ledger
+		)
+		entry.update(
+			{"reference_no": f"BKB-HAND-{invoice}", "reference_date": s.day(6), "posting_date": s.day(6)}
+		)
+		share = round(amount * 19 / 119, 2)
+		for account, add_deduct in ((self.accounts.not_due_19, "Deduct"), (self.accounts.due_19, "Add")):
+			entry.append(
+				"taxes",
+				{
+					"charge_type": "Actual",
+					"account_head": account,
+					"add_deduct_tax": add_deduct,
+					"tax_amount": share,
+					"description": description,
+					"cost_center": self.site.cost_center,
+					"included_in_paid_amount": 0,
+				},
+			)
+		entry.insert(ignore_permissions=True)
+		if submit:
+			entry.submit()
+		return entry.name
+
+	def unreconcile(self, voucher: str, invoice: str):
+		unreconcile = frappe.get_doc(
+			{
+				"doctype": "Unreconcile Payment",
+				"company": COMPANY,
+				"voucher_type": "Payment Entry",
+				"voucher_no": voucher,
+			}
+		)
+		unreconcile.add_references()
+		unreconcile.allocations = [row for row in unreconcile.allocations if row.reference_name == invoice]
+		unreconcile.save().submit()
+
+	def advance_account(self) -> str:
+		parent = frappe.db.get_value(
+			"Account",
+			{"company": COMPANY, "root_type": "Liability", "is_group": 1},
+			"name",
+			order_by="lft desc",
+		)
+		name = (
+			frappe.get_doc(
+				{
+					"doctype": "Account",
+					"account_name": "Bankbote Erhaltene Anzahlungen",
+					"company": COMPANY,
+					"parent_account": parent,
+					"account_type": "Receivable",
+				}
+			)
+			.insert(ignore_permissions=True)
+			.name
+		)
+		frappe.db.set_value(
+			"Company",
+			COMPANY,
+			{"book_advance_payments_in_separate_party_account": 1, "default_advance_received_account": name},
+		)
+		return name
+
+	def test_a_payment_after_unreconcile_payment_of_a_payment_with_its_transfer(self):
+		for separate in (False, True):
+			with self.subTest(separate_advance_account=separate):
+				if separate:
+					self.advance_account()
+				invoice = self.sale(1000.0)
+				voucher = self.pay(595.0, invoice)["name"]
+				self.unreconcile(voucher, invoice)
+				self.assertEqual(frappe.db.get_value("Sales Invoice", invoice, "outstanding_amount"), 1190.0)
+				self.refused_everywhere("vat_transfer_orphan_row", 1190.0, invoice)
+				self.refused_everywhere("vat_transfer_orphan_row", 595.0, invoice)
+
+	def test_a_row_of_transfer_that_names_another_invoice(self):
+		invoice, other = self.sale(1000.0), self.sale(1000.0)
+		self.manual_payment(invoice, 595.0, f"VAT transfer {other} 19 %")
+		self.refused_everywhere("vat_transfer_unclear", 595.0, invoice)
+
+	def test_an_open_draft_with_a_row_of_transfer_that_names_the_invoice(self):
+		invoice = self.sale(1000.0)
+		self.manual_payment(invoice, 595.0, f"VAT transfer {invoice} 19 %", submit=False)
+		self.refused_everywhere("vat_transfer_open_draft", 1190.0, invoice)
+
+	def test_a_submitted_row_of_transfer_that_names_the_invoice_without_settling_it(self):
+		invoice, other = self.sale(1000.0), self.sale(1000.0)
+		self.manual_payment(other, 595.0, f"VAT transfer {invoice} 19 %")
+		self.refused_everywhere("vat_transfer_orphan_row", 1190.0, invoice)
+
+	def test_an_opening_invoice(self):
+		temporary = frappe.db.get_value("Account", {"company": COMPANY, "account_type": "Temporary"})
+		invoice = s.sales_invoice(
+			1000.0,
+			is_opening="Yes",
+			items=[{"item_code": s.ITEM_NOT_DUE_19, "qty": 1, "rate": 1000.0, "income_account": temporary}],
+			**s.taxes_of(self.accounts.template_19),
+		)
+		self.refused_everywhere("vat_transfer_opening", 1190.0, invoice)
+
+	def test_an_invoice_with_a_rounding_adjustment_or_a_write_off(self):
+		frappe.db.set_value("Currency", "EUR", "smallest_currency_fraction_value", 1)
+		frappe.clear_cache(doctype="Currency")
+		try:
+			rounded = self.sale(1000.4, disable_rounded_total=0)
+		finally:
+			frappe.db.set_value("Currency", "EUR", "smallest_currency_fraction_value", 0.01)
+			frappe.clear_cache(doctype="Currency")
+		self.assertNotEqual(frappe.db.get_value("Sales Invoice", rounded, "rounding_adjustment"), 0)
+		self.refused_everywhere(
+			"vat_transfer_rounding_adjustment",
+			frappe.db.get_value("Sales Invoice", rounded, "outstanding_amount"),
+			rounded,
+		)
+		written_off = self.sale(
+			1000.0,
+			write_off_amount=10.0,
+			write_off_account=self.site.fee,
+			write_off_cost_center=self.site.cost_center,
+		)
+		self.refused_everywhere("vat_transfer_write_off", 1180.0, written_off)
+
+	def test_an_invoice_settled_by_a_journal_entry(self):
+		invoice = self.sale(1000.0)
+		entry = frappe.get_doc(
+			{
+				"doctype": "Journal Entry",
+				"company": COMPANY,
+				"posting_date": s.day(6),
+				"accounts": [
+					{"account": self.site.giro_ledger, "debit_in_account_currency": 100.0},
+					{
+						"account": self.site.receivable,
+						"party_type": "Customer",
+						"party": s.CUSTOMER,
+						"credit_in_account_currency": 100.0,
+						"reference_type": "Sales Invoice",
+						"reference_name": invoice,
+					},
+				],
+			}
+		)
+		entry.insert(ignore_permissions=True)
+		entry.submit()
+		self.refused_everywhere("vat_transfer_earlier_settlement", 1090.0, invoice)
