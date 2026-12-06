@@ -135,11 +135,12 @@ FOREIGN_CURRENCY = "foreign_currency"
 VAT_TRANSFER_CHECK = "vat_transfer"
 VAT_TRANSFER_CARRIED = "vat_transfer_carried"
 VAT_TRANSFER_MISSING = "vat_transfer_missing"
+VAT_TRANSFER_NO_PAIRS = "vat_transfer_no_pairs"
 CHECKS = {
 	PERIOD: (PERIOD_OPEN, ACCOUNTS_FROZEN, BOOKS_CLOSED, ACCOUNTING_PERIOD_CLOSED),
 	ROW: (ROW_FREE, ROW_RECONCILED, ROW_RESERVED, ROW_HELD, ROW_DUPLICATE),
 	CURRENCY: (CURRENCY_MATCHES, FOREIGN_CURRENCY),
-	VAT_TRANSFER_CHECK: (VAT_TRANSFER_CARRIED, VAT_TRANSFER_MISSING),
+	VAT_TRANSFER_CHECK: (VAT_TRANSFER_CARRIED, VAT_TRANSFER_MISSING, VAT_TRANSFER_NO_PAIRS),
 }
 DISCOUNT_SETTLES = "discount_settles"
 DISCOUNT_TAX_MONTH = "discount_tax_month"
@@ -210,6 +211,12 @@ TEMPLATES = {
 		"{voucher} settles invoice {invoice} but does not carry the transfer of its output tax from not yet due to "
 		"due, which a company taxed on payments received books with each payment. Book the payment with the "
 		"workbench, or correct the voucher, before you assign it."
+	),
+	VAT_TRANSFER_NO_PAIRS: (
+		"{voucher} settles invoice {invoice}, whose output tax a company taxed on payments received transfers from "
+		"not yet due to due with each payment, but the Reconciliation Settings have no VAT transfer accounts. Enter "
+		"the VAT transfer accounts in the Reconciliation Settings, or let Propose VAT transfer accounts propose them, "
+		"before you assign it."
 	),
 	VAT_TRANSFER: (
 		"{amount} of the tax of invoice {invoice} at {rate} % is due with this payment and is transferred from "
