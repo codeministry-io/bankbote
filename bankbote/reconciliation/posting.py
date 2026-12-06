@@ -21,7 +21,15 @@ from frappe.desk.doctype.tag.tag import DocTags
 from frappe.desk.form import assign_to
 from frappe.utils import getdate, strip_html
 
-from bankbote.reconciliation import capture_reading, discount, money, providers, reading, views
+from bankbote.reconciliation import (
+	capture_reading,
+	cash_accounting,
+	discount,
+	money,
+	providers,
+	reading,
+	views,
+)
 from bankbote.reconciliation import provider_contract as contract
 from bankbote.reconciliation.allocation import Allocation, by_terms
 from bankbote.reconciliation.facts import BANK_TRANSACTION, JOURNAL_ENTRY, OUT, PAYMENT_ENTRY
@@ -241,6 +249,29 @@ def term_parts(allocation: Allocation, schedule: dict) -> list[tuple[str, str, s
 	return parts
 
 
+def vat_transfer_rows(plan: Plan) -> list[dict]:
+	"""The rows of the taxes of the payment that transfer the output tax it contains from not yet due to due, per
+	invoice and pair (cash_accounting.py): one that deducts the share from the account not yet due and one that adds
+	it to the due account. Actual amounts outside the amount paid, so that both cancel out in the payment and
+	ERPNext books each one against the bank account; the description names the invoice as a word of its own."""
+	if not plan.vat_transfers:
+		return []
+	cost_center = frappe.get_cached_value("Company", plan.company, "cost_center")
+	return [
+		{
+			"charge_type": "Actual",
+			"account_head": account,
+			"add_deduct_tax": add_deduct,
+			"tax_amount": _float(amount),
+			"description": _(cash_accounting.DESCRIPTION).format(**transfer.description_params()),
+			"cost_center": cost_center,
+			"included_in_paid_amount": 0,
+		}
+		for transfer in plan.vat_transfers
+		for account, add_deduct, amount in transfer.rows()
+	]
+
+
 def payment_entry(plan: Plan, schedule: dict | None = None):
 	"""A Payment Entry of the allocation on the bank date with the row as its reference: bank against the
 	party's account, each invoice its share by the terms of its payment schedule, the rest unallocated."""
@@ -281,6 +312,8 @@ def payment_entry(plan: Plan, schedule: dict | None = None):
 		)
 	for deduction in deductions(allocation, row.direction, plan.company):
 		entry.append("deductions", deduction)
+	for tax in vat_transfer_rows(plan):
+		entry.append("taxes", tax)
 	return entry
 
 
