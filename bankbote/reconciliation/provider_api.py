@@ -20,6 +20,16 @@ CONFIRMED_WITHOUT_TRANSFER_MESSAGE = (
 )
 
 
+# The outcomes of the check whose own sentence says what is wrong with a voucher that carries rows of the transfer,
+# or that the settings lack; every other failed check is a payment without its transfer.
+PASSED_ON = (
+	views.VAT_TRANSFER_NO_PAIRS,
+	views.VAT_TRANSFER_UNMERGED,
+	views.VAT_TRANSFER_DATE_DIFFERS,
+	views.VAT_TRANSFER_NO_BANK_DATE,
+)
+
+
 class _WithoutTransfer(Exception):
 	def __init__(self, answer: dict) -> None:
 		super().__init__(answer["reason"])
@@ -36,11 +46,17 @@ def _vat_transfer_refusal(answer: object) -> dict | None:
 	doctype, name = voucher["doctype"], voucher.get("name")
 	company = frappe.db.get_value(doctype, name, "company") if isinstance(name, str) else None
 	settings = reading.cash_accounting_settings(company) if company else None
-	check = reading.vat_transfer_check(company, settings, doctype, name) if settings else None
+	check = (
+		reading.vat_transfer_check(
+			company, settings, doctype, name, reading.reconciled_bank_date(doctype, name)
+		)
+		if settings
+		else None
+	)
 	if check is None or check["passed"]:
 		return None
 	sentence = check["sentence"]
-	if sentence["code"] in (views.VAT_TRANSFER_NO_PAIRS, views.VAT_TRANSFER_UNMERGED):
+	if sentence["code"] in PASSED_ON:
 		return contract.refusal(sentence["code"], _(sentence["template"]).format(**sentence["params"]))
 	return contract.refusal(
 		CONFIRMED_WITHOUT_TRANSFER, _(CONFIRMED_WITHOUT_TRANSFER_MESSAGE).format(**sentence["params"])
@@ -76,7 +92,9 @@ def confirm(decision: str | None = None, preview_digest: str | None = None) -> d
 	"voucher": {doctype, name}} or a refusal. For a company taxed on payments received a voucher that settles a sales
 	invoice with tax not yet due stands only with the transfer of its share of tax: otherwise the voucher and what
 	the provider recorded with it are rolled back and the answer is vat_transfer_confirmed_without_transfer, or
-	vat_transfer_no_pairs without VAT transfer accounts, naming the voucher."""
+	vat_transfer_no_pairs without VAT transfer accounts, naming the voucher. So is a voucher with the transfer that is
+	not dated on the bank date of the bank transaction the provider reconciled it with, the date on which the
+	workbench books the transfer (vat_transfer_date_differs), or that is reconciled with none (vat_transfer_no_bank_date)."""
 	check_access("write")
 	try:
 		with posting.savepoint(VAT_TRANSFER_SAVEPOINT):

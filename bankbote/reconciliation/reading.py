@@ -1811,7 +1811,9 @@ def plan(values: dict, kind: str, choice: object, proposals: Proposals = NO_PROP
 	found = states(company, [values], proposals)
 	shown = checks(with_state(row, found), found, company, company_currency, preview)
 	if result.voucher is not None:
-		vat_transfer = vat_transfer_check(company, settings, result.voucher.doctype, result.voucher.name)
+		vat_transfer = vat_transfer_check(
+			company, settings, result.voucher.doctype, result.voucher.name, row.date
+		)
 		shown += [vat_transfer] if vat_transfer else []
 	result.preview = views.shown(preview, shown)
 	return result
@@ -1991,9 +1993,10 @@ def _counted_over(doctype: str, name: str) -> str | None:
 	)
 
 
-def _settled_sales_invoices(doctype: str, name: str) -> tuple[dict[str, Decimal], Decimal]:
-	"""The sales invoices a submitted voucher settles, with what it settles of each, in the order of its rows, and
-	what a Payment Entry leaves unallocated with the party."""
+def _settled_sales_invoices(doctype: str, name: str) -> tuple[dict[str, Decimal], Decimal, date | None]:
+	"""The sales invoices a submitted voucher settles, with what it settles of each, in the order of its rows, what a
+	Payment Entry leaves unallocated with the party, and its posting date (None for a Journal Entry, which never
+	carries a transfer)."""
 	settled: dict[str, Decimal] = {}
 	if doctype == PAYMENT_ENTRY:
 		rows = frappe.get_all(
@@ -2006,8 +2009,10 @@ def _settled_sales_invoices(doctype: str, name: str) -> tuple[dict[str, Decimal]
 			settled[row.reference_name] = settled.get(row.reference_name, money.ZERO) + money.to_decimal(
 				row.allocated_amount or 0
 			)
-		unallocated = money.to_decimal(frappe.db.get_value(PAYMENT_ENTRY, name, "unallocated_amount") or 0)
-		return settled, unallocated
+		unallocated, posting_date = frappe.db.get_value(
+			PAYMENT_ENTRY, name, ["unallocated_amount", "posting_date"]
+		)
+		return settled, money.to_decimal(unallocated or 0), getdate(posting_date)
 	for row in frappe.get_all(
 		"Journal Entry Account",
 		filters={"parenttype": JOURNAL_ENTRY, "parent": name, "reference_type": SALES_INVOICE},
@@ -2017,21 +2022,43 @@ def _settled_sales_invoices(doctype: str, name: str) -> tuple[dict[str, Decimal]
 		settled[row.reference_name] = settled.get(row.reference_name, money.ZERO) + money.to_decimal(
 			(row.credit or 0) - (row.debit or 0)
 		)
-	return settled, money.ZERO
+	return settled, money.ZERO, None
 
 
-def vat_transfer_check(company: str, settings: Settings, doctype: str, name: str) -> dict | None:
+def reconciled_bank_date(doctype: str, name: str) -> date | None:
+	"""The bank date of the submitted bank transactions a voucher is reconciled with, None when there is none or
+	they have different dates."""
+	rows = frappe.get_all(
+		"Bank Transaction Payments",
+		filters={"parenttype": BANK_TRANSACTION, "payment_document": doctype, "payment_entry": name},
+		pluck="parent",
+	)
+	dates = (
+		set(frappe.get_all(BANK_TRANSACTION, filters={"name": ["in", rows], "docstatus": 1}, pluck="date"))
+		if rows
+		else set()
+	)
+	return getdate(dates.pop()) if len(dates) == 1 else None
+
+
+def vat_transfer_check(
+	company: str, settings: Settings, doctype: str, name: str, bank_date: date | None
+) -> dict | None:
 	"""The check `vat_transfer` of a voucher booked beside the workbench that is to be assigned, for a company taxed
 	on payments received and only when the voucher settles a sales invoice with tax to transfer; None otherwise. The
 	voucher passes when it carries what the workbench would have booked: the rule of the transfer applied to the
-	invoices with this voucher as their payment, the other vouchers as earlier ones. A Journal Entry never carries
-	it (the contract knows the rows in the taxes of a Payment Entry only); without VAT transfer accounts the check
-	fails with vat_transfer_no_pairs, and a Payment Entry whose counter lines of the rows stand on the bank account
-	apart from its own line, booked without similar account heads merged, fails with vat_transfer_unmerged: the bank
-	reconciliation would count it as more than it moves and leave it open for another bank transaction."""
+	invoices with this voucher as their payment, the other vouchers as earlier ones, on ``bank_date``, the date of the
+	bank transaction, on which the workbench books the transfer. A Journal Entry never carries it (the contract knows
+	the rows in the taxes of a Payment Entry only); without VAT transfer accounts the check fails with
+	vat_transfer_no_pairs. A Payment Entry with the right rows dated on another day fails with
+	vat_transfer_date_differs, since the tax is due in the advance return period in which the payment is received
+	(section 13 (1) no. 1 (b) UStG), and without a bank date with vat_transfer_no_bank_date. One whose counter lines
+	of the rows stand on the bank account apart from its own line, booked without similar account heads merged, fails
+	with vat_transfer_unmerged: the bank reconciliation would count it as more than it moves and leave it open for
+	another bank transaction."""
 	if not settings.cash_accounting or doctype not in (PAYMENT_ENTRY, JOURNAL_ENTRY):
 		return None
-	settled, unallocated = _settled_sales_invoices(doctype, name)
+	settled, unallocated, posting_date = _settled_sales_invoices(doctype, name)
 	if not settled:
 		return None
 	details = vat_transfer_details(company, list(settled), settings.vat_transfer_pairs)
@@ -2094,6 +2121,16 @@ def vat_transfer_check(company: str, settings: Settings, doctype: str, name: str
 	found = cash_accounting.vat_transfers(paid, others, settings)
 	if isinstance(found, cash_accounting.Refusal) or not cash_accounting.carries(found, own_rows):
 		return missing
+	if bank_date is None:
+		return views.check(views.VAT_TRANSFER_CHECK, views.VAT_TRANSFER_NO_BANK_DATE, voucher=name)
+	if posting_date != bank_date:
+		return views.check(
+			views.VAT_TRANSFER_CHECK,
+			views.VAT_TRANSFER_DATE_DIFFERS,
+			voucher=name,
+			posting_date=posting_date.isoformat(),
+			bank_date=bank_date.isoformat(),
+		)
 	account = _counted_over(doctype, name) if own_rows else None
 	if account:
 		return views.check(

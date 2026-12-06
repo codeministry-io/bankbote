@@ -137,6 +137,8 @@ VAT_TRANSFER_CARRIED = "vat_transfer_carried"
 VAT_TRANSFER_MISSING = "vat_transfer_missing"
 VAT_TRANSFER_NO_PAIRS = "vat_transfer_no_pairs"
 VAT_TRANSFER_UNMERGED = "vat_transfer_unmerged"
+VAT_TRANSFER_DATE_DIFFERS = "vat_transfer_date_differs"
+VAT_TRANSFER_NO_BANK_DATE = "vat_transfer_no_bank_date"
 CHECKS = {
 	PERIOD: (PERIOD_OPEN, ACCOUNTS_FROZEN, BOOKS_CLOSED, ACCOUNTING_PERIOD_CLOSED),
 	ROW: (ROW_FREE, ROW_RECONCILED, ROW_RESERVED, ROW_HELD, ROW_DUPLICATE),
@@ -146,6 +148,8 @@ CHECKS = {
 		VAT_TRANSFER_MISSING,
 		VAT_TRANSFER_NO_PAIRS,
 		VAT_TRANSFER_UNMERGED,
+		VAT_TRANSFER_DATE_DIFFERS,
+		VAT_TRANSFER_NO_BANK_DATE,
 	),
 }
 DISCOUNT_SETTLES = "discount_settles"
@@ -229,6 +233,17 @@ TEMPLATES = {
 		"{account} as lines of their own, which the bank reconciliation adds to the payment, so the voucher would "
 		"stay open for more than it moves. Tick Merge similar Account Heads in the Accounts Settings, then cancel the "
 		"voucher and book it again before you assign it."
+	),
+	VAT_TRANSFER_DATE_DIFFERS: (
+		"{voucher} carries the transfer of the output tax, but is dated {posting_date} and the bank transaction "
+		"{bank_date}. The tax is due in the period in which the payment is received, and the workbench books the "
+		"transfer on the bank date (§ 13 (1) no. 1 (b) UStG). Cancel the voucher and book it again on the bank date, "
+		"or book the payment with the workbench, before you assign it."
+	),
+	VAT_TRANSFER_NO_BANK_DATE: (
+		"{voucher} carries the transfer of the output tax, but is not reconciled with a bank transaction, or with bank "
+		"transactions of different dates, so the day the payment was received, on which the transfer is booked, is "
+		"not known. Book the payment with the workbench."
 	),
 	VAT_TRANSFER: (
 		"{amount} of the tax of invoice {invoice} at {rate} % is due with this payment and is transferred from "
