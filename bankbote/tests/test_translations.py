@@ -14,6 +14,7 @@ from bankbote import about, bank_transaction_fields, rules
 from bankbote.reconciliation import (
 	allocation,
 	capture_names,
+	cash_accounting,
 	discount,
 	document_data,
 	provider_contract,
@@ -34,6 +35,7 @@ SOURCES_WITH_MESSAGES = (
 	APP / "reconciliation" / "reading.py",
 	APP / "reconciliation" / "posting.py",
 	APP / "reconciliation" / "capture_posting.py",
+	APP / "reconciliation" / "provider_api.py",
 )
 SCRIPTS = (APP / "public" / "js", RECONCILIATION)
 # A text the desk translates in a script: __("…") or __('…'), the way Frappe's own extraction finds it.
@@ -130,6 +132,8 @@ class TranslationsTest(TestCase):
 			| set(discount.TEXTS)
 			| set(views.TEXTS)
 			| set(capture_names.TEXTS)
+			| set(cash_accounting.TEMPLATES.values())
+			| {cash_accounting.DESCRIPTION}
 		)
 		self.assertEqual(sorted(texts - self.german.keys()), [])
 
