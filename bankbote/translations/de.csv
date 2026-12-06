@@ -898,3 +898,13 @@ Reconciliation VAT Transfer Account,Umbuchungskonto des Abgleichs
 "The tax rate stored on the account of output tax due, shown to check the row.","Der Steuersatz, der am Konto der fälligen Umsatzsteuer steht, angezeigt zur Prüfung der Zeile."
 "The tax rate stored on the account of output tax not yet due, shown to check the row.","Der Steuersatz, der am Konto der nicht fälligen Umsatzsteuer steht, angezeigt zur Prüfung der Zeile."
 VAT transfer accounts,Umbuchungskonten
+Accounts of the pairs the chart lacks,"Konten der Paare, die im Kontenplan fehlen"
+Add {0} pairs,{0} Paare hinzufügen
+An account without a tax rate cannot be saved in a pair. Set its rate in the field Tax Rate of the account before you save the settings.,"Ein Konto ohne Steuersatz lässt sich nicht in einem Paar speichern. Den Satz im Feld Steuersatz des Kontos setzen, bevor die Einstellungen gespeichert werden."
+"Create them with the number and the tax rate shown in their name, then propose again. Nothing is created without you.","Sie mit der angezeigten Nummer und dem Steuersatz aus ihrem Namen anlegen, dann erneut vorschlagen. Ohne Sie wird nichts angelegt."
+"No pair to add: the table already names the accounts the proposal knows, or accounts of the pairs are missing.","Kein Paar hinzuzufügen: Die Tabelle nennt die Konten des Vorschlags schon, oder Konten der Paare fehlen."
+None,Keiner
+Tax Rate,Steuersatz
+The group of the output tax; choose it in the form,Die Gruppe der Umsatzsteuer; im Formular wählen
+The pairs are added. Check them and save the settings.,Die Paare sind hinzugefügt. Prüfen und die Einstellungen speichern.
+These pairs would be added,Diese Paare würden hinzugefügt

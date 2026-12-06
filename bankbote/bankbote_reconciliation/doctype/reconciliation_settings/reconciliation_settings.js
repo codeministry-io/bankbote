@@ -1,6 +1,8 @@
 // The account fields offer only what the server accepts (bankbote/reconciliation/settings.py).
 const PROPOSE =
 	"bankbote.bankbote_reconciliation.doctype.reconciliation_settings.reconciliation_settings.propose_discount_accounts";
+const PROPOSE_PAIRS =
+	"bankbote.bankbote_reconciliation.doctype.reconciliation_settings.reconciliation_settings.propose_vat_transfer_accounts";
 const LOGO_STATUS =
 	"bankbote.bankbote_reconciliation.doctype.reconciliation_settings.reconciliation_settings.logo_status";
 const TAX_ACCOUNT = "Tax Account";
@@ -132,6 +134,10 @@ frappe.ui.form.on("Reconciliation Settings", {
 
 	propose_discount_accounts(frm) {
 		propose_discount_accounts(frm);
+	},
+
+	propose_vat_transfer_accounts(frm) {
+		propose_vat_transfer_accounts(frm);
 	},
 });
 
@@ -371,4 +377,154 @@ function table(headings, rows) {
 		.map((cells) => `<tr>${cells.map((cell) => `<td>${cell}</td>`).join("")}</tr>`)
 		.join("");
 	return `<table class="table table-bordered table-sm"><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table>`;
+}
+
+function propose_vat_transfer_accounts(frm) {
+	const company = frm.doc.company;
+	if (!company) {
+		frappe.msgprint(__("Choose the company first."));
+		return;
+	}
+	const existing = (frm.doc.vat_transfer_accounts || [])
+		.flatMap((row) => [row.not_due_account, row.due_account])
+		.filter(Boolean);
+	frappe.call({
+		method: PROPOSE_PAIRS,
+		args: { company, existing: JSON.stringify(existing) },
+		freeze: true,
+		callback: (r) =>
+			with_tax_rates(r.message, (rates) => show_vat_transfer_proposal(frm, company, r.message, rates)),
+	});
+}
+
+// The rate of each proposed account, so that the dialog shows an account whose rate is missing before it is added.
+function with_tax_rates(proposal, then) {
+	const names = proposal.rows.flatMap((row) => [row.not_due_account, row.due_account]);
+	if (!names.length) {
+		then({});
+		return;
+	}
+	frappe.db
+		.get_list("Account", {
+			filters: { name: ["in", names] },
+			fields: ["name", "tax_rate"],
+			limit: names.length,
+		})
+		.then((accounts) =>
+			then(Object.fromEntries(accounts.map((account) => [account.name, account.tax_rate])))
+		);
+}
+
+function show_vat_transfer_proposal(frm, company, proposal, rates) {
+	const dialog = new frappe.ui.Dialog({
+		title: __("Propose VAT transfer accounts"),
+		size: "extra-large",
+		fields: [{ fieldtype: "HTML", fieldname: "proposal" }],
+		primary_action_label: proposal.rows.length
+			? __("Add {0} pairs", [proposal.rows.length])
+			: __("Close"),
+		primary_action() {
+			for (const row of proposal.rows) {
+				frm.add_child("vat_transfer_accounts", row);
+			}
+			frm.refresh_field("vat_transfer_accounts");
+			if (proposal.rows.length) {
+				frm.dirty();
+				frappe.show_alert({
+					message: __("The pairs are added. Check them and save the settings."),
+					indicator: "green",
+				});
+			}
+			dialog.hide();
+		},
+	});
+	dialog.fields_dict.proposal.$wrapper.html(vat_transfer_proposal_html(proposal, rates));
+	dialog.$wrapper.on("click", "[data-create-account]", (event) => {
+		const missing = proposal.missing[Number(event.currentTarget.dataset.createAccount)];
+		dialog.hide();
+		frappe.new_doc("Account", {
+			company,
+			account_number: missing.number,
+			account_name: missing.name,
+			parent_account: missing.parent || undefined,
+		});
+	});
+	dialog.$wrapper.on("click", "[data-open-account]", (event) => {
+		const missing = proposal.missing[Number(event.currentTarget.dataset.openAccount)];
+		dialog.hide();
+		frappe.set_route("Form", "Account", missing.disabled);
+	});
+	dialog.show();
+}
+
+function vat_transfer_proposal_html(proposal, rates) {
+	const esc = frappe.utils.escape_html;
+	if (!proposal.chart) {
+		return `<p>${esc(
+			__(
+				"The chart of accounts of this company is neither SKR03 nor SKR04, so there is nothing to propose. Fill in the table by hand."
+			)
+		)}</p>`;
+	}
+	const rate = (account) =>
+		rates[account]
+			? `${esc(String(rates[account]))} %`
+			: `<span class="text-danger">${esc(__("None"))}</span>`;
+	const parts = [`<p class="text-muted">${esc(__("Chart of accounts: {0}", [proposal.chart]))}</p>`];
+	if (proposal.rows.length) {
+		parts.push(`<h5>${esc(__("These pairs would be added"))}</h5>`);
+		parts.push(
+			table(
+				[__("Output tax not yet due"), __("Tax Rate"), __("Output tax due"), __("Tax Rate")],
+				proposal.rows.map((row) => [
+					esc(row.not_due_account),
+					rate(row.not_due_account),
+					esc(row.due_account),
+					rate(row.due_account),
+				])
+			)
+		);
+		if (proposal.rows.some((row) => !rates[row.not_due_account] || !rates[row.due_account])) {
+			parts.push(
+				`<p class="text-danger">${esc(
+					__(
+						"An account without a tax rate cannot be saved in a pair. Set its rate in the field Tax Rate of the account before you save the settings."
+					)
+				)}</p>`
+			);
+		}
+	} else {
+		parts.push(
+			`<p>${esc(
+				__(
+					"No pair to add: the table already names the accounts the proposal knows, or accounts of the pairs are missing."
+				)
+			)}</p>`
+		);
+	}
+	if (proposal.missing.length) {
+		parts.push(`<h5>${esc(__("Accounts of the pairs the chart lacks"))}</h5>`);
+		parts.push(
+			`<p>${esc(
+				__(
+					"Create them with the number and the tax rate shown in their name, then propose again. Nothing is created without you."
+				)
+			)}</p>`
+		);
+		parts.push(
+			table(
+				[__("Account number"), __("Account name"), __("Belongs in"), ""],
+				proposal.missing.map((missing, index) => [
+					esc(missing.number),
+					esc(missing.name),
+					esc(missing.parent || __("The group of the output tax; choose it in the form")),
+					missing.disabled
+						? `<span class="text-muted">${esc(__("Exists but is disabled"))}</span>
+							<button class="btn btn-xs btn-default" data-open-account="${index}">${esc(__("Open the account"))}</button>`
+						: `<button class="btn btn-xs btn-default" data-create-account="${index}">${esc(__("Create the account"))}</button>`,
+				])
+			)
+		);
+	}
+	return parts.join("");
 }
