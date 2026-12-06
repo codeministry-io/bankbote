@@ -67,7 +67,13 @@ POS = "vat_transfer_pos"
 EARLIER_SETTLEMENT = "vat_transfer_earlier_settlement"
 UNMERGED = "vat_transfer_unmerged"
 
-_MANUAL = "Book the payment with a manual voucher that carries the transfer of its tax."
+# A voucher booked by hand for a case refused here fails the check vat_transfer of an assignment as well, so the
+# payment is reconciled in ERPNext's own tool.
+_ELSEWHERE = (
+	"by hand in ERPNext and reconcile it there in the Bank Reconciliation Tool: the workbench neither books nor "
+	"assigns such a payment."
+)
+_MANUAL = "Book the payment with the transfer of its tax " + _ELSEWHERE
 TEMPLATES = {
 	NO_PAIRS: "The company is marked as taxed on payments received (cash accounting), but its Reconciliation "
 	"Settings have no VAT transfer accounts, so the tax this payment contains cannot be transferred from not yet "
@@ -79,8 +85,8 @@ TEMPLATES = {
 	ACCOUNT_WITHOUT_PAIR: "The tax of invoice {invoice} is booked on {account}, which is in no pair of the VAT "
 	"transfer accounts. Add its pair in the Reconciliation Settings, or " + _MANUAL[0].lower() + _MANUAL[1:],
 	DUE_ACCOUNT: "The tax of invoice {invoice} is booked on {account}, an account of output tax already due, so "
-	"there is no tax to transfer. If the invoice is from a time taxed on agreed amounts, book the payment with a "
-	"manual voucher.",
+	"there is no tax to transfer. If the invoice is from a time taxed on agreed amounts, book the payment "
+	+ _ELSEWHERE,
 	ROW_KIND: "The tax row on {account} of invoice {invoice} is not calculated on the net total. " + _MANUAL,
 	RATE_DIFFERS: "The tax on {account} of invoice {invoice} is not charged at {rate} %, the rate of its pair. "
 	"Correct the invoice or the pair, or " + _MANUAL[0].lower() + _MANUAL[1:],

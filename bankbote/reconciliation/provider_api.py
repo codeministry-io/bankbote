@@ -21,12 +21,14 @@ CONFIRMED_WITHOUT_TRANSFER_MESSAGE = (
 
 
 # The outcomes of the check whose own sentence says what is wrong with a voucher that carries rows of the transfer,
-# or that the settings lack; every other failed check is a payment without its transfer.
+# what the settings lack, or that the workbench books no such payment; every other failed check is a payment without
+# its transfer.
 PASSED_ON = (
 	views.VAT_TRANSFER_NO_PAIRS,
 	views.VAT_TRANSFER_UNMERGED,
 	views.VAT_TRANSFER_DATE_DIFFERS,
 	views.VAT_TRANSFER_NO_BANK_DATE,
+	views.VAT_TRANSFER_REFUSED,
 )
 
 
@@ -94,7 +96,8 @@ def confirm(decision: str | None = None, preview_digest: str | None = None) -> d
 	the provider recorded with it are rolled back and the answer is vat_transfer_confirmed_without_transfer, or
 	vat_transfer_no_pairs without VAT transfer accounts, naming the voucher. So is a voucher with the transfer that is
 	not dated on the bank date of the bank transaction the provider reconciled it with, the date on which the
-	workbench books the transfer (vat_transfer_date_differs), or that is reconciled with none (vat_transfer_no_bank_date)."""
+	workbench books the transfer (vat_transfer_date_differs), or that is reconciled with none (vat_transfer_no_bank_date),
+	and a voucher for a case whose transfer the workbench refuses (vat_transfer_refused)."""
 	check_access("write")
 	try:
 		with posting.savepoint(VAT_TRANSFER_SAVEPOINT):

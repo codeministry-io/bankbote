@@ -139,6 +139,7 @@ VAT_TRANSFER_NO_PAIRS = "vat_transfer_no_pairs"
 VAT_TRANSFER_UNMERGED = "vat_transfer_unmerged"
 VAT_TRANSFER_DATE_DIFFERS = "vat_transfer_date_differs"
 VAT_TRANSFER_NO_BANK_DATE = "vat_transfer_no_bank_date"
+VAT_TRANSFER_REFUSED = "vat_transfer_refused"
 CHECKS = {
 	PERIOD: (PERIOD_OPEN, ACCOUNTS_FROZEN, BOOKS_CLOSED, ACCOUNTING_PERIOD_CLOSED),
 	ROW: (ROW_FREE, ROW_RECONCILED, ROW_RESERVED, ROW_HELD, ROW_DUPLICATE),
@@ -150,6 +151,7 @@ CHECKS = {
 		VAT_TRANSFER_UNMERGED,
 		VAT_TRANSFER_DATE_DIFFERS,
 		VAT_TRANSFER_NO_BANK_DATE,
+		VAT_TRANSFER_REFUSED,
 	),
 }
 DISCOUNT_SETTLES = "discount_settles"
@@ -244,6 +246,11 @@ TEMPLATES = {
 		"{voucher} carries the transfer of the output tax, but is not reconciled with a bank transaction, or with bank "
 		"transactions of different dates, so the day the payment was received, on which the transfer is booked, is "
 		"not known. Book the payment with the workbench."
+	),
+	VAT_TRANSFER_REFUSED: (
+		"{voucher} settles invoice {invoice} in a case for which the workbench books no transfer of output tax, so it "
+		"takes no such voucher either. The preview of a payment of the invoice says why and what to do; a payment the "
+		"workbench does not book is reconciled in ERPNext's Bank Reconciliation Tool."
 	),
 	VAT_TRANSFER: (
 		"{amount} of the tax of invoice {invoice} at {rate} % is due with this payment and is transferred from "

@@ -2050,12 +2050,13 @@ def vat_transfer_check(
 	invoices with this voucher as their payment, the other vouchers as earlier ones, on ``bank_date``, the date of the
 	bank transaction, on which the workbench books the transfer. A Journal Entry never carries it (the contract knows
 	the rows in the taxes of a Payment Entry only); without VAT transfer accounts the check fails with
-	vat_transfer_no_pairs. A Payment Entry with the right rows dated on another day fails with
-	vat_transfer_date_differs, since the tax is due in the advance return period in which the payment is received
-	(section 13 (1) no. 1 (b) UStG), and without a bank date with vat_transfer_no_bank_date. One whose counter lines
-	of the rows stand on the bank account apart from its own line, booked without similar account heads merged, fails
-	with vat_transfer_unmerged: the bank reconciliation would count it as more than it moves and leave it open for
-	another bank transaction."""
+	vat_transfer_no_pairs, and for a case the rule refuses with vat_transfer_refused, since the workbench would book
+	no such payment, so the person is not sent back to it. A Payment Entry with the right rows dated on another day
+	fails with vat_transfer_date_differs, since the tax is due in the advance return period in which the payment is
+	received (section 13 (1) no. 1 (b) UStG), and without a bank date with vat_transfer_no_bank_date. One whose
+	counter lines of the rows stand on the bank account apart from its own line, booked without similar account heads
+	merged, fails with vat_transfer_unmerged: the bank reconciliation would count it as more than it moves and leave
+	it open for another bank transaction."""
 	if not settings.cash_accounting or doctype not in (PAYMENT_ENTRY, JOURNAL_ENTRY):
 		return None
 	settled, unallocated, posting_date = _settled_sales_invoices(doctype, name)
@@ -2089,7 +2090,7 @@ def vat_transfer_check(
 			views.VAT_TRANSFER_CHECK, views.VAT_TRANSFER_NO_PAIRS, voucher=name, invoice=invoice
 		)
 	missing = views.check(views.VAT_TRANSFER_CHECK, views.VAT_TRANSFER_MISSING, voucher=name, invoice=invoice)
-	if doctype != PAYMENT_ENTRY or set(settled) - set(others):
+	if set(settled) - set(others):
 		return missing
 	outstanding = {
 		row.name: money.to_decimal(row.outstanding_amount or 0)
@@ -2119,7 +2120,11 @@ def vat_transfer_check(
 		),
 	)
 	found = cash_accounting.vat_transfers(paid, others, settings)
-	if isinstance(found, cash_accounting.Refusal) or not cash_accounting.carries(found, own_rows):
+	if isinstance(found, cash_accounting.Refusal):
+		return views.check(
+			views.VAT_TRANSFER_CHECK, views.VAT_TRANSFER_REFUSED, voucher=name, invoice=invoice
+		)
+	if doctype != PAYMENT_ENTRY or not cash_accounting.carries(found, own_rows):
 		return missing
 	if bank_date is None:
 		return views.check(views.VAT_TRANSFER_CHECK, views.VAT_TRANSFER_NO_BANK_DATE, voucher=name)
