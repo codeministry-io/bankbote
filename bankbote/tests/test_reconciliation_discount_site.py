@@ -8,7 +8,7 @@ from unittest import mock
 import frappe
 from frappe.utils import add_days
 
-from bankbote.reconciliation import api, discount, views
+from bankbote.reconciliation import api, discount, reading, views
 from bankbote.tests import reconciliation_data as data
 from bankbote.tests import reconciliation_site as s
 from bankbote.tests.reconciliation_site import ABBR, COMPANY
@@ -785,3 +785,51 @@ class CandidatesTest(DiscountCase):
 		for index in range(2, 12):
 			paid_less_discount(index)
 		self.assertEqual(queries(), few)
+
+
+class CashAccountingDiscountTest(DiscountCase):
+	"""A company taxed on payments received books no early payment discount: the preview says why for each invoice
+	with a discount term, the list reads no discount details, and the amount less the discount is a part payment
+	with the transfer of the tax it contains (the tax treatment of the discount is a question for the tax advisor)."""
+
+	@classmethod
+	def setUpClass(cls):
+		super().setUpClass()
+		cls.vat_transfer_accounts = s.make_vat_transfer_accounts()
+
+	def setUp(self):
+		super().setUp()
+		s.set_cash_accounting_on(self.accounts.output_19, self.vat_transfer_accounts)
+
+	def test_the_amount_less_the_discount_is_a_part_payment_with_its_transfer(self):
+		invoice = self.sale()
+		row = s.bank_row(self.site.giro, 1166.20, iban=data.CUSTOMER_IBAN, description=f"RE {invoice}")
+		choice = self.pay(row, ("Sales Invoice", invoice))
+		preview, _version = self.shown(row, "pay_invoices", choice)
+		self.assertEqual(preview["discounts"], [])
+		self.assertIn(
+			(discount.CASH_ACCOUNTING, invoice),
+			[(note["code"], note["params"].get("invoice")) for note in preview["notes"]],
+		)
+		voucher = self.assert_posted(self.post(row, "pay_invoices", choice))["name"]
+		due = self.vat_transfer_accounts.due_for(self.accounts.output_19)
+		self.assertEqual(
+			[
+				(tax.account_head, tax.add_deduct_tax, tax.tax_amount)
+				for tax in frappe.get_doc("Payment Entry", voucher).taxes
+			],
+			[(self.accounts.output_19, "Deduct", 186.2), (due, "Add", 186.2)],
+		)
+		self.assertEqual(frappe.db.get_value("Sales Invoice", invoice, "outstanding_amount"), 23.8)
+		self.assertEqual(frappe.db.count("Journal Entry", {"cheque_no": row}), 0)
+
+	def test_the_list_reads_no_discount_details(self):
+		invoice = self.sale()
+		s.bank_row(self.site.giro, 1166.20, iban=data.CUSTOMER_IBAN, description=f"RE {invoice}")
+		with mock.patch.object(reading, "with_discount_details", wraps=reading.with_discount_details) as read:
+			self.rows()
+		read.assert_not_called()
+		frappe.db.set_value("Reconciliation Settings", COMPANY, "cash_accounting", 0)
+		with mock.patch.object(reading, "with_discount_details", wraps=reading.with_discount_details) as read:
+			self.rows()
+		read.assert_called_once()
