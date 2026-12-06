@@ -738,3 +738,100 @@ class VatTransferAccountsTest(TestCase):
 					(pair_row(1), second), settings.VAT_TRANSFER_ACCOUNT_TWICE, "1", "2", account
 				)
 		self.assertEqual(len(self.checked(pair_row(1), pair_row(2, **seven))), 2)
+
+
+class VatTransferProposalTest(TestCase):
+	"""The pairs of the charts SKR 03 and SKR 04 for output tax at 19 % and 7 %; nothing for the accounts of the
+	not yet due tax whose due account the charts do not name (1760, 1762, 1764 and 3810, 3812, 3814)."""
+
+	def test_skr03_without_the_accounts_of_tax_not_yet_due_gets_them_listed_as_missing(self):
+		proposal = settings.propose_vat_transfer_accounts("SKR03 mit Kontonummern", SKR03_ACCOUNTS, ())
+		self.assertEqual((proposal.chart, proposal.rows), ("SKR03", ()))
+		self.assertEqual(
+			proposal.missing,
+			(
+				settings.VatTransferMissing("1766", "Umsatzsteuer nicht fällig 19 %", "Umsatzsteuer - BBN"),
+				settings.VatTransferMissing("1761", "Umsatzsteuer nicht fällig 7 %", "Umsatzsteuer - BBN"),
+			),
+		)
+
+	def test_skr03_and_skr04_with_all_accounts_get_their_two_pairs(self):
+		for chart, numbers in (
+			("SKR03", (("1766", "1776"), ("1761", "1771"))),
+			("SKR04", (("3816", "3806"), ("3811", "3801"))),
+		):
+			with self.subTest(chart=chart):
+				accounts = tuple(
+					chart_account(number, "Umsatzsteuer - BBN") for pair in numbers for number in pair
+				)
+				proposal = settings.propose_vat_transfer_accounts("", accounts, ())
+				self.assertEqual(proposal.chart, chart)
+				self.assertEqual(
+					proposal.rows,
+					tuple(
+						settings.VatTransferProposedRow(f"{low} - Konto - BBN", f"{high} - Konto - BBN")
+						for low, high in numbers
+					),
+				)
+				self.assertEqual(proposal.missing, ())
+
+	def test_nothing_is_proposed_for_the_accounts_without_a_named_due_account(self):
+		accounts = tuple(
+			chart_account(number, "Umsatzsteuer - BBN")
+			for number in ("1760", "1762", "1764", "1776", "3810", "3812", "3814")
+		)
+		proposal = settings.propose_vat_transfer_accounts("SKR03", accounts, ())
+		self.assertEqual(proposal.rows, ())
+		self.assertEqual([m.number for m in proposal.missing], ["1766", "1761"])
+		for number in ("1760", "1762", "1764", "3810", "3812", "3814"):
+			self.assertNotIn(
+				number, {n for pair in settings.VAT_TRANSFER_DEFAULTS.values() for p in pair for n in p[:2]}
+			)
+
+	def test_a_row_the_table_has_is_never_replaced_and_no_account_goes_into_a_second_pair(self):
+		accounts = tuple(
+			chart_account(number, "Umsatzsteuer - BBN") for number in ("3816", "3806", "3811", "3801")
+		)
+		for existing in (("3816 - Konto - BBN",), ("3806 - Konto - BBN",)):
+			with self.subTest(existing=existing):
+				proposal = settings.propose_vat_transfer_accounts("SKR04", accounts, existing)
+				self.assertEqual(
+					proposal.rows,
+					(settings.VatTransferProposedRow("3811 - Konto - BBN", "3801 - Konto - BBN"),),
+				)
+
+	def test_a_disabled_account_is_named_to_be_enabled_and_a_missing_one_without_a_group_has_none(self):
+		accounts = (
+			chart_account("3816", "Umsatzsteuer - BBN", disabled=True),
+			chart_account("3806", "Umsatzsteuer - BBN"),
+		)
+		proposal = settings.propose_vat_transfer_accounts("SKR04", accounts, ())
+		self.assertEqual(proposal.rows, ())
+		self.assertEqual(
+			proposal.missing,
+			(
+				settings.VatTransferMissing(
+					"3816", "Umsatzsteuer nicht fällig 19 %", "Umsatzsteuer - BBN", "3816 - Konto - BBN"
+				),
+				settings.VatTransferMissing("3811", "Umsatzsteuer nicht fällig 7 %", "Umsatzsteuer - BBN"),
+				settings.VatTransferMissing("3801", "Umsatzsteuer 7 %", "Umsatzsteuer - BBN"),
+			),
+		)
+		bare = settings.propose_vat_transfer_accounts("SKR04", (), ())
+		self.assertEqual(
+			[(m.number, m.parent) for m in bare.missing],
+			[("3816", ""), ("3806", ""), ("3811", ""), ("3801", "")],
+		)
+
+	def test_a_group_account_is_not_proposed_and_an_unknown_chart_gets_nothing(self):
+		accounts = (
+			chart_account("1766", "Umsatzsteuer - BBN", is_group=True),
+			chart_account("1776", "Umsatzsteuer - BBN"),
+		)
+		proposal = settings.propose_vat_transfer_accounts("SKR03", accounts, ())
+		self.assertEqual(proposal.rows, ())
+		self.assertEqual(proposal.missing[0].number, "1766")
+		self.assertEqual(
+			settings.propose_vat_transfer_accounts("IKR", (chart_account("2800"),), ()),
+			settings.VatTransferProposal(None, (), ()),
+		)
