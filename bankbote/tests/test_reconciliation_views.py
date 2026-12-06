@@ -778,6 +778,42 @@ class ChecksTest(TestCase):
 		with self.assertRaises(ValueError):
 			views.check("row", "row_reserved")
 
+	def test_the_check_of_the_transfer_of_output_tax_names_the_voucher_and_the_invoice(self):
+		carried = views.check("vat_transfer", "vat_transfer_carried", voucher="ACC-PAY-2027-00001")
+		missing = views.check(
+			"vat_transfer", "vat_transfer_missing", voucher="ACC-JV-2027-00001", invoice="RE-2027-0003"
+		)
+		self.assertEqual(views.CHECKS["vat_transfer"], ("vat_transfer_carried", "vat_transfer_missing"))
+		self.assertEqual(
+			carried,
+			{
+				"code": "vat_transfer",
+				"passed": True,
+				"sentence": {
+					"code": "vat_transfer_carried",
+					"template": "{voucher} carries the transfer of the output tax of the sales invoices it settles.",
+					"params": {"voucher": "ACC-PAY-2027-00001"},
+				},
+			},
+		)
+		self.assertEqual(
+			missing,
+			{
+				"code": "vat_transfer",
+				"passed": False,
+				"sentence": {
+					"code": "vat_transfer_missing",
+					"template": "{voucher} settles invoice {invoice} but does not carry the transfer of its output "
+					"tax from not yet due to due, which a company taxed on payments received books with each "
+					"payment. Book the payment with the workbench, or correct the voucher, before you assign it.",
+					"params": {"voucher": "ACC-JV-2027-00001", "invoice": "RE-2027-0003"},
+				},
+			},
+		)
+		for code in views.CHECKS["vat_transfer"]:
+			with self.subTest(code=code):
+				self.assertIn(views.TEMPLATES[code], views.TEXTS)
+
 	def test_the_shown_preview_carries_checks_and_a_digest_of_the_voucher(self):
 		row = data.row(deposit=0, withdrawal=7.5, unallocated=7.5)
 		preview = views.bank_entry_preview(
