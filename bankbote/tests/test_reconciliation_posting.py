@@ -1246,3 +1246,145 @@ class CashAccountingWithoutPairsTest(CashAccountingCase):
 		self.assertEqual(frappe.db.get_value("Payment Entry", voucher, "docstatus"), 2)
 		self.assertEqual(frappe.db.get_value("Sales Invoice", invoice, "outstanding_amount"), 1190.0)
 		self.assertEqual(self.unallocated(row), 1190.0)
+
+
+class CashAccountingPreviewTest(CashAccountingCase):
+	"""The preview shows the transfer of output tax as lines of the voucher, its digest covers them, posting books
+	exactly them and reads them back, and any difference rolls everything back."""
+
+	def shown_payment(self, net: float = 1000.0) -> tuple[str, str, dict]:
+		invoice = self.sale(net)
+		row = s.bank_row(self.site.giro, net * 1.19, description=f"RE {invoice}", iban=data.CUSTOMER_IBAN)
+		return invoice, row, {"invoices": [{"doctype": "Sales Invoice", "name": invoice}]}
+
+	def lines(self, voucher: str) -> list[tuple[str, float, float]]:
+		return sorted(
+			(account, debit, credit)
+			for account, debit, credit, _party, _day in self.gl("Payment Entry", voucher)
+		)
+
+	def test_the_preview_shows_the_transfer_and_posting_books_exactly_it(self):
+		invoice, row, choice = self.shown_payment()
+		before = self.counts()
+		preview = self.preview(row, "pay_invoices", choice)
+		self.assertEqual(self.counts(), before)
+		self.assertEqual(
+			[(line["account"], line["debit"], line["credit"]) for line in preview["lines"]],
+			[
+				(self.site.giro_ledger, "1190.00", "0.00"),
+				(self.accounts.not_due_19, "190.00", "0.00"),
+				(self.site.giro_ledger, "190.00", "0.00"),
+				(self.site.receivable, "0.00", "1190.00"),
+				(self.accounts.due_19, "0.00", "190.00"),
+				(self.site.giro_ledger, "0.00", "190.00"),
+			],
+		)
+		self.assertEqual(
+			[(note["code"], note["params"]) for note in preview["notes"]][-2:],
+			[
+				(
+					"vat_transfer",
+					{
+						"amount": "190.00",
+						"rate": "19",
+						"invoice": invoice,
+						"not_due": self.accounts.not_due_19,
+						"due": self.accounts.due_19,
+					},
+				),
+				("vat_transfer_bank_pair", {"account": self.site.giro_ledger}),
+			],
+		)
+		voucher = self.assert_posted(self.post(row, "pay_invoices", choice))["name"]
+		shown: dict[str, list[float]] = {}
+		for line in preview["lines"]:
+			shown.setdefault(line["account"], [0.0, 0.0])
+			shown[line["account"]][0] += float(line["debit"])
+			shown[line["account"]][1] += float(line["credit"])
+		self.assertEqual(
+			{account: tuple(sums) for account, sums in shown.items()},
+			{account: (debit, credit) for account, (debit, credit, _days) in self.ledger(voucher).items()},
+		)
+		entry = frappe.get_doc("Payment Entry", voucher)
+		self.assertEqual(
+			[
+				(
+					row.charge_type,
+					row.account_head,
+					row.add_deduct_tax,
+					row.tax_amount,
+					row.included_in_paid_amount,
+					row.cost_center,
+				)
+				for row in entry.taxes
+			],
+			[
+				("Actual", self.accounts.not_due_19, "Deduct", 190.0, 0, self.site.cost_center),
+				("Actual", self.accounts.due_19, "Add", 190.0, 0, self.site.cost_center),
+			],
+		)
+		self.assertEqual(
+			(entry.total_taxes_and_charges, entry.paid_amount, entry.unallocated_amount), (0, 1190, 0)
+		)
+
+	def test_a_tax_changed_after_the_preview_is_refused_as_another_preview(self):
+		invoice, row, choice = self.shown_payment()
+		preview, version = self.shown(row, "pay_invoices", choice)
+		tax = frappe.db.get_value("Sales Taxes and Charges", {"parent": invoice}, "name")
+		frappe.db.set_value(
+			"Sales Taxes and Charges",
+			tax,
+			{"tax_amount_after_discount_amount": 180, "base_tax_amount_after_discount_amount": 180},
+		)
+		before = self.counts()
+		answer = self.as_user(
+			s.ACCOUNTANT,
+			api.post,
+			bank_transaction=row,
+			kind="pay_invoices",
+			choice=json.dumps(choice),
+			preview_digest=preview["preview_digest"],
+			row_version=version,
+		)
+		self.assert_refused(answer, "preview_changed")
+		self.assertEqual(self.counts(), before)
+
+	def test_a_voucher_with_other_rows_of_transfer_is_rolled_back(self):
+		_invoice, row, choice = self.shown_payment()
+		real = posting.payment_entry
+		before = self.counts()
+
+		def other_description(plan, schedule=None):
+			entry = real(plan, schedule)
+			entry.taxes[0].description = "Something else"
+			return entry
+
+		def other_amount(plan, schedule=None):
+			entry = real(plan, schedule)
+			for tax in entry.taxes:
+				tax.tax_amount = 100
+			return entry
+
+		def one_row(plan, schedule=None):
+			entry = real(plan, schedule)
+			entry.taxes = entry.taxes[:1]
+			return entry
+
+		for change in (other_description, other_amount, one_row):
+			with self.subTest(change=change.__name__), mock.patch.object(posting, "payment_entry", change):
+				self.assert_refused(
+					self.post(row, "pay_invoices", choice), "readback_mismatch", "nothing was posted"
+				)
+		self.assertEqual(self.counts(), before)
+		self.assertEqual(self.unallocated(row), 1190.0)
+
+	def test_the_bank_lines_are_read_back_merged_or_not(self):
+		for merge, bank_lines in ((1, 1), (0, 3)):
+			with self.subTest(merge=merge):
+				frappe.db.set_single_value("Accounts Settings", "merge_similar_account_heads", merge)
+				_invoice, row, choice = self.shown_payment()
+				voucher = self.assert_posted(self.post(row, "pay_invoices", choice))["name"]
+				self.assertEqual(
+					[line[1:] for line in self.lines(voucher) if line[0] == self.site.giro_ledger],
+					[(1380.0, 190.0)] if bank_lines == 1 else [(0.0, 190.0), (190.0, 0.0), (1190.0, 0.0)],
+				)
