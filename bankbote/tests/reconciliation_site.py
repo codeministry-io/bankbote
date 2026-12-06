@@ -6,9 +6,13 @@ enabled Reconciliation Settings. A fresh site has none of the master data an inv
 party types, unit, price lists), so it is made here too. Everything is committed and looked up before it is made,
 so a second run finds it; the rows, invoices and vouchers of a test are made inside the test and rolled back."""
 
+import json
+import os
 from dataclasses import dataclass
 from datetime import date, timedelta
+from pathlib import Path
 
+import erpnext
 import frappe
 from frappe.utils import getdate
 
@@ -270,9 +274,11 @@ def bank_row(
 	reference: str = "",
 	transaction_type: str = "",
 	company: str = COMPANY,
+	docname: str = "",
 	**fields,
 ) -> str:
-	"""A submitted Bank Transaction: a positive amount is a deposit, a negative one a withdrawal."""
+	"""A submitted Bank Transaction: a positive amount is a deposit, a negative one a withdrawal. With a docname it
+	gets that name instead of one of the naming series, for previews that must not change from run to run."""
 	row = frappe.get_doc(
 		{
 			"doctype": "Bank Transaction",
@@ -291,12 +297,12 @@ def bank_row(
 			**fields,
 		}
 	)
-	row.insert(ignore_permissions=True)
+	row.insert(ignore_permissions=True, set_name=docname or None)
 	row.submit()
 	return row.name
 
 
-def _invoice(doctype: str, amount: float, days_ago: int, due_in: int, **values) -> str:
+def _invoice(doctype: str, amount: float, days_ago: int, due_in: int, docname: str = "", **values) -> str:
 	party = {"Sales Invoice": {"customer": CUSTOMER}, "Purchase Invoice": {"supplier": SUPPLIER}}[doctype]
 	price_list = {"Sales Invoice": "selling_price_list", "Purchase Invoice": "buying_price_list"}[doctype]
 	invoice = frappe.get_doc(
@@ -316,7 +322,7 @@ def _invoice(doctype: str, amount: float, days_ago: int, due_in: int, **values) 
 	if amount < 0:
 		invoice.is_return = 1
 		invoice.items[0].qty = -1
-	invoice.insert(ignore_permissions=True)
+	invoice.insert(ignore_permissions=True, set_name=docname or None)
 	invoice.submit()
 	return invoice.name
 
@@ -340,6 +346,7 @@ def payment(
 	reference_no: str = "REF-1",
 	days_ago: int = 3,
 	submit: bool = True,
+	docname: str = "",
 ) -> str:
 	"""A Payment Entry of the customer (Receive) or to the supplier (Pay) on a bank ledger account, without
 	references: an advance."""
@@ -363,7 +370,7 @@ def payment(
 			"reference_date": day(days_ago),
 		}
 	)
-	entry.insert(ignore_permissions=True)
+	entry.insert(ignore_permissions=True, set_name=docname or None)
 	if submit:
 		entry.submit()
 	return entry.name
@@ -401,3 +408,63 @@ def journal(
 	if submit:
 		entry.submit()
 	return entry.name
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# Golden previews: what the workbench showed and cost on upstream before a change, compared after it.
+
+GOLDEN = Path(__file__).with_name("reconciliation_golden_previews.json")
+GOLDEN_COMMIT = "7b57d632e566c2846d296e249ba86323479697ae"
+GOLDEN_DAY = "2026-11-16"
+GOLDEN_TIME = f"{GOLDEN_DAY} 10:00:00"
+RECORD_GOLDEN = "BANKBOTE_RECORD_GOLDEN"
+
+
+def recording_golden() -> bool:
+	return os.environ.get(RECORD_GOLDEN) == "1"
+
+
+def site_versions() -> dict:
+	return {"frappe": frappe.__version__, "erpnext": erpnext.__version__}
+
+
+def golden(section: str) -> dict:
+	"""The recorded values of a section, only on the versions of Frappe and ERPNext they were recorded on: a
+	preview of another version may differ for reasons of that version, and comparing it would prove nothing."""
+	if not GOLDEN.exists():
+		raise AssertionError(f"{GOLDEN.name} is missing: record it as docs/development.md describes")
+	fixture = json.loads(GOLDEN.read_text(encoding="utf-8"))
+	if fixture["versions"] != site_versions():
+		raise AssertionError(
+			f"{GOLDEN.name} was recorded on {fixture['versions']}, this site runs {site_versions()}: "
+			"record it again on this version from the commit it names, as docs/development.md describes"
+		)
+	if section not in fixture:
+		raise AssertionError(f"{GOLDEN.name} has no section {section!r}: record it")
+	return fixture[section]
+
+
+def record_golden(section: str, values: dict):
+	"""Writes the values of a section with the commit and versions they were recorded on and the day of the
+	recording; called outside a frozen clock."""
+	fixture = json.loads(GOLDEN.read_text(encoding="utf-8")) if GOLDEN.exists() else {}
+	fixture |= {
+		"upstream_commit": GOLDEN_COMMIT,
+		"versions": site_versions(),
+		"day": GOLDEN_DAY,
+		"recorded": str(date.today()),
+	}
+	fixture.setdefault(section, {}).update(values)
+	GOLDEN.write_text(json.dumps(fixture, ensure_ascii=False, indent="\t") + "\n", encoding="utf-8")
+
+
+def golden_fiscal_year():
+	"""The fiscal year of the frozen day, which the years around today stop holding after a while."""
+	number = GOLDEN_DAY[:4]
+	_ensure(
+		"Fiscal Year",
+		number,
+		year=number,
+		year_start_date=f"{number}-01-01",
+		year_end_date=f"{number}-12-31",
+	)

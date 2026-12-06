@@ -2,6 +2,7 @@
 and duplicates, two people on one row, and the pitfalls of ERPNext's posting functions found on a real site."""
 
 import json
+import typing
 from unittest import mock
 
 import frappe
@@ -788,3 +789,172 @@ class AfterAWriteTest(PostingCase):
 			)
 		self.assertTrue(self.as_user(s.ACCOUNTANT, api.post_many, json.dumps(items))["transit_changed"])
 		self.assertFalse(self.as_user(s.ACCOUNTANT, api.post_many, json.dumps([]))["transit_changed"])
+
+
+class GoldenPreviewTest(PostingCase):
+	"""The previews of a company as upstream shows them before a change, kept in reconciliation_golden_previews.json
+	with their digests and compared character for character after it. Fixed names and a frozen day keep every
+	value of a preview the same from run to run; nothing is normalised. With BANKBOTE_RECORD_GOLDEN=1 the test
+	writes the previews instead of comparing them (docs/development.md)."""
+
+	shown_previews: typing.ClassVar[dict] = {}
+
+	@classmethod
+	def setUpClass(cls):
+		super().setUpClass()
+		from bankbote.tests import test_reconciliation_discount_site as discounts
+
+		cls.accounts = discounts.Accounts()
+		discounts._ensure_terms()
+		discounts._ensure_items(cls.accounts)
+		s.golden_fiscal_year()
+		frappe.db.commit()  # nosemgrep: frappe-manual-commit -- the requests of the tests run in their own connection
+
+	@classmethod
+	def tearDownClass(cls):
+		if s.recording_golden() and cls.shown_previews:
+			s.record_golden("previews", cls.shown_previews)
+		super().tearDownClass()
+
+	def setUp(self):
+		super().setUp()
+		from bankbote.tests import test_reconciliation_discount_site as discounts
+
+		discounts.DiscountCase.set_table(self)
+
+	def assert_golden(self, case: str, row: str, kind: str, choice: dict | None = None):
+		with self.freeze_time(s.GOLDEN_TIME):
+			preview = self.preview(row, kind, choice)
+		if s.recording_golden():
+			type(self).shown_previews[case] = preview
+			return
+		recorded = s.golden("previews")
+		self.assertIn(case, recorded)
+		self.assertEqual(
+			json.dumps(preview, ensure_ascii=False, indent=1),
+			json.dumps(recorded[case], ensure_ascii=False, indent=1),
+		)
+
+	def sale(self, docname: str, net: float, *, taxes: list | None = None, **values) -> str:
+		return s.sales_invoice(
+			net,
+			docname=docname,
+			items=[{"item_code": s.ITEM, "qty": 1, "rate": net, "income_account": self.accounts.revenue}],
+			taxes=taxes
+			if taxes is not None
+			else [
+				{
+					"charge_type": "On Net Total",
+					"account_head": self.accounts.output_19,
+					"rate": 19,
+					"description": "Umsatzsteuer 19 %",
+				}
+			],
+			**values,
+		)
+
+	def deposit(self, docname: str, amount: float, description: str = "") -> str:
+		return s.bank_row(
+			self.site.giro, amount, docname=docname, description=description, iban=data.CUSTOMER_IBAN
+		)
+
+	def pay(self, *invoices: tuple[str, str]) -> dict:
+		return {"invoices": [{"doctype": doctype, "name": name} for doctype, name in invoices]}
+
+	def test_a_sale_paid_in_full(self):
+		with self.freeze_time(s.GOLDEN_TIME):
+			invoice = self.sale("BKB-GOLD-SI-1", 1000.0)
+			row = self.deposit("BKB-GOLD-BT-1", 1190.0, f"RE {invoice}")
+		self.assert_golden("sale_paid", row, "pay_invoices", self.pay(("Sales Invoice", invoice)))
+
+	def test_a_sale_paid_in_part(self):
+		with self.freeze_time(s.GOLDEN_TIME):
+			invoice = self.sale("BKB-GOLD-SI-2", 1000.0)
+			row = self.deposit("BKB-GOLD-BT-2", 595.0, f"RE {invoice}")
+		self.assert_golden("sale_partial", row, "pay_invoices", self.pay(("Sales Invoice", invoice)))
+
+	def test_two_sales_in_one_payment(self):
+		with self.freeze_time(s.GOLDEN_TIME):
+			first = self.sale("BKB-GOLD-SI-3", 1000.0)
+			second = self.sale("BKB-GOLD-SI-4", 500.0)
+			row = self.deposit("BKB-GOLD-BT-3", 1785.0, f"RE {first} {second}")
+		choice = self.pay(("Sales Invoice", first), ("Sales Invoice", second))
+		self.assert_golden("two_sales", row, "pay_invoices", choice)
+
+	def test_a_purchase(self):
+		with self.freeze_time(s.GOLDEN_TIME):
+			invoice = s.purchase_invoice(595.0, bill_no="4711", docname="BKB-GOLD-PI-1")
+			row = s.bank_row(
+				self.site.giro, -595.0, docname="BKB-GOLD-BT-4", description="4711", iban=data.SUPPLIER_IBAN
+			)
+		self.assert_golden("purchase", row, "pay_invoices", self.pay(("Purchase Invoice", invoice)))
+
+	def test_a_sale_without_tax_as_a_tax_free_export(self):
+		with self.freeze_time(s.GOLDEN_TIME):
+			invoice = s.sales_invoice(
+				1000.0,
+				docname="BKB-GOLD-SI-5",
+				items=[
+					{"item_code": s.ITEM, "qty": 1, "rate": 1000.0, "income_account": self.accounts.supply}
+				],
+			)
+			row = self.deposit("BKB-GOLD-BT-5", 1000.0, f"RE {invoice}")
+		self.assert_golden("sale_without_tax", row, "pay_invoices", self.pay(("Sales Invoice", invoice)))
+
+	def test_a_sale_with_a_tax_row_of_0_percent_as_under_the_reverse_charge(self):
+		zero = [
+			{
+				"charge_type": "On Net Total",
+				"account_head": self.site.tax,
+				"rate": 0,
+				"description": "Steuerschuldnerschaft des Leistungsempfängers",
+			}
+		]
+		with self.freeze_time(s.GOLDEN_TIME):
+			invoice = self.sale("BKB-GOLD-SI-6", 1000.0, taxes=zero)
+			row = self.deposit("BKB-GOLD-BT-6", 1000.0, f"RE {invoice}")
+		self.assert_golden("sale_zero_rate", row, "pay_invoices", self.pay(("Sales Invoice", invoice)))
+
+	def test_a_sale_paid_less_its_early_payment_discount(self):
+		with self.freeze_time(s.GOLDEN_TIME):
+			invoice = self.sale("BKB-GOLD-SI-7", 1000.0, payment_terms_template="Bankbote 2 % 30 days")
+			row = self.deposit("BKB-GOLD-BT-7", 1166.2, f"RE {invoice}")
+		self.assert_golden("sale_discount", row, "pay_invoices", self.pay(("Sales Invoice", invoice)))
+
+	def test_a_sale_paid_less_its_discount_with_cash_accounting_set(self):
+		frappe.db.set_value("Reconciliation Settings", COMPANY, "cash_accounting", 1)
+		with self.freeze_time(s.GOLDEN_TIME):
+			invoice = self.sale("BKB-GOLD-SI-8", 1000.0, payment_terms_template="Bankbote 2 % 30 days")
+			row = self.deposit("BKB-GOLD-BT-8", 1166.2, f"RE {invoice}")
+		self.assert_golden("sale_cash_accounting", row, "pay_invoices", self.pay(("Sales Invoice", invoice)))
+
+	def test_a_bank_fee(self):
+		with self.freeze_time(s.GOLDEN_TIME):
+			row = s.bank_row(self.site.giro, -7.5, docname="BKB-GOLD-BT-9", description="Fee")
+		self.assert_golden("bank_fee", row, "bank_fee")
+
+	def test_a_counter_account(self):
+		with self.freeze_time(s.GOLDEN_TIME):
+			row = s.bank_row(self.site.giro, -20.0, docname="BKB-GOLD-BT-10", description="Rent")
+		self.assert_golden("bank_entry", row, "bank_entry", {"account": self.site.rent, "remark": "March"})
+
+	def test_a_transfer_leg(self):
+		with self.freeze_time(s.GOLDEN_TIME):
+			out = s.bank_row(self.site.giro, -500.0, docname="BKB-GOLD-BT-11", iban=data.SAVINGS_IBAN)
+			into = s.bank_row(self.site.savings, 500.0, docname="BKB-GOLD-BT-12", iban=data.GIRO_IBAN)
+		self.assert_golden("transfer_leg", out, "transfer_leg", {"counter_row": into})
+
+	def test_an_assignment(self):
+		with self.freeze_time(s.GOLDEN_TIME):
+			payment = s.payment(self.site, 300.0, reference_no="ABC-1", docname="BKB-GOLD-PE-1")
+			row = s.bank_row(self.site.giro, 300.0, docname="BKB-GOLD-BT-13", reference="ABC-1")
+		choice = {"doctype": "Payment Entry", "name": payment}
+		self.assert_golden("assign_voucher", row, "assign_voucher", choice)
+
+	def test_a_refusal_of_invoices_of_two_parties(self):
+		with self.freeze_time(s.GOLDEN_TIME):
+			first = self.sale("BKB-GOLD-SI-9", 100.0)
+			second = self.sale("BKB-GOLD-SI-10", 100.0, customer=s.OTHER_CUSTOMER)
+			row = self.deposit("BKB-GOLD-BT-14", 238.0, f"RE {first} {second}")
+		choice = self.pay(("Sales Invoice", first), ("Sales Invoice", second))
+		self.assert_golden("refusal_several_parties", row, "pay_invoices", choice)
