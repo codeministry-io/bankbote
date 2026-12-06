@@ -959,3 +959,140 @@ class GoldenPreviewTest(PostingCase):
 			row = self.deposit("BKB-GOLD-BT-14", 238.0, f"RE {first} {second}")
 		choice = self.pay(("Sales Invoice", first), ("Sales Invoice", second))
 		self.assert_golden("refusal_several_parties", row, "pay_invoices", choice)
+
+
+class CashAccountingCase(PostingCase):
+	"""A company taxed on payments received (cash accounting) with its VAT transfer accounts: its sales invoices book
+	their tax on accounts of output tax not yet due, and each payment the workbench books transfers the tax it
+	contains to the due account of the pair, in the Payment Entry itself (docs/reconciliation.md)."""
+
+	@classmethod
+	def setUpClass(cls):
+		super().setUpClass()
+		cls.accounts = s.make_vat_transfer_accounts()
+
+	def setUp(self):
+		super().setUp()
+		s.set_cash_accounting(self.accounts.pairs())
+
+	def sale(self, net: float, template: str = "", **values) -> str:
+		return s.sales_invoice(net, **s.taxes_of(template or self.accounts.template_19), **values)
+
+	def pay(self, amount: float, *invoices: str, days_ago: int = 5) -> dict:
+		"""The voucher the workbench books for a deposit of the customer paying the invoices."""
+		name = s.bank_row(
+			self.site.giro,
+			amount,
+			description="RE " + " ".join(invoices),
+			iban=data.CUSTOMER_IBAN,
+			days_ago=days_ago,
+		)
+		choice = {"invoices": [{"doctype": "Sales Invoice", "name": invoice} for invoice in invoices]}
+		return self.assert_posted(self.post(name, "pay_invoices", choice))
+
+	def ledger(self, voucher: str) -> dict[str, tuple[float, float, set[str]]]:
+		"""The lines of the Payment Entry per account: debit and credit added separately, and their dates."""
+		found: dict[str, tuple[float, float, set[str]]] = {}
+		for account, debit, credit, _party, posted in self.gl("Payment Entry", voucher):
+			before = found.get(account, (0.0, 0.0, set()))
+			found[account] = (before[0] + debit, before[1] + credit, before[2] | {posted})
+		return found
+
+	def balance(self, account: str, *vouchers: str) -> float:
+		"""What the vouchers leave on the account, credit less debit."""
+		entries = frappe.get_all(
+			"GL Entry",
+			filters={"account": account, "voucher_no": ["in", list(vouchers)], "is_cancelled": 0},
+			fields=["debit", "credit"],
+		)
+		return round(sum(entry.credit - entry.debit for entry in entries), 2)
+
+
+class CashAccountingFullPaymentTest(CashAccountingCase):
+	def test_a_full_payment_transfers_the_tax_of_the_invoice_on_the_bank_date(self):
+		invoice = self.sale(1000.0)
+		voucher = self.pay(1190.0, invoice)["name"]
+		bank_date = {str(s.day(5))}
+		self.assertEqual(
+			self.ledger(voucher),
+			{
+				self.site.receivable: (0.0, 1190.0, bank_date),
+				self.site.giro_ledger: (1380.0, 190.0, bank_date),
+				self.accounts.not_due_19: (190.0, 0.0, bank_date),
+				self.accounts.due_19: (0.0, 190.0, bank_date),
+			},
+		)
+		self.assertEqual(self.balance(self.accounts.not_due_19, invoice, voucher), 0.0)
+		self.assertEqual(self.balance(self.accounts.due_19, invoice, voucher), 190.0)
+		self.assertEqual(frappe.db.get_value("Sales Invoice", invoice, "outstanding_amount"), 0)
+
+	def test_an_invoice_at_19_and_7_percent_transfers_the_tax_of_each_rate(self):
+		invoice = s.sales_invoice(
+			1500.0,
+			items=[
+				{"item_code": s.ITEM_NOT_DUE_19, "qty": 1, "rate": 1000.0},
+				{"item_code": s.ITEM_NOT_DUE_7, "qty": 1, "rate": 500.0},
+			],
+			**s.taxes_of(self.accounts.template_19_and_7),
+		)
+		voucher = self.pay(1725.0, invoice)["name"]
+		bank_date = {str(s.day(5))}
+		self.assertEqual(
+			self.ledger(voucher),
+			{
+				self.site.receivable: (0.0, 1725.0, bank_date),
+				self.site.giro_ledger: (1950.0, 225.0, bank_date),
+				self.accounts.not_due_19: (190.0, 0.0, bank_date),
+				self.accounts.due_19: (0.0, 190.0, bank_date),
+				self.accounts.not_due_7: (35.0, 0.0, bank_date),
+				self.accounts.due_7: (0.0, 35.0, bank_date),
+			},
+		)
+		for account, due in ((self.accounts.not_due_19, 0.0), (self.accounts.not_due_7, 0.0)):
+			self.assertEqual(self.balance(account, invoice, voucher), due)
+		self.assertEqual(self.balance(self.accounts.due_19, invoice, voucher), 190.0)
+		self.assertEqual(self.balance(self.accounts.due_7, invoice, voucher), 35.0)
+
+	def test_two_invoices_paid_in_one_payment_transfer_the_tax_of_each(self):
+		first = self.sale(1000.0)
+		second = self.sale(500.0)
+		voucher = self.pay(1785.0, first, second)["name"]
+		bank_date = {str(s.day(5))}
+		self.assertEqual(
+			self.ledger(voucher),
+			{
+				self.site.receivable: (0.0, 1785.0, bank_date),
+				self.site.giro_ledger: (2070.0, 285.0, bank_date),
+				self.accounts.not_due_19: (285.0, 0.0, bank_date),
+				self.accounts.due_19: (0.0, 285.0, bank_date),
+			},
+		)
+		entry = frappe.get_doc("Payment Entry", voucher)
+		self.assertEqual(
+			[(row.account_head, row.add_deduct_tax, row.tax_amount, row.description) for row in entry.taxes],
+			[
+				(self.accounts.not_due_19, "Deduct", 190.0, f"VAT transfer {first} 19 %"),
+				(self.accounts.due_19, "Add", 190.0, f"VAT transfer {first} 19 %"),
+				(self.accounts.not_due_19, "Deduct", 95.0, f"VAT transfer {second} 19 %"),
+				(self.accounts.due_19, "Add", 95.0, f"VAT transfer {second} 19 %"),
+			],
+		)
+		self.assertEqual(self.balance(self.accounts.not_due_19, first, second, voucher), 0.0)
+		self.assertEqual(self.balance(self.accounts.due_19, first, second, voucher), 285.0)
+
+	def test_the_pairs_of_skr_04_transfer_as_those_of_skr_03(self):
+		s.set_cash_accounting(self.accounts.pairs("SKR04"))
+		invoice = self.sale(1000.0, self.accounts.skr04_template_19)
+		voucher = self.pay(1190.0, invoice)["name"]
+		bank_date = {str(s.day(5))}
+		self.assertEqual(
+			self.ledger(voucher),
+			{
+				self.site.receivable: (0.0, 1190.0, bank_date),
+				self.site.giro_ledger: (1380.0, 190.0, bank_date),
+				self.accounts.skr04_not_due_19: (190.0, 0.0, bank_date),
+				self.accounts.skr04_due_19: (0.0, 190.0, bank_date),
+			},
+		)
+		self.assertEqual(self.balance(self.accounts.skr04_not_due_19, invoice, voucher), 0.0)
+		self.assertEqual(self.balance(self.accounts.skr04_due_19, invoice, voucher), 190.0)
