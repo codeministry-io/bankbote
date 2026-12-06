@@ -1057,6 +1057,44 @@ class CashAccountingCase(PostingCase):
 		choice = {"invoices": [{"doctype": "Sales Invoice", "name": invoice} for invoice in invoices]}
 		return self.assert_posted(self.post(name, "pay_invoices", choice))
 
+	def manual_payment(
+		self,
+		invoice: str,
+		amount: float,
+		description: str = "",
+		submit: bool = True,
+		share: float | None = None,
+	) -> str:
+		"""A Payment Entry booked by hand on the bank day of a row five days ago that pays ``amount`` of the invoice;
+		with a description it carries the two rows of a transfer of ``share``, by default the share of tax at 19 %
+		the amount contains."""
+		entry = get_payment_entry(
+			"Sales Invoice", invoice, party_amount=amount, bank_account=self.site.giro_ledger
+		)
+		entry.update(
+			{"reference_no": f"BKB-HAND-{invoice}", "reference_date": s.day(5), "posting_date": s.day(5)}
+		)
+		share = round(amount * 19 / 119, 2) if share is None else share
+		for account, add_deduct in ((self.accounts.not_due_19, "Deduct"), (self.accounts.due_19, "Add")):
+			if not description:
+				break
+			entry.append(
+				"taxes",
+				{
+					"charge_type": "Actual",
+					"account_head": account,
+					"add_deduct_tax": add_deduct,
+					"tax_amount": share,
+					"description": description,
+					"cost_center": self.site.cost_center,
+					"included_in_paid_amount": 0,
+				},
+			)
+		entry.insert(ignore_permissions=True)
+		if submit:
+			entry.submit()
+		return entry.name
+
 	def ledger(self, voucher: str) -> dict[str, tuple[float, float, set[str]]]:
 		"""The lines of the Payment Entry per account: debit and credit added separately, and their dates."""
 		found: dict[str, tuple[float, float, set[str]]] = {}
@@ -1896,34 +1934,6 @@ class CashAccountingFurtherRefusalTest(CashAccountingCase):
 	row = CashAccountingRefusalTest.row
 	refused_everywhere = CashAccountingRefusalTest.refused_everywhere
 
-	def manual_payment(self, invoice: str, amount: float, description: str, submit: bool = True) -> str:
-		"""A Payment Entry booked by hand that pays ``amount`` of the invoice and carries the two rows of a transfer of
-		its share of tax, described as ``description``."""
-		entry = get_payment_entry(
-			"Sales Invoice", invoice, party_amount=amount, bank_account=self.site.giro_ledger
-		)
-		entry.update(
-			{"reference_no": f"BKB-HAND-{invoice}", "reference_date": s.day(6), "posting_date": s.day(6)}
-		)
-		share = round(amount * 19 / 119, 2)
-		for account, add_deduct in ((self.accounts.not_due_19, "Deduct"), (self.accounts.due_19, "Add")):
-			entry.append(
-				"taxes",
-				{
-					"charge_type": "Actual",
-					"account_head": account,
-					"add_deduct_tax": add_deduct,
-					"tax_amount": share,
-					"description": description,
-					"cost_center": self.site.cost_center,
-					"included_in_paid_amount": 0,
-				},
-			)
-		entry.insert(ignore_permissions=True)
-		if submit:
-			entry.submit()
-		return entry.name
-
 	def unreconcile(self, voucher: str, invoice: str):
 		unreconcile = frappe.get_doc(
 			{
@@ -2046,3 +2056,129 @@ class CashAccountingFurtherRefusalTest(CashAccountingCase):
 		entry.insert(ignore_permissions=True)
 		entry.submit()
 		self.refused_everywhere("vat_transfer_earlier_settlement", 1090.0, invoice)
+
+
+class CashAccountingAssignCase(CashAccountingCase):
+	"""A voucher booked beside the workbench that settles a sales invoice with tax not yet due is assigned only when it
+	carries the transfer of its share of tax, as the workbench would book it."""
+
+	def vat_check(self, row: str, doctype: str, voucher: str) -> dict | None:
+		preview = self.preview(row, "assign_voucher", {"doctype": doctype, "name": voucher})
+		return next((check for check in preview["checks"] if check["code"] == "vat_transfer"), None)
+
+	def deposit(self, amount: float) -> str:
+		return s.bank_row(self.site.giro, amount, iban=data.CUSTOMER_IBAN, days_ago=5)
+
+	def assert_assigned(self, row: str, doctype: str, voucher: str, assigned: bool):
+		answer = self.post(row, "assign_voucher", {"doctype": doctype, "name": voucher})
+		self.assertEqual(answer["ok"], assigned, answer)
+		self.assertEqual(
+			bool(
+				frappe.db.exists(
+					"Bank Transaction Payments",
+					{"parent": row, "payment_document": doctype, "payment_entry": voucher},
+				)
+			),
+			assigned,
+		)
+		return answer
+
+	def test_a_voucher_on_an_invoice_with_nothing_to_transfer_is_assigned_without_the_check(self):
+		invoice = s.sales_invoice(1000.0)
+		voucher = self.manual_payment(invoice, 1000.0)
+		row = self.deposit(1000.0)
+		self.assertIsNone(self.vat_check(row, "Payment Entry", voucher))
+		self.assert_assigned(row, "Payment Entry", voucher, True)
+
+
+class CashAccountingAssignTest(CashAccountingAssignCase):
+	def test_a_payment_entry_with_its_transfer_is_assigned(self):
+		for amount in (595.0, 1190.0):
+			with self.subTest(amount=amount):
+				invoice = self.sale(1000.0)
+				voucher = self.manual_payment(invoice, amount, f"VAT transfer {invoice} 19 %")
+				row = self.deposit(amount)
+				check = self.vat_check(row, "Payment Entry", voucher)
+				self.assertEqual((check["passed"], check["sentence"]["code"]), (True, "vat_transfer_carried"))
+				self.assert_assigned(row, "Payment Entry", voucher, True)
+
+	def test_a_payment_entry_without_its_transfer_or_with_another_share_is_not_assigned(self):
+		for description, share in (("", None), ("VAT transfer {invoice} 19 %", 90.0)):
+			with self.subTest(share=share):
+				invoice = self.sale(1000.0)
+				voucher = self.manual_payment(
+					invoice, 595.0, description.format(invoice=invoice), share=share
+				)
+				row = self.deposit(595.0)
+				check = self.vat_check(row, "Payment Entry", voucher)
+				self.assertEqual(
+					(check["passed"], check["sentence"]["code"]), (False, "vat_transfer_missing")
+				)
+				self.assertEqual(check["sentence"]["params"], {"voucher": voucher, "invoice": invoice})
+				answer = self.assert_assigned(row, "Payment Entry", voucher, False)
+				self.assertEqual(answer["reason"], "vat_transfer_missing")
+
+	def test_a_draft_of_the_workbench_changed_and_submitted_by_hand_is_not_assigned(self):
+		invoice = self.sale(1000.0)
+		first = s.bank_row(
+			self.site.giro, 595.0, description=f"RE {invoice}", iban=data.CUSTOMER_IBAN, days_ago=5
+		)
+		choice = {"invoices": [{"doctype": "Sales Invoice", "name": invoice}]}
+		drafted = self.as_user(s.ACCOUNTANT, api.draft, first, "pay_invoices", json.dumps(choice))
+		entry = frappe.get_doc("Payment Entry", drafted["name"])
+		entry.paid_amount = entry.received_amount = 1190.0
+		entry.references[0].allocated_amount = 1190.0
+		entry.save()
+		entry.submit()
+		row = self.deposit(1190.0)
+		check = self.vat_check(row, "Payment Entry", entry.name)
+		self.assertEqual((check["passed"], check["sentence"]["code"]), (False, "vat_transfer_missing"))
+		self.assert_assigned(row, "Payment Entry", entry.name, False)
+
+	def test_a_journal_entry_on_the_invoice_is_not_assigned(self):
+		invoice = self.sale(1000.0)
+		entry = frappe.get_doc(
+			{
+				"doctype": "Journal Entry",
+				"company": COMPANY,
+				"posting_date": s.day(5),
+				"cheque_no": "BKB-HAND-JE",
+				"cheque_date": s.day(5),
+				"accounts": [
+					{"account": self.site.giro_ledger, "debit_in_account_currency": 1190.0},
+					{
+						"account": self.site.receivable,
+						"party_type": "Customer",
+						"party": s.CUSTOMER,
+						"credit_in_account_currency": 1190.0,
+						"reference_type": "Sales Invoice",
+						"reference_name": invoice,
+					},
+				],
+			}
+		).insert(ignore_permissions=True)
+		entry.submit()
+		row = self.deposit(1190.0)
+		check = self.vat_check(row, "Journal Entry", entry.name)
+		self.assertEqual((check["passed"], check["sentence"]["code"]), (False, "vat_transfer_missing"))
+		self.assert_assigned(row, "Journal Entry", entry.name, False)
+
+
+class CashAccountingAssignWithoutPairsTest(CashAccountingAssignCase):
+	"""A company marked as taxed on payments received without VAT transfer accounts: a voucher on an invoice with tax
+	to transfer fails the check with the reason, one on a tax-free invoice is assigned as before."""
+
+	def setUp(self):
+		super().setUp()
+		s.set_cash_accounting_without_pairs()
+
+	def test_a_payment_entry_on_an_invoice_with_tax_to_transfer_is_not_assigned(self):
+		invoice = self.sale(1000.0)
+		voucher = self.manual_payment(invoice, 595.0)
+		row = self.deposit(595.0)
+		check = self.vat_check(row, "Payment Entry", voucher)
+		self.assertEqual((check["passed"], check["sentence"]["code"]), (False, "vat_transfer_no_pairs"))
+		self.assertEqual(check["sentence"]["params"], {"voucher": voucher, "invoice": invoice})
+		self.assertEqual(
+			self.assert_assigned(row, "Payment Entry", voucher, False)["reason"], "vat_transfer_no_pairs"
+		)
