@@ -10,7 +10,7 @@ from frappe.desk.form import assign_to
 from frappe.permissions import update_permission_property
 from frappe.utils import getdate
 
-from bankbote.reconciliation import api, posting, reading
+from bankbote.reconciliation import api, posting, providers, reading
 from bankbote.tests import helpers
 from bankbote.tests import reconciliation_data as data
 from bankbote.tests import reconciliation_site as s
@@ -1487,3 +1487,200 @@ class CashAccountingPartPaymentsTest(CashAccountingCase):
 			],
 			[57.0, 76.0, 57.0],
 		)
+
+
+class CashAccountingManyTest(CashAccountingCase):
+	def item(self, amount: float, invoice: str) -> dict:
+		row = s.bank_row(
+			self.site.giro, amount, description=f"RE {invoice}", iban=data.CUSTOMER_IBAN, days_ago=5
+		)
+		choice = {"invoices": [{"doctype": "Sales Invoice", "name": invoice}]}
+		preview, version = self.shown(row, "pay_invoices", choice)
+		return {
+			"bank_transaction": row,
+			"kind": "pay_invoices",
+			"choice": json.dumps(choice),
+			"preview_digest": preview["preview_digest"],
+			"row_version": version,
+		}
+
+	def test_each_payment_of_many_carries_the_transfer_post_books_and_a_refused_one_leaves_nothing(self):
+		posted = self.ledger(self.pay(1190.0, self.sale(1000.0))["name"])
+		first, second = self.sale(1000.0), self.sale(1000.0)
+		items = [self.item(1190.0, first), self.item(1190.0, second)]
+		refused_invoice = self.sale(1000.0)
+		refused_row = s.bank_row(
+			self.site.giro, 1290.0, description=f"RE {refused_invoice}", iban=data.CUSTOMER_IBAN, days_ago=5
+		)
+		items.insert(
+			1,
+			{
+				"bank_transaction": refused_row,
+				"kind": "pay_invoices",
+				"choice": json.dumps({"invoices": [{"doctype": "Sales Invoice", "name": refused_invoice}]}),
+				"preview_digest": "shown",
+				"row_version": self.detail(refused_row)["row_version"],
+			},
+		)
+		answer = self.as_user(s.ACCOUNTANT, api.post_many, json.dumps(items))
+		results = answer["results"]
+		self.assertEqual(
+			[(item["ok"], item.get("reason")) for item in results],
+			[(True, None), (False, "vat_transfer_unallocated"), (True, None)],
+		)
+		for result in (results[0], results[2]):
+			self.assertEqual(self.ledger(result["voucher"]["name"]), posted)
+		self.assertEqual(frappe.db.count("Payment Entry", {"reference_no": refused_row}), 0)
+		self.assertEqual(self.balance(self.accounts.not_due_19, refused_invoice), 190.0)
+
+
+class CashAccountingUndoTest(CashAccountingCase):
+	def undo(self, voucher: str) -> dict:
+		row = frappe.db.get_value("Payment Entry", voucher, "reference_no")
+		return self.as_user(s.ACCOUNTANT, api.undo, row, "Payment Entry", voucher, "cancel", "Wrong invoice")
+
+	def immutable(self, on: int):
+		frappe.db.set_single_value("Accounts Settings", "enable_immutable_ledger", on)
+		frappe.clear_document_cache("Accounts Settings", "Accounts Settings")
+
+	def test_undo_returns_the_payment_and_its_transfer_with_and_without_an_immutable_ledger(self):
+		for on in (0, 1):
+			for amount in (1190.0, 595.0):
+				with self.subTest(immutable=on, amount=amount):
+					self.immutable(on)
+					invoice = self.sale(1000.0)
+					voucher = self.pay(amount, invoice)["name"]
+					share = round(amount * 19 / 119, 2)
+					self.assertEqual(self.balance(self.accounts.due_19, invoice, voucher), share)
+					answer = self.undo(voucher)
+					self.assertTrue(answer["ok"], answer)
+					self.assertEqual(frappe.db.get_value("Payment Entry", voucher, "docstatus"), 2)
+					self.assertEqual(self.balance(self.accounts.not_due_19, invoice, voucher), 190.0)
+					self.assertEqual(self.balance(self.accounts.due_19, invoice, voucher), 0.0)
+					self.assertEqual(
+						frappe.db.get_value("Sales Invoice", invoice, "outstanding_amount"), 1190.0
+					)
+
+	def test_a_failure_in_the_reversal_leaves_payment_and_transfer_standing(self):
+		invoice = self.sale(1000.0)
+		voucher = self.pay(1190.0, invoice)["name"]
+		error = providers.NotRecorded("The provider could not record the undo.")
+		with mock.patch.object(posting, "after_undo", side_effect=error):
+			answer = self.undo(voucher)
+		self.assertFalse(answer["ok"], answer)
+		self.assertEqual(frappe.db.get_value("Payment Entry", voucher, "docstatus"), 1)
+		self.assertEqual(self.balance(self.accounts.not_due_19, invoice, voucher), 0.0)
+		self.assertEqual(self.balance(self.accounts.due_19, invoice, voucher), 190.0)
+
+	def test_after_undo_the_invoice_is_paid_again_with_its_transfer(self):
+		for on in (0, 1):
+			for amount in (1190.0, 595.0):
+				with self.subTest(immutable=on, amount=amount):
+					self.immutable(on)
+					invoice = self.sale(1000.0)
+					undone = self.pay(amount, invoice)["name"]
+					self.assertTrue(self.undo(undone)["ok"])
+					first = self.pay(595.0, invoice, days_ago=2)["name"]
+					self.assertEqual(self.balance(self.accounts.not_due_19, invoice, undone, first), 95.0)
+					self.assertEqual(self.balance(self.accounts.due_19, invoice, undone, first), 95.0)
+					last = self.pay(595.0, invoice, days_ago=1)["name"]
+					vouchers = (invoice, undone, first, last)
+					self.assertEqual(self.balance(self.accounts.not_due_19, *vouchers), 0.0)
+					self.assertEqual(self.balance(self.accounts.due_19, *vouchers), 190.0)
+					self.assertEqual(frappe.db.get_value("Sales Invoice", invoice, "outstanding_amount"), 0)
+
+
+class CashAccountingDraftTest(CashAccountingCase):
+	def test_a_draft_of_a_full_and_a_part_payment_carries_the_transfer_of_the_preview(self):
+		for amount, share in ((1190.0, 190.0), (595.0, 95.0)):
+			with self.subTest(amount=amount):
+				invoice = self.sale(1000.0)
+				row = s.bank_row(
+					self.site.giro, amount, description=f"RE {invoice}", iban=data.CUSTOMER_IBAN, days_ago=5
+				)
+				choice = {"invoices": [{"doctype": "Sales Invoice", "name": invoice}]}
+				preview = self.preview(row, "pay_invoices", choice)
+				answer = self.as_user(s.ACCOUNTANT, api.draft, row, "pay_invoices", json.dumps(choice))
+				self.assertTrue(answer["ok"], answer)
+				entry = frappe.get_doc("Payment Entry", answer["name"])
+				self.assertEqual(entry.docstatus, 0)
+				self.assertEqual(
+					[
+						(tax.account_head, tax.add_deduct_tax, tax.tax_amount, tax.description)
+						for tax in entry.taxes
+					],
+					[
+						(self.accounts.not_due_19, "Deduct", share, f"VAT transfer {invoice} 19 %"),
+						(self.accounts.due_19, "Add", share, f"VAT transfer {invoice} 19 %"),
+					],
+				)
+				self.assertIn(
+					(self.accounts.not_due_19, f"{share:.2f}", "0.00"),
+					[(line["account"], line["debit"], line["credit"]) for line in preview["lines"]],
+				)
+
+
+class CashAccountingLocksTest(CashAccountingCase):
+	"""The three locks of a period hold for the transfer as for the payment: on the bank date when posting, on the
+	date of the reversal when undoing."""
+
+	def lock(self, kind: str):
+		if kind == "accounts_frozen":
+			frappe.db.set_value("Company", COMPANY, "accounts_frozen_till_date", s.day(5))
+		elif kind == "books_closed":
+			closing = frappe.new_doc("Period Closing Voucher")
+			closing.update(
+				{
+					"company": COMPANY,
+					"period_start_date": s.day(400),
+					"period_end_date": s.day(8),
+					"transaction_date": s.day(8),
+					"docstatus": 1,
+				}
+			)
+			closing.db_insert()
+		else:
+			frappe.get_doc(
+				{
+					"doctype": "Accounting Period",
+					"period_name": "Bankbote closed",
+					"company": COMPANY,
+					"start_date": s.day(15),
+					"end_date": s.day(5),
+					"closed_documents": [{"document_type": "Payment Entry", "closed": 1}],
+				}
+			).insert()
+
+	def test_each_lock_refuses_posting_and_undoing_the_payment_with_its_transfer(self):
+		for kind in ("accounts_frozen", "books_closed", "accounting_period_closed"):
+			with self.subTest(lock=kind):
+				invoice = self.sale(1000.0, days_ago=20)
+				row = s.bank_row(
+					self.site.giro, 1190.0, description=f"RE {invoice}", iban=data.CUSTOMER_IBAN, days_ago=10
+				)
+				choice = {"invoices": [{"doctype": "Sales Invoice", "name": invoice}]}
+				earlier = self.pay(1190.0, self.sale(1000.0, days_ago=20), days_ago=10)["name"]
+				self.assertEqual(self.balance(self.accounts.due_19, earlier), 190.0)
+				self.lock(kind)
+				preview = self.preview(row, "pay_invoices", choice)
+				period = next(check for check in preview["checks"] if check["code"] == "period")
+				self.assertEqual((period["passed"], period["sentence"]["code"]), (False, kind))
+				before = self.counts()
+				self.assert_refused(self.post(row, "pay_invoices", choice), kind)
+				self.assertEqual(self.counts(), before)
+				reference = frappe.db.get_value("Payment Entry", earlier, "reference_no")
+				answer = self.as_user(
+					s.ACCOUNTANT, api.undo, reference, "Payment Entry", earlier, "cancel", "x"
+				)
+				self.assert_refused(answer, kind)
+				self.assertEqual(frappe.db.get_value("Payment Entry", earlier, "docstatus"), 1)
+				self.unlock(kind)
+
+	def unlock(self, kind: str):
+		if kind == "accounts_frozen":
+			frappe.db.set_value("Company", COMPANY, "accounts_frozen_till_date", None)
+		elif kind == "books_closed":
+			frappe.db.delete("Period Closing Voucher", {"company": COMPANY})
+		else:
+			frappe.db.delete("Accounting Period", {"company": COMPANY})
+		frappe.clear_cache()
