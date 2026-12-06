@@ -2453,8 +2453,8 @@ class CashAccountingMonthTest(CashAccountingCase):
 					self.assertEqual(self.transferred(due, since, until), credited)
 
 
-# The tests of the functions the inventory of spec 001 keeps unchanged, again for a company with cash accounting and
-# its VAT transfer accounts (ISC-33).
+# The tests of the functions cash accounting leaves unchanged, again for a company with cash accounting and its VAT
+# transfer accounts, so that no change for such a company passes unnoticed.
 
 
 class KindsWithCashAccountingTest(s.WithCashAccounting, KindsTest):

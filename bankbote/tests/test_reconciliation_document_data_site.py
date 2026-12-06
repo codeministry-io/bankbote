@@ -285,8 +285,8 @@ class CountryNamesTest(DocumentDataCase):
 		self.assertEqual(document_sources.country_names(set()), {})
 
 
-# The tests of the data of a document, which the inventory of spec 001 keeps unchanged, again for a company with cash
-# accounting and its VAT transfer accounts (ISC-33).
+# The tests of the data of a document, which cash accounting leaves unchanged, again for a company with cash
+# accounting and its VAT transfer accounts.
 
 
 class PostedDocumentWithCashAccountingTest(s.WithCashAccounting, PostedDocumentTest):

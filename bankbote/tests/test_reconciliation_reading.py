@@ -1532,13 +1532,12 @@ class GoldenVersionsTest(IntegrationTestCase):
 		built.assert_called_once_with()
 
 
-# The tests of the functions the inventory of spec 001 keeps unchanged, again for a company with cash accounting and
-# its VAT transfer accounts (ISC-33).
+# The tests of the functions cash accounting leaves unchanged, again for a company with cash accounting and its VAT
+# transfer accounts, so that no change for such a company passes unnoticed.
 
 
 class ListWithCashAccountingTest(s.WithCashAccounting, ListTest):
-	# The VAT transfer accounts are read with the settings: one query more, never one per row (spec 001, Decisions
-	# 2026-12-06).
+	# The VAT transfer accounts are read with the settings: one query more, never one per row.
 	LIST_QUERIES = ListTest.LIST_QUERIES + 1
 
 

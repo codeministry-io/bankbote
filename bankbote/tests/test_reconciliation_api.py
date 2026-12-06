@@ -180,9 +180,9 @@ class AccessTest(IntegrationTestCase):
 
 
 class WithCashAccountingInTheNorth:
-	"""Mixed in before a test class of the header or of the rights, which the inventory of spec 001 keeps unchanged:
-	the company North is taxed on payments received with its VAT transfer accounts, committed for the requests of
-	the tests, and as before after the class (ISC-33)."""
+	"""Mixed in before a test class of the header or of the rights, which cash accounting leaves unchanged: the
+	company North is taxed on payments received with its VAT transfer accounts, committed for the requests of the
+	tests, and as before after the class."""
 
 	@classmethod
 	def setUpClass(cls):

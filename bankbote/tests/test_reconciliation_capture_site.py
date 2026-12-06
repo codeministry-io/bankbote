@@ -1376,8 +1376,8 @@ class CaptureWithCashAccountingTest(CaptureCase):
 		self.assertEqual(self.booked(self.capture(row, documents, marked)), without)
 
 
-# The tests of capturing a document, which the inventory of spec 001 keeps unchanged, again for a company with cash
-# accounting and its VAT transfer accounts (ISC-33).
+# The tests of capturing a document, which cash accounting leaves unchanged, again for a company with cash accounting
+# and its VAT transfer accounts.
 
 
 class OptionsWithCashAccountingTest(s.WithCashAccounting, OptionsTest):

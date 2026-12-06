@@ -435,7 +435,7 @@ def set_cash_accounting(pairs: list[tuple[str, str]], company: str = COMPANY):
 class WithCashAccounting:
 	"""Mixed in before a test class of a function the workbench keeps unchanged for a company taxed on payments
 	received, it runs every test of the class again for the company with cash accounting and its VAT transfer
-	accounts (spec 001, ISC-33)."""
+	accounts."""
 
 	@classmethod
 	def setUpClass(cls):
