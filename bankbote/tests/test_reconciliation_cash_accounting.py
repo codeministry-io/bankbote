@@ -1,0 +1,499 @@
+"""The transfer of output tax from not yet due to due with each payment to a sales invoice of a company taxed on
+payments received, without a bench (section 20 UStG, section 13 (1) no. 1 (b) UStG)."""
+
+import dataclasses
+from decimal import Decimal
+from unittest import TestCase
+
+from bankbote.reconciliation import allocation, cash_accounting
+from bankbote.reconciliation.cash_accounting import (
+	Refusal,
+	Settlement,
+	TaxRow,
+	TransferRow,
+	VatTransfer,
+	VatTransferDetails,
+)
+from bankbote.reconciliation.facts import Settings, VatTransferPair
+from bankbote.tests import reconciliation_data as data
+
+NOT_DUE_19 = "1766 - Umsatzsteuer nicht fällig 19 % - BBN"
+DUE_19 = "1776 - Umsatzsteuer 19 % - BBN"
+NOT_DUE_7 = "1761 - Umsatzsteuer nicht fällig 7 % - BBN"
+DUE_7 = "1771 - Umsatzsteuer 7 % - BBN"
+PAIR_19 = VatTransferPair(NOT_DUE_19, DUE_19, Decimal(19))
+PAIR_7 = VatTransferPair(NOT_DUE_7, DUE_7, Decimal(7))
+SETTINGS = Settings(cash_accounting=True, vat_transfer_pairs=(PAIR_19, PAIR_7))
+
+
+def invoice(name: str = "RE-1", outstanding: float = 1190.0, **values):
+	return data.sales_invoice(name=name, outstanding=outstanding, **values)
+
+
+def tax19(amount: float = 190.0, **values) -> TaxRow:
+	return TaxRow(**{"account": NOT_DUE_19, "amount": amount, "rate": 19.0} | values)
+
+
+def tax7(amount: float = 35.0, **values) -> TaxRow:
+	return TaxRow(**{"account": NOT_DUE_7, "amount": amount, "rate": 7.0} | values)
+
+
+def details(name: str = "RE-1", gross: float = 1190.0, taxes=None, **values) -> VatTransferDetails:
+	taxes = (tax19(),) if taxes is None else taxes
+	total = values.pop("total_taxes", sum(row.amount for row in taxes))
+	return VatTransferDetails(invoice=name, grand_total=gross, total_taxes=total, taxes=taxes, **values)
+
+
+def paid(voucher: str = "PE-1", amount: float = 595.0, docstatus: int = 1, **values) -> Settlement:
+	"""A Payment Ledger Entry of a voucher against the invoice: negative where it lowers the outstanding amount."""
+	return Settlement(
+		**{"voucher_type": "Payment Entry", "voucher_no": voucher, "amount": -amount, "docstatus": docstatus}
+		| values
+	)
+
+
+def rows(
+	voucher: str = "PE-1", amount: float = 95.0, invoice_name: str = "RE-1", pair=PAIR_19, **values
+) -> tuple[TransferRow, ...]:
+	"""The two rows of a payment that transfer ``amount`` of the invoice's tax on the pair."""
+	description = cash_accounting.DESCRIPTION.format(invoice=invoice_name, rate=f"{pair.rate.normalize():f}")
+	common = {
+		"payment_entry": voucher,
+		"docstatus": 1,
+		"amount": amount,
+		"description": description,
+		"settles": ((invoice_name, Decimal(595)),),
+	} | values
+	return (
+		TransferRow(account=pair.not_due, add_deduct="Deduct", **common),
+		TransferRow(account=pair.due, add_deduct="Add", **common),
+	)
+
+
+def pay(amount: float, *invoices, settings: Settings = SETTINGS, **by_name):
+	invoices = invoices or (invoice(),)
+	found = by_name or {item.name: details(item.name, float(item.outstanding)) for item in invoices}
+	result = allocation.allocate(data.row(deposit=amount, unallocated=amount), invoices)
+	return cash_accounting.vat_transfers(result, found, settings)
+
+
+class Case(TestCase):
+	def assert_refused(self, outcome, code: str, **params: str):
+		self.assertIsInstance(outcome, Refusal)
+		self.assertEqual((outcome.code, dict(outcome.params)), (code, params))
+		self.assertEqual(outcome.as_dict()["template"], cash_accounting.TEMPLATES[code])
+
+
+class FullPaymentTest(Case):
+	"""A payment that settles an invoice transfers the whole tax of each rate."""
+
+	def test_a_full_payment_at_19_percent_transfers_the_tax_of_the_invoice(self):
+		outcome = pay(1190.0)
+		self.assertEqual(outcome, (VatTransfer("RE-1", PAIR_19, Decimal("190.00")),))
+		self.assertEqual(
+			outcome[0].rows(), ((NOT_DUE_19, "Deduct", Decimal("190.00")), (DUE_19, "Add", Decimal("190.00")))
+		)
+		self.assertEqual(outcome[0].description_params(), {"invoice": "RE-1", "rate": "19"})
+
+	def test_a_full_payment_of_an_invoice_at_19_and_7_percent_transfers_each_rate(self):
+		item = invoice(outstanding=1725.0)
+		outcome = pay(1725.0, item, **{"RE-1": details(gross=1725.0, taxes=(tax19(), tax7()))})
+		self.assertEqual(
+			outcome,
+			(VatTransfer("RE-1", PAIR_19, Decimal("190.00")), VatTransfer("RE-1", PAIR_7, Decimal("35.00"))),
+		)
+
+	def test_one_payment_to_two_invoices_transfers_the_tax_of_each(self):
+		first, second = invoice("RE-1"), invoice("RE-2", 535.0)
+		outcome = pay(
+			1725.0,
+			first,
+			second,
+			**{"RE-1": details("RE-1"), "RE-2": details("RE-2", 535.0, (tax7(),))},
+		)
+		self.assertEqual(
+			outcome,
+			(VatTransfer("RE-1", PAIR_19, Decimal("190.00")), VatTransfer("RE-2", PAIR_7, Decimal("35.00"))),
+		)
+
+	def test_two_tax_rows_on_one_account_are_one_transfer(self):
+		outcome = pay(1190.0, **{"RE-1": details(taxes=(tax19(100.0), tax19(90.0)))})
+		self.assertEqual(outcome, (VatTransfer("RE-1", PAIR_19, Decimal("190.00")),))
+
+	def test_the_description_names_the_invoice_as_a_word_of_its_own_and_the_rate(self):
+		self.assertEqual(
+			cash_accounting.DESCRIPTION.format(invoice="RE-1", rate="19"), "VAT transfer RE-1 19 %"
+		)
+		self.assertEqual(
+			cash_accounting.named_invoices("VAT transfer RE-1 19 %", ("RE-1", "RE-2")), frozenset({"RE-1"})
+		)
+
+	def test_nothing_is_transferred_without_cash_accounting_without_pairs_or_for_a_purchase_invoice(self):
+		pair_only = Settings(vat_transfer_pairs=(PAIR_19,))
+		for settings in (Settings(), Settings(cash_accounting=True), pair_only):
+			with self.subTest(settings=settings):
+				self.assertEqual(pay(1190.0, settings=settings), ())
+		bought = data.purchase_invoice(name="ER-1", outstanding=1190.0)
+		result = allocation.allocate(data.row(deposit=0.0, withdrawal=1190.0, unallocated=1190.0), (bought,))
+		self.assertEqual(cash_accounting.vat_transfers(result, {}, SETTINGS), ())
+
+	def test_every_invoice_of_the_payment_needs_its_details(self):
+		with self.assertRaises(ValueError):
+			pay(1190.0, invoice(), **{"RE-2": details("RE-2")})
+
+
+class PartialPaymentTest(Case):
+	"""A part payment transfers its tax share, the payment that settles the invoice what is left."""
+
+	def test_a_part_payment_transfers_its_share_of_the_tax(self):
+		self.assertEqual(pay(595.0), (VatTransfer("RE-1", PAIR_19, Decimal("95.00")),))
+		self.assertEqual(pay(238.0), (VatTransfer("RE-1", PAIR_19, Decimal("38.00")),))
+
+	def test_a_part_payment_whose_share_is_not_a_whole_number_of_cents_is_refused(self):
+		self.assert_refused(
+			pay(100.0), cash_accounting.SHARE_NOT_EXACT, invoice="RE-1", amount="100.00", rate="19"
+		)
+
+	def test_a_part_payment_of_fractions_of_a_cent_is_refused(self):
+		self.assert_refused(
+			pay(0.119, invoice(outstanding=1190.0)),
+			cash_accounting.SHARE_NOT_EXACT,
+			invoice="RE-1",
+			amount="0.119",
+			rate="19",
+		)
+
+	def test_the_payment_that_settles_the_invoice_transfers_what_is_left_of_its_tax(self):
+		# 99.99 net at 19 % is 19.00 tax: the tax is not the gross amount times 19 / 119.
+		first = pay(
+			59.50, invoice(outstanding=118.99), **{"RE-1": details(gross=118.99, taxes=(tax19(19.0),))}
+		)
+		self.assertEqual(first, (VatTransfer("RE-1", PAIR_19, Decimal("9.50")),))
+		last = pay(
+			59.49,
+			invoice(outstanding=59.49),
+			**{
+				"RE-1": details(
+					gross=118.99,
+					taxes=(tax19(19.0),),
+					settlements=(paid("PE-1", 59.50),),
+					transfer_rows=rows("PE-1", 9.50),
+				)
+			},
+		)
+		self.assertEqual(last, (VatTransfer("RE-1", PAIR_19, Decimal("9.50")),))
+
+	def test_three_payments_transfer_together_the_tax_of_the_invoice(self):
+		first = pay(238.0)
+		second = pay(
+			357.0,
+			invoice(outstanding=952.0),
+			**{"RE-1": details(settlements=(paid("PE-1", 238.0),), transfer_rows=rows("PE-1", 38.0))},
+		)
+		third = pay(
+			595.0,
+			invoice(outstanding=595.0),
+			**{
+				"RE-1": details(
+					settlements=(paid("PE-1", 238.0), paid("PE-2", 357.0)),
+					transfer_rows=(*rows("PE-1", 38.0), *rows("PE-2", 57.0)),
+				)
+			},
+		)
+		amounts = [outcome[0].amount for outcome in (first, second, third)]
+		self.assertEqual(amounts, [Decimal("38.00"), Decimal("57.00"), Decimal("95.00")])
+		self.assertEqual(sum(amounts), Decimal("190.00"))
+
+	def test_an_earlier_row_that_matches_the_rest_of_the_tax_counts_once(self):
+		# 59.49 at 19 % is 9.4984: only the rest of the tax, 19.00 less 9.50, explains a row of 9.50.
+		closing = {"gross": 118.99, "taxes": (tax19(19.0),)}
+		once = details(**closing, settlements=(paid("PE-1", 59.49),), transfer_rows=rows("PE-1", 9.50))
+		self.assertEqual(
+			pay(59.50, invoice(outstanding=59.50), **{"RE-1": once}),
+			(VatTransfer("RE-1", PAIR_19, Decimal("9.50")),),
+		)
+		twice = details(
+			**closing,
+			settlements=(paid("PE-1", 59.49), paid("PE-2", 59.49)),
+			transfer_rows=(*rows("PE-1", 9.50), *rows("PE-2", 9.50)),
+		)
+		self.assert_refused(
+			pay(0.01, invoice(outstanding=0.01), **{"RE-1": twice}),
+			cash_accounting.EARLIER_WITHOUT_TRANSFER,
+			invoice="RE-1",
+			voucher="PE-2",
+		)
+
+
+class RefusalTest(Case):
+	"""What the first version does not transfer is refused with a code, never paid without its transfer."""
+
+	def test_an_amount_that_leaves_credit_with_the_customer_is_refused(self):
+		self.assert_refused(pay(1300.0), cash_accounting.UNALLOCATED)
+
+	def test_a_tax_row_on_an_account_without_a_pair_or_on_a_due_account_is_refused(self):
+		other = "1777 - Umsatzsteuer 16 % - BBN"
+		for account, code in (
+			(other, cash_accounting.ACCOUNT_WITHOUT_PAIR),
+			(DUE_19, cash_accounting.DUE_ACCOUNT),
+			(DUE_7, cash_accounting.DUE_ACCOUNT),
+		):
+			with self.subTest(account=account):
+				outcome = pay(1190.0, **{"RE-1": details(taxes=(tax19(account=account),))})
+				self.assert_refused(outcome, code, invoice="RE-1", account=account)
+
+	def test_a_tax_row_not_on_the_net_total_is_refused(self):
+		for charge_type in ("Actual", "On Previous Row Amount", "On Previous Row Total", "On Item Quantity"):
+			with self.subTest(charge_type=charge_type):
+				outcome = pay(1190.0, **{"RE-1": details(taxes=(tax19(charge_type=charge_type),))})
+				self.assert_refused(outcome, cash_accounting.ROW_KIND, invoice="RE-1", account=NOT_DUE_19)
+
+	def test_a_tax_row_at_another_rate_than_its_pair_is_refused(self):
+		for row in (tax19(rate=16.0), tax19(item_rates=(19.0, 7.0)), tax19(item_rates=(16.0,))):
+			with self.subTest(row=row):
+				outcome = pay(1190.0, **{"RE-1": details(taxes=(row,))})
+				self.assert_refused(
+					outcome, cash_accounting.RATE_DIFFERS, invoice="RE-1", account=NOT_DUE_19, rate="19"
+				)
+		self.assertIsInstance(pay(1190.0, **{"RE-1": details(taxes=(tax19(item_rates=(19.0,)),))}), tuple)
+
+	def test_a_credit_note_against_the_invoice_is_refused(self):
+		outcome = pay(
+			1071.0,
+			invoice(outstanding=1071.0),
+			**{"RE-1": details(settlements=(paid("RE-1-GS", 119.0, voucher_type="Sales Invoice"),))},
+		)
+		self.assert_refused(outcome, cash_accounting.CREDIT_NOTE, invoice="RE-1", voucher="RE-1-GS")
+
+	def test_a_part_payment_of_an_invoice_with_several_rates_is_refused(self):
+		item = invoice(outstanding=1725.0)
+		two = details(gross=1725.0, taxes=(tax19(), tax7()))
+		self.assert_refused(
+			pay(1070.0, item, **{"RE-1": two}), cash_accounting.SEVERAL_RATES_PARTIAL, invoice="RE-1"
+		)
+		earlier = details(gross=1725.0, taxes=(tax19(), tax7()), settlements=(paid("PE-1", 107.0),))
+		self.assert_refused(
+			pay(1618.0, invoice(outstanding=1618.0), **{"RE-1": earlier}),
+			cash_accounting.SEVERAL_RATES_PARTIAL,
+			invoice="RE-1",
+		)
+
+	def test_an_earlier_payment_without_its_transfer_is_refused(self):
+		for transfer_rows in (
+			(),
+			rows("PE-1", 90.0),
+			rows("PE-1", 95.0)[:1],
+			(rows("PE-1", 95.0)[0], rows("PE-1", 90.0)[1]),
+			rows("PE-1", 95.0, pair=PAIR_7),
+			tuple(
+				dataclasses.replace(row, add_deduct="Add" if row.add_deduct == "Deduct" else "Deduct")
+				for row in rows("PE-1", 95.0)
+			),
+		):
+			with self.subTest(transfer_rows=transfer_rows):
+				outcome = pay(
+					595.0,
+					invoice(outstanding=595.0),
+					**{"RE-1": details(settlements=(paid("PE-1"),), transfer_rows=transfer_rows)},
+				)
+				self.assert_refused(
+					outcome, cash_accounting.EARLIER_WITHOUT_TRANSFER, invoice="RE-1", voucher="PE-1"
+				)
+
+	def test_a_row_naming_another_invoice_of_the_payment_belongs_to_that_one(self):
+		other = rows(
+			"PE-1", 95.0, invoice_name="RE-2", settles=(("RE-1", Decimal(595)), ("RE-2", Decimal(595)))
+		)
+		outcome = pay(
+			595.0,
+			invoice(outstanding=595.0),
+			**{"RE-1": details(settlements=(paid("PE-1"),), transfer_rows=other)},
+		)
+		self.assert_refused(outcome, cash_accounting.EARLIER_WITHOUT_TRANSFER, invoice="RE-1", voucher="PE-1")
+
+	def test_every_code_has_its_template_and_the_texts_hold_them_and_the_description(self):
+		codes = {
+			value
+			for name, value in vars(cash_accounting).items()
+			if name.isupper() and isinstance(value, str) and value.startswith("vat_transfer_")
+		}
+		self.assertEqual(codes, set(cash_accounting.TEMPLATES))
+		self.assertEqual(
+			cash_accounting.TEXTS, (*cash_accounting.TEMPLATES.values(), cash_accounting.DESCRIPTION)
+		)
+		for template in cash_accounting.TEMPLATES.values():
+			self.assertTrue(template.endswith("."))
+
+
+class NamedInvoicesTest(TestCase):
+	"""A row of a payment belongs to an invoice only by its name as a word of the description."""
+
+	def test_an_invoice_is_named_by_a_word_split_at_white_space_exactly(self):
+		names = ("RE-1", "RE-1-1", "RE-2")
+		for description, named in (
+			("VAT transfer RE-1 19 %", {"RE-1"}),
+			("VAT transfer RE-1-1 19 %", {"RE-1-1"}),
+			("VAT transfer RE-1, 19 %", set()),
+			("VAT transfer re-1 19 %", set()),
+			("RE-1\tRE-2", {"RE-1", "RE-2"}),
+			("", set()),
+		):
+			with self.subTest(description=description):
+				self.assertEqual(cash_accounting.named_invoices(description, names), frozenset(named))
+
+
+class OutOfScopeTest(Case):
+	"""The further cases the first version refuses."""
+
+	def test_a_row_naming_the_invoice_in_a_submitted_payment_that_no_longer_settles_it_is_refused(self):
+		for settles in ((), (("RE-1", Decimal(0)),), (("RE-2", Decimal(595)),)):
+			with self.subTest(settles=settles):
+				outcome = pay(1190.0, **{"RE-1": details(transfer_rows=rows("PE-1", settles=settles))})
+				self.assert_refused(outcome, cash_accounting.ORPHAN_ROW, invoice="RE-1", voucher="PE-1")
+
+	def test_a_row_naming_the_invoice_whose_payment_has_no_settlement_left_is_refused(self):
+		reversed_entry = (paid("PE-1", 595.0), paid("PE-1", -595.0))
+		outcome = pay(1190.0, **{"RE-1": details(settlements=reversed_entry, transfer_rows=rows("PE-1"))})
+		self.assert_refused(outcome, cash_accounting.ORPHAN_ROW, invoice="RE-1", voucher="PE-1")
+
+	def test_a_delinked_entry_of_a_submitted_voucher_is_refused(self):
+		outcome = pay(
+			595.0,
+			invoice(outstanding=595.0),
+			**{"RE-1": details(settlements=(paid("PE-1", delinked=True),), transfer_rows=rows("PE-1"))},
+		)
+		self.assert_refused(outcome, cash_accounting.UNRECONCILED, invoice="RE-1", voucher="PE-1")
+
+	def test_a_row_that_names_not_exactly_one_invoice_in_a_payment_that_settles_it_is_refused(self):
+		both = (("RE-1", Decimal(595)), ("RE-2", Decimal(595)))
+		for description in ("VAT transfer 19 %", "VAT transfer RE-1 RE-2 19 %"):
+			with self.subTest(description=description):
+				outcome = pay(
+					595.0,
+					invoice(outstanding=595.0),
+					**{
+						"RE-1": details(
+							settlements=(paid("PE-1"),),
+							transfer_rows=rows("PE-1", description=description, settles=both),
+						)
+					},
+				)
+				self.assert_refused(outcome, cash_accounting.UNCLEAR, invoice="RE-1", voucher="PE-1")
+
+	def test_a_row_naming_the_invoice_in_a_draft_is_refused(self):
+		outcome = pay(1190.0, **{"RE-1": details(transfer_rows=rows("PE-2", docstatus=0))})
+		self.assert_refused(outcome, cash_accounting.OPEN_DRAFT, invoice="RE-1", voucher="PE-2")
+
+	def test_rows_of_a_cancelled_payment_do_not_count(self):
+		cancelled = rows("PE-1", docstatus=2)
+		self.assertEqual(
+			pay(1190.0, **{"RE-1": details(transfer_rows=cancelled)}),
+			(VatTransfer("RE-1", PAIR_19, Decimal("190.00")),),
+		)
+
+	def test_an_opening_a_rounded_a_written_off_and_a_point_of_sale_invoice_are_refused(self):
+		for values, code, extra in (
+			({"opening": True}, cash_accounting.OPENING, {}),
+			({"opening": True, "taxes": (), "total_taxes": 0}, cash_accounting.OPENING, {}),
+			({"rounding_adjustment": 0.4}, cash_accounting.ROUNDING_ADJUSTMENT, {"amount": "0.40"}),
+			({"write_off": 10.0}, cash_accounting.WRITE_OFF, {}),
+			({"pos": True}, cash_accounting.POS, {}),
+		):
+			with self.subTest(values=values):
+				self.assert_refused(pay(1190.0, **{"RE-1": details(**values)}), code, invoice="RE-1", **extra)
+
+	def test_a_settlement_by_a_voucher_that_is_no_payment_entry_is_refused(self):
+		outcome = pay(
+			595.0,
+			invoice(outstanding=595.0),
+			**{"RE-1": details(settlements=(paid("ACC-JV-1", voucher_type="Journal Entry"),))},
+		)
+		self.assert_refused(outcome, cash_accounting.EARLIER_SETTLEMENT, invoice="RE-1", voucher="ACC-JV-1")
+
+
+class SettlementRuleTest(Case):
+	"""Cancelled vouchers do not count, in both forms of ERPNext's ledger, so an invoice can be paid again
+	after an undo; entries are added per voucher."""
+
+	def test_a_cancelled_payment_does_not_count_without_the_immutable_ledger(self):
+		cancelled = (
+			paid("PE-1", docstatus=2, delinked=True),
+			paid("PE-1", -595.0, docstatus=2, delinked=True),
+		)
+		outcome = pay(
+			1190.0, **{"RE-1": details(settlements=cancelled, transfer_rows=rows("PE-1", docstatus=2))}
+		)
+		self.assertEqual(outcome, (VatTransfer("RE-1", PAIR_19, Decimal("190.00")),))
+
+	def test_a_cancelled_payment_does_not_count_with_the_immutable_ledger(self):
+		cancelled = (paid("PE-1", docstatus=2), paid("PE-1", -595.0, docstatus=2))
+		self.assertEqual(
+			pay(595.0, **{"RE-1": details(settlements=cancelled)}),
+			(VatTransfer("RE-1", PAIR_19, Decimal("95.00")),),
+		)
+
+	def test_the_entries_of_one_voucher_are_added(self):
+		split = (paid("PE-1", 300.0), paid("PE-1", 295.0))
+		outcome = pay(
+			595.0,
+			invoice(outstanding=595.0),
+			**{"RE-1": details(settlements=split, transfer_rows=rows("PE-1"))},
+		)
+		self.assertEqual(outcome, (VatTransfer("RE-1", PAIR_19, Decimal("95.00")),))
+
+	def test_a_voucher_whose_entries_add_up_to_nothing_does_not_count(self):
+		even = (
+			paid("ACC-JV-1", 595.0, voucher_type="Journal Entry"),
+			paid("ACC-JV-1", -595.0, voucher_type="Journal Entry"),
+		)
+		self.assertEqual(
+			pay(1190.0, **{"RE-1": details(settlements=even)}),
+			(VatTransfer("RE-1", PAIR_19, Decimal("190.00")),),
+		)
+
+	def test_after_the_undo_of_a_part_payment_a_new_payment_transfers_its_share(self):
+		undone = (paid("PE-1", docstatus=2), paid("PE-1", -595.0, docstatus=2))
+		outcome = pay(
+			595.0,
+			**{"RE-1": details(settlements=undone, transfer_rows=rows("PE-1", docstatus=2))},
+		)
+		self.assertEqual(outcome, (VatTransfer("RE-1", PAIR_19, Decimal("95.00")),))
+
+
+class NothingToTransferTest(Case):
+	"""An invoice with nothing to transfer is paid as without the switch."""
+
+	def test_an_invoice_without_tax_gets_no_transfer_and_no_refusal(self):
+		free = details(taxes=(), total_taxes=0)
+		self.assertEqual(pay(1190.0, **{"RE-1": free}), ())
+		self.assertEqual(pay(1300.0, **{"RE-1": free}), ())
+		self.assertEqual(
+			pay(1190.0, **{"RE-1": details(taxes=(tax19(0.0, account="1777 - USt - BBN"),))}), ()
+		)
+
+	def test_rows_that_cancel_out_on_other_accounts_are_not_nothing_to_transfer(self):
+		cancelling = (
+			tax19(190.0, account="1787 - USt 13b - BBN"),
+			tax19(-190.0, account="1577 - VSt 13b - BBN"),
+		)
+		self.assert_refused(
+			pay(1190.0, **{"RE-1": details(taxes=cancelling)}),
+			cash_accounting.ACCOUNT_WITHOUT_PAIR,
+			invoice="RE-1",
+			account="1787 - USt 13b - BBN",
+		)
+
+	def test_a_row_of_nothing_on_an_account_of_tax_not_yet_due_is_not_nothing_to_transfer(self):
+		zero = details(taxes=(tax19(0.0),))
+		self.assert_refused(pay(1300.0, **{"RE-1": zero}), cash_accounting.UNALLOCATED)
+		self.assertEqual(pay(1190.0, **{"RE-1": zero}), ())
+
+	def test_in_a_payment_with_an_invoice_without_tax_only_the_other_gets_its_transfer(self):
+		first, second = invoice("RE-1"), invoice("RE-2", 1000.0)
+		outcome = pay(
+			2190.0,
+			first,
+			second,
+			**{"RE-1": details("RE-1"), "RE-2": details("RE-2", 1000.0, (), total_taxes=0)},
+		)
+		self.assertEqual(outcome, (VatTransfer("RE-1", PAIR_19, Decimal("190.00")),))
