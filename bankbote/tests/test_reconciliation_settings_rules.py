@@ -778,7 +778,7 @@ class VatTransferProposalTest(TestCase):
 	def test_nothing_is_proposed_for_the_accounts_without_a_named_due_account(self):
 		accounts = tuple(
 			chart_account(number, "Umsatzsteuer - BBN")
-			for number in ("1760", "1762", "1764", "1776", "3810", "3812", "3814")
+			for number in ("1760", "1762", "1764", "1776", "1771", "3810", "3812", "3814")
 		)
 		proposal = settings.propose_vat_transfer_accounts("SKR03", accounts, ())
 		self.assertEqual(proposal.rows, ())
