@@ -131,10 +131,15 @@ ROW_HELD = "row_held"
 ROW_DUPLICATE = "row_duplicate"
 CURRENCY_MATCHES = "currency_matches"
 FOREIGN_CURRENCY = "foreign_currency"
+# Only for a company taxed on payments received, when the voucher settles a sales invoice whose tax is not yet due.
+VAT_TRANSFER_CHECK = "vat_transfer"
+VAT_TRANSFER_CARRIED = "vat_transfer_carried"
+VAT_TRANSFER_MISSING = "vat_transfer_missing"
 CHECKS = {
 	PERIOD: (PERIOD_OPEN, ACCOUNTS_FROZEN, BOOKS_CLOSED, ACCOUNTING_PERIOD_CLOSED),
 	ROW: (ROW_FREE, ROW_RECONCILED, ROW_RESERVED, ROW_HELD, ROW_DUPLICATE),
 	CURRENCY: (CURRENCY_MATCHES, FOREIGN_CURRENCY),
+	VAT_TRANSFER_CHECK: (VAT_TRANSFER_CARRIED, VAT_TRANSFER_MISSING),
 }
 DISCOUNT_SETTLES = "discount_settles"
 DISCOUNT_TAX_MONTH = "discount_tax_month"
@@ -200,6 +205,12 @@ TEMPLATES = {
 	DISCOUNT_SETTLES: "The amount settles the selected invoices with the early payment discount.",
 	DISCOUNT_TAX_MONTH: "The tax on the early payment discount is corrected in {month} (§ 17 (1) sentence 8 UStG).",
 	DISCOUNT_AFTER_PERIOD: "The early payment discount of invoice {invoice} ran until {date}; it is taken because you said the other party accepts it.",
+	VAT_TRANSFER_CARRIED: "{voucher} carries the transfer of the output tax of the sales invoices it settles.",
+	VAT_TRANSFER_MISSING: (
+		"{voucher} settles invoice {invoice} but does not carry the transfer of its output tax from not yet due to "
+		"due, which a company taxed on payments received books with each payment. Book the payment with the "
+		"workbench, or correct the voucher, before you assign it."
+	),
 	VAT_TRANSFER: (
 		"{amount} of the tax of invoice {invoice} at {rate} % is due with this payment and is transferred from "
 		"{not_due} to {due} (§ 13 (1) no. 1 (b) UStG)."
