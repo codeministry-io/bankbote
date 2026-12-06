@@ -18,6 +18,7 @@ from pathlib import Path
 
 import frappe
 from frappe import _
+from frappe.query_builder import Criterion
 from frappe.query_builder.functions import Sum
 from frappe.utils import getdate, strip_html
 
@@ -1086,10 +1087,92 @@ def _settlements(company: str, names: Sequence[str]) -> dict[str, list[cash_acco
 	return found
 
 
-def vat_transfer_details(company: str, names: Sequence[str]) -> dict[str, cash_accounting.VatTransferDetails]:
+def _vat_transfer_rows(
+	company: str, names: Sequence[str], pairs: Sequence[facts.VatTransferPair]
+) -> tuple[cash_accounting.TransferRow, ...]:
+	"""The rows of the taxes of draft and submitted Payment Entries of the company on an account of a pair that
+	settle one of the invoices or name it in their description, each with the sales invoices its Payment Entry
+	settles; one query for any number of invoices, none without pairs, since then no account carries such a row.
+	The match on the description is wider than a name as a word of its own; cash_accounting.named_invoices
+	decides."""
+	accounts = [account for pair in pairs for account in (pair.not_due, pair.due)]
+	if not accounts:
+		return ()
+	tax = frappe.qb.DocType("Advance Taxes and Charges")
+	payment = frappe.qb.DocType(PAYMENT_ENTRY)
+	reference = frappe.qb.DocType("Payment Entry Reference")
+	settled = frappe.qb.DocType("Payment Entry Reference").as_("settled")
+	settling = (
+		frappe.qb.from_(reference)
+		.select(reference.parent)
+		.where(
+			(reference.parenttype == PAYMENT_ENTRY)
+			& (reference.reference_doctype == SALES_INVOICE)
+			& reference.reference_name.isin(list(names))
+		)
+	)
+	found: dict[str, dict] = {}
+	for row in (
+		frappe.qb.from_(tax)
+		.join(payment)
+		.on(payment.name == tax.parent)
+		.left_join(settled)
+		.on(
+			(settled.parenttype == PAYMENT_ENTRY)
+			& (settled.parent == tax.parent)
+			& (settled.reference_doctype == SALES_INVOICE)
+		)
+		.select(
+			tax.name,
+			tax.parent,
+			payment.docstatus,
+			tax.account_head,
+			tax.add_deduct_tax,
+			tax.base_tax_amount,
+			tax.description,
+			settled.reference_name,
+			settled.allocated_amount,
+		)
+		.where(
+			(tax.parenttype == PAYMENT_ENTRY)
+			& (tax.parentfield == "taxes")
+			& (payment.company == company)
+			& payment.docstatus.isin([cash_accounting.DRAFT, cash_accounting.SUBMITTED])
+			& tax.account_head.isin(accounts)
+			& (
+				tax.parent.isin(settling)
+				| Criterion.any([tax.description.like(f"%{name}%") for name in names])
+			)
+		)
+		.orderby(payment.creation)
+		.orderby(tax.parent)
+		.orderby(tax.idx)
+		.orderby(settled.idx)
+	).run(as_dict=True):
+		item = found.setdefault(row.name, frappe._dict(row, settles=[]))
+		if row.reference_name:
+			item["settles"].append((row.reference_name, money.to_decimal(row.allocated_amount or 0)))
+	return tuple(
+		cash_accounting.TransferRow(
+			payment_entry=row.parent,
+			docstatus=row.docstatus,
+			account=row.account_head,
+			add_deduct=row.add_deduct_tax or "",
+			amount=row.base_tax_amount or 0,
+			description=row.description or "",
+			settles=tuple(row["settles"]),
+		)
+		for row in found.values()
+	)
+
+
+def vat_transfer_details(
+	company: str, names: Sequence[str], pairs: Sequence[facts.VatTransferPair] = ()
+) -> dict[str, cash_accounting.VatTransferDetails]:
 	"""What the transfer of the output tax of the sales invoices depends on, in a fixed number of queries for any
 	number of invoices: their totals and what puts them out of the first version, their tax rows with the item-wise
-	details and the other vouchers that settle them. Amounts are those of the company currency; the invoices are in it, a foreign one is refused
+	details, the other vouchers that settle them and the rows of payments on the accounts of the pairs that settle
+	or name them. Amounts are those of the company currency; the invoices are in it, a foreign one is refused
 	before."""
 	names = list(dict.fromkeys(names))
 	if not names:
@@ -1133,6 +1216,7 @@ def vat_transfer_details(company: str, names: Sequence[str]) -> dict[str, cash_a
 			cash_accounting.ItemTaxDetail(rate=detail.rate or 0, taxable=detail.taxable_amount or 0)
 		)
 	settlements = _settlements(company, names)
+	transfer_rows = _vat_transfer_rows(company, names, pairs)
 	return {
 		header.name: cash_accounting.VatTransferDetails(
 			invoice=header.name,
@@ -1150,6 +1234,7 @@ def vat_transfer_details(company: str, names: Sequence[str]) -> dict[str, cash_a
 				for tax in tax_rows.get(header.name, [])
 			),
 			settlements=tuple(settlements.get(header.name, ())),
+			transfer_rows=transfer_rows,
 			opening=header.is_opening == "Yes",
 			pos=bool(header.is_pos),
 			write_off=header.base_write_off_amount or 0,
