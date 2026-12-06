@@ -6,8 +6,9 @@ translates, with the values to put into it, and says what to do instead."""
 import re
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
+from decimal import Decimal
 
-from bankbote.reconciliation import facts
+from bankbote.reconciliation import facts, money
 
 WINDOW_DAYS = range(1, 32)
 DEFAULT_WINDOW_DAYS = 5
@@ -121,6 +122,27 @@ DISCOUNT_ACCOUNT_WITHOUT_RATE = (
 	"assigns accounts by their numbers may hold the return until the amount is on an account for one rate. "
 	"Prefer the discount account for the rate of the tax account in this row."
 )
+VAT_TRANSFER_ROW_ACCOUNTS = (
+	"Row {0} of the VAT transfer accounts: choose the account of the output tax not yet due and the account of "
+	"the output tax due."
+)
+VAT_TRANSFER_NOT_A_TAX_ACCOUNT = (
+	"Row {0} of the VAT transfer accounts: the account {1} is no account for output tax. Choose a balance sheet "
+	"account that is no bank, cash, receivable or payable account."
+)
+VAT_TRANSFER_WITHOUT_RATE = (
+	"Row {0} of the VAT transfer accounts: the account {1} has no tax rate. Set its rate in the field Tax Rate of "
+	"the account."
+)
+VAT_TRANSFER_RATES_DIFFER = (
+	"Row {0} of the VAT transfer accounts: the accounts {1} and {2} have different tax rates, {3} % and {4} %. "
+	"Choose two accounts of the same rate."
+)
+VAT_TRANSFER_SAME_ACCOUNT = (
+	"Row {0} of the VAT transfer accounts names the account {1} twice. Choose the account of the output tax not "
+	"yet due and another one for the output tax due."
+)
+VAT_TRANSFER_ACCOUNT_TWICE = "Rows {0} and {1} of the VAT transfer accounts both name the account {2}. An account belongs to one pair only."
 MESSAGES = (
 	ACCOUNT_OF_ANOTHER_COMPANY,
 	ACCOUNT_IS_A_GROUP,
@@ -147,6 +169,12 @@ MESSAGES = (
 	DISCOUNT_ACCOUNT_WITHOUT_NUMBER,
 	DISCOUNT_ACCOUNT_CURRENCY,
 	DISCOUNT_ACCOUNT_WITHOUT_RATE,
+	VAT_TRANSFER_ROW_ACCOUNTS,
+	VAT_TRANSFER_NOT_A_TAX_ACCOUNT,
+	VAT_TRANSFER_WITHOUT_RATE,
+	VAT_TRANSFER_RATES_DIFFER,
+	VAT_TRANSFER_SAME_ACCOUNT,
+	VAT_TRANSFER_ACCOUNT_TWICE,
 )
 
 # A tax row books on a balance sheet account; ERPNext's German charts give some of them no account type Tax.
@@ -171,6 +199,7 @@ class Account:
 	root_type: str | None
 	account_number: str = ""
 	account_currency: str = ""
+	tax_rate: Decimal | float | None = None
 
 
 class Refused(ValueError):
@@ -333,6 +362,65 @@ def discount_warnings(rows: Iterable[DiscountRow]) -> tuple[tuple[str, tuple[str
 		and not row.use_item_account
 		and row.discount_account.account_number.strip() in WITHOUT_RATE
 	)
+
+
+@dataclass(frozen=True)
+class VatTransferRow:
+	"""A row of the table of VAT transfer accounts as the form holds it; ``number`` is its row number on screen, an
+	account not chosen is None."""
+
+	number: int
+	not_due_account: Account | None = None
+	due_account: Account | None = None
+
+
+def _rate(account: Account) -> Decimal:
+	return money.ZERO if account.tax_rate is None else money.to_decimal(account.tax_rate)
+
+
+def _rate_text(rate: Decimal) -> str:
+	return f"{rate.normalize():f}"
+
+
+def _vat_transfer_pair(row: VatTransferRow, company: str) -> facts.VatTransferPair:
+	number = str(row.number)
+	if row.not_due_account is None or row.due_account is None:
+		raise Refused(VAT_TRANSFER_ROW_ACCOUNTS, number)
+	for account in (row.not_due_account, row.due_account):
+		_check_account(account, company)
+		# The output tax of a sales invoice books on a balance sheet account, as any tax row does (TAX_ROOT_TYPES).
+		if account.root_type not in TAX_ROOT_TYPES or account.account_type in NOT_FOR_TAX:
+			raise Refused(VAT_TRANSFER_NOT_A_TAX_ACCOUNT, number, account.name)
+		if _rate(account) <= 0:
+			raise Refused(VAT_TRANSFER_WITHOUT_RATE, number, account.name)
+	if row.not_due_account.name == row.due_account.name:
+		raise Refused(VAT_TRANSFER_SAME_ACCOUNT, number, row.not_due_account.name)
+	rate, other = _rate(row.not_due_account), _rate(row.due_account)
+	if rate != other:
+		raise Refused(
+			VAT_TRANSFER_RATES_DIFFER,
+			number,
+			row.not_due_account.name,
+			row.due_account.name,
+			_rate_text(rate),
+			_rate_text(other),
+		)
+	return facts.VatTransferPair(row.not_due_account.name, row.due_account.name, rate)
+
+
+def vat_transfer_accounts(rows: Sequence[VatTransferRow], company: str) -> tuple[facts.VatTransferPair, ...]:
+	"""The rows of the table as the reconciliation uses them, each checked; an account is in one row at most, in
+	either column, so that every tax row of an invoice and every row of a payment belongs to one pair."""
+	checked = []
+	seen: dict[str, int] = {}
+	for row in rows:
+		pair = _vat_transfer_pair(row, company)
+		for account in (pair.not_due, pair.due):
+			first = seen.setdefault(account, row.number)
+			if first != row.number:
+				raise Refused(VAT_TRANSFER_ACCOUNT_TWICE, str(first), str(row.number), account)
+		checked.append(pair)
+	return tuple(checked)
 
 
 @dataclass(frozen=True)

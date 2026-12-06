@@ -362,12 +362,31 @@ class DiscountAccount:
 
 
 @dataclass(frozen=True)
+class VatTransferPair:
+	"""A row of the VAT transfer accounts of the Reconciliation Settings: the output tax a company taxed on payments
+	received books on ``not_due`` with its invoices is transferred to ``due`` as the payments come in. ``rate`` is the
+	tax rate of both accounts in percent."""
+
+	not_due: str
+	due: str
+	rate: Decimal
+
+	def __post_init__(self):
+		_exact(self, "rate")
+		if self.rate <= 0:
+			raise ValueError("the rate of a VAT transfer pair is above zero")
+		if self.not_due == self.due:
+			raise ValueError("a VAT transfer pair has two accounts")
+
+
+@dataclass(frozen=True)
 class Settings:
 	"""The Reconciliation Settings of a company. A pattern, when set, is a regular expression an invoice number
 	must match completely before it is looked for in a text. ``payment_service_ibans`` are the IBANs a payment
 	service uses on the bank statement for transfers to and from its balance. ``discount_accounts`` are the rows of
 	the table of discount accounts; ``cash_accounting`` marks a company taxed on payments received, for which no
-	early payment discount is booked."""
+	early payment discount is booked. ``vat_transfer_pairs`` are the rows of the VAT transfer accounts; an account
+	is in one of them at most."""
 
 	transfer_window_days: int = 5
 	transit_account: str = ""
@@ -377,6 +396,7 @@ class Settings:
 	payment_service_ibans: frozenset[str] = field(default_factory=frozenset)
 	discount_accounts: tuple[DiscountAccount, ...] = ()
 	cash_accounting: bool = False
+	vat_transfer_pairs: tuple[VatTransferPair, ...] = ()
 
 	def __post_init__(self):
 		if self.transfer_window_days < 0:
@@ -394,6 +414,21 @@ class Settings:
 		keys = [(row.side, row.key) for row in self.discount_accounts]
 		if len(keys) != len(set(keys)):
 			raise ValueError("a side and an account have one discount account")
+		accounts = [account for pair in self.vat_transfer_pairs for account in (pair.not_due, pair.due)]
+		if len(accounts) != len(set(accounts)):
+			raise ValueError("an account is in one VAT transfer pair at most")
+
+	@property
+	def vat_transfer(self) -> bool:
+		"""Whether a payment to a sales invoice transfers its tax: the company is taxed on payments received and has
+		its pairs of accounts."""
+		return self.cash_accounting and bool(self.vat_transfer_pairs)
+
+	def vat_transfer_pair(self, not_due: str) -> VatTransferPair | None:
+		return next((pair for pair in self.vat_transfer_pairs if pair.not_due == not_due), None)
+
+	def vat_transfer_due_pair(self, due: str) -> VatTransferPair | None:
+		return next((pair for pair in self.vat_transfer_pairs if pair.due == due), None)
 
 	def discount_account(self, side: str, key: str) -> DiscountAccount | None:
 		return next((row for row in self.discount_accounts if (row.side, row.key) == (side, key)), None)

@@ -869,3 +869,9 @@ The early payment discount of invoice {invoice} ran until {date}; it is taken be
 Taken after its period,Nach Fristablauf abgezogen
 Do not take it,Nicht abziehen
 The other party accepts it: take the discount,Die andere Seite erkennt es an: Skonto abziehen
+Row {0} of the VAT transfer accounts: choose the account of the output tax not yet due and the account of the output tax due.,Zeile {0} der Umbuchungskonten: das Konto der noch nicht fälligen und das Konto der fälligen Umsatzsteuer wählen.
+"Row {0} of the VAT transfer accounts: the account {1} is no account for output tax. Choose a balance sheet account that is no bank, cash, receivable or payable account.","Zeile {0} der Umbuchungskonten: Das Konto {1} ist kein Konto für Umsatzsteuer. Ein Bilanzkonto wählen, das kein Bank-, Kassen-, Forderungs- oder Verbindlichkeitskonto ist."
+Row {0} of the VAT transfer accounts: the account {1} has no tax rate. Set its rate in the field Tax Rate of the account.,Zeile {0} der Umbuchungskonten: Das Konto {1} hat keinen Steuersatz. Den Satz im Feld Steuersatz des Kontos setzen.
+"Row {0} of the VAT transfer accounts: the accounts {1} and {2} have different tax rates, {3} % and {4} %. Choose two accounts of the same rate.","Zeile {0} der Umbuchungskonten: Die Konten {1} und {2} haben verschiedene Steuersätze, {3} % und {4} %. Zwei Konten desselben Satzes wählen."
+Row {0} of the VAT transfer accounts names the account {1} twice. Choose the account of the output tax not yet due and another one for the output tax due.,Zeile {0} der Umbuchungskonten nennt das Konto {1} zweimal. Das Konto der noch nicht fälligen Umsatzsteuer und ein anderes für die fällige Umsatzsteuer wählen.
+Rows {0} and {1} of the VAT transfer accounts both name the account {2}. An account belongs to one pair only.,Die Zeilen {0} und {1} der Umbuchungskonten nennen beide das Konto {2}. Ein Konto gehört nur zu einem Paar.
