@@ -808,6 +808,7 @@ class GoldenPreviewTest(PostingCase):
 		cls.accounts = discounts.Accounts()
 		discounts._ensure_terms()
 		discounts._ensure_items(cls.accounts)
+		cls.vat_transfer_accounts = s.make_vat_transfer_accounts()
 		s.golden_fiscal_year()
 		frappe.db.commit()  # nosemgrep: frappe-manual-commit -- the requests of the tests run in their own connection
 
@@ -915,6 +916,53 @@ class GoldenPreviewTest(PostingCase):
 			invoice = self.sale("BKB-GOLD-SI-6", 1000.0, taxes=zero)
 			row = self.deposit("BKB-GOLD-BT-6", 1000.0, f"RE {invoice}")
 		self.assert_golden("sale_zero_rate", row, "pay_invoices", self.pay(("Sales Invoice", invoice)))
+
+	def assert_golden_with_cash_accounting(self, case: str, row: str, invoice: str):
+		"""With cash accounting and its pairs, a sale with nothing to transfer is shown with the very preview and
+		digest recorded without cash accounting, and booked with its lines and no row in its taxes."""
+		if s.recording_golden():
+			return
+		s.set_cash_accounting(self.vat_transfer_accounts.pairs())
+		choice = self.pay(("Sales Invoice", invoice))
+		self.assert_golden(case, row, "pay_invoices", choice)
+		voucher = self.assert_posted(self.post(row, "pay_invoices", choice))["name"]
+		self.assertEqual(
+			sorted(
+				(account, debit, credit)
+				for account, debit, credit, _party, _day in self.gl("Payment Entry", voucher)
+			),
+			sorted(
+				(line["account"], float(line["debit"]), float(line["credit"]))
+				for line in s.golden("previews")[case]["lines"]
+			),
+		)
+		self.assertEqual(frappe.get_doc("Payment Entry", voucher).taxes, [])
+
+	def test_a_tax_free_export_with_cash_accounting_is_shown_and_booked_as_without(self):
+		with self.freeze_time(s.GOLDEN_TIME):
+			invoice = s.sales_invoice(
+				1000.0,
+				docname="BKB-GOLD-SI-5",
+				items=[
+					{"item_code": s.ITEM, "qty": 1, "rate": 1000.0, "income_account": self.accounts.supply}
+				],
+			)
+			row = self.deposit("BKB-GOLD-BT-5", 1000.0, f"RE {invoice}")
+		self.assert_golden_with_cash_accounting("sale_without_tax", row, invoice)
+
+	def test_a_sale_under_the_reverse_charge_with_cash_accounting_is_shown_and_booked_as_without(self):
+		zero = [
+			{
+				"charge_type": "On Net Total",
+				"account_head": self.site.tax,
+				"rate": 0,
+				"description": "Steuerschuldnerschaft des Leistungsempfängers",
+			}
+		]
+		with self.freeze_time(s.GOLDEN_TIME):
+			invoice = self.sale("BKB-GOLD-SI-6", 1000.0, taxes=zero)
+			row = self.deposit("BKB-GOLD-BT-6", 1000.0, f"RE {invoice}")
+		self.assert_golden_with_cash_accounting("sale_zero_rate", row, invoice)
 
 	def test_a_sale_paid_less_its_early_payment_discount(self):
 		with self.freeze_time(s.GOLDEN_TIME):
@@ -1097,6 +1145,29 @@ class CashAccountingFullPaymentTest(CashAccountingCase):
 		)
 		self.assertEqual(self.balance(self.accounts.not_due_19, first, second, voucher), 0.0)
 		self.assertEqual(self.balance(self.accounts.due_19, first, second, voucher), 285.0)
+
+	def test_a_sale_with_nothing_to_transfer_paid_with_a_taxed_one_gets_no_rows_of_its_own(self):
+		export = s.sales_invoice(500.0)
+		taxed = self.sale(1000.0)
+		voucher = self.pay(1690.0, export, taxed)["name"]
+		entry = frappe.get_doc("Payment Entry", voucher)
+		self.assertEqual(
+			[(row.account_head, row.add_deduct_tax, row.tax_amount, row.description) for row in entry.taxes],
+			[
+				(self.accounts.not_due_19, "Deduct", 190.0, f"VAT transfer {taxed} 19 %"),
+				(self.accounts.due_19, "Add", 190.0, f"VAT transfer {taxed} 19 %"),
+			],
+		)
+		bank_date = {str(s.day(5))}
+		self.assertEqual(
+			self.ledger(voucher),
+			{
+				self.site.receivable: (0.0, 1690.0, bank_date),
+				self.site.giro_ledger: (1880.0, 190.0, bank_date),
+				self.accounts.not_due_19: (190.0, 0.0, bank_date),
+				self.accounts.due_19: (0.0, 190.0, bank_date),
+			},
+		)
 
 	def test_the_pairs_of_skr_04_transfer_as_those_of_skr_03(self):
 		s.set_cash_accounting(self.accounts.pairs("SKR04"))
