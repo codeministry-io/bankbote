@@ -263,6 +263,7 @@ def tax_template_account(site: Site) -> str:
 # Cash accounting: the accounts of output tax not yet due and due, and the switch with and without their pairs.
 
 SETTINGS = "Reconciliation Settings"
+ACCOUNTS_SETTINGS = "Accounts Settings"
 VAT_TRANSFER_ACCOUNT = "Reconciliation VAT Transfer Account"
 ITEM_NOT_DUE_19 = "BANKBOTE-SERVICE-NOT-DUE-19"
 ITEM_NOT_DUE_7 = "BANKBOTE-SERVICE-NOT-DUE-7"
@@ -418,8 +419,10 @@ def taxes_of(template: str) -> dict:
 
 
 def set_cash_accounting(pairs: list[tuple[str, str]], company: str = COMPANY):
-	"""Sets cash accounting with the pairs as a person saves the settings, through the document and its checks;
-	rolled back with the test."""
+	"""Sets cash accounting with the pairs as a person saves the settings, through the document and its checks, and
+	ticks Merge similar Account Heads in the Accounts Settings, which a payment with its transfer needs; rolled back
+	with the test."""
+	frappe.db.set_single_value(ACCOUNTS_SETTINGS, "merge_similar_account_heads", 1)
 	settings = frappe.get_doc(SETTINGS, company)
 	settings.cash_accounting = 1
 	settings.set(
@@ -452,9 +455,11 @@ class WithCashAccounting:
 
 
 def unset_cash_accounting(company: str = COMPANY):
-	"""Cash accounting off and no pair, committed: the settings of the test company as the site set them up."""
+	"""Cash accounting off and no pair, similar account heads not merged, committed: the settings of the test company
+	and the site as the site set them up."""
 	frappe.db.delete(VAT_TRANSFER_ACCOUNT, {"parenttype": SETTINGS, "parent": company})
 	frappe.db.set_value(SETTINGS, company, "cash_accounting", 0)
+	frappe.db.set_single_value(ACCOUNTS_SETTINGS, "merge_similar_account_heads", 0)
 	frappe.db.commit()  # nosemgrep: frappe-manual-commit -- undoes what an implicit commit of a test left
 
 

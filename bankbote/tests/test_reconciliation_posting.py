@@ -7,6 +7,7 @@ from datetime import timedelta
 from unittest import mock
 
 import frappe
+from erpnext.accounts.doctype.bank_transaction.bank_transaction import get_related_bank_gl_entries
 from erpnext.accounts.doctype.payment_entry.payment_entry import get_payment_entry
 from frappe.desk.form import assign_to
 from frappe.permissions import update_permission_property
@@ -1244,6 +1245,16 @@ class CashAccountingCase(PostingCase):
 		)
 		return round(sum(entry.credit - entry.debit for entry in entries), 2)
 
+	def assert_cleared(self, voucher: str, amount: float, day, doctype: str = "Payment Entry"):
+		"""ERPNext's bank reconciliation counts the voucher as what it moves on the bank account, so the rows that
+		hold it leave nothing of it for another row, and it is cleared on the bank date."""
+		key = (doctype, voucher)
+		counted = get_related_bank_gl_entries([key]).get(key, {})
+		self.assertEqual(
+			{account: float(value) for account, value in counted.items()}, {self.site.giro_ledger: amount}
+		)
+		self.assertEqual(getdate(frappe.db.get_value(doctype, voucher, "clearance_date")), day)
+
 
 class CashAccountingFullPaymentTest(CashAccountingCase):
 	def test_a_full_payment_transfers_the_tax_of_the_invoice_on_the_bank_date(self):
@@ -1575,16 +1586,60 @@ class CashAccountingPreviewTest(CashAccountingCase):
 		self.assertEqual(self.counts(), before)
 		self.assertEqual(self.unallocated(row), 1190.0)
 
-	def test_the_bank_lines_are_read_back_merged_or_not(self):
-		for merge, bank_lines in ((1, 1), (0, 3)):
-			with self.subTest(merge=merge):
-				frappe.db.set_single_value("Accounts Settings", "merge_similar_account_heads", merge)
-				_invoice, row, choice = self.shown_payment()
-				voucher = self.assert_posted(self.post(row, "pay_invoices", choice))["name"]
-				self.assertEqual(
-					[line[1:] for line in self.lines(voucher) if line[0] == self.site.giro_ledger],
-					[(1380.0, 190.0)] if bank_lines == 1 else [(0.0, 190.0), (190.0, 0.0), (1190.0, 0.0)],
-				)
+	def test_the_payment_has_one_bank_line_and_is_cleared_with_nothing_left_for_another_row(self):
+		_invoice, row, choice = self.shown_payment()
+		voucher = self.assert_posted(self.post(row, "pay_invoices", choice))["name"]
+		self.assertEqual(
+			[line[1:] for line in self.lines(voucher) if line[0] == self.site.giro_ledger], [(1380.0, 190.0)]
+		)
+		self.assert_cleared(voucher, 1190.0, s.day(3))
+		other = s.bank_row(self.site.giro, 380.0, iban=data.CUSTOMER_IBAN)
+		answer = self.preview(other, "assign_voucher", {"doctype": "Payment Entry", "name": voucher})
+		self.assertFalse(answer["ok"], answer)
+		self.assertEqual(self.unallocated(other), 380.0)
+
+	def test_without_merged_account_heads_a_payment_with_its_transfer_is_refused(self):
+		frappe.db.set_single_value("Accounts Settings", "merge_similar_account_heads", 0)
+		invoice, row, choice = self.shown_payment()
+		self.assert_refused(
+			self.preview(row, "pay_invoices", choice), "vat_transfer_unmerged", "Merge similar Account Heads"
+		)
+		values = {
+			"bank_transaction": row,
+			"kind": "pay_invoices",
+			"choice": json.dumps(choice),
+			"preview_digest": "shown with merged account heads",
+			"row_version": self.detail(row)["row_version"],
+		}
+		self.assert_refused(self.as_user(s.ACCOUNTANT, api.post, **values), "vat_transfer_unmerged")
+		many = self.as_user(s.ACCOUNTANT, api.post_many, json.dumps([values]))
+		self.assertEqual([item["reason"] for item in many["results"]], ["vat_transfer_unmerged"])
+		self.assert_refused(
+			self.as_user(s.ACCOUNTANT, api.draft, row, "pay_invoices", json.dumps(choice)),
+			"vat_transfer_unmerged",
+		)
+		self.assertEqual(frappe.db.count("Payment Entry", {"company": COMPANY}), 0)
+		self.assertEqual(self.unallocated(row), 1190.0)
+		self.assertEqual(self.balance(self.accounts.not_due_19, invoice), 190.0)
+
+	def test_without_merged_account_heads_an_invoice_with_nothing_to_transfer_is_paid(self):
+		frappe.db.set_single_value("Accounts Settings", "merge_similar_account_heads", 0)
+		export = s.sales_invoice(500.0)
+		row = s.bank_row(self.site.giro, 500.0, description=f"RE {export}", iban=data.CUSTOMER_IBAN)
+		choice = {"invoices": [{"doctype": "Sales Invoice", "name": export}]}
+		voucher = self.assert_posted(self.post(row, "pay_invoices", choice))["name"]
+		self.assert_cleared(voucher, 500.0, s.day(3))
+
+	def test_a_payment_the_bank_reconciliation_would_not_clear_is_rolled_back(self):
+		frappe.db.set_single_value("Accounts Settings", "merge_similar_account_heads", 0)
+		_invoice, row, choice = self.shown_payment()
+		before = self.counts()
+		with mock.patch.object(reading, "merged_account_heads", return_value=True):
+			self.assert_refused(
+				self.post(row, "pay_invoices", choice), "readback_mismatch", "nothing was posted"
+			)
+		self.assertEqual(self.counts(), before)
+		self.assertEqual(self.unallocated(row), 1190.0)
 
 
 class CashAccountingDimensionTest(CashAccountingCase):
@@ -2188,6 +2243,26 @@ class CashAccountingAssignTest(CashAccountingAssignCase):
 				check = self.vat_check(row, "Payment Entry", voucher)
 				self.assertEqual((check["passed"], check["sentence"]["code"]), (True, "vat_transfer_carried"))
 				self.assert_assigned(row, "Payment Entry", voucher, True)
+				self.assert_cleared(voucher, amount, s.day(5))
+
+	def test_a_payment_entry_whose_counter_lines_stand_apart_is_not_assigned_to_any_row(self):
+		frappe.db.set_single_value("Accounts Settings", "merge_similar_account_heads", 0)
+		invoice = self.sale(1000.0)
+		voucher = self.manual_payment(invoice, 1190.0, f"VAT transfer {invoice} 19 %")
+		frappe.db.set_single_value("Accounts Settings", "merge_similar_account_heads", 1)
+		for amount in (1190.0, 380.0):
+			with self.subTest(amount=amount):
+				row = self.deposit(amount)
+				check = self.vat_check(row, "Payment Entry", voucher)
+				self.assertEqual(
+					(check["passed"], check["sentence"]["code"]), (False, "vat_transfer_unmerged")
+				)
+				self.assertEqual(
+					check["sentence"]["params"], {"voucher": voucher, "account": self.site.giro_ledger}
+				)
+				answer = self.assert_assigned(row, "Payment Entry", voucher, False)
+				self.assertEqual(answer["reason"], "vat_transfer_unmerged")
+				self.assertEqual(self.unallocated(row), amount)
 
 	def test_a_payment_entry_without_its_transfer_or_with_another_share_is_not_assigned(self):
 		for description, share in (("", None), ("VAT transfer {invoice} 19 %", 90.0)):

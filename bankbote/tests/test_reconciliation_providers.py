@@ -514,6 +514,13 @@ class ConfirmWithCashAccountingTest(CashAccountingCase):
 		self.assertEqual(frappe.db.get_value("Payment Entry", voucher, "docstatus"), 1)
 		self.assertEqual(notes(), 1)
 
+	def test_a_payment_whose_counter_lines_stand_apart_is_rolled_back_with_the_record_of_the_provider(self):
+		frappe.db.set_single_value("Accounts Settings", "merge_similar_account_heads", 0)
+		invoice = self.sale(1000.0)
+		answer, voucher = self.confirm(invoice, f"VAT transfer {invoice} 19 %")
+		self.assert_nothing_stands(answer, "vat_transfer_unmerged", voucher)
+		self.assertIn("Merge similar Account Heads", answer["message"])
+
 	def test_without_cash_accounting_the_answer_is_passed_on_unchanged(self):
 		invoice = self.sale(1000.0)
 		frappe.db.set_value("Reconciliation Settings", COMPANY, "cash_accounting", 0)
@@ -554,6 +561,13 @@ class ConfirmWithoutPairsTest(ConfirmWithCashAccountingTest):
 		"""Without pairs no payment to a sales invoice with tax not yet due is confirmed, carried rows or not."""
 		invoice = self.sale(1000.0)
 		answer, voucher = self.confirm(invoice)
+		self.assert_nothing_stands(answer, "vat_transfer_no_pairs", voucher)
+
+	def test_a_payment_whose_counter_lines_stand_apart_is_rolled_back_with_the_record_of_the_provider(self):
+		"""Without pairs the missing pairs are the reason, before the lines on the bank account."""
+		frappe.db.set_single_value("Accounts Settings", "merge_similar_account_heads", 0)
+		invoice = self.sale(1000.0)
+		answer, voucher = self.confirm(invoice, f"VAT transfer {invoice} 19 %")
 		self.assert_nothing_stands(answer, "vat_transfer_no_pairs", voucher)
 
 

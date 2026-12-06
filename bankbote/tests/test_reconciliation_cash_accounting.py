@@ -719,3 +719,35 @@ class VoucherCheckTest(Case):
 		self.assertFalse(
 			cash_accounting.carries(transfers, rows(invoice_name="RE-2", settles=(("RE-2", 595),)))
 		)
+
+
+class BankLinesTest(Case):
+	"""ERPNext books the counter line of every row of a transfer on the bank account and its bank reconciliation adds
+	up the lines of a voucher on the bank account each on its own: a payment with its transfer is booked only when
+	similar account heads are merged, and a voucher is told by its lines whether it counts as more than it moves."""
+
+	def test_a_payment_with_a_transfer_is_refused_unless_similar_account_heads_are_merged(self):
+		transfers = pay(595.0, invoice())
+		self.assertIsNone(cash_accounting.bank_line_refusal(transfers, merged_heads=True))
+		self.assert_refused(
+			cash_accounting.bank_line_refusal(transfers, merged_heads=False), cash_accounting.UNMERGED
+		)
+		self.assertIsNone(cash_accounting.bank_line_refusal((), merged_heads=False))
+
+	def test_the_refusal_says_to_merge_similar_account_heads(self):
+		template = cash_accounting.TEMPLATES[cash_accounting.UNMERGED]
+		for words in ("Merge similar Account Heads", "Accounts Settings", "never be cleared"):
+			with self.subTest(words=words):
+				self.assertIn(words, template)
+
+	def test_a_voucher_counts_as_more_than_it_moves_when_its_lines_on_an_account_go_both_ways(self):
+		giro, cash = "1200 - Giro - BBN", "1000 - Kasse - BBN"
+		merged = [(giro, Decimal("1380.00"), Decimal("190.00"))]
+		apart = [(giro, Decimal("1190.00"), 0), (giro, Decimal("190.00"), 0), (giro, 0, Decimal("190.00"))]
+		self.assertIsNone(cash_accounting.counted_over(merged))
+		self.assertIsNone(cash_accounting.counted_over([(giro, 0, Decimal("595.00"))]))
+		self.assertIsNone(cash_accounting.counted_over([(giro, 100, 0), (giro, 200, 0), (cash, 0, 300)]))
+		self.assertIsNone(cash_accounting.counted_over([]))
+		self.assertEqual(cash_accounting.counted_over(apart), giro)
+		self.assertEqual(cash_accounting.counted_over([(cash, 300, 0), *apart]), giro)
+		self.assertEqual(cash_accounting.counted_over([(giro, 95.0, 0), (giro, 0, 95.0)]), giro)

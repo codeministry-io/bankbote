@@ -785,7 +785,12 @@ class ChecksTest(TestCase):
 		)
 		self.assertEqual(
 			views.CHECKS["vat_transfer"],
-			("vat_transfer_carried", "vat_transfer_missing", "vat_transfer_no_pairs"),
+			(
+				"vat_transfer_carried",
+				"vat_transfer_missing",
+				"vat_transfer_no_pairs",
+				"vat_transfer_unmerged",
+			),
 		)
 		self.assertEqual(
 			carried,
@@ -837,6 +842,28 @@ class ChecksTest(TestCase):
 			},
 		)
 		self.assertIn(views.TEMPLATES["vat_transfer_no_pairs"], views.TEXTS)
+
+	def test_the_check_fails_for_counter_lines_of_their_own_and_says_to_merge_and_book_again(self):
+		unmerged = views.check(
+			"vat_transfer", "vat_transfer_unmerged", voucher="ACC-PAY-2027-00001", account="1200 - Giro - EX"
+		)
+		self.assertEqual(
+			unmerged,
+			{
+				"code": "vat_transfer",
+				"passed": False,
+				"sentence": {
+					"code": "vat_transfer_unmerged",
+					"template": "{voucher} carries the transfer of the output tax, but ERPNext booked the counter "
+					"lines of its rows on {account} as lines of their own, which the bank reconciliation adds to "
+					"the payment, so the voucher would stay open for more than it moves. Tick Merge similar "
+					"Account Heads in the Accounts Settings, then cancel the voucher and book it again before you "
+					"assign it.",
+					"params": {"voucher": "ACC-PAY-2027-00001", "account": "1200 - Giro - EX"},
+				},
+			},
+		)
+		self.assertIn(views.TEMPLATES["vat_transfer_unmerged"], views.TEXTS)
 
 	def test_the_shown_preview_carries_checks_and_a_digest_of_the_voucher(self):
 		row = data.row(deposit=0, withdrawal=7.5, unallocated=7.5)
