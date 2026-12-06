@@ -923,11 +923,29 @@ class GoldenPreviewTest(PostingCase):
 		self.assert_golden("sale_discount", row, "pay_invoices", self.pay(("Sales Invoice", invoice)))
 
 	def test_a_sale_paid_less_its_discount_with_cash_accounting_set(self):
-		frappe.db.set_value("Reconciliation Settings", COMPANY, "cash_accounting", 1)
+		"""Recorded on upstream for a company with cash accounting and no VAT transfer accounts; such a company, as
+		every one that had ticked cash accounting before the update, now gets the payment refused instead of
+		booked without the transfer of its tax. The recorded preview stays in the fixture as it was."""
+		s.set_cash_accounting_without_pairs()
 		with self.freeze_time(s.GOLDEN_TIME):
 			invoice = self.sale("BKB-GOLD-SI-8", 1000.0, payment_terms_template="Bankbote 2 % 30 days")
 			row = self.deposit("BKB-GOLD-BT-8", 1166.2, f"RE {invoice}")
-		self.assert_golden("sale_cash_accounting", row, "pay_invoices", self.pay(("Sales Invoice", invoice)))
+		if s.recording_golden():
+			return
+		self.assertIn("sale_cash_accounting", s.golden("previews"))
+		with mock.patch.object(frappe.local, "lang", "de"), self.freeze_time(s.GOLDEN_TIME):
+			preview = self.preview(row, "pay_invoices", self.pay(("Sales Invoice", invoice)))
+		self.assertEqual(
+			preview,
+			{
+				"ok": False,
+				"reason": "vat_transfer_no_pairs",
+				"message": "Das Unternehmen ist als ist-versteuert markiert (Steuer nach vereinnahmten Entgelten), "
+				"aber seine Abgleich-Einstellungen haben keine Umbuchungskonten, darum kann die Steuer dieser "
+				"Zahlung nicht von nicht fällig auf fällig umgebucht werden. Die Umbuchungskonten in den "
+				"Abgleich-Einstellungen eintragen oder mit „Umbuchungskonten vorschlagen“ vorschlagen lassen.",
+			},
+		)
 
 	def test_a_bank_fee(self):
 		with self.freeze_time(s.GOLDEN_TIME):
