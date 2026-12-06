@@ -147,14 +147,17 @@ class FullPaymentTest(Case):
 			cash_accounting.named_invoices("VAT transfer RE-1 19 %", ("RE-1", "RE-2")), frozenset({"RE-1"})
 		)
 
-	def test_nothing_is_transferred_without_cash_accounting_without_pairs_or_for_a_purchase_invoice(self):
+	def test_nothing_is_transferred_without_cash_accounting_or_for_a_purchase_invoice(self):
 		pair_only = Settings(vat_transfer_pairs=(PAIR_19,))
-		for settings in (Settings(), Settings(cash_accounting=True), pair_only):
+		for settings in (Settings(), pair_only):
 			with self.subTest(settings=settings):
 				self.assertEqual(pay(1190.0, settings=settings), ())
+		self.assert_refused(pay(1190.0, settings=Settings(cash_accounting=True)), cash_accounting.NO_PAIRS)
 		bought = data.purchase_invoice(name="ER-1", outstanding=1190.0)
 		result = allocation.allocate(data.row(deposit=0.0, withdrawal=1190.0, unallocated=1190.0), (bought,))
-		self.assertEqual(cash_accounting.vat_transfers(result, {}, SETTINGS), ())
+		for settings in (SETTINGS, Settings(cash_accounting=True)):
+			with self.subTest(settings=settings):
+				self.assertEqual(cash_accounting.vat_transfers(result, {}, settings), ())
 
 	def test_every_invoice_of_the_payment_needs_its_details(self):
 		with self.assertRaises(ValueError):
@@ -611,3 +614,49 @@ class NothingToTransferTest(Case):
 			**{"RE-1": details("RE-1"), "RE-2": details("RE-2", 1000.0, (), total_taxes=0)},
 		)
 		self.assertEqual(outcome, (VatTransfer("RE-1", PAIR_19, Decimal("190.00")),))
+
+
+class NoPairsTest(Case):
+	"""A company taxed on payments received without VAT transfer accounts, as every company that had ticked cash
+	accounting has after the update: a payment to a sales invoice with tax to transfer is refused, never booked
+	without its transfer; one with nothing to transfer is paid as without the switch."""
+
+	NO_PAIRS = Settings(cash_accounting=True)
+
+	def pay(self, amount: float, *invoices, **by_name):
+		return pay(amount, *invoices, settings=self.NO_PAIRS, **by_name)
+
+	def test_a_payment_to_an_invoice_with_tax_is_refused(self):
+		self.assert_refused(self.pay(1190.0), cash_accounting.NO_PAIRS)
+		self.assert_refused(self.pay(595.0), cash_accounting.NO_PAIRS)
+
+	def test_a_payment_to_an_invoice_without_tax_and_one_with_tax_is_refused(self):
+		first, second = invoice("RE-1", 1000.0), invoice("RE-2")
+		outcome = self.pay(
+			2190.0,
+			first,
+			second,
+			**{"RE-1": details("RE-1", 1000.0, (), total_taxes=0), "RE-2": details("RE-2")},
+		)
+		self.assert_refused(outcome, cash_accounting.NO_PAIRS)
+
+	def test_the_missing_pairs_are_named_before_any_other_refusal(self):
+		self.assert_refused(self.pay(1300.0), cash_accounting.NO_PAIRS)
+		self.assert_refused(self.pay(1190.0, **{"RE-1": details(opening=True)}), cash_accounting.NO_PAIRS)
+		opening = details(opening=True, taxes=(), total_taxes=0)
+		self.assert_refused(self.pay(1190.0, **{"RE-1": opening}), cash_accounting.NO_PAIRS)
+
+	def test_a_payment_to_an_invoice_with_nothing_to_transfer_is_paid_as_without_the_switch(self):
+		free = details(taxes=(), total_taxes=0)
+		zero = details(taxes=(tax19(0.0, rate=0.0, item_taxes=lines((0.0, 1190.0))),), total_taxes=0)
+		for found in (free, zero):
+			with self.subTest(details=found):
+				self.assertEqual(self.pay(1190.0, **{"RE-1": found}), ())
+				self.assertEqual(self.pay(1300.0, **{"RE-1": found}), ())
+
+	def test_the_refusal_says_to_enter_or_propose_the_pairs(self):
+		template = cash_accounting.TEMPLATES[cash_accounting.NO_PAIRS]
+		for words in ("Reconciliation Settings", "VAT transfer accounts", "Propose VAT transfer accounts"):
+			with self.subTest(words=words):
+				self.assertIn(words, template)
+		self.assertEqual(self.pay(1190.0).as_dict()["params"], {})
