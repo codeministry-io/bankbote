@@ -3,7 +3,9 @@ every kind of voucher with its checks and refusals, and the transit account, for
 their permissions and a bounded number of queries."""
 
 import json
+import os
 import typing
+import unittest
 import urllib.parse
 from unittest import mock
 
@@ -1348,3 +1350,90 @@ class GoldenQueriesTest(ReadingCase):
 			"preview_1", self.preview, one, "pay_invoices", {"invoices": choice["invoices"][:1]}
 		)
 		self.assert_golden("preview_10", self.preview, ten, "pay_invoices", choice)
+
+
+class GoldenVersionsTest(IntegrationTestCase):
+	"""The golden comparison only on the versions of Frappe and ERPNext the fixture was recorded on. On other
+	versions, such as the moving head of version-16 the CI job frappe builds, a preview may differ for reasons of
+	that version, so both golden classes are skipped with that reason before they build anything; where the
+	comparison has to run, BANKBOTE_GOLDEN_REQUIRED=1 turns a difference of versions into a failure, so it cannot
+	pass by being skipped there."""
+
+	OTHER: typing.ClassVar[dict] = {"frappe": "16.99.0", "erpnext": "16.98.0"}
+
+	def recorded(self) -> dict:
+		return json.loads(s.GOLDEN.read_text(encoding="utf-8"))
+
+	def environment(self, **values: str):
+		variables = {name: os.environ[name] for name in os.environ if not name.startswith("BANKBOTE_")}
+		return mock.patch.dict(os.environ, variables | values, clear=True)
+
+	def on_versions(self, versions: dict):
+		return mock.patch.object(s, "site_versions", return_value=versions)
+
+	def test_other_versions_skip_the_comparison_with_the_reason(self):
+		with (
+			self.environment(),
+			self.on_versions(self.OTHER),
+			self.assertRaises(unittest.SkipTest) as raised,
+		):
+			s.golden("queries")
+		reason = str(raised.exception)
+		self.assertIn(str(self.recorded()["versions"]), reason)
+		self.assertIn(str(self.OTHER), reason)
+		self.assertIn("docs/development.md", reason)
+
+	def test_other_versions_fail_where_the_comparison_is_required(self):
+		with (
+			self.environment(BANKBOTE_GOLDEN_REQUIRED="1"),
+			self.on_versions(self.OTHER),
+			self.assertRaises(AssertionError) as raised,
+		):
+			s.golden("queries")
+		self.assertNotIsInstance(raised.exception, unittest.SkipTest)
+		self.assertIn(str(self.OTHER), str(raised.exception))
+
+	def test_the_recorded_versions_compare_where_the_comparison_is_required(self):
+		fixture = self.recorded()
+		with self.environment(BANKBOTE_GOLDEN_REQUIRED="1"), self.on_versions(fixture["versions"]):
+			self.assertEqual(s.golden("queries"), fixture["queries"])
+			self.assertEqual(s.golden("previews"), fixture["previews"])
+
+	def golden_classes(self):
+		from bankbote.tests import test_reconciliation_posting as posting
+
+		return ((GoldenQueriesTest, ReadingCase), (posting.GoldenPreviewTest, posting.PostingCase))
+
+	def test_both_golden_classes_are_skipped_before_they_build_their_site(self):
+		for golden_class, base in self.golden_classes():
+			with self.subTest(golden_class.__name__):
+				with (
+					self.environment(),
+					self.on_versions(self.OTHER),
+					mock.patch.object(base, "setUpClass") as built,
+					self.assertRaises(unittest.SkipTest),
+				):
+					golden_class.setUpClass()
+				built.assert_not_called()
+
+	def test_both_golden_classes_fail_on_other_versions_where_the_comparison_is_required(self):
+		for golden_class, base in self.golden_classes():
+			with self.subTest(golden_class.__name__):
+				with (
+					self.environment(BANKBOTE_GOLDEN_REQUIRED="1"),
+					self.on_versions(self.OTHER),
+					mock.patch.object(base, "setUpClass") as built,
+					self.assertRaises(AssertionError) as raised,
+				):
+					golden_class.setUpClass()
+				self.assertNotIsInstance(raised.exception, unittest.SkipTest)
+				built.assert_not_called()
+
+	def test_recording_on_other_versions_is_not_skipped(self):
+		with (
+			self.environment(BANKBOTE_RECORD_GOLDEN="1"),
+			self.on_versions(self.OTHER),
+			mock.patch.object(ReadingCase, "setUpClass") as built,
+		):
+			GoldenQueriesTest.setUpClass()
+		built.assert_called_once_with()
