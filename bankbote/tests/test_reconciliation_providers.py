@@ -12,6 +12,9 @@ from bankbote.reconciliation import provider_api, providers, reading
 from bankbote.reconciliation import provider_contract as contract
 from bankbote.tests import helpers
 from bankbote.tests import reconciliation_fake_provider as fake
+from bankbote.tests import reconciliation_site as s
+from bankbote.tests.reconciliation_site import COMPANY
+from bankbote.tests.test_reconciliation_posting import CashAccountingCase
 
 ROW = "ACC-BTN-2026-00001"
 OTHER = "ACC-BTN-2026-00002"
@@ -465,3 +468,89 @@ class RecordManualTest(ProviderTestCase):
 		with self.hook(fake.UNDOING_ENTRY), self.assertRaises(providers.NotRecorded) as raised:
 			providers.after_undo(ROW, RESULT, REASON)
 		self.assertEqual(str(raised.exception), _(contract.NOT_RECORDED_UNKNOWN))
+
+
+class ConfirmWithCashAccountingTest(CashAccountingCase):
+	"""A proposal confirmed through the provider that books a payment to a sales invoice with tax not yet due stands
+	only with the transfer of its share of tax; otherwise neither the voucher nor the provider's record of it stands."""
+
+	def setUp(self):
+		super().setUp()
+		fake.PROVIDER.reset()
+		fake.PROVIDER.writes = True
+
+	def confirm(self, invoice: str, description: str = "") -> tuple[dict, str]:
+		booked = []
+
+		def books() -> dict:
+			booked.append(self.manual_payment(invoice, 595.0, description))
+			return {"doctype": "Payment Entry", "name": booked[0]}
+
+		fake.PROVIDER.books = books
+		with self.patch_hooks({providers.HOOK: [fake.ENTRY]}):
+			answer = self.as_user(s.ACCOUNTANT, provider_api.confirm, "DEC-0001", DIGEST)
+		return answer, booked[0]
+
+	def assert_nothing_stands(self, answer: dict, reason: str, voucher: str):
+		self.assertEqual((answer["ok"], answer["reason"]), (False, reason), answer)
+		self.assertIn(voucher, answer["message"])
+		self.assertFalse(frappe.db.exists("Payment Entry", voucher))
+		self.assertEqual(notes(), 0)
+
+	def test_a_payment_without_its_transfer_is_rolled_back_with_the_record_of_the_provider(self):
+		invoice = self.sale(1000.0)
+		answer, voucher = self.confirm(invoice)
+		self.assert_nothing_stands(answer, "vat_transfer_confirmed_without_transfer", voucher)
+		self.assertEqual(frappe.db.get_value("Sales Invoice", invoice, "outstanding_amount"), 1190.0)
+
+	def test_a_payment_with_its_transfer_is_confirmed(self):
+		invoice = self.sale(1000.0)
+		answer, voucher = self.confirm(invoice, f"VAT transfer {invoice} 19 %")
+		self.assertEqual(
+			answer,
+			{"ok": True, "decision": "DEC-0001", "voucher": {"doctype": "Payment Entry", "name": voucher}},
+		)
+		self.assertEqual(frappe.db.get_value("Payment Entry", voucher, "docstatus"), 1)
+		self.assertEqual(notes(), 1)
+
+	def test_without_cash_accounting_the_answer_is_passed_on_unchanged(self):
+		invoice = self.sale(1000.0)
+		frappe.db.set_value("Reconciliation Settings", COMPANY, "cash_accounting", 0)
+		answer, voucher = self.confirm(invoice)
+		self.assertEqual(
+			answer,
+			{"ok": True, "decision": "DEC-0001", "voucher": {"doctype": "Payment Entry", "name": voucher}},
+		)
+		self.assertEqual(notes(), 1)
+
+	def test_a_refusal_or_a_voucher_without_a_sales_invoice_is_passed_on_unchanged(self):
+		refusal = {"ok": False, "reason": "not_allowed", "message": "You need the role to confirm proposals."}
+		fake.PROVIDER.answers["confirm"] = refusal
+		with self.patch_hooks({providers.HOOK: [fake.ENTRY]}):
+			self.assertEqual(self.as_user(s.ACCOUNTANT, provider_api.confirm, "DEC-0001", DIGEST), refusal)
+		fake.PROVIDER.answers.clear()
+		fee = s.bank_row(self.site.giro, -7.5, days_ago=5)
+		entry = self.assert_posted(self.post(fee, "bank_fee"))
+		fake.PROVIDER.books = lambda: {"doctype": "Journal Entry", "name": entry["name"]}
+		with self.patch_hooks({providers.HOOK: [fake.ENTRY]}):
+			answer = self.as_user(s.ACCOUNTANT, provider_api.confirm, "DEC-0001", DIGEST)
+		self.assertEqual(answer["voucher"], {"doctype": "Journal Entry", "name": entry["name"]})
+
+
+class ConfirmWithoutPairsTest(ConfirmWithCashAccountingTest):
+	"""A company marked as taxed on payments received without VAT transfer accounts."""
+
+	def setUp(self):
+		super().setUp()
+		s.set_cash_accounting_without_pairs()
+
+	def test_a_payment_without_its_transfer_is_rolled_back_with_the_record_of_the_provider(self):
+		invoice = self.sale(1000.0)
+		answer, voucher = self.confirm(invoice)
+		self.assert_nothing_stands(answer, "vat_transfer_no_pairs", voucher)
+
+	def test_a_payment_with_its_transfer_is_confirmed(self):
+		"""Without pairs no payment to a sales invoice with tax not yet due is confirmed, carried rows or not."""
+		invoice = self.sale(1000.0)
+		answer, voucher = self.confirm(invoice)
+		self.assert_nothing_stands(answer, "vat_transfer_no_pairs", voucher)
