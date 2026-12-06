@@ -666,3 +666,39 @@ class NoPairsTest(Case):
 			with self.subTest(words=words):
 				self.assertIn(words, template)
 		self.assertEqual(self.pay(1190.0).as_dict()["params"], {})
+
+
+class VoucherCheckTest(Case):
+	"""What the check of a voucher booked beside the workbench needs: whether an invoice has tax to transfer at all,
+	and whether the rows of the voucher on the accounts of the pairs are exactly those of its transfers."""
+
+	def test_an_invoice_has_tax_to_transfer_unless_nothing_is_taxed_on_it(self):
+		self.assertTrue(cash_accounting.has_tax_to_transfer(details(), SETTINGS))
+		self.assertTrue(cash_accounting.has_tax_to_transfer(details(), Settings(cash_accounting=True)))
+		free = details(gross=1000.0, taxes=())
+		self.assertFalse(cash_accounting.has_tax_to_transfer(free, SETTINGS))
+		self.assertTrue(
+			cash_accounting.has_tax_to_transfer(details(gross=1000.0, taxes=(), opening=True), SETTINGS)
+		)
+
+	def test_the_rows_carry_the_transfers_in_any_order_and_nothing_else(self):
+		transfers = pay(595.0, invoice())
+		self.assertEqual([transfer.amount for transfer in transfers], [Decimal("95.00")])
+		self.assertTrue(cash_accounting.carries(transfers, rows()))
+		self.assertTrue(cash_accounting.carries(transfers, tuple(reversed(rows()))))
+		self.assertTrue(cash_accounting.carries((), ()))
+		self.assertFalse(cash_accounting.carries(transfers, ()))
+		self.assertFalse(cash_accounting.carries((), rows()))
+		self.assertFalse(cash_accounting.carries(transfers, rows(amount=90.0)))
+		self.assertFalse(cash_accounting.carries(transfers, rows()[:1]))
+		self.assertFalse(cash_accounting.carries(transfers, rows() + rows()[:1]))
+		self.assertFalse(cash_accounting.carries(transfers, rows(pair=PAIR_7)))
+		self.assertFalse(cash_accounting.carries(transfers, rows(description="VAT transfer 19 %")))
+		self.assertFalse(
+			cash_accounting.carries(
+				transfers, rows(description="VAT transfer RE-1 RE-2", settles=(("RE-1", 595), ("RE-2", 1)))
+			)
+		)
+		self.assertFalse(
+			cash_accounting.carries(transfers, rows(invoice_name="RE-2", settles=(("RE-2", 595),)))
+		)
