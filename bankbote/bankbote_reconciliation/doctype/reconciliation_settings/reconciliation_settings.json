@@ -19,6 +19,9 @@
   "fee_account",
   "section_transfers",
   "transfer_window_days",
+  "section_vat_transfer",
+  "propose_vat_transfer_accounts",
+  "vat_transfer_accounts",
   "section_discount",
   "propose_discount_accounts",
   "discount_accounts",
@@ -110,6 +113,26 @@
    "description": "How many days apart the two sides of a transfer between the company's own accounts may be booked by the banks and still be shown as a pair. A whole number from 1 to 31."
   },
   {
+   "fieldname": "section_vat_transfer",
+   "fieldtype": "Section Break",
+   "label": "VAT transfer accounts",
+   "depends_on": "cash_accounting",
+   "description": "Shown because the company is taxed on payments received (cash accounting, under Early payment discount). Its sales invoices book their tax on accounts of output tax not yet due; with each payment to a sales invoice the workbench transfers the tax the payment contains to the account of output tax due, in the payment itself, on the bank date. It needs one pair per rate the invoices use; with cash accounting ticked and no pair, the settings are not saved and payments to sales invoices with tax are refused."
+  },
+  {
+   "fieldname": "propose_vat_transfer_accounts",
+   "fieldtype": "Button",
+   "label": "Propose VAT transfer accounts",
+   "description": "Fills the table from the company's chart of accounts (SKR03 or SKR04) with the pairs for 19 % and 7 %. It shows the rows before adding them, never changes a row already there, creates no account, and lists the accounts the chart lacks."
+  },
+  {
+   "fieldname": "vat_transfer_accounts",
+   "fieldtype": "Table",
+   "options": "Reconciliation VAT Transfer Account",
+   "label": "VAT transfer accounts",
+   "description": "For each rate of the sales invoices, the account of output tax not yet due and the account of output tax due. Both accounts carry the same tax rate, and an account stands in one row only."
+  },
+  {
    "fieldname": "section_discount",
    "fieldtype": "Section Break",
    "label": "Early payment discount",
@@ -132,7 +155,7 @@
    "fieldname": "cash_accounting",
    "fieldtype": "Check",
    "label": "Taxed on payments received (cash accounting)",
-   "description": "Tick this when the company pays VAT on the payments it receives rather than on its invoices. The workbench then books no early payment discount, since the treatment of the discount under cash accounting is not settled; book it with a manual voucher."
+   "description": "Tick this when the company pays VAT on the payments it receives rather than on its invoices. The workbench then books each payment to a sales invoice with the transfer of the tax it contains from output tax not yet due to output tax due, and needs the VAT transfer accounts for it; without them it refuses such payments. It books no early payment discount, since the treatment of the discount under cash accounting is not settled; book it with a manual voucher."
   },
   {
    "fieldname": "section_advanced",
@@ -160,7 +183,7 @@
  ],
  "index_web_pages_for_search": 0,
  "links": [],
- "modified": "2026-11-30 20:00:00.000000",
+ "modified": "2026-12-06 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "Bankbote Reconciliation",
  "name": "Reconciliation Settings",

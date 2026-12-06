@@ -78,6 +78,26 @@ frappe.ui.form.on("Reconciliation Settings", {
 				account_type: ["not in", ["Tax", "Bank", "Cash", "Receivable", "Payable"]],
 			},
 		}));
+		frm.set_query("not_due_account", "vat_transfer_accounts", () => ({
+			filters: {
+				company: frm.doc.company,
+				is_group: 0,
+				disabled: 0,
+				root_type: ["in", ["Asset", "Liability"]],
+				account_type: ["not in", ["Bank", "Cash", "Receivable", "Payable"]],
+				tax_rate: [">", 0],
+			},
+		}));
+		frm.set_query("due_account", "vat_transfer_accounts", () => ({
+			filters: {
+				company: frm.doc.company,
+				is_group: 0,
+				disabled: 0,
+				root_type: ["in", ["Asset", "Liability"]],
+				account_type: ["not in", ["Bank", "Cash", "Receivable", "Payable"]],
+				tax_rate: [">", 0],
+			},
+		}));
 	},
 
 	// The desk puts a button's label into its title untranslated and lists a field's filters with their English
@@ -86,6 +106,9 @@ frappe.ui.form.on("Reconciliation Settings", {
 		const button = frm.fields_dict.propose_discount_accounts?.$input;
 		button?.attr("title", __("Propose discount accounts"));
 		button?.attr("aria-label", __("Propose discount accounts"));
+		const pairs = frm.fields_dict.propose_vat_transfer_accounts?.$input;
+		pairs?.attr("title", __("Propose VAT transfer accounts"));
+		pairs?.attr("aria-label", __("Propose VAT transfer accounts"));
 		describe_filters(frm);
 		show_logo_status(frm);
 	},
@@ -102,6 +125,8 @@ frappe.ui.form.on("Reconciliation Settings", {
 		frm.set_value("fee_account", null);
 		frm.clear_table("discount_accounts");
 		frm.refresh_field("discount_accounts");
+		frm.clear_table("vat_transfer_accounts");
+		frm.refresh_field("vat_transfer_accounts");
 		describe_filters(frm);
 	},
 
@@ -177,6 +202,7 @@ function describe_filters(frm) {
 		"filter_description",
 		__("Expense accounts of {0} that take entries.", [company])
 	);
+	describe_pair_filters(frm, company);
 	const grid = frm.fields_dict.discount_accounts?.grid;
 	if (!grid) return;
 	grid.update_docfield_property(
@@ -200,6 +226,17 @@ function describe_filters(frm) {
 			[company]
 		)
 	);
+}
+
+function describe_pair_filters(frm, company) {
+	const grid = frm.fields_dict.vat_transfer_accounts?.grid;
+	if (!grid) return;
+	const description = __(
+		"Asset or liability accounts of {0} that take entries and carry a tax rate; no bank, cash, receivable or payable accounts.",
+		[company]
+	);
+	grid.update_docfield_property("not_due_account", "filter_description", description);
+	grid.update_docfield_property("due_account", "filter_description", description);
 }
 
 function propose_discount_accounts(frm) {
