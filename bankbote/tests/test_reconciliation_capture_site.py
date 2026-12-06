@@ -1326,3 +1326,51 @@ class ProtectedFiles:
 # Every test of the capture runs again on a site that protects attached files.
 for _case in (OptionsTest, PreviewTest, PostTest, UndoTest, FilesTest, PendingFilesTest, ItemRateTest):
 	globals()[f"Protected{_case.__name__}"] = type(f"Protected{_case.__name__}", (ProtectedFiles, _case), {})
+
+
+class CaptureWithCashAccountingTest(CaptureCase):
+	"""Capturing a supplier's invoice with its payment is the same with cash accounting and its VAT transfer accounts
+	as without: input tax follows its own rules (UStAE 15.2 Abs. 2 Satz 2 und 3)."""
+
+	@classmethod
+	def setUpClass(cls):
+		super().setUpClass()
+		cls.vat_transfer_accounts = s.make_vat_transfer_accounts()
+
+	def prepared(self, number: str) -> tuple[str, list[dict]]:
+		frappe.db.set_value("Supplier", s.SUPPLIER, "tax_id", SELLER_VAT)
+		row = self.supplier_row()
+		self.add_file(row, f"{number}.xml", xml_on(number=number))
+		(document,) = self.options(row)["documents"]
+		return row, [self.complete(document)]
+
+	def booked(self, answer: dict) -> list[tuple]:
+		self.assertTrue(answer["ok"], answer)
+		(invoice,) = answer["invoices"]
+		voucher = answer["voucher"]["name"]
+		self.assertEqual(frappe.get_doc("Payment Entry", voucher).taxes, [])
+		return [
+			sorted(
+				(entry.account, entry.debit, entry.credit)
+				for entry in frappe.get_all(
+					"GL Entry",
+					filters={"voucher_no": name, "is_cancelled": 0},
+					fields=["account", "debit", "credit"],
+				)
+			)
+			for name in (invoice, voucher)
+		]
+
+	def test_the_preview_and_the_booking_are_those_without_cash_accounting(self):
+		s.set_cash_accounting(self.vat_transfer_accounts.pairs())
+		row, documents = self.prepared("R-2027-0051")
+		marked = self.preview(row, documents)
+		self.assertTrue(marked["ok"], marked)
+		frappe.db.set_value("Reconciliation Settings", COMPANY, "cash_accounting", 0)
+		self.assertEqual(self.preview(row, documents), marked)
+		other_row, other_documents = self.prepared("R-2027-0052")
+		without = self.booked(
+			self.capture(other_row, other_documents, self.preview(other_row, other_documents))
+		)
+		s.set_cash_accounting(self.vat_transfer_accounts.pairs())
+		self.assertEqual(self.booked(self.capture(row, documents, marked)), without)

@@ -1095,6 +1095,88 @@ class CashAccountingCase(PostingCase):
 			entry.submit()
 		return entry.name
 
+	def assert_shown_and_booked_as_without(self, mark):
+		"""A sale with nothing to transfer, a purchase with and without input tax, a fee, a booking against a counter
+		account and a transfer leg are shown with the same preview and digest with cash accounting marked by ``mark``
+		as without it, and booked with the lines shown and no row in the taxes of a Payment Entry."""
+		export = s.sales_invoice(500.0)
+		zero = s.sales_invoice(
+			400.0,
+			taxes=[
+				{
+					"charge_type": "On Net Total",
+					"account_head": self.site.tax,
+					"rate": 0,
+					"description": "Steuerschuldnerschaft des Leistungsempfängers",
+				}
+			],
+		)
+		purchase = s.purchase_invoice(595.0, bill_no="4711")
+		taxed_purchase = s.purchase_invoice(
+			500.0,
+			bill_no="4712",
+			taxes=[
+				{
+					"charge_type": "On Net Total",
+					"account_head": self.site.tax,
+					"rate": 19,
+					"category": "Total",
+					"add_deduct_tax": "Add",
+					"description": "Vorsteuer 19 %",
+				}
+			],
+		)
+		self.assertEqual(frappe.db.get_value("Purchase Invoice", taxed_purchase, "grand_total"), 595.0)
+
+		def deposit(amount: float, invoice: str) -> str:
+			return s.bank_row(
+				self.site.giro, amount, description=f"RE {invoice}", iban=data.CUSTOMER_IBAN, days_ago=5
+			)
+
+		def paid(bill_no: str, invoice: str) -> tuple:
+			row = s.bank_row(self.site.giro, -595.0, description=bill_no, iban=data.SUPPLIER_IBAN, days_ago=5)
+			return row, "pay_invoices", {"invoices": [{"doctype": "Purchase Invoice", "name": invoice}]}
+
+		cases = [
+			(
+				deposit(500.0, export),
+				"pay_invoices",
+				{"invoices": [{"doctype": "Sales Invoice", "name": export}]},
+			),
+			(
+				deposit(400.0, zero),
+				"pay_invoices",
+				{"invoices": [{"doctype": "Sales Invoice", "name": zero}]},
+			),
+			paid("4711", purchase),
+			paid("4712", taxed_purchase),
+			(s.bank_row(self.site.giro, -7.5, days_ago=5), "bank_fee", None),
+			(
+				s.bank_row(self.site.giro, -20.0, days_ago=5),
+				"bank_entry",
+				{"account": self.site.rent, "remark": "March"},
+			),
+		]
+		out = s.bank_row(self.site.giro, -500.0, iban=data.SAVINGS_IBAN, days_ago=5)
+		into = s.bank_row(self.site.savings, 500.0, iban=data.GIRO_IBAN, days_ago=5)
+		cases.append((out, "transfer_leg", {"counter_row": into}))
+		mark()
+		marked = [self.preview(row, kind, choice) for row, kind, choice in cases]
+		frappe.db.set_value("Reconciliation Settings", COMPANY, "cash_accounting", 0)
+		self.assertEqual(marked, [self.preview(row, kind, choice) for row, kind, choice in cases])
+		mark()
+		for (row, kind, choice), shown in zip(cases, marked, strict=True):
+			voucher = self.assert_posted(self.post(row, kind, choice))
+			self.assertEqual(
+				sorted((line[0], line[1], line[2]) for line in self.gl(voucher["doctype"], voucher["name"])),
+				sorted(
+					(line["account"], float(line["debit"] or 0), float(line["credit"] or 0))
+					for line in shown["lines"]
+				),
+			)
+			if voucher["doctype"] == "Payment Entry":
+				self.assertEqual(frappe.get_doc("Payment Entry", voucher["name"]).taxes, [])
+
 	def ledger(self, voucher: str) -> dict[str, tuple[float, float, set[str]]]:
 		"""The lines of the Payment Entry per account: debit and credit added separately, and their dates."""
 		found: dict[str, tuple[float, float, set[str]]] = {}
@@ -1296,52 +1378,7 @@ class CashAccountingWithoutPairsTest(CashAccountingCase):
 		self.assertIn(invoice, [item["name"] for item in marked[1]["candidates"]])
 
 	def test_what_has_no_tax_to_transfer_is_shown_and_booked_as_without_cash_accounting(self):
-		export = s.sales_invoice(500.0)
-		zero = s.sales_invoice(
-			400.0,
-			taxes=[
-				{
-					"charge_type": "On Net Total",
-					"account_head": self.site.tax,
-					"rate": 0,
-					"description": "Steuerschuldnerschaft des Leistungsempfängers",
-				}
-			],
-		)
-		purchase = s.purchase_invoice(595.0, bill_no="4711")
-		cases = [
-			(self.deposit(500.0, export), "pay_invoices", self.choice(export)),
-			(self.deposit(400.0, zero), "pay_invoices", self.choice(zero)),
-			(
-				s.bank_row(self.site.giro, -595.0, description="4711", iban=data.SUPPLIER_IBAN, days_ago=5),
-				"pay_invoices",
-				{"invoices": [{"doctype": "Purchase Invoice", "name": purchase}]},
-			),
-			(s.bank_row(self.site.giro, -7.5, days_ago=5), "bank_fee", None),
-			(
-				s.bank_row(self.site.giro, -20.0, days_ago=5),
-				"bank_entry",
-				{"account": self.site.rent, "remark": "March"},
-			),
-		]
-		out = s.bank_row(self.site.giro, -500.0, iban=data.SAVINGS_IBAN, days_ago=5)
-		into = s.bank_row(self.site.savings, 500.0, iban=data.GIRO_IBAN, days_ago=5)
-		cases.append((out, "transfer_leg", {"counter_row": into}))
-		marked = [self.preview(row, kind, choice) for row, kind, choice in cases]
-		frappe.db.set_value("Reconciliation Settings", COMPANY, "cash_accounting", 0)
-		self.assertEqual(marked, [self.preview(row, kind, choice) for row, kind, choice in cases])
-		s.set_cash_accounting_without_pairs()
-		for (row, kind, choice), shown in zip(cases, marked, strict=True):
-			voucher = self.assert_posted(self.post(row, kind, choice))
-			self.assertEqual(
-				sorted((line[0], line[1], line[2]) for line in self.gl(voucher["doctype"], voucher["name"])),
-				sorted(
-					(line["account"], float(line["debit"] or 0), float(line["credit"] or 0))
-					for line in shown["lines"]
-				),
-			)
-			if voucher["doctype"] == "Payment Entry":
-				self.assertEqual(frappe.get_doc("Payment Entry", voucher["name"]).taxes, [])
+		self.assert_shown_and_booked_as_without(s.set_cash_accounting_without_pairs)
 
 	def test_a_payment_booked_before_the_update_is_undone_as_before(self):
 		frappe.db.set_value("Reconciliation Settings", COMPANY, "cash_accounting", 0)
@@ -2182,3 +2219,12 @@ class CashAccountingAssignWithoutPairsTest(CashAccountingAssignCase):
 		self.assertEqual(
 			self.assert_assigned(row, "Payment Entry", voucher, False)["reason"], "vat_transfer_no_pairs"
 		)
+
+
+class CashAccountingOtherKindsTest(CashAccountingCase):
+	"""With cash accounting and its VAT transfer accounts, what is not a payment of output tax books as before: § 20
+	UStG changes only how the tax on the company's own sales is computed, and input tax follows its own rules (UStAE
+	15.2 Abs. 2 Satz 2 und 3)."""
+
+	def test_purchases_fees_counter_accounts_and_transfer_legs_are_shown_and_booked_as_without(self):
+		self.assert_shown_and_booked_as_without(lambda: s.set_cash_accounting(self.accounts.pairs()))
