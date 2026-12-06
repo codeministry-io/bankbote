@@ -7,6 +7,7 @@ from unittest import TestCase
 
 from bankbote.reconciliation import allocation, cash_accounting
 from bankbote.reconciliation.cash_accounting import (
+	ItemTaxDetail,
 	Refusal,
 	Settlement,
 	TaxRow,
@@ -30,18 +31,34 @@ def invoice(name: str = "RE-1", outstanding: float = 1190.0, **values):
 	return data.sales_invoice(name=name, outstanding=outstanding, **values)
 
 
-def tax19(amount: float = 190.0, **values) -> TaxRow:
-	return TaxRow(**{"account": NOT_DUE_19, "amount": amount, "rate": 19.0} | values)
+def lines(*taxed: tuple[float, float]) -> tuple[ItemTaxDetail, ...]:
+	"""The item-wise tax details of a tax row: rate and taxable amount per line."""
+	return tuple(ItemTaxDetail(rate=rate, taxable=amount) for rate, amount in taxed)
 
 
-def tax7(amount: float = 35.0, **values) -> TaxRow:
-	return TaxRow(**{"account": NOT_DUE_7, "amount": amount, "rate": 7.0} | values)
+def tax_row(account: str, rate: float, amount: float, base: float | None, values: dict) -> TaxRow:
+	"""A tax row whose one line is taxed at its rate on ``base``, by default the net amount its tax comes from."""
+	base = amount * 100 / rate if base is None else base
+	return TaxRow(
+		**{"account": account, "amount": amount, "rate": rate, "item_taxes": lines((rate, base))} | values
+	)
+
+
+def tax19(amount: float = 190.0, base: float | None = None, **values) -> TaxRow:
+	return tax_row(NOT_DUE_19, 19.0, amount, base, values)
+
+
+def tax7(amount: float = 35.0, base: float | None = None, **values) -> TaxRow:
+	return tax_row(NOT_DUE_7, 7.0, amount, base, values)
 
 
 def details(name: str = "RE-1", gross: float = 1190.0, taxes=None, **values) -> VatTransferDetails:
 	taxes = (tax19(),) if taxes is None else taxes
 	total = values.pop("total_taxes", sum(row.amount for row in taxes))
-	return VatTransferDetails(invoice=name, grand_total=gross, total_taxes=total, taxes=taxes, **values)
+	net = values.pop("net_total", Decimal(repr(gross)) - total)
+	return VatTransferDetails(
+		invoice=name, grand_total=gross, net_total=net, total_taxes=total, taxes=taxes, **values
+	)
 
 
 def paid(voucher: str = "PE-1", amount: float = 595.0, docstatus: int = 1, **values) -> Settlement:
@@ -117,7 +134,9 @@ class FullPaymentTest(Case):
 		)
 
 	def test_two_tax_rows_on_one_account_are_one_transfer(self):
-		outcome = pay(1190.0, **{"RE-1": details(taxes=(tax19(100.0), tax19(90.0)))})
+		outcome = pay(
+			1190.0, **{"RE-1": details(taxes=(tax19(100.0, base=1000.0), tax19(90.0, base=1000.0)))}
+		)
 		self.assertEqual(outcome, (VatTransfer("RE-1", PAIR_19, Decimal("190.00")),))
 
 	def test_the_description_names_the_invoice_as_a_word_of_its_own_and_the_rate(self):
@@ -166,7 +185,9 @@ class PartialPaymentTest(Case):
 	def test_the_payment_that_settles_the_invoice_transfers_what_is_left_of_its_tax(self):
 		# 99.99 net at 19 % is 19.00 tax: the tax is not the gross amount times 19 / 119.
 		first = pay(
-			59.50, invoice(outstanding=118.99), **{"RE-1": details(gross=118.99, taxes=(tax19(19.0),))}
+			59.50,
+			invoice(outstanding=118.99),
+			**{"RE-1": details(gross=118.99, taxes=(tax19(19.0, base=99.99),))},
 		)
 		self.assertEqual(first, (VatTransfer("RE-1", PAIR_19, Decimal("9.50")),))
 		last = pay(
@@ -175,7 +196,7 @@ class PartialPaymentTest(Case):
 			**{
 				"RE-1": details(
 					gross=118.99,
-					taxes=(tax19(19.0),),
+					taxes=(tax19(19.0, base=99.99),),
 					settlements=(paid("PE-1", 59.50),),
 					transfer_rows=rows("PE-1", 9.50),
 				)
@@ -206,7 +227,7 @@ class PartialPaymentTest(Case):
 
 	def test_an_earlier_row_that_matches_the_rest_of_the_tax_counts_once(self):
 		# 59.49 at 19 % is 9.4984: only the rest of the tax, 19.00 less 9.50, explains a row of 9.50.
-		closing = {"gross": 118.99, "taxes": (tax19(19.0),)}
+		closing = {"gross": 118.99, "taxes": (tax19(19.0, base=99.99),)}
 		once = details(**closing, settlements=(paid("PE-1", 59.49),), transfer_rows=rows("PE-1", 9.50))
 		self.assertEqual(
 			pay(59.50, invoice(outstanding=59.50), **{"RE-1": once}),
@@ -249,13 +270,106 @@ class RefusalTest(Case):
 				self.assert_refused(outcome, cash_accounting.ROW_KIND, invoice="RE-1", account=NOT_DUE_19)
 
 	def test_a_tax_row_at_another_rate_than_its_pair_is_refused(self):
-		for row in (tax19(rate=16.0), tax19(item_rates=(19.0, 7.0)), tax19(item_rates=(16.0,))):
+		for row in (
+			tax19(rate=16.0),
+			tax19(item_taxes=lines((19.0, 500.0), (7.0, 500.0))),
+			tax19(item_taxes=lines((16.0, 1000.0))),
+		):
 			with self.subTest(row=row):
 				outcome = pay(1190.0, **{"RE-1": details(taxes=(row,))})
 				self.assert_refused(
 					outcome, cash_accounting.RATE_DIFFERS, invoice="RE-1", account=NOT_DUE_19, rate="19"
 				)
-		self.assertIsInstance(pay(1190.0, **{"RE-1": details(taxes=(tax19(item_rates=(19.0,)),))}), tuple)
+		self.assertIsInstance(
+			pay(1190.0, **{"RE-1": details(taxes=(tax19(item_taxes=lines((19.0, 1000.0))),))}), tuple
+		)
+
+	def test_a_line_taxed_at_0_on_the_account_of_a_pair_is_not_taxed_at_its_rate(self):
+		# An Item Tax Template that sets the other rate's account to 0 gives the line an item-wise tax detail at 0
+		# on that row (ERPNext 16.61.0, erpnext/controllers/taxes_and_totals.py, _get_tax_rate).
+		mixed = details(
+			gross=1725.0,
+			taxes=(
+				tax19(item_taxes=lines((19.0, 1000.0), (0.0, 500.0))),
+				tax7(item_taxes=lines((0.0, 1000.0), (7.0, 500.0))),
+			),
+		)
+		self.assertEqual(
+			pay(1725.0, invoice(outstanding=1725.0), **{"RE-1": mixed}),
+			(VatTransfer("RE-1", PAIR_19, Decimal("190.00")), VatTransfer("RE-1", PAIR_7, Decimal("35.00"))),
+		)
+		single = details(taxes=(tax19(), tax7(0.0, item_taxes=lines((0.0, 1000.0)))))
+		self.assertEqual(pay(1190.0, **{"RE-1": single}), (VatTransfer("RE-1", PAIR_19, Decimal("190.00")),))
+		self.assertEqual(pay(595.0, **{"RE-1": single}), (VatTransfer("RE-1", PAIR_19, Decimal("95.00")),))
+
+	def test_a_part_payment_of_an_invoice_with_a_part_not_taxed_at_its_rate_is_refused(self):
+		# A line whose Item Tax Template marks the account not applicable has no item-wise tax detail on that row
+		# (erpnext/controllers/taxes_and_totals.py, get_current_tax_and_net_amount): 1000.00 at 19 % and 500.00
+		# outside the tax are 1690.00, of which 1428.00 do not contain 1428.00 * 19 / 119 of tax.
+		passed_on = {"gross": 1690.0, "taxes": (tax19(),)}
+		self.assert_refused(
+			pay(1428.0, invoice(outstanding=1690.0), **{"RE-1": details(**passed_on)}),
+			cash_accounting.PARTLY_TAXED,
+			invoice="RE-1",
+			rate="19",
+		)
+		earlier = details(**passed_on, settlements=(paid("PE-1", 1428.0),), transfer_rows=rows("PE-1", 228.0))
+		self.assert_refused(
+			pay(262.0, invoice(outstanding=262.0), **{"RE-1": earlier}),
+			cash_accounting.PARTLY_TAXED,
+			invoice="RE-1",
+			rate="19",
+		)
+		self.assertEqual(
+			pay(1690.0, invoice(outstanding=1690.0), **{"RE-1": details(**passed_on)}),
+			(VatTransfer("RE-1", PAIR_19, Decimal("190.00")),),
+		)
+
+	def test_a_row_without_item_wise_tax_details_or_with_its_lines_twice_is_not_taxed_in_full(self):
+		for taxes in ((tax19(item_taxes=()),), (tax19(100.0, base=1000.0), tax19(90.0, base=1000.0))):
+			with self.subTest(taxes=taxes):
+				self.assert_refused(
+					pay(595.0, **{"RE-1": details(taxes=taxes)}),
+					cash_accounting.PARTLY_TAXED,
+					invoice="RE-1",
+					rate="19",
+				)
+
+	def test_a_part_payment_of_an_invoice_with_nothing_taxed_on_a_pair_transfers_nothing(self):
+		self.assertEqual(pay(595.0, **{"RE-1": details(taxes=(tax19(0.0),))}), ())
+		earlier = {"settlements": (paid("PE-1"),)}
+		self.assertEqual(
+			pay(595.0, invoice(outstanding=595.0), **{"RE-1": details(taxes=(tax19(0.0),), **earlier)}), ()
+		)
+		self.assert_refused(
+			pay(
+				595.0,
+				invoice(outstanding=595.0),
+				**{"RE-1": details(taxes=(tax19(0.0),), transfer_rows=rows("PE-1"), **earlier)},
+			),
+			cash_accounting.EARLIER_WITHOUT_TRANSFER,
+			invoice="RE-1",
+			voucher="PE-1",
+		)
+
+	def test_a_transfer_beyond_the_tax_not_yet_transferred_or_below_nothing_is_refused(self):
+		# 1010.00 net and 190.00 tax at 19 % do not match: 1195.95 paid contain 190.95, more than the tax.
+		uneven = {"gross": 1200.0, "taxes": (tax19(190.0, base=1010.0),)}
+		self.assert_refused(
+			pay(1195.95, invoice(outstanding=1200.0), **{"RE-1": details(**uneven)}),
+			cash_accounting.BEYOND_TAX,
+			invoice="RE-1",
+			amount="190.95",
+			rest="190.00",
+		)
+		earlier = details(**uneven, settlements=(paid("PE-1", 1195.95),), transfer_rows=rows("PE-1", 190.95))
+		self.assert_refused(
+			pay(4.05, invoice(outstanding=4.05), **{"RE-1": earlier}),
+			cash_accounting.BEYOND_TAX,
+			invoice="RE-1",
+			amount="-0.95",
+			rest="-0.95",
+		)
 
 	def test_a_credit_note_against_the_invoice_is_refused(self):
 		outcome = pay(
