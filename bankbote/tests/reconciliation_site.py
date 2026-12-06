@@ -259,6 +259,189 @@ def tax_template_account(site: Site) -> str:
 	return site.tax
 
 
+# ---------------------------------------------------------------------------------------------------------------
+# Cash accounting: the accounts of output tax not yet due and due, and the switch with and without their pairs.
+
+SETTINGS = "Reconciliation Settings"
+VAT_TRANSFER_ACCOUNT = "Reconciliation VAT Transfer Account"
+ITEM_NOT_DUE_19 = "BANKBOTE-SERVICE-NOT-DUE-19"
+ITEM_NOT_DUE_7 = "BANKBOTE-SERVICE-NOT-DUE-7"
+
+
+@dataclass(frozen=True)
+class VatTransferAccounts:
+	"""Accounts of output tax not yet due and due of the company at 19 % and 7 % with their tax rates, once with the
+	numbers of SKR 03 and once with those of SKR 04, and the sales tax templates and items that book an invoice's
+	tax on the accounts not yet due. The due accounts of SKR 03 are the output tax accounts the tests of the early
+	payment discount book on."""
+
+	not_due_19: str
+	due_19: str
+	not_due_7: str
+	due_7: str
+	skr04_not_due_19: str
+	skr04_due_19: str
+	skr04_not_due_7: str
+	skr04_due_7: str
+	template_19: str
+	template_7: str
+	template_19_and_7: str
+	skr04_template_19: str
+
+	def pairs(self, chart: str = "SKR03") -> list[tuple[str, str]]:
+		"""The pairs a person enters for the chart: not yet due to due, 19 % first."""
+		if chart == "SKR04":
+			return [(self.skr04_not_due_19, self.skr04_due_19), (self.skr04_not_due_7, self.skr04_due_7)]
+		return [(self.not_due_19, self.due_19), (self.not_due_7, self.due_7)]
+
+	def due_for(self, account: str) -> str:
+		"""A due account at the rate of the account, other than the account itself."""
+		rate = frappe.db.get_value("Account", account, "tax_rate")
+		return next(
+			due
+			for due in (self.due_19, self.skr04_due_19, self.due_7, self.skr04_due_7)
+			if due != account and frappe.db.get_value("Account", due, "tax_rate") == rate
+		)
+
+
+def numbered_account(
+	number: str, name: str, parent: str, root_type: str, account_type: str, rate: float
+) -> str:
+	"""An account of the company with a number of the chart and a tax rate, named as ERPNext names it."""
+	docname = f"{number} - {name} - {ABBR}"
+	if not frappe.db.exists("Account", docname):
+		frappe.get_doc(
+			{
+				"doctype": "Account",
+				"company": COMPANY,
+				"account_number": number,
+				"account_name": name,
+				"parent_account": f"{parent} - {ABBR}",
+				"root_type": root_type,
+				"account_type": account_type,
+				"tax_rate": rate,
+				"account_currency": CURRENCY,
+			}
+		).insert(ignore_permissions=True)
+	return docname
+
+
+def _output_tax(number: str, name: str, rate: float) -> str:
+	return numbered_account(number, name, "Duties and Taxes", "Liability", "Tax", rate)
+
+
+def _sales_template(title: str, rows: list[tuple[str, float]]) -> str:
+	name = f"{title} - {ABBR}"
+	if not frappe.db.exists("Sales Taxes and Charges Template", name):
+		frappe.get_doc(
+			{
+				"doctype": "Sales Taxes and Charges Template",
+				"title": title,
+				"company": COMPANY,
+				"taxes": [
+					{
+						"charge_type": "On Net Total",
+						"account_head": account,
+						"description": f"Umsatzsteuer {rate:g} %",
+						"rate": rate,
+					}
+					for account, rate in rows
+				],
+			}
+		).insert(ignore_permissions=True)
+	return name
+
+
+def _item_with_tax(item: str, title: str, taxes: list[tuple[str, float]]):
+	template = f"{title} - {ABBR}"
+	if not frappe.db.exists("Item Tax Template", template):
+		frappe.get_doc(
+			{
+				"doctype": "Item Tax Template",
+				"title": title,
+				"company": COMPANY,
+				"taxes": [{"tax_type": account, "tax_rate": rate} for account, rate in taxes],
+			}
+		).insert(ignore_permissions=True)
+	_ensure(
+		"Item",
+		item,
+		item_code=item,
+		item_name=item,
+		item_group="Bankbote Items",
+		stock_uom="Nos",
+		is_stock_item=0,
+		taxes=[{"item_tax_template": template}],
+	)
+
+
+def make_vat_transfer_accounts() -> VatTransferAccounts:
+	"""The accounts of the pairs of SKR 03 (1766 to 1776, 1761 to 1771) and SKR 04 (3816 to 3806, 3811 to 3801), a
+	sales tax template per rate and chart on the accounts not yet due, one with both rates of SKR 03, and an item
+	taxed at 19 % and one at 7 % on those of SKR 03, so an invoice with both rates taxes each line at its own; made
+	once and committed."""
+	not_due_19 = _output_tax("1766", "Umsatzsteuer nicht fällig 19 %", 19)
+	not_due_7 = _output_tax("1761", "Umsatzsteuer nicht fällig 7 %", 7)
+	skr04_not_due_19 = _output_tax("3816", "Umsatzsteuer nicht fällig 19 % SKR 04", 19)
+	skr04_not_due_7 = _output_tax("3811", "Umsatzsteuer nicht fällig 7 % SKR 04", 7)
+	accounts = VatTransferAccounts(
+		not_due_19=not_due_19,
+		due_19=_output_tax("1776", "Umsatzsteuer 19 %", 19),
+		not_due_7=not_due_7,
+		due_7=_output_tax("1771", "Umsatzsteuer 7 %", 7),
+		skr04_not_due_19=skr04_not_due_19,
+		skr04_due_19=_output_tax("3806", "Umsatzsteuer 19 % SKR 04", 19),
+		skr04_not_due_7=skr04_not_due_7,
+		skr04_due_7=_output_tax("3801", "Umsatzsteuer 7 % SKR 04", 7),
+		template_19=_sales_template("Nicht fällig 19 %", [(not_due_19, 19)]),
+		template_7=_sales_template("Nicht fällig 7 %", [(not_due_7, 7)]),
+		template_19_and_7=_sales_template("Nicht fällig 19 % und 7 %", [(not_due_19, 19), (not_due_7, 7)]),
+		skr04_template_19=_sales_template("Nicht fällig 19 % SKR 04", [(skr04_not_due_19, 19)]),
+	)
+	# Only the accounts of SKR 03: ERPNext adds a tax row for every account of an item's template an invoice lacks.
+	_item_with_tax(ITEM_NOT_DUE_19, "Nicht fällig 19", [(not_due_19, 19), (not_due_7, 0)])
+	_item_with_tax(ITEM_NOT_DUE_7, "Nicht fällig 7", [(not_due_19, 0), (not_due_7, 7)])
+	frappe.db.commit()  # nosemgrep: frappe-manual-commit -- the requests of the tests run in their own connection
+	return accounts
+
+
+def taxes_of(template: str) -> dict:
+	"""The template and its rows as an invoice made in a test takes them: ERPNext fills the rows of a template only
+	in the form, not when a document is inserted."""
+	rows = frappe.get_all(
+		"Sales Taxes and Charges",
+		filters={"parenttype": "Sales Taxes and Charges Template", "parent": template},
+		fields=["charge_type", "account_head", "description", "rate"],
+		order_by="idx asc",
+	)
+	return {"taxes_and_charges": template, "taxes": [dict(row) for row in rows]}
+
+
+def set_cash_accounting(pairs: list[tuple[str, str]], company: str = COMPANY):
+	"""Sets cash accounting with the pairs as a person saves the settings, through the document and its checks;
+	rolled back with the test."""
+	settings = frappe.get_doc(SETTINGS, company)
+	settings.cash_accounting = 1
+	settings.set(
+		"vat_transfer_accounts",
+		[{"not_due_account": not_due, "due_account": due} for not_due, due in pairs],
+	)
+	settings.save(ignore_permissions=True)
+
+
+def set_cash_accounting_without_pairs(company: str = COMPANY):
+	"""Sets cash accounting without any pair and without the checks of saving, as the settings of a company that
+	ticked it before the update stand after bench migrate; rolled back with the test."""
+	frappe.db.delete(VAT_TRANSFER_ACCOUNT, {"parenttype": SETTINGS, "parent": company})
+	frappe.db.set_value(SETTINGS, company, "cash_accounting", 1)
+
+
+def set_cash_accounting_on(account: str, accounts: VatTransferAccounts, company: str = COMPANY):
+	"""Sets cash accounting with one pair whose account not yet due is the given one, such as the output tax account
+	invoices of the tests are taxed on, and whose due account is another one at its rate."""
+	set_cash_accounting([(account, accounts.due_for(account))], company)
+
+
 def day(days_ago: int) -> date:
 	return getdate() - timedelta(days=days_ago)
 
