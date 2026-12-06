@@ -1,0 +1,1114 @@
+{
+	"upstream_commit": "7b57d632e566c2846d296e249ba86323479697ae",
+	"versions": {
+		"frappe": "16.62.0",
+		"erpnext": "16.61.0"
+	},
+	"day": "2026-11-16",
+	"recorded": "2026-12-06",
+	"previews": {
+		"bank_fee": {
+			"kind": "bank_fee",
+			"doctype": "Journal Entry",
+			"voucher_name": "",
+			"posting_date": "2026-11-13",
+			"reference_no": "BKB-GOLD-BT-9",
+			"reference_date": "2026-11-13",
+			"remark": {
+				"code": "remark",
+				"template": "Bank reconciliation, bank transaction {bank_transaction}",
+				"params": {
+					"bank_transaction": "BKB-GOLD-BT-9"
+				}
+			},
+			"party_type": "",
+			"party": "",
+			"party_label": "",
+			"lines": [
+				{
+					"account": "Bankgebühren - BBA",
+					"debit": "7.50",
+					"credit": "0.00",
+					"party_type": "",
+					"party": "",
+					"party_label": ""
+				},
+				{
+					"account": "Giro - BBA",
+					"debit": "0.00",
+					"credit": "7.50",
+					"party_type": "",
+					"party": "",
+					"party_label": ""
+				}
+			],
+			"total_debit": "7.50",
+			"total_credit": "7.50",
+			"balanced": true,
+			"allocations": [],
+			"unallocated": "0.00",
+			"discounts": [],
+			"notes": [],
+			"user_remark": "",
+			"checks": [
+				{
+					"code": "period",
+					"passed": true,
+					"sentence": {
+						"code": "period_open",
+						"template": "The bank date {date} is in an open period.",
+						"params": {
+							"date": "2026-11-13"
+						}
+					}
+				},
+				{
+					"code": "row",
+					"passed": true,
+					"sentence": {
+						"code": "row_free",
+						"template": "The bank transaction is open for posting.",
+						"params": {}
+					}
+				},
+				{
+					"code": "currency",
+					"passed": true,
+					"sentence": {
+						"code": "currency_matches",
+						"template": "The bank transaction is in the currency of the company, {currency}.",
+						"params": {
+							"currency": "EUR"
+						}
+					}
+				}
+			],
+			"preview_digest": "5b3fc6cf30e7b8f1f6511aa21775c648dbab80a0fd366b09b181c894dc6fff72"
+		},
+		"bank_entry": {
+			"kind": "counter_account",
+			"doctype": "Journal Entry",
+			"voucher_name": "",
+			"posting_date": "2026-11-13",
+			"reference_no": "BKB-GOLD-BT-10",
+			"reference_date": "2026-11-13",
+			"remark": {
+				"code": "remark",
+				"template": "Bank reconciliation, bank transaction {bank_transaction}",
+				"params": {
+					"bank_transaction": "BKB-GOLD-BT-10"
+				}
+			},
+			"party_type": "",
+			"party": "",
+			"party_label": "",
+			"lines": [
+				{
+					"account": "Miete - BBA",
+					"debit": "20.00",
+					"credit": "0.00",
+					"party_type": "",
+					"party": "",
+					"party_label": ""
+				},
+				{
+					"account": "Giro - BBA",
+					"debit": "0.00",
+					"credit": "20.00",
+					"party_type": "",
+					"party": "",
+					"party_label": ""
+				}
+			],
+			"total_debit": "20.00",
+			"total_credit": "20.00",
+			"balanced": true,
+			"allocations": [],
+			"unallocated": "0.00",
+			"discounts": [],
+			"notes": [],
+			"user_remark": "March",
+			"checks": [
+				{
+					"code": "period",
+					"passed": true,
+					"sentence": {
+						"code": "period_open",
+						"template": "The bank date {date} is in an open period.",
+						"params": {
+							"date": "2026-11-13"
+						}
+					}
+				},
+				{
+					"code": "row",
+					"passed": true,
+					"sentence": {
+						"code": "row_free",
+						"template": "The bank transaction is open for posting.",
+						"params": {}
+					}
+				},
+				{
+					"code": "currency",
+					"passed": true,
+					"sentence": {
+						"code": "currency_matches",
+						"template": "The bank transaction is in the currency of the company, {currency}.",
+						"params": {
+							"currency": "EUR"
+						}
+					}
+				}
+			],
+			"preview_digest": "adaf090752cbdd68e7f1ff8fbe08e21dec90516d18cded2ef850d453989eda14"
+		},
+		"purchase": {
+			"kind": "payment",
+			"doctype": "Payment Entry",
+			"voucher_name": "",
+			"posting_date": "2026-11-13",
+			"reference_no": "BKB-GOLD-BT-4",
+			"reference_date": "2026-11-13",
+			"remark": {
+				"code": "remark",
+				"template": "Bank reconciliation, bank transaction {bank_transaction}",
+				"params": {
+					"bank_transaction": "BKB-GOLD-BT-4"
+				}
+			},
+			"party_type": "Supplier",
+			"party": "Bankbote Testlieferant",
+			"party_label": "Bankbote Testlieferant",
+			"lines": [
+				{
+					"account": "Creditors - BBA",
+					"debit": "595.00",
+					"credit": "0.00",
+					"party_type": "Supplier",
+					"party": "Bankbote Testlieferant",
+					"party_label": "Bankbote Testlieferant"
+				},
+				{
+					"account": "Giro - BBA",
+					"debit": "0.00",
+					"credit": "595.00",
+					"party_type": "",
+					"party": "",
+					"party_label": ""
+				}
+			],
+			"total_debit": "595.00",
+			"total_credit": "595.00",
+			"balanced": true,
+			"allocations": [
+				{
+					"doctype": "Purchase Invoice",
+					"invoice": "BKB-GOLD-PI-1",
+					"outstanding": "595.00",
+					"allocated": "595.00",
+					"remainder": "0.00"
+				}
+			],
+			"unallocated": "0.00",
+			"discounts": [],
+			"notes": [
+				{
+					"code": "selection_equals_amount",
+					"template": "The selected invoices add up to the amount.",
+					"params": {}
+				}
+			],
+			"user_remark": "",
+			"checks": [
+				{
+					"code": "period",
+					"passed": true,
+					"sentence": {
+						"code": "period_open",
+						"template": "The bank date {date} is in an open period.",
+						"params": {
+							"date": "2026-11-13"
+						}
+					}
+				},
+				{
+					"code": "row",
+					"passed": true,
+					"sentence": {
+						"code": "row_free",
+						"template": "The bank transaction is open for posting.",
+						"params": {}
+					}
+				},
+				{
+					"code": "currency",
+					"passed": true,
+					"sentence": {
+						"code": "currency_matches",
+						"template": "The bank transaction is in the currency of the company, {currency}.",
+						"params": {
+							"currency": "EUR"
+						}
+					}
+				}
+			],
+			"preview_digest": "3eb7c3a505962399b79e28650c542cb8323292eca228062753fe4c64eb803f75"
+		},
+		"refusal_several_parties": {
+			"ok": false,
+			"reason": "several_parties",
+			"message": "One payment pays the invoices of one party; invoice BKB-GOLD-SI-10 belongs to another party."
+		},
+		"sale_paid": {
+			"kind": "payment",
+			"doctype": "Payment Entry",
+			"voucher_name": "",
+			"posting_date": "2026-11-13",
+			"reference_no": "BKB-GOLD-BT-1",
+			"reference_date": "2026-11-13",
+			"remark": {
+				"code": "remark",
+				"template": "Bank reconciliation, bank transaction {bank_transaction}",
+				"params": {
+					"bank_transaction": "BKB-GOLD-BT-1"
+				}
+			},
+			"party_type": "Customer",
+			"party": "Bankbote Testkunde",
+			"party_label": "Bankbote Testkunde",
+			"lines": [
+				{
+					"account": "Giro - BBA",
+					"debit": "1190.00",
+					"credit": "0.00",
+					"party_type": "",
+					"party": "",
+					"party_label": ""
+				},
+				{
+					"account": "Debtors - BBA",
+					"debit": "0.00",
+					"credit": "1190.00",
+					"party_type": "Customer",
+					"party": "Bankbote Testkunde",
+					"party_label": "Bankbote Testkunde"
+				}
+			],
+			"total_debit": "1190.00",
+			"total_credit": "1190.00",
+			"balanced": true,
+			"allocations": [
+				{
+					"doctype": "Sales Invoice",
+					"invoice": "BKB-GOLD-SI-1",
+					"outstanding": "1190.00",
+					"allocated": "1190.00",
+					"remainder": "0.00"
+				}
+			],
+			"unallocated": "0.00",
+			"discounts": [],
+			"notes": [
+				{
+					"code": "selection_equals_amount",
+					"template": "The selected invoices add up to the amount.",
+					"params": {}
+				}
+			],
+			"user_remark": "",
+			"checks": [
+				{
+					"code": "period",
+					"passed": true,
+					"sentence": {
+						"code": "period_open",
+						"template": "The bank date {date} is in an open period.",
+						"params": {
+							"date": "2026-11-13"
+						}
+					}
+				},
+				{
+					"code": "row",
+					"passed": true,
+					"sentence": {
+						"code": "row_free",
+						"template": "The bank transaction is open for posting.",
+						"params": {}
+					}
+				},
+				{
+					"code": "currency",
+					"passed": true,
+					"sentence": {
+						"code": "currency_matches",
+						"template": "The bank transaction is in the currency of the company, {currency}.",
+						"params": {
+							"currency": "EUR"
+						}
+					}
+				}
+			],
+			"preview_digest": "d24aa0f38eb5f62be2f5e559f4abbb27a51efc66436c7f60793bdbba36106f05"
+		},
+		"sale_partial": {
+			"kind": "payment",
+			"doctype": "Payment Entry",
+			"voucher_name": "",
+			"posting_date": "2026-11-13",
+			"reference_no": "BKB-GOLD-BT-2",
+			"reference_date": "2026-11-13",
+			"remark": {
+				"code": "remark",
+				"template": "Bank reconciliation, bank transaction {bank_transaction}",
+				"params": {
+					"bank_transaction": "BKB-GOLD-BT-2"
+				}
+			},
+			"party_type": "Customer",
+			"party": "Bankbote Testkunde",
+			"party_label": "Bankbote Testkunde",
+			"lines": [
+				{
+					"account": "Giro - BBA",
+					"debit": "595.00",
+					"credit": "0.00",
+					"party_type": "",
+					"party": "",
+					"party_label": ""
+				},
+				{
+					"account": "Debtors - BBA",
+					"debit": "0.00",
+					"credit": "595.00",
+					"party_type": "Customer",
+					"party": "Bankbote Testkunde",
+					"party_label": "Bankbote Testkunde"
+				}
+			],
+			"total_debit": "595.00",
+			"total_credit": "595.00",
+			"balanced": true,
+			"allocations": [
+				{
+					"doctype": "Sales Invoice",
+					"invoice": "BKB-GOLD-SI-2",
+					"outstanding": "1190.00",
+					"allocated": "595.00",
+					"remainder": "595.00"
+				}
+			],
+			"unallocated": "0.00",
+			"discounts": [],
+			"notes": [
+				{
+					"code": "invoice_stays_open",
+					"template": "{amount} of invoice {invoice} stays outstanding.",
+					"params": {
+						"amount": "595.00",
+						"invoice": "BKB-GOLD-SI-2"
+					}
+				}
+			],
+			"user_remark": "",
+			"checks": [
+				{
+					"code": "period",
+					"passed": true,
+					"sentence": {
+						"code": "period_open",
+						"template": "The bank date {date} is in an open period.",
+						"params": {
+							"date": "2026-11-13"
+						}
+					}
+				},
+				{
+					"code": "row",
+					"passed": true,
+					"sentence": {
+						"code": "row_free",
+						"template": "The bank transaction is open for posting.",
+						"params": {}
+					}
+				},
+				{
+					"code": "currency",
+					"passed": true,
+					"sentence": {
+						"code": "currency_matches",
+						"template": "The bank transaction is in the currency of the company, {currency}.",
+						"params": {
+							"currency": "EUR"
+						}
+					}
+				}
+			],
+			"preview_digest": "868926a37728cfb1a9c6b49cffb8d3480aab03b107ef03dd6bbe75a53680de16"
+		},
+		"sale_cash_accounting": {
+			"kind": "payment",
+			"doctype": "Payment Entry",
+			"voucher_name": "",
+			"posting_date": "2026-11-13",
+			"reference_no": "BKB-GOLD-BT-8",
+			"reference_date": "2026-11-13",
+			"remark": {
+				"code": "remark",
+				"template": "Bank reconciliation, bank transaction {bank_transaction}",
+				"params": {
+					"bank_transaction": "BKB-GOLD-BT-8"
+				}
+			},
+			"party_type": "Customer",
+			"party": "Bankbote Testkunde",
+			"party_label": "Bankbote Testkunde",
+			"lines": [
+				{
+					"account": "Giro - BBA",
+					"debit": "1166.20",
+					"credit": "0.00",
+					"party_type": "",
+					"party": "",
+					"party_label": ""
+				},
+				{
+					"account": "Debtors - BBA",
+					"debit": "0.00",
+					"credit": "1166.20",
+					"party_type": "Customer",
+					"party": "Bankbote Testkunde",
+					"party_label": "Bankbote Testkunde"
+				}
+			],
+			"total_debit": "1166.20",
+			"total_credit": "1166.20",
+			"balanced": true,
+			"allocations": [
+				{
+					"doctype": "Sales Invoice",
+					"invoice": "BKB-GOLD-SI-8",
+					"outstanding": "1190.00",
+					"allocated": "1166.20",
+					"remainder": "23.80"
+				}
+			],
+			"unallocated": "0.00",
+			"discounts": [],
+			"notes": [
+				{
+					"code": "invoice_stays_open",
+					"template": "{amount} of invoice {invoice} stays outstanding.",
+					"params": {
+						"amount": "23.80",
+						"invoice": "BKB-GOLD-SI-8"
+					}
+				},
+				{
+					"code": "discount_cash_accounting",
+					"template": "No early payment discount is booked for a company taxed on payments received (cash accounting). If a discount applies, book it with a manual voucher.",
+					"params": {
+						"invoice": "BKB-GOLD-SI-8"
+					}
+				}
+			],
+			"user_remark": "",
+			"checks": [
+				{
+					"code": "period",
+					"passed": true,
+					"sentence": {
+						"code": "period_open",
+						"template": "The bank date {date} is in an open period.",
+						"params": {
+							"date": "2026-11-13"
+						}
+					}
+				},
+				{
+					"code": "row",
+					"passed": true,
+					"sentence": {
+						"code": "row_free",
+						"template": "The bank transaction is open for posting.",
+						"params": {}
+					}
+				},
+				{
+					"code": "currency",
+					"passed": true,
+					"sentence": {
+						"code": "currency_matches",
+						"template": "The bank transaction is in the currency of the company, {currency}.",
+						"params": {
+							"currency": "EUR"
+						}
+					}
+				}
+			],
+			"preview_digest": "88c597e0a16b77d393495713398292506312bbc6ad78cad823b9ddb39f0869ba"
+		},
+		"sale_discount": {
+			"kind": "payment",
+			"doctype": "Payment Entry",
+			"voucher_name": "",
+			"posting_date": "2026-11-13",
+			"reference_no": "BKB-GOLD-BT-7",
+			"reference_date": "2026-11-13",
+			"remark": {
+				"code": "remark",
+				"template": "Bank reconciliation, bank transaction {bank_transaction}",
+				"params": {
+					"bank_transaction": "BKB-GOLD-BT-7"
+				}
+			},
+			"party_type": "Customer",
+			"party": "Bankbote Testkunde",
+			"party_label": "Bankbote Testkunde",
+			"lines": [
+				{
+					"account": "Giro - BBA",
+					"debit": "1166.20",
+					"credit": "0.00",
+					"party_type": "",
+					"party": "",
+					"party_label": ""
+				},
+				{
+					"account": "8736 - Gewährte Skonti 19 % USt - BBA",
+					"debit": "20.00",
+					"credit": "0.00",
+					"party_type": "",
+					"party": "",
+					"party_label": ""
+				},
+				{
+					"account": "1776 - Umsatzsteuer 19 % - BBA",
+					"debit": "3.80",
+					"credit": "0.00",
+					"party_type": "",
+					"party": "",
+					"party_label": ""
+				},
+				{
+					"account": "Debtors - BBA",
+					"debit": "0.00",
+					"credit": "1190.00",
+					"party_type": "Customer",
+					"party": "Bankbote Testkunde",
+					"party_label": "Bankbote Testkunde"
+				}
+			],
+			"total_debit": "1190.00",
+			"total_credit": "1190.00",
+			"balanced": true,
+			"allocations": [
+				{
+					"doctype": "Sales Invoice",
+					"invoice": "BKB-GOLD-SI-7",
+					"outstanding": "1190.00",
+					"allocated": "1166.20",
+					"remainder": "0.00"
+				}
+			],
+			"unallocated": "0.00",
+			"discounts": [
+				{
+					"invoice": "BKB-GOLD-SI-7",
+					"amount": "23.80",
+					"until": "2026-11-26",
+					"after_period": false,
+					"parts": [
+						{
+							"account": "8736 - Gewährte Skonti 19 % USt - BBA",
+							"tax_accounts": [
+								"1776 - Umsatzsteuer 19 % - BBA"
+							],
+							"rate": "19.00",
+							"amount": "23.80",
+							"net": "20.00",
+							"tax": "3.80"
+						}
+					]
+				}
+			],
+			"notes": [
+				{
+					"code": "discount_settles",
+					"template": "The amount settles the selected invoices with the early payment discount.",
+					"params": {}
+				},
+				{
+					"code": "discount_tax_month",
+					"template": "The tax on the early payment discount is corrected in {month} (§ 17 (1) sentence 8 UStG).",
+					"params": {
+						"month": "11/2026"
+					}
+				}
+			],
+			"user_remark": "",
+			"checks": [
+				{
+					"code": "period",
+					"passed": true,
+					"sentence": {
+						"code": "period_open",
+						"template": "The bank date {date} is in an open period.",
+						"params": {
+							"date": "2026-11-13"
+						}
+					}
+				},
+				{
+					"code": "row",
+					"passed": true,
+					"sentence": {
+						"code": "row_free",
+						"template": "The bank transaction is open for posting.",
+						"params": {}
+					}
+				},
+				{
+					"code": "currency",
+					"passed": true,
+					"sentence": {
+						"code": "currency_matches",
+						"template": "The bank transaction is in the currency of the company, {currency}.",
+						"params": {
+							"currency": "EUR"
+						}
+					}
+				}
+			],
+			"preview_digest": "5ca1284730b43889ab32b1baa45fc8b7afeff2ac10a8c569b64c9ced6c6a54ab"
+		},
+		"sale_zero_rate": {
+			"kind": "payment",
+			"doctype": "Payment Entry",
+			"voucher_name": "",
+			"posting_date": "2026-11-13",
+			"reference_no": "BKB-GOLD-BT-6",
+			"reference_date": "2026-11-13",
+			"remark": {
+				"code": "remark",
+				"template": "Bank reconciliation, bank transaction {bank_transaction}",
+				"params": {
+					"bank_transaction": "BKB-GOLD-BT-6"
+				}
+			},
+			"party_type": "Customer",
+			"party": "Bankbote Testkunde",
+			"party_label": "Bankbote Testkunde",
+			"lines": [
+				{
+					"account": "Giro - BBA",
+					"debit": "1000.00",
+					"credit": "0.00",
+					"party_type": "",
+					"party": "",
+					"party_label": ""
+				},
+				{
+					"account": "Debtors - BBA",
+					"debit": "0.00",
+					"credit": "1000.00",
+					"party_type": "Customer",
+					"party": "Bankbote Testkunde",
+					"party_label": "Bankbote Testkunde"
+				}
+			],
+			"total_debit": "1000.00",
+			"total_credit": "1000.00",
+			"balanced": true,
+			"allocations": [
+				{
+					"doctype": "Sales Invoice",
+					"invoice": "BKB-GOLD-SI-6",
+					"outstanding": "1000.00",
+					"allocated": "1000.00",
+					"remainder": "0.00"
+				}
+			],
+			"unallocated": "0.00",
+			"discounts": [],
+			"notes": [
+				{
+					"code": "selection_equals_amount",
+					"template": "The selected invoices add up to the amount.",
+					"params": {}
+				}
+			],
+			"user_remark": "",
+			"checks": [
+				{
+					"code": "period",
+					"passed": true,
+					"sentence": {
+						"code": "period_open",
+						"template": "The bank date {date} is in an open period.",
+						"params": {
+							"date": "2026-11-13"
+						}
+					}
+				},
+				{
+					"code": "row",
+					"passed": true,
+					"sentence": {
+						"code": "row_free",
+						"template": "The bank transaction is open for posting.",
+						"params": {}
+					}
+				},
+				{
+					"code": "currency",
+					"passed": true,
+					"sentence": {
+						"code": "currency_matches",
+						"template": "The bank transaction is in the currency of the company, {currency}.",
+						"params": {
+							"currency": "EUR"
+						}
+					}
+				}
+			],
+			"preview_digest": "6c9b063353598c99b01f2e6a4d1eaf0fee752798179f3138beec1fb6eebcb10e"
+		},
+		"sale_without_tax": {
+			"kind": "payment",
+			"doctype": "Payment Entry",
+			"voucher_name": "",
+			"posting_date": "2026-11-13",
+			"reference_no": "BKB-GOLD-BT-5",
+			"reference_date": "2026-11-13",
+			"remark": {
+				"code": "remark",
+				"template": "Bank reconciliation, bank transaction {bank_transaction}",
+				"params": {
+					"bank_transaction": "BKB-GOLD-BT-5"
+				}
+			},
+			"party_type": "Customer",
+			"party": "Bankbote Testkunde",
+			"party_label": "Bankbote Testkunde",
+			"lines": [
+				{
+					"account": "Giro - BBA",
+					"debit": "1000.00",
+					"credit": "0.00",
+					"party_type": "",
+					"party": "",
+					"party_label": ""
+				},
+				{
+					"account": "Debtors - BBA",
+					"debit": "0.00",
+					"credit": "1000.00",
+					"party_type": "Customer",
+					"party": "Bankbote Testkunde",
+					"party_label": "Bankbote Testkunde"
+				}
+			],
+			"total_debit": "1000.00",
+			"total_credit": "1000.00",
+			"balanced": true,
+			"allocations": [
+				{
+					"doctype": "Sales Invoice",
+					"invoice": "BKB-GOLD-SI-5",
+					"outstanding": "1000.00",
+					"allocated": "1000.00",
+					"remainder": "0.00"
+				}
+			],
+			"unallocated": "0.00",
+			"discounts": [],
+			"notes": [
+				{
+					"code": "selection_equals_amount",
+					"template": "The selected invoices add up to the amount.",
+					"params": {}
+				}
+			],
+			"user_remark": "",
+			"checks": [
+				{
+					"code": "period",
+					"passed": true,
+					"sentence": {
+						"code": "period_open",
+						"template": "The bank date {date} is in an open period.",
+						"params": {
+							"date": "2026-11-13"
+						}
+					}
+				},
+				{
+					"code": "row",
+					"passed": true,
+					"sentence": {
+						"code": "row_free",
+						"template": "The bank transaction is open for posting.",
+						"params": {}
+					}
+				},
+				{
+					"code": "currency",
+					"passed": true,
+					"sentence": {
+						"code": "currency_matches",
+						"template": "The bank transaction is in the currency of the company, {currency}.",
+						"params": {
+							"currency": "EUR"
+						}
+					}
+				}
+			],
+			"preview_digest": "2d258b6bfffeadb9fc8ba391200147971dc80af96b86f043e280ac510744c104"
+		},
+		"transfer_leg": {
+			"kind": "transfer_leg",
+			"doctype": "Journal Entry",
+			"voucher_name": "",
+			"posting_date": "2026-11-13",
+			"reference_no": "BKB-GOLD-BT-11",
+			"reference_date": "2026-11-13",
+			"remark": {
+				"code": "remark",
+				"template": "Bank reconciliation, bank transaction {bank_transaction}",
+				"params": {
+					"bank_transaction": "BKB-GOLD-BT-11"
+				}
+			},
+			"party_type": "",
+			"party": "",
+			"party_label": "",
+			"lines": [
+				{
+					"account": "Geldtransit - BBA",
+					"debit": "500.00",
+					"credit": "0.00",
+					"party_type": "",
+					"party": "",
+					"party_label": ""
+				},
+				{
+					"account": "Giro - BBA",
+					"debit": "0.00",
+					"credit": "500.00",
+					"party_type": "",
+					"party": "",
+					"party_label": ""
+				}
+			],
+			"total_debit": "500.00",
+			"total_credit": "500.00",
+			"balanced": true,
+			"allocations": [],
+			"unallocated": "0.00",
+			"discounts": [],
+			"notes": [
+				{
+					"code": "counter_leg",
+					"template": "The other leg of this transfer is bank transaction {bank_transaction}.",
+					"params": {
+						"bank_transaction": "BKB-GOLD-BT-12"
+					}
+				}
+			],
+			"user_remark": "",
+			"checks": [
+				{
+					"code": "period",
+					"passed": true,
+					"sentence": {
+						"code": "period_open",
+						"template": "The bank date {date} is in an open period.",
+						"params": {
+							"date": "2026-11-13"
+						}
+					}
+				},
+				{
+					"code": "row",
+					"passed": true,
+					"sentence": {
+						"code": "row_free",
+						"template": "The bank transaction is open for posting.",
+						"params": {}
+					}
+				},
+				{
+					"code": "currency",
+					"passed": true,
+					"sentence": {
+						"code": "currency_matches",
+						"template": "The bank transaction is in the currency of the company, {currency}.",
+						"params": {
+							"currency": "EUR"
+						}
+					}
+				}
+			],
+			"preview_digest": "19ca63d4574a6ffbe2a4ed6a2f4e2b6d44914418f08c9de1962710500da0eadf"
+		},
+		"assign_voucher": {
+			"kind": "assign_voucher",
+			"doctype": "Payment Entry",
+			"voucher_name": "BKB-GOLD-PE-1",
+			"posting_date": "2026-11-13",
+			"reference_no": "ABC-1",
+			"reference_date": "2026-11-13",
+			"remark": {
+				"code": "remark",
+				"template": "Bank reconciliation, bank transaction {bank_transaction}",
+				"params": {
+					"bank_transaction": "BKB-GOLD-BT-13"
+				}
+			},
+			"party_type": "Customer",
+			"party": "Bankbote Testkunde",
+			"party_label": "Bankbote Testkunde",
+			"lines": [],
+			"total_debit": "0.00",
+			"total_credit": "0.00",
+			"balanced": true,
+			"allocations": [
+				{
+					"doctype": "Payment Entry",
+					"invoice": "BKB-GOLD-PE-1",
+					"outstanding": "300.00",
+					"allocated": "300.00",
+					"remainder": "0.00"
+				}
+			],
+			"unallocated": "0.00",
+			"discounts": [],
+			"notes": [],
+			"user_remark": "",
+			"checks": [
+				{
+					"code": "row",
+					"passed": true,
+					"sentence": {
+						"code": "row_free",
+						"template": "The bank transaction is open for posting.",
+						"params": {}
+					}
+				},
+				{
+					"code": "currency",
+					"passed": true,
+					"sentence": {
+						"code": "currency_matches",
+						"template": "The bank transaction is in the currency of the company, {currency}.",
+						"params": {
+							"currency": "EUR"
+						}
+					}
+				}
+			],
+			"preview_digest": "823689f1a98066219e1ac7d4845e80e872baec762430e695b26634727ff18da7"
+		},
+		"two_sales": {
+			"kind": "payment",
+			"doctype": "Payment Entry",
+			"voucher_name": "",
+			"posting_date": "2026-11-13",
+			"reference_no": "BKB-GOLD-BT-3",
+			"reference_date": "2026-11-13",
+			"remark": {
+				"code": "remark",
+				"template": "Bank reconciliation, bank transaction {bank_transaction}",
+				"params": {
+					"bank_transaction": "BKB-GOLD-BT-3"
+				}
+			},
+			"party_type": "Customer",
+			"party": "Bankbote Testkunde",
+			"party_label": "Bankbote Testkunde",
+			"lines": [
+				{
+					"account": "Giro - BBA",
+					"debit": "1785.00",
+					"credit": "0.00",
+					"party_type": "",
+					"party": "",
+					"party_label": ""
+				},
+				{
+					"account": "Debtors - BBA",
+					"debit": "0.00",
+					"credit": "1785.00",
+					"party_type": "Customer",
+					"party": "Bankbote Testkunde",
+					"party_label": "Bankbote Testkunde"
+				}
+			],
+			"total_debit": "1785.00",
+			"total_credit": "1785.00",
+			"balanced": true,
+			"allocations": [
+				{
+					"doctype": "Sales Invoice",
+					"invoice": "BKB-GOLD-SI-3",
+					"outstanding": "1190.00",
+					"allocated": "1190.00",
+					"remainder": "0.00"
+				},
+				{
+					"doctype": "Sales Invoice",
+					"invoice": "BKB-GOLD-SI-4",
+					"outstanding": "595.00",
+					"allocated": "595.00",
+					"remainder": "0.00"
+				}
+			],
+			"unallocated": "0.00",
+			"discounts": [],
+			"notes": [
+				{
+					"code": "selection_equals_amount",
+					"template": "The selected invoices add up to the amount.",
+					"params": {}
+				}
+			],
+			"user_remark": "",
+			"checks": [
+				{
+					"code": "period",
+					"passed": true,
+					"sentence": {
+						"code": "period_open",
+						"template": "The bank date {date} is in an open period.",
+						"params": {
+							"date": "2026-11-13"
+						}
+					}
+				},
+				{
+					"code": "row",
+					"passed": true,
+					"sentence": {
+						"code": "row_free",
+						"template": "The bank transaction is open for posting.",
+						"params": {}
+					}
+				},
+				{
+					"code": "currency",
+					"passed": true,
+					"sentence": {
+						"code": "currency_matches",
+						"template": "The bank transaction is in the currency of the company, {currency}.",
+						"params": {
+							"currency": "EUR"
+						}
+					}
+				}
+			],
+			"preview_digest": "1491a143d7f751c95f07fdf276f0f6bc203d4fe706ccf95e2929a24b2c61a27c"
+		}
+	}
+}
