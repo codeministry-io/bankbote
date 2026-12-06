@@ -1388,3 +1388,65 @@ class CashAccountingPreviewTest(CashAccountingCase):
 					[line[1:] for line in self.lines(voucher) if line[0] == self.site.giro_ledger],
 					[(1380.0, 190.0)] if bank_lines == 1 else [(0.0, 190.0), (190.0, 0.0), (1190.0, 0.0)],
 				)
+
+
+class CashAccountingDimensionTest(CashAccountingCase):
+	"""A Payment Entry with an accounting dimension and a project, as a company's defaults or a person may set them:
+	the counter lines of the rows of transfer take the cost centre and project of the Payment Entry like its bank
+	line and no dimension of their own, so with similar account heads merged they stay under one key with it."""
+
+	BRANCH = "Bankbote Filiale Nord"
+	PROJECT = "Bankbote Umbuchungsprojekt"
+
+	@classmethod
+	def setUpClass(cls):
+		super().setUpClass()
+		if not frappe.db.exists("Branch", cls.BRANCH):
+			frappe.get_doc({"doctype": "Branch", "branch": cls.BRANCH}).insert(ignore_permissions=True)
+		if not frappe.db.exists("Accounting Dimension", {"document_type": "Branch"}):
+			frappe.get_doc({"doctype": "Accounting Dimension", "document_type": "Branch"}).insert(
+				ignore_permissions=True
+			)
+		if not frappe.db.exists("Project", {"project_name": cls.PROJECT}):
+			frappe.get_doc({"doctype": "Project", "project_name": cls.PROJECT, "company": COMPANY}).insert(
+				ignore_permissions=True
+			)
+		cls.project = frappe.db.get_value("Project", {"project_name": cls.PROJECT})
+		frappe.db.commit()  # nosemgrep: frappe-manual-commit -- the dimension adds fields, which commits anyway
+
+	@classmethod
+	def tearDownClass(cls):
+		for name in frappe.get_all("Accounting Dimension", filters={"document_type": "Branch"}, pluck="name"):
+			frappe.delete_doc("Accounting Dimension", name, ignore_permissions=True)
+		frappe.db.commit()  # nosemgrep: frappe-manual-commit -- removing the dimension's fields commits anyway
+		super().tearDownClass()
+
+	def test_the_transfer_is_read_back_with_a_dimension_and_a_project_and_merged_heads(self):
+		frappe.db.set_single_value("Accounts Settings", "merge_similar_account_heads", 1)
+		invoice = self.sale(1000.0)
+		row = s.bank_row(self.site.giro, 1190.0, description=f"RE {invoice}", iban=data.CUSTOMER_IBAN)
+		real = posting.payment_entry
+
+		def with_dimension(plan, schedule=None):
+			entry = real(plan, schedule)
+			entry.branch = self.BRANCH
+			entry.project = self.project
+			return entry
+
+		with mock.patch.object(posting, "payment_entry", with_dimension):
+			voucher = self.assert_posted(
+				self.post(row, "pay_invoices", {"invoices": [{"doctype": "Sales Invoice", "name": invoice}]})
+			)["name"]
+		bank = frappe.get_all(
+			"GL Entry",
+			filters={
+				"voucher_no": voucher,
+				"account": self.site.giro_ledger,
+				"is_cancelled": 0,
+			},
+			fields=["debit", "credit", "cost_center", "project", "branch"],
+		)
+		self.assertEqual(
+			[(line.debit, line.credit, line.cost_center, line.project, line.branch) for line in bank],
+			[(1380.0, 190.0, self.site.cost_center, self.project, self.BRANCH)],
+		)
