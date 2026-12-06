@@ -3,6 +3,7 @@ every kind of voucher with its checks and refusals, and the transit account, for
 their permissions and a bounded number of queries."""
 
 import json
+import typing
 import urllib.parse
 from unittest import mock
 
@@ -1291,3 +1292,59 @@ class WalkThroughTest(ReadingCase):
 			self.site.giro, 12.0, description="Payment", iban=data.OTHER_IBAN, name="Nobody Known"
 		)
 		self.assertIn("no_party", codes(self.detail(unknown)["notes"]))
+
+
+class GoldenQueriesTest(ReadingCase):
+	"""The absolute number of queries of each reading method of the page as upstream needs it before a change,
+	kept in reconciliation_golden_previews.json and compared after it: a change may not cost a company that does
+	not use it a single query. Each count is taken on the second call, after the first filled the caches. With
+	BANKBOTE_RECORD_GOLDEN=1 the test writes the counts instead of comparing them (docs/development.md)."""
+
+	counted: typing.ClassVar[dict] = {}
+
+	@classmethod
+	def tearDownClass(cls):
+		if s.recording_golden() and cls.counted:
+			s.record_golden("queries", cls.counted)
+		super().tearDownClass()
+
+	def assert_golden(self, case: str, method, *args, **kwargs):
+		method(*args, **kwargs)
+		with mock.patch.object(frappe.db, "sql", wraps=frappe.db.sql) as sql:
+			method(*args, **kwargs)
+		if s.recording_golden():
+			type(self).counted[case] = sql.call_count
+			return
+		self.assertEqual(sql.call_count, s.golden("queries")[case], case)
+
+	def rows_with_invoices(self, count: int, prefix: str):
+		for index in range(count):
+			s.bank_row(
+				self.site.giro,
+				10.0 + index,
+				description=f"{prefix} {index}",
+				iban=data.CUSTOMER_IBAN,
+				transaction_id=f"{prefix}-{index}",
+			)
+			s.sales_invoice(10.0 + index)
+
+	def test_a_list_of_3_and_of_33_rows(self):
+		self.rows_with_invoices(3, "few")
+		self.assert_golden("rows_3", self.rows)
+		self.rows_with_invoices(30, "many")
+		self.assert_golden("rows_33", self.rows)
+
+	def test_the_detail_of_a_row(self):
+		invoice = s.sales_invoice(1190.0)
+		name = s.bank_row(self.site.giro, 1190.0, description=f"RE {invoice}", iban=data.CUSTOMER_IBAN)
+		self.assert_golden("row", self.detail, name)
+
+	def test_a_preview_of_1_and_of_10_invoices(self):
+		invoices = [s.sales_invoice(100.0 + index) for index in range(10)]
+		one = s.bank_row(self.site.giro, 100.0, description="One", iban=data.CUSTOMER_IBAN)
+		ten = s.bank_row(self.site.giro, 1045.0, description="Ten", iban=data.CUSTOMER_IBAN)
+		choice = {"invoices": [{"doctype": "Sales Invoice", "name": name} for name in invoices]}
+		self.assert_golden(
+			"preview_1", self.preview, one, "pay_invoices", {"invoices": choice["invoices"][:1]}
+		)
+		self.assert_golden("preview_10", self.preview, ten, "pay_invoices", choice)
