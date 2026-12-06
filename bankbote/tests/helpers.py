@@ -272,6 +272,28 @@ def make_vat_transfer_accounts() -> VatTransferAccounts:
 	return accounts
 
 
+SKR03_COMPANY = "Bankbote Kontenrahmen 03 GmbH"
+SKR04_COMPANY = "Bankbote Kontenrahmen 04 GmbH"
+
+
+def make_company_with_chart(name: str, abbr: str, chart: str) -> str:
+	"""A company set up with one of ERPNext's own charts of accounts, as a person sets it up, made once."""
+	if not frappe.db.exists("Company", name):
+		frappe.get_doc(
+			{
+				"doctype": "Company",
+				"company_name": name,
+				"abbr": abbr,
+				"default_currency": "EUR",
+				"country": "Germany",
+				"create_chart_of_accounts_based_on": "Standard Template",
+				"chart_of_accounts": chart,
+			}
+		).insert(ignore_permissions=True)
+		frappe.db.commit()  # nosemgrep: frappe-manual-commit -- the chart is made once for every test class
+	return name
+
+
 def make_settings(company: str, enabled: int = 1) -> str:
 	"""Reconciliation Settings of a company, committed, with the window it has by default."""
 	if frappe.db.exists("Reconciliation Settings", company):

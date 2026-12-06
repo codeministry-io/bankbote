@@ -594,3 +594,104 @@ class ReconciliationVatTransferAccountsTest(IntegrationTestCase):
 		doc.transfer_window_days = 7
 		doc.save()
 		self.assertEqual(len(frappe.get_doc(DOCTYPE, NORTH).vat_transfer_accounts), 2)
+
+
+PROPOSE_PAIRS = (
+	"bankbote.bankbote_reconciliation.doctype.reconciliation_settings.reconciliation_settings"
+	".propose_vat_transfer_accounts"
+)
+
+
+class VatTransferProposalSiteTest(IntegrationTestCase):
+	"""The proposal of the VAT transfer accounts at ERPNext's own charts: SKR03 has no accounts of output tax not
+	yet due, SKR04 has them without an account type and a tax rate. Nothing is created either way."""
+
+	@classmethod
+	def setUpClass(cls):
+		super().setUpClass()
+		cls.skr03 = helpers.make_company_with_chart(helpers.SKR03_COMPANY, "BK3", "SKR03 mit Kontonummern")
+		cls.skr04 = helpers.make_company_with_chart(helpers.SKR04_COMPANY, "BK4", "SKR04 mit Kontonummern")
+		helpers.make_user(helpers.READER, ["Accounts User"])
+
+	def tearDown(self):
+		frappe.set_user("Administrator")
+		frappe.db.rollback()
+		super().tearDown()
+
+	def account(self, company: str, number: str) -> dict:
+		return frappe.db.get_value(
+			"Account",
+			{"company": company, "account_number": number},
+			["name", "parent_account", "account_type", "tax_rate"],
+			as_dict=True,
+		)
+
+	def propose(self, company: str, existing: list[str] | None = None) -> dict:
+		accounts = frappe.db.count("Account", {"company": company})
+		answer = frappe.call(PROPOSE_PAIRS, company=company, existing=frappe.as_json(existing or []))
+		self.assertEqual(frappe.db.count("Account", {"company": company}), accounts)
+		return answer
+
+	def test_at_skr03_both_pairs_lack_the_account_not_yet_due_and_nothing_is_created(self):
+		due_19, due_7 = self.account(self.skr03, "1776"), self.account(self.skr03, "1771")
+		answer = self.propose(self.skr03)
+		self.assertEqual((answer["chart"], answer["rows"]), ("SKR03", []))
+		self.assertEqual(
+			answer["missing"],
+			[
+				{
+					"number": "1766",
+					"name": "Umsatzsteuer nicht fällig 19 %",
+					"parent": due_19.parent_account,
+					"disabled": "",
+				},
+				{
+					"number": "1761",
+					"name": "Umsatzsteuer nicht fällig 7 %",
+					"parent": due_7.parent_account,
+					"disabled": "",
+				},
+			],
+		)
+		self.assertIsNone(self.account(self.skr03, "1766"))
+
+	def test_at_skr04_both_pairs_are_proposed_and_saving_asks_for_the_tax_rate(self):
+		not_due_19, due_19 = self.account(self.skr04, "3816"), self.account(self.skr04, "3806")
+		not_due_7, due_7 = self.account(self.skr04, "3811"), self.account(self.skr04, "3801")
+		self.assertEqual((not_due_19.account_type, not_due_19.tax_rate), ("", 0))
+		answer = self.propose(self.skr04)
+		self.assertEqual(answer["chart"], "SKR04")
+		self.assertEqual(
+			answer["rows"],
+			[
+				{"not_due_account": not_due_19.name, "due_account": due_19.name},
+				{"not_due_account": not_due_7.name, "due_account": due_7.name},
+			],
+		)
+		self.assertEqual(answer["missing"], [])
+		self.assertEqual(self.propose(self.skr04, [not_due_19.name])["rows"], [answer["rows"][1]])
+		frappe.db.delete(DOCTYPE, {"company": self.skr04})
+		doc = frappe.get_doc(
+			{
+				"doctype": DOCTYPE,
+				"company": self.skr04,
+				"cash_accounting": 1,
+				"vat_transfer_accounts": answer["rows"],
+			}
+		)
+		with self.assertRaises(frappe.ValidationError) as refused:
+			doc.insert()
+		self.assertIn(settings.VAT_TRANSFER_WITHOUT_RATE.format("1", not_due_19.name), str(refused.exception))
+
+	def test_only_who_may_change_the_settings_may_ask_for_a_proposal_and_only_with_a_post(self):
+		frappe.set_user(helpers.READER)
+		with self.assertRaises(frappe.PermissionError):
+			frappe.call(PROPOSE_PAIRS, company=self.skr03, existing="[]")
+		frappe.set_user("Administrator")
+		source = (Path(__file__).resolve().parents[1] / "bankbote_reconciliation" / "doctype").joinpath(
+			"reconciliation_settings", "reconciliation_settings.py"
+		)
+		self.assertIn(
+			'@frappe.whitelist(methods=["POST"])\ndef propose_vat_transfer_accounts(',
+			source.read_text(encoding="utf-8"),
+		)
