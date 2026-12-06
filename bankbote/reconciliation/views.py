@@ -20,7 +20,7 @@ from dataclasses import dataclass
 from decimal import Decimal
 
 from bankbote import bank_transaction_fields
-from bankbote.reconciliation import discount, icons, money, party_names
+from bankbote.reconciliation import cash_accounting, discount, icons, money, party_names
 from bankbote.reconciliation import document_data as dd
 from bankbote.reconciliation.allocation import Allocation
 from bankbote.reconciliation.facts import (
@@ -139,6 +139,8 @@ CHECKS = {
 DISCOUNT_SETTLES = "discount_settles"
 DISCOUNT_TAX_MONTH = "discount_tax_month"
 DISCOUNT_AFTER_PERIOD = "discount_after_period"
+VAT_TRANSFER = "vat_transfer"
+VAT_TRANSFER_BANK_PAIR = "vat_transfer_bank_pair"
 TEMPLATES = {
 	NO_FEE_ACCOUNT: "No fee account is set in the Reconciliation Settings.",
 	NO_TRANSIT_ACCOUNT: "No transit account is set in the Reconciliation Settings.",
@@ -198,6 +200,14 @@ TEMPLATES = {
 	DISCOUNT_SETTLES: "The amount settles the selected invoices with the early payment discount.",
 	DISCOUNT_TAX_MONTH: "The tax on the early payment discount is corrected in {month} (§ 17 (1) sentence 8 UStG).",
 	DISCOUNT_AFTER_PERIOD: "The early payment discount of invoice {invoice} ran until {date}; it is taken because you said the other party accepts it.",
+	VAT_TRANSFER: (
+		"{amount} of the tax of invoice {invoice} at {rate} % is due with this payment and is transferred from "
+		"{not_due} to {due} (§ 13 (1) no. 1 (b) UStG)."
+	),
+	VAT_TRANSFER_BANK_PAIR: (
+		"Each transfer of tax adds a debit and a credit of the same amount on {account}, which cancel out: "
+		"ERPNext books the counter line of every tax row of a payment on its bank account."
+	),
 }
 
 TEXTS = tuple(
@@ -1115,11 +1125,17 @@ def payment_preview(
 	*,
 	discounts: Sequence[discount.Discount] = (),
 	refusals: Sequence[discount.Refusal] = (),
+	vat_transfers: Sequence[cash_accounting.VatTransfer] = (),
 ) -> dict:
 	"""The Payment Entry of an allocation: bank against the party's account, the shares and what stays open. It
 	is posted on the bank date with the row as its reference. With the discounts of a settlement (discount.py),
 	the party's account is credited or debited with what the invoices are settled by, and the deduction lines
-	book the discounts; the refusals say why an invoice that stays partly open gets none."""
+	book the discounts; the refusals say why an invoice that stays partly open gets none. With the transfers of
+	output tax of a company taxed on payments received (cash_accounting.py), each pair is debited on its account
+	not yet due and credited on its due account, and the bank account carries the counter line ERPNext books for
+	each of these tax rows, not netted, since that is how the posted voucher is read back."""
+	if vat_transfers and row.direction != IN:
+		raise ValueError("output tax is transferred with a payment received")
 	amount = allocation.amount
 	settled = amount + money.total(
 		adjustment.amount for share in allocation.shares for adjustment in share.adjustments
@@ -1134,6 +1150,7 @@ def payment_preview(
 		(line.account, max(line.amount, money.ZERO), max(-line.amount, money.ZERO), "", "")
 		for line in discount.deduction_lines(allocation, direction=row.direction, cost_center="")
 	]
+	lines += _vat_transfer_lines(vat_transfers, bank_account.gl_account)
 	lines.sort(key=lambda line: line[1] == 0)
 	notes = []
 	if allocation.unallocated > 0:
@@ -1159,6 +1176,19 @@ def payment_preview(
 	]
 	if discounts:
 		notes.append(_sentence(DISCOUNT_TAX_MONTH, month=row.date.strftime("%m/%Y")))
+	notes += [
+		_sentence(
+			VAT_TRANSFER,
+			amount=money.text(transfer.amount),
+			rate=transfer.description_params()["rate"],
+			invoice=transfer.invoice,
+			not_due=transfer.pair.not_due,
+			due=transfer.pair.due,
+		)
+		for transfer in vat_transfers
+	]
+	if vat_transfers:
+		notes.append(_sentence(VAT_TRANSFER_BANK_PAIR, account=bank_account.gl_account))
 	return _preview(
 		row,
 		kind=PAYMENT,
@@ -1181,6 +1211,33 @@ def payment_preview(
 		discounts=[_discount(item) for item in discounts],
 		notes=notes,
 	)
+
+
+def _vat_transfer_lines(
+	transfers: Sequence[cash_accounting.VatTransfer], bank: str
+) -> list[tuple[str, Decimal, Decimal, str, str]]:
+	"""The lines of the transfers of a payment received: per account of a pair one line, the transfers of all
+	invoices added, in the order the accounts first appear, debit on the account not yet due and credit on the due
+	account (a row that deducts debits its account, one that adds credits it); then on the bank account, per row,
+	the counter line of the opposite side."""
+	totals: dict[tuple[str, str], Decimal] = {}
+	for transfer in transfers:
+		for account, add_deduct, amount in transfer.rows():
+			totals[account, add_deduct] = totals.get((account, add_deduct), money.ZERO) + amount
+	lines = [_tax_row_line(account, add_deduct, amount) for (account, add_deduct), amount in totals.items()]
+	counter = {cash_accounting.DEDUCT: cash_accounting.ADD, cash_accounting.ADD: cash_accounting.DEDUCT}
+	lines += [
+		_tax_row_line(bank, counter[add_deduct], amount)
+		for transfer in transfers
+		for _account, add_deduct, amount in transfer.rows()
+	]
+	return lines
+
+
+def _tax_row_line(account: str, add_deduct: str, amount: Decimal) -> tuple[str, Decimal, Decimal, str, str]:
+	if add_deduct == cash_accounting.DEDUCT:
+		return (account, amount, money.ZERO, "", "")
+	return (account, money.ZERO, amount, "", "")
 
 
 def bank_entry_preview(
