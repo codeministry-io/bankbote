@@ -514,6 +514,48 @@ class VatTransferSectionTest(TestCase):
 		self.assertIn('frm.clear_table("vat_transfer_accounts");', company[1])
 		self.assertIn('frm.refresh_field("vat_transfer_accounts");', company[1])
 
+	def test_the_button_asks_the_server_with_the_accounts_the_table_names_and_creates_no_account_itself(self):
+		self.assertIn("propose_vat_transfer_accounts(frm){propose_vat_transfer_accounts(frm);}", self.compact)
+		self.assertIn(
+			"bankbote.bankbote_reconciliation.doctype.reconciliation_settings.reconciliation_settings"
+			".propose_vat_transfer_accounts",
+			self.script,
+		)
+		function = re.search(
+			r"\nfunction propose_vat_transfer_accounts\(frm\) \{(.*?)\n\}", self.script, re.DOTALL
+		)
+		self.assertIsNotNone(function)
+		self.assertIn("row.not_due_account", function[1])
+		self.assertIn("row.due_account", function[1])
+		self.assertIn("method: PROPOSE_PAIRS", function[1])
+
+	def test_the_dialog_shows_the_pairs_before_it_adds_them_and_lists_the_missing_accounts(self):
+		dialog = re.search(r"\nfunction show_vat_transfer_proposal\(.*?\n\}\n", self.script, re.DOTALL)
+		self.assertIsNotNone(dialog)
+		for words in (
+			'__("Propose VAT transfer accounts")',
+			'__("Add {0} pairs", [proposal.rows.length])',
+			'frm.add_child("vat_transfer_accounts", row)',
+			'frm.refresh_field("vat_transfer_accounts")',
+			"frm.dirty()",
+			'frappe.new_doc("Account"',
+			"account_number: missing.number",
+			"account_name: missing.name",
+			'frappe.set_route("Form", "Account", missing.disabled)',
+		):
+			with self.subTest(words=words):
+				self.assertIn(words, dialog[0])
+		html = re.search(r"\nfunction vat_transfer_proposal_html\(.*?\n\}\n", self.script, re.DOTALL)
+		self.assertIsNotNone(html)
+		for words in (
+			'__("These pairs would be added")',
+			'__("Accounts of the pairs the chart lacks")',
+			'__("Tax Rate")',
+			"frappe.utils.escape_html",
+		):
+			with self.subTest(words=words):
+				self.assertIn(words, html[0])
+
 
 class VatTransferAccountDefinitionTest(TestCase):
 	def setUp(self):
