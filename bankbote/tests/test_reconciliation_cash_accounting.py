@@ -382,6 +382,12 @@ class RefusalTest(Case):
 		)
 		self.assert_refused(outcome, cash_accounting.CREDIT_NOTE, invoice="RE-1", voucher="RE-1-GS")
 
+	def test_a_credit_note_that_leaves_the_outstanding_amount_of_the_invoice_alone_is_refused(self):
+		"""A credit note against the invoice that keeps its own outstanding amount settles nothing of the invoice and
+		is still a credit note against it."""
+		outcome = pay(1190.0, invoice(), **{"RE-1": details(credit_notes=("RE-1-GS",))})
+		self.assert_refused(outcome, cash_accounting.CREDIT_NOTE, invoice="RE-1", voucher="RE-1-GS")
+
 	def test_a_part_payment_of_an_invoice_with_several_rates_is_refused(self):
 		item = invoice(outstanding=1725.0)
 		two = details(gross=1725.0, taxes=(tax19(), tax7()))

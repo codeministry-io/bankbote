@@ -1755,3 +1755,134 @@ class CashAccountingLocksTest(CashAccountingCase):
 		else:
 			frappe.db.delete("Accounting Period", {"company": COMPANY})
 		frappe.clear_cache()
+
+
+class CashAccountingRefusalTest(CashAccountingCase):
+	"""What the first version does not transfer is refused in the preview with its code and a sentence that says what
+	to do, and post, post_many and draft book nothing: never a payment to a sales invoice without its transfer."""
+
+	def row(self, amount: float, *invoices: str) -> tuple[str, dict]:
+		row = s.bank_row(
+			self.site.giro,
+			amount,
+			description="RE " + " ".join(invoices),
+			iban=data.CUSTOMER_IBAN,
+			days_ago=5,
+		)
+		return row, {"invoices": [{"doctype": "Sales Invoice", "name": invoice} for invoice in invoices]}
+
+	def refused_everywhere(self, reason: str, amount: float, *invoices: str):
+		row, choice = self.row(amount, *invoices)
+		balances = [self.balance(self.accounts.not_due_19, invoice) for invoice in invoices]
+		preview = self.preview(row, "pay_invoices", choice)
+		self.assert_refused(preview, reason)
+		self.assertTrue(preview["message"])
+		values = {
+			"bank_transaction": row,
+			"kind": "pay_invoices",
+			"choice": json.dumps(choice),
+			"preview_digest": "shown",
+			"row_version": self.detail(row)["row_version"],
+		}
+		self.assert_refused(self.as_user(s.ACCOUNTANT, api.post, **values), reason)
+		many = self.as_user(s.ACCOUNTANT, api.post_many, json.dumps([values]))
+		self.assertEqual([item["reason"] for item in many["results"]], [reason])
+		self.assert_refused(
+			self.as_user(s.ACCOUNTANT, api.draft, row, "pay_invoices", json.dumps(choice)), reason
+		)
+		self.assertEqual(frappe.db.count("Payment Entry", {"reference_no": row}), 0)
+		self.assertEqual(self.unallocated(row), amount)
+		self.assertEqual([self.balance(self.accounts.not_due_19, invoice) for invoice in invoices], balances)
+
+	def taxed(self, account: str, rate: float, charge_type: str = "On Net Total", **row) -> str:
+		return s.sales_invoice(
+			1000.0,
+			taxes=[
+				{
+					"charge_type": charge_type,
+					"account_head": account,
+					"rate": rate,
+					"description": f"Umsatzsteuer {rate:g} %",
+					**row,
+				}
+			],
+		)
+
+	def test_an_amount_left_with_the_customer(self):
+		self.refused_everywhere("vat_transfer_unallocated", 1290.0, self.sale(1000.0))
+
+	def test_tax_on_an_account_of_no_pair_or_on_a_due_account(self):
+		self.refused_everywhere("vat_transfer_account_without_pair", 1190.0, self.taxed(self.site.tax, 19))
+		self.refused_everywhere("vat_transfer_due_account", 1190.0, self.taxed(self.accounts.due_19, 19))
+
+	def test_a_tax_row_not_on_the_net_total_or_at_another_rate(self):
+		self.refused_everywhere(
+			"vat_transfer_row_kind",
+			1190.0,
+			self.taxed(self.accounts.not_due_19, 0, "Actual", tax_amount=190),
+		)
+		self.refused_everywhere("vat_transfer_rate_differs", 1070.0, self.taxed(self.accounts.not_due_19, 7))
+
+	def test_an_invoice_with_a_credit_note_against_it(self):
+		"""Whether the credit note lowers the outstanding amount of the invoice or keeps its own."""
+		for own, amount in ((0, 1071.0), (1, 1190.0)):
+			with self.subTest(update_outstanding_for_self=own):
+				invoice = self.sale(1000.0)
+				s.sales_invoice(
+					-100.0,
+					return_against=invoice,
+					update_outstanding_for_self=own,
+					**s.taxes_of(self.accounts.template_19),
+				)
+				self.assertEqual(frappe.db.get_value("Sales Invoice", invoice, "outstanding_amount"), amount)
+				self.refused_everywhere("vat_transfer_credit_note", amount, invoice)
+
+	def test_a_part_payment_of_an_invoice_with_two_rates_or_with_a_part_not_taxed(self):
+		mixed = s.sales_invoice(
+			1500.0,
+			items=[
+				{"item_code": s.ITEM_NOT_DUE_19, "qty": 1, "rate": 1000.0},
+				{"item_code": s.ITEM_NOT_DUE_7, "qty": 1, "rate": 500.0},
+			],
+			**s.taxes_of(self.accounts.template_19_and_7),
+		)
+		self.refused_everywhere("vat_transfer_several_rates_partial", 1000.0, mixed)
+		frappe.get_doc(
+			{
+				"doctype": "Item Tax Template",
+				"title": "Nicht fällig frei",
+				"company": COMPANY,
+				"taxes": [{"tax_type": self.accounts.not_due_19, "tax_rate": 0}],
+			}
+		).insert(ignore_permissions=True)
+		frappe.get_doc(
+			{
+				"doctype": "Item",
+				"item_code": "BANKBOTE-SERVICE-FREE",
+				"item_name": "BANKBOTE-SERVICE-FREE",
+				"item_group": "Bankbote Items",
+				"stock_uom": "Nos",
+				"is_stock_item": 0,
+				"taxes": [{"item_tax_template": f"Nicht fällig frei - {s.ABBR}"}],
+			}
+		).insert(ignore_permissions=True)
+		partly = s.sales_invoice(
+			1500.0,
+			items=[
+				{"item_code": s.ITEM, "qty": 1, "rate": 1000.0},
+				{"item_code": "BANKBOTE-SERVICE-FREE", "qty": 1, "rate": 500.0},
+			],
+			**s.taxes_of(self.accounts.template_19),
+		)
+		self.assertEqual(frappe.db.get_value("Sales Invoice", partly, "grand_total"), 1690.0)
+		self.refused_everywhere("vat_transfer_partly_taxed", 595.0, partly)
+
+	def test_an_earlier_payment_without_its_transfer(self):
+		invoice = self.sale(1000.0)
+		frappe.db.set_value("Reconciliation Settings", COMPANY, "cash_accounting", 0)
+		self.pay(595.0, invoice, days_ago=6)
+		frappe.db.set_value("Reconciliation Settings", COMPANY, "cash_accounting", 1)
+		self.refused_everywhere("vat_transfer_earlier_without_transfer", 595.0, invoice)
+
+	def test_a_part_payment_whose_tax_is_not_a_whole_number_of_cents(self):
+		self.refused_everywhere("vat_transfer_share_not_exact", 100.0, self.sale(1000.0))
