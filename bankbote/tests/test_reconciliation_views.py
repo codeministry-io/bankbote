@@ -3,12 +3,14 @@
 import dataclasses
 import json
 from datetime import date, timedelta
+from decimal import Decimal
 from typing import ClassVar
 from unittest import TestCase
 
 from bankbote import bank_transaction_fields
 from bankbote.reconciliation import allocation, discount, facts, icons, ranking, transfers, views
-from bankbote.reconciliation.facts import UNKNOWN, Settings
+from bankbote.reconciliation.cash_accounting import VatTransfer
+from bankbote.reconciliation.facts import UNKNOWN, Settings, VatTransferPair
 from bankbote.tests import discount_data as d
 from bankbote.tests import reconciliation_data as data
 
@@ -1091,6 +1093,162 @@ class DiscountNoteTest(TestCase):
 				"params": {"limit": "100"},
 			},
 		)
+
+
+NOT_DUE_19 = "1766 - Output tax not yet due 19 % - EX"
+DUE_19 = "1776 - Output tax 19 % - EX"
+NOT_DUE_7 = "1761 - Output tax not yet due 7 % - EX"
+DUE_7 = "1771 - Output tax 7 % - EX"
+PAIR_19 = VatTransferPair(NOT_DUE_19, DUE_19, Decimal(19))
+PAIR_7 = VatTransferPair(NOT_DUE_7, DUE_7, Decimal(7))
+GIRO_ACCOUNT = "1220 - Giro - EX"
+
+
+def transferred_preview(amount: float, invoices, transfers) -> dict:
+	row = data.row(deposit=amount, unallocated=amount)
+	return views.payment_preview(row, allocation.allocate(row, invoices), data.GIRO, vat_transfers=transfers)
+
+
+def transfer_note(transfer: VatTransfer) -> dict:
+	return {
+		"code": "vat_transfer",
+		"template": "{amount} of the tax of invoice {invoice} at {rate} % is due with this payment and is "
+		"transferred from {not_due} to {due} (§ 13 (1) no. 1 (b) UStG).",
+		"params": {
+			"amount": f"{transfer.amount:.2f}",
+			"invoice": transfer.invoice,
+			"rate": f"{transfer.pair.rate.normalize():f}",
+			"not_due": transfer.pair.not_due,
+			"due": transfer.pair.due,
+		},
+	}
+
+
+BANK_PAIR_NOTE = {
+	"code": "vat_transfer_bank_pair",
+	"template": "Each transfer of tax adds a debit and a credit of the same amount on {account}, which cancel out: "
+	"ERPNext books the counter line of every tax row of a payment on its bank account.",
+	"params": {"account": GIRO_ACCOUNT},
+}
+
+
+class VatTransferPreviewTest(TestCase):
+	"""The preview of a payment to sales invoices of a company taxed on payments received shows the transfer of
+	their tax as lines of the voucher and sentences; the digest covers both (docs/reconciliation.md)."""
+
+	def test_a_full_payment_shows_the_pair_and_the_counter_lines_on_the_bank_account(self):
+		transfer = VatTransfer("RE-2027-0003", PAIR_19, Decimal("190.00"))
+		value = transferred_preview(1190.0, [data.sales_invoice()], (transfer,))
+		keys_of("preview", value, self)
+		json.dumps(value)
+		self.assertEqual(
+			booked(value),
+			[
+				(GIRO_ACCOUNT, "1190.00", "0.00"),
+				(NOT_DUE_19, "190.00", "0.00"),
+				(GIRO_ACCOUNT, "190.00", "0.00"),
+				("1400 - Debtors - EX", "0.00", "1190.00"),
+				(DUE_19, "0.00", "190.00"),
+				(GIRO_ACCOUNT, "0.00", "190.00"),
+			],
+		)
+		self.assertEqual([line["party"] for line in value["lines"]], ["", "", "", "10001", "", ""])
+		self.assertEqual(
+			(value["total_debit"], value["total_credit"], value["balanced"]), ("1570.00", "1570.00", True)
+		)
+		self.assertEqual(
+			value["notes"],
+			[
+				{
+					"code": "selection_equals_amount",
+					"template": "The selected invoices add up to the amount.",
+					"params": {},
+				},
+				transfer_note(transfer),
+				BANK_PAIR_NOTE,
+			],
+		)
+		self.assertEqual(value["discounts"], [])
+
+	def test_the_lines_of_a_pair_add_up_its_invoices_and_the_bank_keeps_one_line_per_row(self):
+		first = data.sales_invoice(name="RE-1", outstanding=1190.0)
+		second = data.sales_invoice(name="RE-2", outstanding=630.0)
+		transfers = (
+			VatTransfer("RE-1", PAIR_19, Decimal("190.00")),
+			VatTransfer("RE-2", PAIR_19, Decimal("76.00")),
+			VatTransfer("RE-2", PAIR_7, Decimal("14.00")),
+		)
+		value = transferred_preview(1820.0, [first, second], transfers)
+		self.assertEqual(
+			booked(value),
+			[
+				(GIRO_ACCOUNT, "1820.00", "0.00"),
+				(NOT_DUE_19, "266.00", "0.00"),
+				(NOT_DUE_7, "14.00", "0.00"),
+				(GIRO_ACCOUNT, "190.00", "0.00"),
+				(GIRO_ACCOUNT, "76.00", "0.00"),
+				(GIRO_ACCOUNT, "14.00", "0.00"),
+				("1400 - Debtors - EX", "0.00", "1820.00"),
+				(DUE_19, "0.00", "266.00"),
+				(DUE_7, "0.00", "14.00"),
+				(GIRO_ACCOUNT, "0.00", "190.00"),
+				(GIRO_ACCOUNT, "0.00", "76.00"),
+				(GIRO_ACCOUNT, "0.00", "14.00"),
+			],
+		)
+		self.assertEqual(
+			(value["total_debit"], value["total_credit"], value["balanced"]), ("2380.00", "2380.00", True)
+		)
+		self.assertEqual(
+			value["notes"][1:], [*(transfer_note(transfer) for transfer in transfers), BANK_PAIR_NOTE]
+		)
+
+	def test_a_part_payment_shows_its_share_next_to_what_stays_open(self):
+		transfer = VatTransfer("RE-2027-0003", PAIR_19, Decimal("95.00"))
+		value = transferred_preview(595.0, [data.sales_invoice()], (transfer,))
+		self.assertEqual(
+			booked(value),
+			[
+				(GIRO_ACCOUNT, "595.00", "0.00"),
+				(NOT_DUE_19, "95.00", "0.00"),
+				(GIRO_ACCOUNT, "95.00", "0.00"),
+				("1400 - Debtors - EX", "0.00", "595.00"),
+				(DUE_19, "0.00", "95.00"),
+				(GIRO_ACCOUNT, "0.00", "95.00"),
+			],
+		)
+		self.assertEqual(
+			[note["code"] for note in value["notes"]],
+			["invoice_stays_open", "vat_transfer", "vat_transfer_bank_pair"],
+		)
+
+	def test_the_digest_covers_the_transfer(self):
+		invoices = [data.sales_invoice()]
+		plain = transferred_preview(1190.0, invoices, ())
+		row = data.row(deposit=1190.0, unallocated=1190.0)
+		self.assertEqual(plain, views.payment_preview(row, allocation.allocate(row, invoices), data.GIRO))
+		full = transferred_preview(1190.0, invoices, (VatTransfer("RE-2027-0003", PAIR_19, Decimal(190)),))
+		other = transferred_preview(1190.0, invoices, (VatTransfer("RE-2027-0003", PAIR_19, Decimal(189)),))
+		digests = {views.digest(plain), views.digest(full), views.digest(other)}
+		self.assertEqual(len(digests), 3)
+
+	def test_a_transfer_comes_only_with_a_payment_received(self):
+		row = data.row(deposit=0, withdrawal=1000.0, unallocated=1000.0)
+		result = allocation.allocate(row, [data.purchase_invoice()])
+		with self.assertRaises(ValueError):
+			views.payment_preview(
+				row, result, data.GIRO, vat_transfers=(VatTransfer("RE-1", PAIR_19, Decimal(190)),)
+			)
+
+	def test_the_sentences_are_texts_of_the_page(self):
+		for code in ("vat_transfer", "vat_transfer_bank_pair"):
+			with self.subTest(code=code):
+				self.assertIn(views.TEMPLATES[code], views.TEXTS)
+		self.assertEqual(
+			views.TEMPLATES["vat_transfer"],
+			transfer_note(VatTransfer("RE-1", PAIR_19, Decimal(1)))["template"],
+		)
+		self.assertEqual(views.TEMPLATES["vat_transfer_bank_pair"], BANK_PAIR_NOTE["template"])
 
 
 class FieldKindTest(TestCase):
