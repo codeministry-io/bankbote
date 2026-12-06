@@ -449,6 +449,37 @@ class RefusalTest(Case):
 		for template in cash_accounting.TEMPLATES.values():
 			self.assertTrue(template.endswith("."))
 
+	def test_a_refusal_that_leaves_the_payment_to_a_booking_by_hand_says_where_it_is_reconciled(self):
+		"""The check vat_transfer of an assignment refuses a voucher booked by hand for a case the rule refuses, so such
+		a sentence sends the payment to ERPNext's Bank Reconciliation Tool and never to a voucher for the workbench."""
+		by_hand = {
+			cash_accounting.UNALLOCATED,
+			cash_accounting.ACCOUNT_WITHOUT_PAIR,
+			cash_accounting.DUE_ACCOUNT,
+			cash_accounting.ROW_KIND,
+			cash_accounting.RATE_DIFFERS,
+			cash_accounting.CREDIT_NOTE,
+			cash_accounting.SEVERAL_RATES_PARTIAL,
+			cash_accounting.PARTLY_TAXED,
+			cash_accounting.BEYOND_TAX,
+			cash_accounting.SHARE_NOT_EXACT,
+			cash_accounting.OPENING,
+			cash_accounting.ROUNDING_ADJUSTMENT,
+			cash_accounting.WRITE_OFF,
+			cash_accounting.POS,
+			cash_accounting.EARLIER_SETTLEMENT,
+		}
+		for code, template in cash_accounting.TEMPLATES.items():
+			with self.subTest(code=code):
+				self.assertNotIn("manual voucher", template)
+				self.assertEqual(
+					template.endswith(
+						"by hand in ERPNext and reconcile it there in the Bank Reconciliation Tool: the workbench "
+						"neither books nor assigns such a payment."
+					),
+					code in by_hand,
+				)
+
 
 class NamedInvoicesTest(TestCase):
 	"""A row of a payment belongs to an invoice only by its name as a word of the description."""

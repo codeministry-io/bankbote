@@ -792,6 +792,7 @@ class ChecksTest(TestCase):
 				"vat_transfer_unmerged",
 				"vat_transfer_date_differs",
 				"vat_transfer_no_bank_date",
+				"vat_transfer_refused",
 			),
 		)
 		self.assertEqual(
@@ -914,6 +915,31 @@ class ChecksTest(TestCase):
 		)
 		self.assertIn(views.TEMPLATES["vat_transfer_date_differs"], views.TEXTS)
 		self.assertIn(views.TEMPLATES["vat_transfer_no_bank_date"], views.TEXTS)
+
+	def test_the_check_fails_for_a_case_the_workbench_books_no_transfer_for_and_says_where_it_is_reconciled(
+		self,
+	):
+		"""A voucher for a case the rule refuses cannot be made to pass, so the sentence does not send the person back
+		to the workbench or to a corrected voucher."""
+		refused = views.check(
+			"vat_transfer", "vat_transfer_refused", voucher="ACC-PAY-2027-00001", invoice="RE-2027-0003"
+		)
+		self.assertEqual(
+			refused,
+			{
+				"code": "vat_transfer",
+				"passed": False,
+				"sentence": {
+					"code": "vat_transfer_refused",
+					"template": "{voucher} settles invoice {invoice} in a case for which the workbench books no "
+					"transfer of output tax, so it takes no such voucher either. The preview of a payment of the "
+					"invoice says why and what to do; a payment the workbench does not book is reconciled in "
+					"ERPNext's Bank Reconciliation Tool.",
+					"params": {"voucher": "ACC-PAY-2027-00001", "invoice": "RE-2027-0003"},
+				},
+			},
+		)
+		self.assertIn(views.TEMPLATES["vat_transfer_refused"], views.TEXTS)
 
 	def test_the_shown_preview_carries_checks_and_a_digest_of_the_voucher(self):
 		row = data.row(deposit=0, withdrawal=7.5, unallocated=7.5)

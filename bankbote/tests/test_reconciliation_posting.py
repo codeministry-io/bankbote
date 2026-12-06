@@ -2329,6 +2329,53 @@ class CashAccountingAssignTest(CashAccountingAssignCase):
 		self.assertEqual((check["passed"], check["sentence"]["code"]), (False, "vat_transfer_missing"))
 		self.assert_assigned(row, "Payment Entry", entry.name, False)
 
+	def test_a_voucher_for_a_case_the_workbench_books_no_transfer_for_is_not_assigned_and_says_so(self):
+		"""A part payment of 100.00 of an invoice at 19 % contains tax that is no whole number of cents, which the rule
+		refuses until a rounding rule is settled: a voucher booked by hand for it, with rows of 15.97 or as a Journal
+		Entry, is not assigned, and the sentence does not send the person back to the workbench."""
+		for doctype in ("Payment Entry", "Journal Entry"):
+			with self.subTest(doctype=doctype):
+				invoice = self.sale(1000.0)
+				if doctype == "Payment Entry":
+					voucher = self.manual_payment(invoice, 100.0, f"VAT transfer {invoice} 19 %", share=15.97)
+				else:
+					voucher = self.manual_journal_entry(invoice, 100.0)
+				row = self.deposit(100.0)
+				check = self.vat_check(row, doctype, voucher)
+				self.assertEqual(
+					(check["passed"], check["sentence"]["code"]), (False, "vat_transfer_refused")
+				)
+				self.assertEqual(check["sentence"]["params"], {"voucher": voucher, "invoice": invoice})
+				answer = self.assert_assigned(row, doctype, voucher, False)
+				self.assertEqual(answer["reason"], "vat_transfer_refused")
+				self.assertIn("Bank Reconciliation Tool", answer["message"])
+
+	def manual_journal_entry(self, invoice: str, amount: float) -> str:
+		"""A Journal Entry booked by hand on the bank day of a row five days ago that pays ``amount`` of the
+		invoice."""
+		entry = frappe.get_doc(
+			{
+				"doctype": "Journal Entry",
+				"company": COMPANY,
+				"posting_date": s.day(5),
+				"cheque_no": f"BKB-HAND-JE-{invoice}",
+				"cheque_date": s.day(5),
+				"accounts": [
+					{"account": self.site.giro_ledger, "debit_in_account_currency": amount},
+					{
+						"account": self.site.receivable,
+						"party_type": "Customer",
+						"party": s.CUSTOMER,
+						"credit_in_account_currency": amount,
+						"reference_type": "Sales Invoice",
+						"reference_name": invoice,
+					},
+				],
+			}
+		).insert(ignore_permissions=True)
+		entry.submit()
+		return entry.name
+
 	def test_a_journal_entry_on_the_invoice_is_not_assigned(self):
 		invoice = self.sale(1000.0)
 		entry = frappe.get_doc(

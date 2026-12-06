@@ -481,20 +481,26 @@ class ConfirmWithCashAccountingTest(CashAccountingCase):
 		fake.PROVIDER.writes = True
 
 	def confirm(
-		self, invoice: str, description: str = "", days_ago: int = 5, reconciled: bool = True
+		self,
+		invoice: str,
+		description: str = "",
+		days_ago: int = 5,
+		reconciled: bool = True,
+		amount: float = 595.0,
+		share: float | None = None,
 	) -> tuple[dict, str]:
-		"""Confirms a proposal whose voucher pays 595.00 of the invoice, booked ``days_ago`` and, as interface 1 says
-		confirm does, reconciled with the bank transaction of the proposal, a deposit five days ago; with
+		"""Confirms a proposal whose voucher pays ``amount`` of the invoice, booked ``days_ago`` and, as interface 1
+		says confirm does, reconciled with the bank transaction of the proposal, a deposit five days ago; with
 		``reconciled`` False the provider leaves it unreconciled."""
 		from erpnext.accounts.doctype.bank_reconciliation_tool.bank_reconciliation_tool import (
 			reconcile_vouchers,
 		)
 
-		row = s.bank_row(self.site.giro, 595.0, iban=data.CUSTOMER_IBAN, days_ago=5)
+		row = s.bank_row(self.site.giro, amount, iban=data.CUSTOMER_IBAN, days_ago=5)
 		booked = []
 
 		def books() -> dict:
-			booked.append(self.manual_payment(invoice, 595.0, description, days_ago=days_ago))
+			booked.append(self.manual_payment(invoice, amount, description, share=share, days_ago=days_ago))
 			if reconciled:
 				reconcile_vouchers(
 					row, json.dumps([{"payment_doctype": "Payment Entry", "payment_name": booked[0]}])
@@ -548,6 +554,12 @@ class ConfirmWithCashAccountingTest(CashAccountingCase):
 		invoice = self.sale(1000.0)
 		answer, voucher = self.confirm(invoice, f"VAT transfer {invoice} 19 %", reconciled=False)
 		self.assert_nothing_stands(answer, "vat_transfer_no_bank_date", voucher)
+
+	def test_a_payment_for_a_case_the_workbench_books_no_transfer_for_is_rolled_back_and_says_so(self):
+		invoice = self.sale(1000.0)
+		answer, voucher = self.confirm(invoice, f"VAT transfer {invoice} 19 %", amount=100.0, share=15.97)
+		self.assert_nothing_stands(answer, "vat_transfer_refused", voucher)
+		self.assertIn("Bank Reconciliation Tool", answer["message"])
 
 	def test_without_cash_accounting_the_answer_is_passed_on_unchanged(self):
 		invoice = self.sale(1000.0)
@@ -610,6 +622,12 @@ class ConfirmWithoutPairsTest(ConfirmWithCashAccountingTest):
 		"""Without pairs the missing pairs are the reason, before the bank date."""
 		invoice = self.sale(1000.0)
 		answer, voucher = self.confirm(invoice, f"VAT transfer {invoice} 19 %", reconciled=False)
+		self.assert_nothing_stands(answer, "vat_transfer_no_pairs", voucher)
+
+	def test_a_payment_for_a_case_the_workbench_books_no_transfer_for_is_rolled_back_and_says_so(self):
+		"""Without pairs the missing pairs are the reason, before the rule of the transfer."""
+		invoice = self.sale(1000.0)
+		answer, voucher = self.confirm(invoice, f"VAT transfer {invoice} 19 %", amount=100.0, share=15.97)
 		self.assert_nothing_stands(answer, "vat_transfer_no_pairs", voucher)
 
 
