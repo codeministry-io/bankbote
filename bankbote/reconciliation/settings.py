@@ -131,8 +131,8 @@ VAT_TRANSFER_NOT_A_TAX_ACCOUNT = (
 	"account that is no bank, cash, receivable or payable account."
 )
 VAT_TRANSFER_WITHOUT_RATE = (
-	"Row {0} of the VAT transfer accounts: the account {1} has no tax rate. Set its rate in the field Tax Rate of "
-	"the account."
+	"Row {0} of the VAT transfer accounts: the account {1} has no tax rate. Set the Account Type of the account to "
+	"Tax, which makes ERPNext show the field Tax Rate, and enter its rate there."
 )
 VAT_TRANSFER_RATES_DIFFER = (
 	"Row {0} of the VAT transfer accounts: the accounts {1} and {2} have different tax rates, {3} % and {4} %. "

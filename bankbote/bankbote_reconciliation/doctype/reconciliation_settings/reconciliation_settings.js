@@ -447,6 +447,8 @@ function show_vat_transfer_proposal(frm, company, proposal, rates) {
 			account_number: missing.number,
 			account_name: missing.name,
 			parent_account: missing.parent || undefined,
+			// ERPNext's Account form shows Tax Rate on a saved account only for the Account Type Tax.
+			account_type: "Tax",
 		});
 	});
 	dialog.$wrapper.on("click", "[data-open-account]", (event) => {
@@ -488,7 +490,7 @@ function vat_transfer_proposal_html(proposal, rates) {
 			parts.push(
 				`<p class="text-danger">${esc(
 					__(
-						"An account without a tax rate cannot be saved in a pair. Set its rate in the field Tax Rate of the account before you save the settings."
+						"An account without a tax rate cannot be saved in a pair. Set the Account Type of the account to Tax, which makes ERPNext show the field Tax Rate, and enter its rate there before you save the settings."
 					)
 				)}</p>`
 			);
@@ -507,7 +509,7 @@ function vat_transfer_proposal_html(proposal, rates) {
 		parts.push(
 			`<p>${esc(
 				__(
-					"Create them with the number and the tax rate shown in their name, then propose again. Nothing is created without you."
+					"Create them with the number shown and, in the field Tax Rate, the rate in their name; the form opens with the Account Type Tax. Then propose again. Nothing is created without you."
 				)
 			)}</p>`
 		);
