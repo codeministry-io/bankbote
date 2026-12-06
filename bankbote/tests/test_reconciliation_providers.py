@@ -8,9 +8,10 @@ import frappe
 from frappe import _
 from frappe.tests import IntegrationTestCase
 
-from bankbote.reconciliation import provider_api, providers, reading
+from bankbote.reconciliation import api, provider_api, providers, reading
 from bankbote.reconciliation import provider_contract as contract
 from bankbote.tests import helpers
+from bankbote.tests import reconciliation_data as data
 from bankbote.tests import reconciliation_fake_provider as fake
 from bankbote.tests import reconciliation_site as s
 from bankbote.tests.reconciliation_site import COMPANY
@@ -554,3 +555,83 @@ class ConfirmWithoutPairsTest(ConfirmWithCashAccountingTest):
 		invoice = self.sale(1000.0)
 		answer, voucher = self.confirm(invoice)
 		self.assert_nothing_stands(answer, "vat_transfer_no_pairs", voucher)
+
+
+class RecordWithCashAccountingTest(CashAccountingCase):
+	"""A payment booked by hand with the transfer of its tax is recorded with the provider in the same savepoint, with
+	a preview_digest that covers the rows of the transfer; when the provider cannot record it, or its undo, neither the
+	payment nor its transfer, or neither the reversal nor its transfer, stands."""
+
+	def setUp(self):
+		super().setUp()
+		fake.UNDOING.reset()
+		fake.UNDOING.writes = True
+
+	def shown_payment(self, invoice: str) -> tuple[str, dict, dict]:
+		row = s.bank_row(
+			self.site.giro, 1190.0, description=f"RE {invoice}", iban=data.CUSTOMER_IBAN, days_ago=5
+		)
+		choice = {"invoices": [{"doctype": "Sales Invoice", "name": invoice}]}
+		return row, choice, self.preview(row, "pay_invoices", choice)
+
+	def post_recorded(self, invoice: str) -> tuple[str, dict]:
+		row, choice, preview = self.shown_payment(invoice)
+		with self.patch_hooks({providers.HOOK: [fake.UNDOING_ENTRY]}):
+			answer = self.post(row, "pay_invoices", choice)
+		return row, answer | {"preview": preview}
+
+	def test_record_manual_gets_the_payment_and_a_digest_that_covers_its_transfer(self):
+		invoice = self.sale(1000.0)
+		row, answer = self.post_recorded(invoice)
+		voucher = self.assert_posted(answer)
+		((_method, recorded_row, result, shown),) = [
+			call for call in fake.UNDOING.calls if call[0] == "record_manual"
+		]
+		self.assertEqual((recorded_row, result), (row, {"doctype": "Payment Entry", "name": voucher["name"]}))
+		preview = answer["preview"]
+		self.assertEqual(shown["preview_digest"], preview["preview_digest"])
+		self.assertIn(
+			(self.accounts.not_due_19, "190.00", "0.00"),
+			[(line["account"], line["debit"], line["credit"]) for line in preview["lines"]],
+		)
+		self.assertEqual(notes(), 1)
+		self.assertEqual(self.balance(self.accounts.due_19, voucher["name"]), 190.0)
+
+	def test_a_failing_or_misfitting_record_leaves_neither_payment_nor_transfer(self):
+		for case, change in (
+			("raises", lambda: fake.UNDOING.raises.update(record_manual=RuntimeError("database gone"))),
+			("no form", lambda: fake.UNDOING.answers.update(record_manual={"ok": True, "created": True})),
+		):
+			fake.UNDOING.answers, fake.UNDOING.raises = {}, {}
+			change()
+			with self.subTest(case=case):
+				invoice = self.sale(1000.0)
+				before = frappe.db.count("Payment Entry")
+				_row, answer = self.post_recorded(invoice)
+				self.assertEqual((answer["ok"], answer["reason"]), (False, "not_recorded"), answer)
+				self.assertEqual(frappe.db.count("Payment Entry"), before)
+				self.assertEqual(self.balance(self.accounts.not_due_19, invoice), 190.0)
+				self.assertEqual(frappe.db.get_value("Sales Invoice", invoice, "outstanding_amount"), 1190.0)
+				self.assertEqual(notes(), 0)
+
+	def test_a_failing_record_of_the_undo_leaves_the_payment_and_its_transfer_standing(self):
+		invoice = self.sale(1000.0)
+		row, answer = self.post_recorded(invoice)
+		voucher = self.assert_posted(answer)["name"]
+		fake.UNDOING.raises["record_undo"] = RuntimeError("database gone")
+		with self.patch_hooks({providers.HOOK: [fake.UNDOING_ENTRY]}):
+			undone = self.as_user(
+				s.ACCOUNTANT, api.undo, row, "Payment Entry", voucher, "cancel", "Wrong invoice"
+			)
+		self.assertEqual((undone["ok"], undone["reason"]), (False, "not_recorded"), undone)
+		self.assertEqual(frappe.db.get_value("Payment Entry", voucher, "docstatus"), 1)
+		self.assertEqual(self.balance(self.accounts.not_due_19, invoice, voucher), 0.0)
+		self.assertEqual(self.balance(self.accounts.due_19, invoice, voucher), 190.0)
+		fake.UNDOING.raises.clear()
+		with self.patch_hooks({providers.HOOK: [fake.UNDOING_ENTRY]}):
+			undone = self.as_user(
+				s.ACCOUNTANT, api.undo, row, "Payment Entry", voucher, "cancel", "Wrong invoice"
+			)
+		self.assertTrue(undone["ok"], undone)
+		self.assertEqual([call[0] for call in fake.UNDOING.calls].count("record_undo"), 2)
+		self.assertEqual(self.balance(self.accounts.due_19, invoice, voucher), 0.0)
