@@ -1,8 +1,10 @@
 """The transfer of output tax from not yet due to due with each payment to a sales invoice of a company taxed on
 payments received, without a bench (section 20 UStG, section 13 (1) no. 1 (b) UStG)."""
 
+import csv
 import dataclasses
 from decimal import Decimal
+from pathlib import Path
 from unittest import TestCase
 
 from bankbote.reconciliation import allocation, cash_accounting
@@ -450,6 +452,21 @@ class RefusalTest(Case):
 
 class NamedInvoicesTest(TestCase):
 	"""A row of a payment belongs to an invoice only by its name as a word of the description."""
+
+	def test_every_translation_of_the_description_keeps_the_invoice_a_word_of_its_own(self):
+		"""A translation that glued {invoice} to a neighbour would describe rows the rule no longer finds."""
+		path = Path(__file__).resolve().parents[1] / "translations"
+		found = 0
+		for file in sorted(path.glob("*.csv")):
+			with file.open(encoding="utf-8", newline="") as rows:
+				for row in csv.reader(rows):
+					if row and row[0] == cash_accounting.DESCRIPTION:
+						found += 1
+						with self.subTest(file=file.name):
+							filled = row[1].format(invoice="RE-1", rate="19")
+							self.assertEqual(cash_accounting.named_invoices(filled, ("RE-1",)), {"RE-1"})
+							self.assertRegex(row[1], r"(^|\s)\{invoice\}(\s|$)")
+		self.assertGreaterEqual(found, 1)
 
 	def test_an_invoice_is_named_by_a_word_split_at_white_space_exactly(self):
 		names = ("RE-1", "RE-1-1", "RE-2")
