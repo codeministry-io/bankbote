@@ -329,7 +329,11 @@ class Response:
 
 
 def _open(site: str, method: str, path: str, token: str | None, kwargs: dict, results: list, index: int):
-	headers = {"Accept": "application/json", **({"Authorization": token} if token else {})}
+	headers = {
+		"Accept": "application/json",
+		**({"Authorization": token} if token else {}),
+		**kwargs.pop("headers", {}),
+	}
 	response = get_test_client(use_cookies=False).open(path, method=method, headers=headers, **kwargs)
 	body = response.get_json(silent=True)
 	results[index] = Response(response.status_code, body, response.get_data(as_text=True))

@@ -396,7 +396,10 @@ class LogoSettingsTest(IntegrationTestCase):
 
 VAT_TRANSFER_ROWS = "Reconciliation VAT Transfer Account"
 RESOURCE = f"/api/resource/{DOCTYPE}"
-GERMAN_MANAGER = "bankbote-manager-de@example.com"
+MANAGER = "bankbote-manager-de@example.com"
+# A client of the REST API asks for German in the header Accept-Language; Frappe reads it before it knows the user
+# of a token (frappe/auth.py, HTTPRequest.set_lang; frappe/translate.py, get_language).
+GERMAN = {"Accept-Language": "de"}
 
 
 def german_texts() -> dict[str, str]:
@@ -419,9 +422,8 @@ class ReconciliationVatTransferAccountsTest(IntegrationTestCase):
 	def setUpClass(cls):
 		super().setUpClass()
 		cls.accounts = helpers.make_vat_transfer_accounts()
-		helpers.make_user(GERMAN_MANAGER, ["Accounts Manager"])
-		frappe.db.set_value("User", GERMAN_MANAGER, "language", "de")
-		cls.token = helpers.api_token(GERMAN_MANAGER)
+		helpers.make_user(MANAGER, ["Accounts Manager"])
+		cls.token = helpers.api_token(MANAGER)
 		cls.german = german_texts()
 
 	def tearDown(self):
@@ -456,7 +458,10 @@ class ReconciliationVatTransferAccountsTest(IntegrationTestCase):
 			DOCTYPE, company, ["cash_accounting", "transfer_window_days"], as_dict=True
 		)
 		rows = frappe.get_all(
-			VAT_TRANSFER_ROWS, filters={"parent": company}, fields=["not_due_account", "due_account"]
+			VAT_TRANSFER_ROWS,
+			filters={"parent": company},
+			fields=["not_due_account", "due_account"],
+			order_by="idx asc",
 		)
 		return {**values, "rows": rows}
 
@@ -488,11 +493,15 @@ class ReconciliationVatTransferAccountsTest(IntegrationTestCase):
 
 	def test_saving_cash_accounting_without_a_pair_is_refused_over_rest_in_german_and_changes_nothing(self):
 		before = self.marked_before_the_update()
-		response = helpers.request("PUT", f"{RESOURCE}/{NORTH}", self.token, json={"transfer_window_days": 7})
+		response = helpers.request(
+			"PUT", f"{RESOURCE}/{NORTH}", self.token, headers=GERMAN, json={"transfer_window_days": 7}
+		)
 		self.assert_refused_in_german(response, settings.VAT_TRANSFER_PAIRS_REQUIRED)
 		self.assertIn("Umbuchungskonten vorschlagen", self.in_german(settings.VAT_TRANSFER_PAIRS_REQUIRED))
 		self.assertEqual(self.stored(), before)
-		created = helpers.request("POST", RESOURCE, self.token, json={"company": SOUTH, "cash_accounting": 1})
+		created = helpers.request(
+			"POST", RESOURCE, self.token, headers=GERMAN, json={"company": SOUTH, "cash_accounting": 1}
+		)
 		self.assert_refused_in_german(created, settings.VAT_TRANSFER_PAIRS_REQUIRED)
 		self.assertFalse(frappe.db.exists(DOCTYPE, SOUTH))
 
@@ -500,7 +509,11 @@ class ReconciliationVatTransferAccountsTest(IntegrationTestCase):
 		self.marked_before_the_update()
 		seven = self.pair(self.accounts.not_due_7, self.accounts.due_7)
 		response = helpers.request(
-			"PUT", f"{RESOURCE}/{NORTH}", self.token, json={"vat_transfer_accounts": [self.pair(), seven]}
+			"PUT",
+			f"{RESOURCE}/{NORTH}",
+			self.token,
+			headers=GERMAN,
+			json={"vat_transfer_accounts": [self.pair(), seven]},
 		)
 		self.assertEqual(response.status, 200, response.text)
 		self.assertEqual(
@@ -561,7 +574,11 @@ class ReconciliationVatTransferAccountsTest(IntegrationTestCase):
 		for rows, message, arguments in cases:
 			with self.subTest(message=message, rows=rows):
 				response = helpers.request(
-					"PUT", f"{RESOURCE}/{NORTH}", self.token, json={"vat_transfer_accounts": rows}
+					"PUT",
+					f"{RESOURCE}/{NORTH}",
+					self.token,
+					headers=GERMAN,
+					json={"vat_transfer_accounts": rows},
 				)
 				self.assert_refused_in_german(response, message, *arguments)
 				self.assertEqual(self.stored(), before)
