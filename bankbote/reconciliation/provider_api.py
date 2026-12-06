@@ -6,9 +6,45 @@ or when a call fails, the answer is the workbench's own refusal `provider_unavai
 import frappe
 from frappe import _
 
+from bankbote.reconciliation import posting, providers, reading, views
 from bankbote.reconciliation import provider_contract as contract
-from bankbote.reconciliation import providers
 from bankbote.reconciliation.api import check_access
+from bankbote.reconciliation.facts import JOURNAL_ENTRY, PAYMENT_ENTRY
+
+VAT_TRANSFER_SAVEPOINT = "bankbote_confirm_vat_transfer"
+CONFIRMED_WITHOUT_TRANSFER = "vat_transfer_confirmed_without_transfer"
+CONFIRMED_WITHOUT_TRANSFER_MESSAGE = (
+	"The proposal booked {voucher}, which settles invoice {invoice} without the transfer of its output tax from not "
+	"yet due to due that a company taxed on payments received books with each payment. Nothing was booked; book "
+	"the payment with the workbench, or correct the rule."
+)
+
+
+class _WithoutTransfer(Exception):
+	def __init__(self, answer: dict) -> None:
+		super().__init__(answer["reason"])
+		self.answer = answer
+
+
+def _vat_transfer_refusal(answer: object) -> dict | None:
+	"""The refusal of a confirmed proposal whose voucher settles a sales invoice with tax not yet due of a company
+	taxed on payments received without carrying the transfer of its share; None for every other answer, which is
+	passed on unchanged."""
+	voucher = answer.get("voucher") if isinstance(answer, dict) and answer.get("ok") else None
+	if not isinstance(voucher, dict) or voucher.get("doctype") not in (PAYMENT_ENTRY, JOURNAL_ENTRY):
+		return None
+	doctype, name = voucher["doctype"], voucher.get("name")
+	company = frappe.db.get_value(doctype, name, "company") if isinstance(name, str) else None
+	settings = reading.cash_accounting_settings(company) if company else None
+	check = reading.vat_transfer_check(company, settings, doctype, name) if settings else None
+	if check is None or check["passed"]:
+		return None
+	sentence = check["sentence"]
+	if sentence["code"] == views.VAT_TRANSFER_NO_PAIRS:
+		return contract.refusal(sentence["code"], _(sentence["template"]).format(**sentence["params"]))
+	return contract.refusal(
+		CONFIRMED_WITHOUT_TRANSFER, _(CONFIRMED_WITHOUT_TRANSFER_MESSAGE).format(**sentence["params"])
+	)
 
 
 @frappe.whitelist(methods=["GET"])
@@ -37,9 +73,20 @@ def proposals(bank_transactions: str | list | None = None) -> dict:
 @frappe.whitelist(methods=["POST"])
 def confirm(decision: str | None = None, preview_digest: str | None = None) -> dict:
 	"""Posts the voucher of a proposal exactly as it was shown, through the provider: {"ok": true, "decision",
-	"voucher": {doctype, name}} or a refusal."""
+	"voucher": {doctype, name}} or a refusal. For a company taxed on payments received a voucher that settles a sales
+	invoice with tax not yet due stands only with the transfer of its share of tax: otherwise the voucher and what
+	the provider recorded with it are rolled back and the answer is vat_transfer_confirmed_without_transfer, or
+	vat_transfer_no_pairs without VAT transfer accounts, naming the voucher."""
 	check_access("write")
-	return providers.call("confirm", decision, preview_digest)
+	try:
+		with posting.savepoint(VAT_TRANSFER_SAVEPOINT):
+			answer = providers.call("confirm", decision, preview_digest)
+			refusal = _vat_transfer_refusal(answer)
+			if refusal is not None:
+				raise _WithoutTransfer(refusal)
+	except _WithoutTransfer as without:
+		return without.answer
+	return answer
 
 
 @frappe.whitelist(methods=["POST"])

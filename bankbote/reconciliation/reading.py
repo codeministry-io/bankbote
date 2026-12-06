@@ -249,6 +249,14 @@ def require_settings(company: str) -> dict:
 	return values
 
 
+def cash_accounting_settings(company: str) -> Settings | None:
+	"""The settings the transfer of output tax needs for a company taxed on payments received, its VAT transfer
+	accounts with them; None for any other company, also one without Reconciliation Settings."""
+	if not frappe.db.get_value(SETTINGS, company, "cash_accounting"):
+		return None
+	return _settings(frappe._dict(cash_accounting=1, vat_transfer_pairs=_vat_transfer_pairs(company)))
+
+
 ACCOUNT_FIELDS = (
 	"name",
 	"company",
