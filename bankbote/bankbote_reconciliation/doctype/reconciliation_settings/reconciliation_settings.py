@@ -17,6 +17,7 @@ ACCOUNT_VALUES = (
 	"root_type",
 	"account_number",
 	"account_currency",
+	"tax_rate",
 )
 
 
@@ -32,6 +33,9 @@ class ReconciliationSettings(Document):
 		from bankbote.bankbote_reconciliation.doctype.reconciliation_discount_account.reconciliation_discount_account import (
 			ReconciliationDiscountAccount,
 		)
+		from bankbote.bankbote_reconciliation.doctype.reconciliation_vat_transfer_account.reconciliation_vat_transfer_account import (
+			ReconciliationVATTransferAccount,
+		)
 
 		cash_accounting: DF.Check
 		company: DF.Link
@@ -44,6 +48,7 @@ class ReconciliationSettings(Document):
 		sales_invoice_pattern: DF.Data | None
 		transfer_window_days: DF.Int
 		transit_account: DF.Link | None
+		vat_transfer_accounts: DF.Table[ReconciliationVATTransferAccount]
 	# end: auto-generated types
 
 	def on_update(self):
@@ -77,6 +82,9 @@ class ReconciliationSettings(Document):
 			rows = self._discount_rows()
 			currency = frappe.get_cached_value("Company", self.company, "default_currency")
 			settings.discount_accounts(rows, self.company, currency)
+			settings.vat_transfer_accounts(
+				self._vat_transfer_rows(), self.company, bool(self.cash_accounting)
+			)
 		except settings.Refused as refused:
 			frappe.throw(_(refused.message).format(*refused.arguments))
 		if warning:
@@ -107,6 +115,20 @@ class ReconciliationSettings(Document):
 				)
 			)
 		return rows
+
+	def _vat_transfer_rows(self) -> list[settings.VatTransferRow]:
+		"""The rows of the table of VAT transfer accounts for the rules. Without cash accounting the rules do not
+		read them, so no account is looked up for a hidden table."""
+		if not self.cash_accounting:
+			return []
+		return [
+			settings.VatTransferRow(
+				number=row.idx,
+				not_due_account=_account(row.not_due_account) if row.not_due_account else None,
+				due_account=_account(row.due_account) if row.due_account else None,
+			)
+			for row in self.vat_transfer_accounts
+		]
 
 
 @frappe.whitelist(methods=["POST"])
@@ -165,4 +187,5 @@ def _account(name: str) -> settings.Account:
 		root_type=values.root_type,
 		account_number=values.account_number or "",
 		account_currency=values.account_currency or "",
+		tax_rate=values.tax_rate,
 	)
