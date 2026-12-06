@@ -1,0 +1,422 @@
+"""The transfer of output tax with each payment to a sales invoice of a company taxed on payments received, without
+Frappe (docs/reconciliation.md).
+
+A company taxed on the payments it receives (section 20 UStG) owes the tax of a supply when the consideration is
+received, at the end of the advance return period in which it comes in (section 13 (1) no. 1 (b) UStG); with a
+transfer, the day the amount is credited to the account counts as the day it is received (UStAE 13.6 (1)). Its
+sales invoices therefore book their tax on an account of output tax not yet due, and each payment transfers the tax
+it contains to the account of output tax due, in the Payment Entry of the payment itself: per invoice and pair of
+accounts a row that deducts the share from the account not yet due and one that adds it to the due account.
+
+A part payment contains tax at the share rate / (100 + rate) of the amount paid; the payment that settles the
+invoice transfers what is left of its tax, so the transfers of an invoice add up to its tax to the cent. Nothing
+here rounds: a part payment whose share is not a whole number of cents is refused until a rounding rule is settled,
+and so is everything the first version does not cover (an amount left with the customer, a tax row on an account
+of no pair, a credit note, a part payment of an invoice with several rates, an earlier payment without its
+transfer, an opening, rounded, written off or point-of-sale invoice, a settlement that is no Payment Entry, rows
+that cannot be told to belong to the invoice). An invoice with nothing to transfer is paid as without the switch.
+
+A row of a payment belongs to an invoice only when its description names the invoice as a word of its own, split at
+white space; it counts only when it names exactly one invoice, its payment is submitted and that payment settles the
+invoice. Vouchers that are cancelled count in no rule."""
+
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass
+from decimal import Decimal
+from fractions import Fraction
+
+from bankbote.reconciliation import money
+from bankbote.reconciliation.allocation import Allocation, Share
+from bankbote.reconciliation.facts import (
+	ON_NET_TOTAL,
+	PAYMENT_ENTRY,
+	SALES_INVOICE,
+	Settings,
+	VatTransferPair,
+)
+
+DEDUCT = "Deduct"
+ADD = "Add"
+SUBMITTED = 1
+DRAFT = 0
+CANCELLED = 2
+
+UNALLOCATED = "vat_transfer_unallocated"
+ACCOUNT_WITHOUT_PAIR = "vat_transfer_account_without_pair"
+DUE_ACCOUNT = "vat_transfer_due_account"
+ROW_KIND = "vat_transfer_row_kind"
+RATE_DIFFERS = "vat_transfer_rate_differs"
+CREDIT_NOTE = "vat_transfer_credit_note"
+SEVERAL_RATES_PARTIAL = "vat_transfer_several_rates_partial"
+EARLIER_WITHOUT_TRANSFER = "vat_transfer_earlier_without_transfer"
+SHARE_NOT_EXACT = "vat_transfer_share_not_exact"
+UNRECONCILED = "vat_transfer_unreconciled"
+ORPHAN_ROW = "vat_transfer_orphan_row"
+UNCLEAR = "vat_transfer_unclear"
+OPEN_DRAFT = "vat_transfer_open_draft"
+OPENING = "vat_transfer_opening"
+ROUNDING_ADJUSTMENT = "vat_transfer_rounding_adjustment"
+WRITE_OFF = "vat_transfer_write_off"
+POS = "vat_transfer_pos"
+EARLIER_SETTLEMENT = "vat_transfer_earlier_settlement"
+
+_MANUAL = "Book the payment with a manual voucher that carries the transfer of its tax."
+TEMPLATES = {
+	UNALLOCATED: "The amount is more than the selected invoices. A payment that leaves credit with the customer "
+	"is not booked for a company taxed on payments received, since the tax on such an amount is not settled. "
+	"Select the invoices the amount pays, or " + _MANUAL[0].lower() + _MANUAL[1:],
+	ACCOUNT_WITHOUT_PAIR: "The tax of invoice {invoice} is booked on {account}, which is in no pair of the VAT "
+	"transfer accounts. Add its pair in the Reconciliation Settings, or " + _MANUAL[0].lower() + _MANUAL[1:],
+	DUE_ACCOUNT: "The tax of invoice {invoice} is booked on {account}, an account of output tax already due, so "
+	"there is no tax to transfer. If the invoice is from a time taxed on agreed amounts, book the payment with a "
+	"manual voucher.",
+	ROW_KIND: "The tax row on {account} of invoice {invoice} is not calculated on the net total. " + _MANUAL,
+	RATE_DIFFERS: "The tax on {account} of invoice {invoice} is not charged at {rate} %, the rate of its pair. "
+	"Correct the invoice or the pair, or " + _MANUAL[0].lower() + _MANUAL[1:],
+	CREDIT_NOTE: "Invoice {invoice} has the credit note {voucher}; no tax is transferred on an invoice with a "
+	"credit note. " + _MANUAL,
+	SEVERAL_RATES_PARTIAL: "Invoice {invoice} carries tax at more than one rate and this payment does not pay all "
+	"of it at once; how a part payment splits over the rates is not settled. " + _MANUAL,
+	EARLIER_WITHOUT_TRANSFER: "The earlier payment {voucher} of invoice {invoice} does not carry the transfer of "
+	"its tax share. Correct that payment first.",
+	SHARE_NOT_EXACT: "The tax in {amount} paid on invoice {invoice} at {rate} % is not a whole number of cents, "
+	"and no rule for rounding it is settled. " + _MANUAL,
+	UNRECONCILED: "The payment {voucher} was unlinked from invoice {invoice}. Settle that payment and its "
+	"transfer of tax first.",
+	ORPHAN_ROW: "The payment {voucher} carries a transfer of the tax of invoice {invoice} but does not settle it. "
+	"Settle that payment and its transfer of tax first.",
+	UNCLEAR: "A row of the taxes of payment {voucher}, which settles invoice {invoice}, does not name exactly one "
+	"of its invoices. Correct the description of the row first.",
+	OPEN_DRAFT: "The draft payment {voucher} carries a transfer of the tax of invoice {invoice}. Submit or delete "
+	"the draft first.",
+	OPENING: "Invoice {invoice} is an opening invoice; whether and from which account its tax is transferred is "
+	"not settled. " + _MANUAL,
+	ROUNDING_ADJUSTMENT: "The total of invoice {invoice} is rounded by {amount}; how a rounded total splits into "
+	"amount and tax is not settled. Totals are rounded in euro when the currency has a smallest fraction other "
+	"than 0.01; tick Disable Rounded Total on such invoices, or " + _MANUAL[0].lower() + _MANUAL[1:],
+	WRITE_OFF: "Part of invoice {invoice} is written off; no tax is transferred on such an invoice. "
+	+ _MANUAL,
+	POS: "Invoice {invoice} is a point-of-sale invoice; no tax is transferred on such an invoice. " + _MANUAL,
+	EARLIER_SETTLEMENT: "Invoice {invoice} is settled in part by {voucher}, which is no payment entry; no tax is "
+	"transferred on such an invoice. " + _MANUAL,
+}
+# The rows of a payment carry this description, translated and filled in by the module that posts them; the name of
+# the invoice stands as a word of its own, which is how a row is told to belong to it (named_invoices).
+DESCRIPTION = "VAT transfer {invoice} {rate} %"
+TEXTS = (*TEMPLATES.values(), DESCRIPTION)
+
+_HUNDRED = Fraction(100)
+
+
+@dataclass(frozen=True)
+class TaxRow:
+	"""A row of the taxes of a sales invoice: its account, its amount in the company currency, its rate and kind,
+	and the rates its item-wise tax details charge, empty when they charge the rate of the row."""
+
+	account: str
+	amount: Decimal
+	rate: Decimal
+	charge_type: str = ON_NET_TOTAL
+	item_rates: tuple[Decimal, ...] = ()
+
+	def __post_init__(self):
+		object.__setattr__(self, "amount", money.to_decimal(self.amount))
+		object.__setattr__(self, "rate", money.to_decimal(self.rate))
+		object.__setattr__(self, "item_rates", tuple(money.to_decimal(rate) for rate in self.item_rates))
+
+
+@dataclass(frozen=True)
+class Settlement:
+	"""A Payment Ledger Entry of another voucher against the invoice: ``amount`` as the entry has it, negative where
+	it lowers the outstanding amount; ``docstatus`` that of the voucher."""
+
+	voucher_type: str
+	voucher_no: str
+	amount: Decimal
+	docstatus: int
+	delinked: bool = False
+
+	def __post_init__(self):
+		object.__setattr__(self, "amount", money.to_decimal(self.amount))
+
+
+@dataclass(frozen=True)
+class TransferRow:
+	"""A row of the taxes of a Payment Entry on an account of a pair; ``settles`` are the invoices the Payment Entry
+	names in its references with their allocated amounts, ``docstatus`` that of the Payment Entry."""
+
+	payment_entry: str
+	docstatus: int
+	account: str
+	add_deduct: str
+	amount: Decimal
+	description: str
+	settles: tuple[tuple[str, Decimal], ...] = ()
+
+	def __post_init__(self):
+		object.__setattr__(self, "amount", money.to_decimal(self.amount))
+
+	@property
+	def candidates(self) -> tuple[str, ...]:
+		return tuple(name for name, _amount in self.settles)
+
+	def settles_with_amount(self, invoice: str) -> bool:
+		return any(name == invoice and money.to_decimal(amount) > 0 for name, amount in self.settles)
+
+
+@dataclass(frozen=True)
+class VatTransferDetails:
+	"""What the transfer of the tax of one sales invoice depends on, in the company currency: its grand total, the
+	total of its taxes and its tax rows, the other vouchers that settle it, the rows of payments that transfer its
+	tax or name it, and what puts it out of the first version."""
+
+	invoice: str
+	grand_total: Decimal
+	total_taxes: Decimal
+	taxes: tuple[TaxRow, ...]
+	settlements: tuple[Settlement, ...] = ()
+	transfer_rows: tuple[TransferRow, ...] = ()
+	opening: bool = False
+	pos: bool = False
+	write_off: Decimal = money.ZERO
+	rounding_adjustment: Decimal = money.ZERO
+
+	def __post_init__(self):
+		for name in ("grand_total", "total_taxes", "write_off", "rounding_adjustment"):
+			object.__setattr__(self, name, money.to_decimal(getattr(self, name)))
+
+
+@dataclass(frozen=True)
+class VatTransfer:
+	"""What one payment transfers of the tax of one invoice on one pair."""
+
+	invoice: str
+	pair: VatTransferPair
+	amount: Decimal
+
+	def rows(self) -> tuple[tuple[str, str, Decimal], ...]:
+		"""The two rows of the taxes of the Payment Entry: account, Deduct or Add, amount."""
+		return ((self.pair.not_due, DEDUCT, self.amount), (self.pair.due, ADD, self.amount))
+
+	def description_params(self) -> dict[str, str]:
+		return {"invoice": self.invoice, "rate": _rate_text(self.pair.rate)}
+
+
+@dataclass(frozen=True)
+class Refusal:
+	"""Why a payment is not booked with the transfer of its tax; the desk translates the template and fills it."""
+
+	invoice: str
+	code: str
+	params: tuple[tuple[str, str], ...]
+
+	@property
+	def template(self) -> str:
+		return TEMPLATES[self.code]
+
+	def as_dict(self) -> dict:
+		return {"code": self.code, "template": self.template, "params": dict(self.params)}
+
+
+class _Refused(Exception):
+	def __init__(self, refusal: Refusal):
+		super().__init__(refusal.code)
+		self.refusal = refusal
+
+
+def _refuse(invoice: str, code: str, **params: str) -> _Refused:
+	return _Refused(
+		Refusal(invoice, code, tuple((({"invoice": invoice} if invoice else {}) | params).items()))
+	)
+
+
+def _rate_text(rate: Decimal) -> str:
+	return f"{rate.normalize():f}"
+
+
+def named_invoices(description: str, candidates: Iterable[str]) -> frozenset[str]:
+	"""The candidates whose name is, exactly and with its case, one of the words of the description split at white
+	space: "RE-1" is named neither in "RE-1-1" nor in "RE-1,"."""
+	words = set(description.split())
+	return frozenset(name for name in candidates if name in words)
+
+
+def _share(amount: Decimal, rate: Decimal) -> Fraction:
+	"""The tax a gross amount at the rate contains: amount * rate / (100 + rate), exactly."""
+	rate = Fraction(rate)
+	return Fraction(amount) * rate / (_HUNDRED + rate)
+
+
+def _cents(value: Fraction) -> Decimal | None:
+	"""The value in whole cents, None when it is none."""
+	cents = value * 100
+	if cents.denominator != 1:
+		return None
+	return Decimal(cents.numerator).scaleb(-2)
+
+
+def _nothing_to_transfer(details: VatTransferDetails, settings: Settings) -> bool:
+	"""An invoice without tax: no opening invoice, no tax in total, no tax row with an amount and none on an account
+	of tax not yet due, as a tax-free export or an intra-community supply stands in ERPNext."""
+	return (
+		not details.opening
+		and details.total_taxes == 0
+		and all(row.amount == 0 and settings.vat_transfer_pair(row.account) is None for row in details.taxes)
+	)
+
+
+def _check_invoice(details: VatTransferDetails, settings: Settings) -> dict[VatTransferPair, Decimal]:
+	"""The tax of the invoice per pair, in the order of its rows, or the refusal of what the first version does not
+	transfer."""
+	name = details.invoice
+	if details.opening:
+		raise _refuse(name, OPENING)
+	if details.rounding_adjustment != 0:
+		raise _refuse(name, ROUNDING_ADJUSTMENT, amount=money.text(details.rounding_adjustment))
+	if details.write_off != 0:
+		raise _refuse(name, WRITE_OFF)
+	if details.pos:
+		raise _refuse(name, POS)
+	taxes: dict[VatTransferPair, Decimal] = {}
+	for row in details.taxes:
+		if row.charge_type != ON_NET_TOTAL:
+			raise _refuse(name, ROW_KIND, account=row.account)
+		pair = settings.vat_transfer_pair(row.account)
+		if pair is None:
+			code = DUE_ACCOUNT if settings.vat_transfer_due_pair(row.account) else ACCOUNT_WITHOUT_PAIR
+			raise _refuse(name, code, account=row.account)
+		if row.rate != pair.rate or any(rate != pair.rate for rate in row.item_rates):
+			raise _refuse(name, RATE_DIFFERS, account=row.account, rate=_rate_text(pair.rate))
+		taxes[pair] = taxes.get(pair, money.ZERO) + row.amount
+	return taxes
+
+
+def _earlier_payments(details: VatTransferDetails) -> dict[str, Decimal]:
+	"""The amount each other voucher settles of the invoice, by voucher, after the rule of settlements: entries of
+	cancelled vouchers do not count, with or without the immutable ledger (ERPNext delinks the entry and writes its
+	reversal delinked, or keeps both, which cancel out); the others are added per voucher, and a voucher that comes
+	to nothing does not count. Only Payment Entries remain."""
+	totals: dict[tuple[str, str], Decimal] = {}
+	for entry in details.settlements:
+		if entry.docstatus == CANCELLED:
+			continue
+		if entry.delinked:
+			raise _refuse(details.invoice, UNRECONCILED, voucher=entry.voucher_no)
+		key = (entry.voucher_type, entry.voucher_no)
+		totals[key] = totals.get(key, money.ZERO) - entry.amount
+	payments = {}
+	for (voucher_type, voucher), amount in totals.items():
+		if amount == 0:
+			continue
+		if voucher_type == SALES_INVOICE:
+			raise _refuse(details.invoice, CREDIT_NOTE, voucher=voucher)
+		if voucher_type != PAYMENT_ENTRY:
+			raise _refuse(details.invoice, EARLIER_SETTLEMENT, voucher=voucher)
+		payments[voucher] = amount
+	return payments
+
+
+def _earlier_rows(
+	details: VatTransferDetails, selected: tuple[str, ...], payments: Mapping[str, Decimal]
+) -> list[TransferRow]:
+	"""The rows of earlier payments that transfer the tax of the invoice, after the rule of attribution; anything
+	else that names the invoice or stands in a payment of it without naming exactly one invoice is refused."""
+	name = details.invoice
+	found = []
+	for row in details.transfer_rows:
+		if row.docstatus == CANCELLED:
+			continue
+		names = named_invoices(row.description, (*row.candidates, *selected))
+		if name not in names:
+			if row.settles_with_amount(name) and len(names) != 1:
+				raise _refuse(name, UNCLEAR, voucher=row.payment_entry)
+			continue
+		if len(names) != 1:
+			raise _refuse(name, UNCLEAR, voucher=row.payment_entry)
+		if row.docstatus == DRAFT:
+			raise _refuse(name, OPEN_DRAFT, voucher=row.payment_entry)
+		if not row.settles_with_amount(name) or row.payment_entry not in payments:
+			raise _refuse(name, ORPHAN_ROW, voucher=row.payment_entry)
+		found.append(row)
+	return found
+
+
+def _transferred(
+	details: VatTransferDetails,
+	taxes: Mapping[VatTransferPair, Decimal],
+	payments: Mapping[str, Decimal],
+	rows: list[TransferRow],
+) -> Decimal:
+	"""What the earlier payments of an invoice with one pair transferred. Each payment carries one row that deducts
+	from the account not yet due and one that adds the same amount to the due account; the amount is the exact share
+	of what the payment settled, or, once, the rest of the tax of the invoice when that payment settled it."""
+	((pair, tax),) = taxes.items()
+	gross = details.grand_total
+	closing_seen = False
+	total = money.ZERO
+	for voucher, settled in payments.items():
+		own = [row for row in rows if row.payment_entry == voucher]
+		deducted = money.total(r.amount for r in own if (r.account, r.add_deduct) == (pair.not_due, DEDUCT))
+		added = money.total(r.amount for r in own if (r.account, r.add_deduct) == (pair.due, ADD))
+		expected = len(own) == 2 and deducted == added
+		exact = Fraction(deducted) == _share(settled, pair.rate)
+		closing = Fraction(deducted - tax) == _share(settled - gross, pair.rate)
+		if not expected or not (exact or (closing and not closing_seen)):
+			raise _refuse(details.invoice, EARLIER_WITHOUT_TRANSFER, voucher=voucher)
+		closing_seen = closing_seen or not exact
+		total += deducted
+	return total
+
+
+def _transfers(
+	share: Share, details: VatTransferDetails, settings: Settings, selected: tuple[str, ...]
+) -> list[VatTransfer]:
+	"""What the payment transfers of the tax of one invoice: first the refusals, then the share."""
+	taxes = _check_invoice(details, settings)
+	payments = _earlier_payments(details)
+	rows = _earlier_rows(details, selected, payments)
+	settles = share.remainder == 0
+	if len(taxes) > 1 and (not settles or payments):
+		raise _refuse(details.invoice, SEVERAL_RATES_PARTIAL)
+	if len(taxes) > 1:
+		return [VatTransfer(details.invoice, pair, tax) for pair, tax in taxes.items() if tax != 0]
+	transferred = _transferred(details, taxes, payments, rows)
+	((pair, tax),) = taxes.items()
+	if settles:
+		amount = tax - transferred
+	else:
+		amount = _cents(_share(share.allocated, pair.rate))
+		if amount is None:
+			raise _refuse(
+				details.invoice,
+				SHARE_NOT_EXACT,
+				amount=money.text(share.allocated),
+				rate=_rate_text(pair.rate),
+			)
+	return [VatTransfer(details.invoice, pair, amount)] if amount != 0 else []
+
+
+def vat_transfers(
+	result: Allocation, details: Mapping[str, VatTransferDetails], settings: Settings
+) -> tuple[VatTransfer, ...] | Refusal:
+	"""What the payment transfers, per invoice in the order chosen and per pair in the order of the invoice's tax
+	rows, or why it is refused. Nothing for a company without the switch and for a payment to purchase invoices,
+	whose input tax follows its own rules; ``details`` are keyed by the name of each sales invoice of the payment."""
+	if not settings.vat_transfer or result.doctype != SALES_INVOICE:
+		return ()
+	names = [share.invoice.name for share in result.shares]
+	if set(names) - set(details):
+		raise ValueError("the details of every invoice of the payment are given")
+	selected = tuple(names)
+	relevant = [
+		share for share in result.shares if not _nothing_to_transfer(details[share.invoice.name], settings)
+	]
+	try:
+		if relevant and result.unallocated > 0:
+			raise _refuse("", UNALLOCATED)
+		found = []
+		for share in relevant:
+			found += _transfers(share, details[share.invoice.name], settings, selected)
+	except _Refused as refused:
+		return refused.refusal
+	return tuple(found)

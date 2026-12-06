@@ -114,6 +114,7 @@ source = [
     "bankbote.reconciliation.transfers",
     "bankbote.reconciliation.allocation",
     "bankbote.reconciliation.discount",
+    "bankbote.reconciliation.cash_accounting",
     "bankbote.reconciliation.views",
     "bankbote.reconciliation.brands",
     "bankbote.reconciliation.icons",
