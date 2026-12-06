@@ -8,13 +8,15 @@ sales invoices therefore book their tax on an account of output tax not yet due,
 it contains to the account of output tax due, in the Payment Entry of the payment itself: per invoice and pair of
 accounts a row that deducts the share from the account not yet due and one that adds it to the due account.
 
-A part payment contains tax at the share rate / (100 + rate) of the amount paid; the payment that settles the
-invoice transfers what is left of its tax, so the transfers of an invoice add up to its tax to the cent. Nothing
-here rounds: a part payment whose share is not a whole number of cents is refused until a rounding rule is settled,
-and so is everything the first version does not cover (an amount left with the customer, a tax row on an account
-of no pair, a credit note, a part payment of an invoice with several rates, an earlier payment without its
-transfer, an opening, rounded, written off or point-of-sale invoice, a settlement that is no Payment Entry, rows
-that cannot be told to belong to the invoice). An invoice with nothing to transfer is paid as without the switch.
+A part payment contains tax at the share rate / (100 + rate) of the amount paid when the whole invoice is net amount
+plus tax at that rate; the payment that settles the invoice transfers what is left of its tax, so the transfers of
+an invoice add up to its tax to the cent. Nothing here rounds: a part payment whose share is not a whole number of
+cents is refused until a rounding rule is settled, and so is everything the first version does not cover (an amount
+left with the customer, a tax row on an account of no pair, a credit note, a part payment of an invoice with several
+rates or with a part not taxed at its rate, an earlier payment without its transfer, an opening, rounded, written
+off or point-of-sale invoice, a settlement that is no Payment Entry, rows that cannot be told to belong to the
+invoice, a transfer beyond the tax not yet transferred). An invoice with nothing to transfer is paid as without the
+switch.
 
 A row of a payment belongs to an invoice only when its description names the invoice as a word of its own, split at
 white space; it counts only when it names exactly one invoice, its payment is submitted and that payment settles the
@@ -48,6 +50,8 @@ ROW_KIND = "vat_transfer_row_kind"
 RATE_DIFFERS = "vat_transfer_rate_differs"
 CREDIT_NOTE = "vat_transfer_credit_note"
 SEVERAL_RATES_PARTIAL = "vat_transfer_several_rates_partial"
+PARTLY_TAXED = "vat_transfer_partly_taxed"
+BEYOND_TAX = "vat_transfer_beyond_tax"
 EARLIER_WITHOUT_TRANSFER = "vat_transfer_earlier_without_transfer"
 SHARE_NOT_EXACT = "vat_transfer_share_not_exact"
 UNRECONCILED = "vat_transfer_unreconciled"
@@ -77,6 +81,12 @@ TEMPLATES = {
 	"credit note. " + _MANUAL,
 	SEVERAL_RATES_PARTIAL: "Invoice {invoice} carries tax at more than one rate and this payment does not pay all "
 	"of it at once; how a part payment splits over the rates is not settled. " + _MANUAL,
+	PARTLY_TAXED: "Part of invoice {invoice} is not taxed at {rate} % and this payment does not pay all of it at "
+	"once; how a part payment splits into the amount taxed and the amount not taxed is not settled. "
+	+ _MANUAL,
+	BEYOND_TAX: "The transfer of {amount} this payment would carry for invoice {invoice} does not fit the {rest} of "
+	"its tax not yet transferred, so its tax does not match its amount. Check the tax of the invoice and the "
+	"transfers of its earlier payments, or " + _MANUAL[0].lower() + _MANUAL[1:],
 	EARLIER_WITHOUT_TRANSFER: "The earlier payment {voucher} of invoice {invoice} does not carry the transfer of "
 	"its tax share. Correct that payment first.",
 	SHARE_NOT_EXACT: "The tax in {amount} paid on invoice {invoice} at {rate} % is not a whole number of cents, "
@@ -109,20 +119,40 @@ _HUNDRED = Fraction(100)
 
 
 @dataclass(frozen=True)
+class ItemTaxDetail:
+	"""An Item Wise Tax Detail of a tax row: the rate the row charges one line and the line's net amount it charges
+	it on (taxable_amount), in the company currency."""
+
+	rate: Decimal
+	taxable: Decimal
+
+	def __post_init__(self):
+		object.__setattr__(self, "rate", money.to_decimal(self.rate))
+		object.__setattr__(self, "taxable", money.to_decimal(self.taxable))
+
+
+@dataclass(frozen=True)
 class TaxRow:
 	"""A row of the taxes of a sales invoice: its account, its amount in the company currency, its rate and kind,
-	and the rates its item-wise tax details charge, empty when they charge the rate of the row."""
+	and its item-wise tax details. ERPNext 16.61.0 writes a detail at rate 0 for a line whose Item Tax Template sets
+	the row's account to 0 and none for a line whose template marks the account not applicable
+	(erpnext/controllers/taxes_and_totals.py, _get_tax_rate and get_current_tax_and_net_amount); neither line is
+	taxed at the rate of the row."""
 
 	account: str
 	amount: Decimal
 	rate: Decimal
 	charge_type: str = ON_NET_TOTAL
-	item_rates: tuple[Decimal, ...] = ()
+	item_taxes: tuple[ItemTaxDetail, ...] = ()
 
 	def __post_init__(self):
 		object.__setattr__(self, "amount", money.to_decimal(self.amount))
 		object.__setattr__(self, "rate", money.to_decimal(self.rate))
-		object.__setattr__(self, "item_rates", tuple(money.to_decimal(rate) for rate in self.item_rates))
+		object.__setattr__(self, "item_taxes", tuple(self.item_taxes))
+
+	def taxed(self) -> Decimal:
+		"""The net amount of the lines the row taxes at its rate."""
+		return money.total(item.taxable for item in self.item_taxes if item.rate == self.rate)
 
 
 @dataclass(frozen=True)
@@ -166,12 +196,13 @@ class TransferRow:
 
 @dataclass(frozen=True)
 class VatTransferDetails:
-	"""What the transfer of the tax of one sales invoice depends on, in the company currency: its grand total, the
-	total of its taxes and its tax rows, the other vouchers that settle it, the rows of payments that transfer its
-	tax or name it, and what puts it out of the first version."""
+	"""What the transfer of the tax of one sales invoice depends on, in the company currency: its grand total, its
+	net total (base_net_total), the total of its taxes and its tax rows, the other vouchers that settle it, the rows
+	of payments that transfer its tax or name it, and what puts it out of the first version."""
 
 	invoice: str
 	grand_total: Decimal
+	net_total: Decimal
 	total_taxes: Decimal
 	taxes: tuple[TaxRow, ...]
 	settlements: tuple[Settlement, ...] = ()
@@ -182,7 +213,7 @@ class VatTransferDetails:
 	rounding_adjustment: Decimal = money.ZERO
 
 	def __post_init__(self):
-		for name in ("grand_total", "total_taxes", "write_off", "rounding_adjustment"):
+		for name in ("grand_total", "net_total", "total_taxes", "write_off", "rounding_adjustment"):
 			object.__setattr__(self, name, money.to_decimal(getattr(self, name)))
 
 
@@ -265,9 +296,17 @@ def _nothing_to_transfer(details: VatTransferDetails, settings: Settings) -> boo
 	)
 
 
-def _check_invoice(details: VatTransferDetails, settings: Settings) -> dict[VatTransferPair, Decimal]:
+@dataclass
+class _PairTax:
+	"""The tax of an invoice on one pair and the net amount of the lines its rows tax at the pair's rate."""
+
+	tax: Decimal = money.ZERO
+	taxed: Decimal = money.ZERO
+
+
+def _check_invoice(details: VatTransferDetails, settings: Settings) -> dict[VatTransferPair, _PairTax]:
 	"""The tax of the invoice per pair, in the order of its rows, or the refusal of what the first version does not
-	transfer."""
+	transfer. Each line is taxed on a row at the rate of its pair or not at all."""
 	name = details.invoice
 	if details.opening:
 		raise _refuse(name, OPENING)
@@ -285,9 +324,11 @@ def _check_invoice(details: VatTransferDetails, settings: Settings) -> dict[VatT
 		if pair is None:
 			code = DUE_ACCOUNT if settings.vat_transfer_due_pair(row.account) else ACCOUNT_WITHOUT_PAIR
 			raise _refuse(name, code, account=row.account)
-		if row.rate != pair.rate or any(rate != pair.rate for rate in row.item_rates):
+		if row.rate != pair.rate or any(item.rate not in (pair.rate, 0) for item in row.item_taxes):
 			raise _refuse(name, RATE_DIFFERS, account=row.account, rate=_rate_text(pair.rate))
-		taxes[pair] = taxes.get(pair, money.ZERO) + row.amount
+		found = taxes.setdefault(pair, _PairTax())
+		found.tax += row.amount
+		found.taxed += row.taxed()
 	return taxes
 
 
@@ -343,14 +384,15 @@ def _earlier_rows(
 
 def _transferred(
 	details: VatTransferDetails,
-	taxes: Mapping[VatTransferPair, Decimal],
+	pair: VatTransferPair,
+	tax: Decimal,
 	payments: Mapping[str, Decimal],
 	rows: list[TransferRow],
 ) -> Decimal:
-	"""What the earlier payments of an invoice with one pair transferred. Each payment carries one row that deducts
-	from the account not yet due and one that adds the same amount to the due account; the amount is the exact share
-	of what the payment settled, or, once, the rest of the tax of the invoice when that payment settled it."""
-	((pair, tax),) = taxes.items()
+	"""What the earlier payments of an invoice taxed in full on one pair transferred. Each payment carries one row
+	that deducts from the account not yet due and one that adds the same amount to the due account; the amount is the
+	exact share of what the payment settled, or, once, the rest of the tax of the invoice when that payment settled
+	it."""
 	gross = details.grand_total
 	closing_seen = False
 	total = money.ZERO
@@ -371,29 +413,44 @@ def _transferred(
 def _transfers(
 	share: Share, details: VatTransferDetails, settings: Settings, selected: tuple[str, ...]
 ) -> list[VatTransfer]:
-	"""What the payment transfers of the tax of one invoice: first the refusals, then the share."""
+	"""What the payment transfers of the tax of one invoice: first the refusals, then the share. The share rate /
+	(100 + rate) of an amount paid is the tax it contains only when the whole invoice is net amount plus tax at that
+	rate: a single pair carries tax or taxes a line, and its rows tax lines worth the net total of the invoice at its
+	rate. Otherwise only a payment that settles the invoice at once is transferred, with the whole tax of each pair.
+	No transfer goes beyond the tax not yet transferred or below nothing."""
+	name = details.invoice
 	taxes = _check_invoice(details, settings)
 	payments = _earlier_payments(details)
 	rows = _earlier_rows(details, selected, payments)
 	settles = share.remainder == 0
-	if len(taxes) > 1 and (not settles or payments):
-		raise _refuse(details.invoice, SEVERAL_RATES_PARTIAL)
-	if len(taxes) > 1:
-		return [VatTransfer(details.invoice, pair, tax) for pair, tax in taxes.items() if tax != 0]
-	transferred = _transferred(details, taxes, payments, rows)
-	((pair, tax),) = taxes.items()
+	carried = {pair: found for pair, found in taxes.items() if found.tax != 0 or found.taxed != 0}
+	if not carried:
+		# Nothing is taxed on a pair, so the share of every payment is nothing, and so is the transfer it carries.
+		if rows:
+			raise _refuse(name, EARLIER_WITHOUT_TRANSFER, voucher=rows[0].payment_entry)
+		return []
+	(pair, found), *others = carried.items()
+	if others or found.taxed != details.net_total:
+		if not settles or payments:
+			if others:
+				raise _refuse(name, SEVERAL_RATES_PARTIAL)
+			raise _refuse(name, PARTLY_TAXED, rate=_rate_text(pair.rate))
+		return [VatTransfer(name, each, value.tax) for each, value in carried.items() if value.tax != 0]
+	rest = found.tax - _transferred(details, pair, found.tax, payments, rows)
 	if settles:
-		amount = tax - transferred
+		amount = rest
 	else:
 		amount = _cents(_share(share.allocated, pair.rate))
 		if amount is None:
 			raise _refuse(
-				details.invoice,
+				name,
 				SHARE_NOT_EXACT,
 				amount=money.text(share.allocated),
 				rate=_rate_text(pair.rate),
 			)
-	return [VatTransfer(details.invoice, pair, amount)] if amount != 0 else []
+	if amount < 0 or amount > rest:
+		raise _refuse(name, BEYOND_TAX, amount=money.text(amount), rest=money.text(rest))
+	return [VatTransfer(name, pair, amount)] if amount != 0 else []
 
 
 def vat_transfers(
