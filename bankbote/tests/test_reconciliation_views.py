@@ -790,6 +790,8 @@ class ChecksTest(TestCase):
 				"vat_transfer_missing",
 				"vat_transfer_no_pairs",
 				"vat_transfer_unmerged",
+				"vat_transfer_date_differs",
+				"vat_transfer_no_bank_date",
 			),
 		)
 		self.assertEqual(
@@ -864,6 +866,54 @@ class ChecksTest(TestCase):
 			},
 		)
 		self.assertIn(views.TEMPLATES["vat_transfer_unmerged"], views.TEXTS)
+
+	def test_the_check_fails_for_a_voucher_not_dated_on_the_bank_date_and_says_why(self):
+		"""The tax becomes due in the period in which the payment is received, and the workbench books the transfer on
+		the bank date: a voucher dated on another day, or one whose bank date is not known, carries the right amounts
+		in the wrong period or in none known."""
+		differs = views.check(
+			"vat_transfer",
+			"vat_transfer_date_differs",
+			voucher="ACC-PAY-2027-00001",
+			posting_date="2027-02-01",
+			bank_date="2027-01-29",
+		)
+		unknown = views.check("vat_transfer", "vat_transfer_no_bank_date", voucher="ACC-PAY-2027-00001")
+		self.assertEqual(
+			differs,
+			{
+				"code": "vat_transfer",
+				"passed": False,
+				"sentence": {
+					"code": "vat_transfer_date_differs",
+					"template": "{voucher} carries the transfer of the output tax, but is dated {posting_date} and the "
+					"bank transaction {bank_date}. The tax is due in the period in which the payment is received, and "
+					"the workbench books the transfer on the bank date (§ 13 (1) no. 1 (b) UStG). Cancel the voucher "
+					"and book it again on the bank date, or book the payment with the workbench, before you assign it.",
+					"params": {
+						"voucher": "ACC-PAY-2027-00001",
+						"posting_date": "2027-02-01",
+						"bank_date": "2027-01-29",
+					},
+				},
+			},
+		)
+		self.assertEqual(
+			unknown,
+			{
+				"code": "vat_transfer",
+				"passed": False,
+				"sentence": {
+					"code": "vat_transfer_no_bank_date",
+					"template": "{voucher} carries the transfer of the output tax, but is not reconciled with a bank "
+					"transaction, or with bank transactions of different dates, so the day the payment was received, "
+					"on which the transfer is booked, is not known. Book the payment with the workbench.",
+					"params": {"voucher": "ACC-PAY-2027-00001"},
+				},
+			},
+		)
+		self.assertIn(views.TEMPLATES["vat_transfer_date_differs"], views.TEXTS)
+		self.assertIn(views.TEMPLATES["vat_transfer_no_bank_date"], views.TEXTS)
 
 	def test_the_shown_preview_carries_checks_and_a_digest_of_the_voucher(self):
 		row = data.row(deposit=0, withdrawal=7.5, unallocated=7.5)

@@ -1115,15 +1115,20 @@ class CashAccountingCase(PostingCase):
 		description: str = "",
 		submit: bool = True,
 		share: float | None = None,
+		days_ago: int = 5,
 	) -> str:
-		"""A Payment Entry booked by hand on the bank day of a row five days ago that pays ``amount`` of the invoice;
-		with a description it carries the two rows of a transfer of ``share``, by default the share of tax at 19 %
-		the amount contains."""
+		"""A Payment Entry booked by hand, by default on the bank day of a row five days ago, that pays ``amount`` of
+		the invoice; with a description it carries the two rows of a transfer of ``share``, by default the share of
+		tax at 19 % the amount contains."""
 		entry = get_payment_entry(
 			"Sales Invoice", invoice, party_amount=amount, bank_account=self.site.giro_ledger
 		)
 		entry.update(
-			{"reference_no": f"BKB-HAND-{invoice}", "reference_date": s.day(5), "posting_date": s.day(5)}
+			{
+				"reference_no": f"BKB-HAND-{invoice}",
+				"reference_date": s.day(days_ago),
+				"posting_date": s.day(days_ago),
+			}
 		)
 		share = round(amount * 19 / 119, 2) if share is None else share
 		for account, add_deduct in ((self.accounts.not_due_19, "Deduct"), (self.accounts.due_19, "Add")):
@@ -2244,6 +2249,33 @@ class CashAccountingAssignTest(CashAccountingAssignCase):
 				self.assertEqual((check["passed"], check["sentence"]["code"]), (True, "vat_transfer_carried"))
 				self.assert_assigned(row, "Payment Entry", voucher, True)
 				self.assert_cleared(voucher, amount, s.day(5))
+
+	def test_a_payment_entry_with_its_transfer_dated_off_the_bank_date_is_not_assigned(self):
+		"""The tax becomes due in the period in which the payment is received (§ 13 (1) no. 1 (b) UStG), and the
+		workbench books the transfer on the bank date: a voucher with the right amounts on another day, such as a draft
+		of the workbench whose Posting Date was changed before it was submitted, moves the tax into another period."""
+		for days_ago in (4, 6):
+			with self.subTest(days_ago=days_ago):
+				invoice = self.sale(1000.0)
+				voucher = self.manual_payment(
+					invoice, 1190.0, f"VAT transfer {invoice} 19 %", days_ago=days_ago
+				)
+				row = self.deposit(1190.0)
+				check = self.vat_check(row, "Payment Entry", voucher)
+				self.assertEqual(
+					(check["passed"], check["sentence"]["code"]), (False, "vat_transfer_date_differs")
+				)
+				self.assertEqual(
+					check["sentence"]["params"],
+					{
+						"voucher": voucher,
+						"posting_date": s.day(days_ago).isoformat(),
+						"bank_date": s.day(5).isoformat(),
+					},
+				)
+				answer = self.assert_assigned(row, "Payment Entry", voucher, False)
+				self.assertEqual(answer["reason"], "vat_transfer_date_differs")
+				self.assertEqual(self.unallocated(row), 1190.0)
 
 	def test_a_payment_entry_whose_counter_lines_stand_apart_is_not_assigned_to_any_row(self):
 		frappe.db.set_single_value("Accounts Settings", "merge_similar_account_heads", 0)

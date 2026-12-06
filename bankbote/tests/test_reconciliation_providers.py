@@ -480,11 +480,25 @@ class ConfirmWithCashAccountingTest(CashAccountingCase):
 		fake.PROVIDER.reset()
 		fake.PROVIDER.writes = True
 
-	def confirm(self, invoice: str, description: str = "") -> tuple[dict, str]:
+	def confirm(
+		self, invoice: str, description: str = "", days_ago: int = 5, reconciled: bool = True
+	) -> tuple[dict, str]:
+		"""Confirms a proposal whose voucher pays 595.00 of the invoice, booked ``days_ago`` and, as interface 1 says
+		confirm does, reconciled with the bank transaction of the proposal, a deposit five days ago; with
+		``reconciled`` False the provider leaves it unreconciled."""
+		from erpnext.accounts.doctype.bank_reconciliation_tool.bank_reconciliation_tool import (
+			reconcile_vouchers,
+		)
+
+		row = s.bank_row(self.site.giro, 595.0, iban=data.CUSTOMER_IBAN, days_ago=5)
 		booked = []
 
 		def books() -> dict:
-			booked.append(self.manual_payment(invoice, 595.0, description))
+			booked.append(self.manual_payment(invoice, 595.0, description, days_ago=days_ago))
+			if reconciled:
+				reconcile_vouchers(
+					row, json.dumps([{"payment_doctype": "Payment Entry", "payment_name": booked[0]}])
+				)
 			return {"doctype": "Payment Entry", "name": booked[0]}
 
 		fake.PROVIDER.books = books
@@ -520,6 +534,20 @@ class ConfirmWithCashAccountingTest(CashAccountingCase):
 		answer, voucher = self.confirm(invoice, f"VAT transfer {invoice} 19 %")
 		self.assert_nothing_stands(answer, "vat_transfer_unmerged", voucher)
 		self.assertIn("Merge similar Account Heads", answer["message"])
+
+	def test_a_payment_with_its_transfer_dated_off_the_bank_date_is_rolled_back_with_the_record_of_the_provider(
+		self,
+	):
+		invoice = self.sale(1000.0)
+		answer, voucher = self.confirm(invoice, f"VAT transfer {invoice} 19 %", days_ago=6)
+		self.assert_nothing_stands(answer, "vat_transfer_date_differs", voucher)
+		self.assertIn(s.day(6).isoformat(), answer["message"])
+		self.assertIn(s.day(5).isoformat(), answer["message"])
+
+	def test_a_payment_with_its_transfer_not_reconciled_with_a_bank_transaction_is_rolled_back(self):
+		invoice = self.sale(1000.0)
+		answer, voucher = self.confirm(invoice, f"VAT transfer {invoice} 19 %", reconciled=False)
+		self.assert_nothing_stands(answer, "vat_transfer_no_bank_date", voucher)
 
 	def test_without_cash_accounting_the_answer_is_passed_on_unchanged(self):
 		invoice = self.sale(1000.0)
@@ -568,6 +596,20 @@ class ConfirmWithoutPairsTest(ConfirmWithCashAccountingTest):
 		frappe.db.set_single_value("Accounts Settings", "merge_similar_account_heads", 0)
 		invoice = self.sale(1000.0)
 		answer, voucher = self.confirm(invoice, f"VAT transfer {invoice} 19 %")
+		self.assert_nothing_stands(answer, "vat_transfer_no_pairs", voucher)
+
+	def test_a_payment_with_its_transfer_dated_off_the_bank_date_is_rolled_back_with_the_record_of_the_provider(
+		self,
+	):
+		"""Without pairs the missing pairs are the reason, before the date of the voucher."""
+		invoice = self.sale(1000.0)
+		answer, voucher = self.confirm(invoice, f"VAT transfer {invoice} 19 %", days_ago=6)
+		self.assert_nothing_stands(answer, "vat_transfer_no_pairs", voucher)
+
+	def test_a_payment_with_its_transfer_not_reconciled_with_a_bank_transaction_is_rolled_back(self):
+		"""Without pairs the missing pairs are the reason, before the bank date."""
+		invoice = self.sale(1000.0)
+		answer, voucher = self.confirm(invoice, f"VAT transfer {invoice} 19 %", reconciled=False)
 		self.assert_nothing_stands(answer, "vat_transfer_no_pairs", voucher)
 
 
