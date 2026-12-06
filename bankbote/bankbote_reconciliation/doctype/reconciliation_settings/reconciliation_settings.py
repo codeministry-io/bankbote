@@ -138,7 +138,33 @@ def propose_discount_accounts(company: str, existing: str = "[]") -> dict:
 	frappe.has_permission(DOCTYPE, "write", throw=True)
 	frappe.has_permission("Company", "read", doc=company, throw=True)
 	pairs = [(str(side), str(account)) for side, account in json.loads(existing or "[]")]
-	accounts = [
+	chart = frappe.db.get_value("Company", company, "chart_of_accounts") or ""
+	proposal = settings.propose(chart, _chart_accounts(company), pairs)
+	return {
+		"chart": proposal.chart,
+		"rows": [dataclasses.asdict(row) for row in proposal.rows],
+		"missing": [dataclasses.asdict(item) for item in proposal.missing],
+	}
+
+
+@frappe.whitelist(methods=["POST"])
+def propose_vat_transfer_accounts(company: str, existing: str = "[]") -> dict:
+	"""The pairs "Propose VAT transfer accounts" would add to the table of the company, which already names the
+	accounts in ``existing``, and the accounts of a pair its chart lacks. Nothing is written."""
+	frappe.has_permission(DOCTYPE, "write", throw=True)
+	frappe.has_permission("Company", "read", doc=company, throw=True)
+	named = [str(account) for account in json.loads(existing or "[]")]
+	chart = frappe.db.get_value("Company", company, "chart_of_accounts") or ""
+	proposal = settings.propose_vat_transfer_accounts(chart, _chart_accounts(company), named)
+	return {
+		"chart": proposal.chart,
+		"rows": [dataclasses.asdict(row) for row in proposal.rows],
+		"missing": [dataclasses.asdict(item) for item in proposal.missing],
+	}
+
+
+def _chart_accounts(company: str) -> list[settings.ChartAccount]:
+	return [
 		settings.ChartAccount(
 			name=account.name,
 			number=account.account_number or "",
@@ -152,13 +178,6 @@ def propose_discount_accounts(company: str, existing: str = "[]") -> dict:
 			fields=["name", "account_number", "parent_account", "is_group", "disabled"],
 		)
 	]
-	chart = frappe.db.get_value("Company", company, "chart_of_accounts") or ""
-	proposal = settings.propose(chart, accounts, pairs)
-	return {
-		"chart": proposal.chart,
-		"rows": [dataclasses.asdict(row) for row in proposal.rows],
-		"missing": [dataclasses.asdict(item) for item in proposal.missing],
-	}
 
 
 @frappe.whitelist(methods=["GET"])
