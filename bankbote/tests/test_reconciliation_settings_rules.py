@@ -639,7 +639,7 @@ class VatTransferAccountsTest(TestCase):
 	UStG); the switch they belong to is the company's cash accounting."""
 
 	def checked(self, *rows: VatTransferRow):
-		return settings.vat_transfer_accounts(rows, COMPANY)
+		return settings.vat_transfer_accounts(rows, COMPANY, cash_accounting=True)
 
 	def assert_refused(self, rows, message: str, *arguments: str):
 		with self.assertRaises(Refused) as refused:
@@ -662,7 +662,19 @@ class VatTransferAccountsTest(TestCase):
 				),
 			),
 		)
-		self.assertEqual(self.checked(), ())
+
+	def test_cash_accounting_without_a_pair_is_refused_and_names_the_table_and_the_proposal(self):
+		self.assert_refused((), settings.VAT_TRANSFER_PAIRS_REQUIRED)
+		for words in ("VAT transfer accounts", "Propose VAT transfer accounts"):
+			with self.subTest(words=words):
+				self.assertIn(words, settings.VAT_TRANSFER_PAIRS_REQUIRED)
+		self.assertIn(settings.VAT_TRANSFER_PAIRS_REQUIRED, settings.MESSAGES)
+
+	def test_without_cash_accounting_the_hidden_table_is_not_checked_and_gives_no_pairs(self):
+		broken = (pair_row(1, due_account=None), pair_row(2, not_due_account=not_due(rate=None)))
+		for rows in ((), (pair_row(1),), broken):
+			with self.subTest(rows=rows):
+				self.assertEqual(settings.vat_transfer_accounts(rows, COMPANY, cash_accounting=False), ())
 
 	def test_a_row_without_both_accounts_is_refused(self):
 		for values in ({"not_due_account": None}, {"due_account": None}):
