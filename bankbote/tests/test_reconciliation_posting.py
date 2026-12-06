@@ -3,6 +3,7 @@ and duplicates, two people on one row, and the pitfalls of ERPNext's posting fun
 
 import json
 import typing
+from datetime import timedelta
 from unittest import mock
 
 import frappe
@@ -2228,3 +2229,101 @@ class CashAccountingOtherKindsTest(CashAccountingCase):
 
 	def test_purchases_fees_counter_accounts_and_transfer_legs_are_shown_and_booked_as_without(self):
 		self.assert_shown_and_booked_as_without(lambda: s.set_cash_accounting(self.accounts.pairs()))
+
+
+class CashAccountingMonthTest(CashAccountingCase):
+	"""A synthetic month and the days before it: sales invoices at 19 % and 7 % paid in full, in part and across two
+	periods through the workbench, one payment undone. Afterwards each account not yet due holds to the cent the tax
+	the open invoices contain, and the credits of each due account in a period are the transfers with a bank date
+	in it: the check Steuerbote reads from these bookings."""
+
+	def mixed(self) -> str:
+		return s.sales_invoice(
+			1500.0,
+			days_ago=0,
+			items=[
+				{"item_code": s.ITEM_NOT_DUE_19, "qty": 1, "rate": 1000.0},
+				{"item_code": s.ITEM_NOT_DUE_7, "qty": 1, "rate": 500.0},
+			],
+			**s.taxes_of(self.accounts.template_19_and_7),
+		)
+
+	def credits(self, account: str, first: int, last: int) -> float:
+		"""The credits on the account of the vouchers that stand, from ``first`` to ``last`` days ago."""
+		entries = frappe.get_all(
+			"GL Entry",
+			filters={
+				"account": account,
+				"is_cancelled": 0,
+				"posting_date": ["between", [s.day(first), s.day(last)]],
+			},
+			fields=["credit"],
+		)
+		return round(sum(entry.credit for entry in entries), 2)
+
+	def transferred(self, account: str, first: int, last: int) -> float:
+		"""What the submitted Payment Entries with a bank date in the period add to the due account."""
+		rows = frappe.get_all(
+			"Advance Taxes and Charges",
+			filters={"account_head": account, "add_deduct_tax": "Add", "parenttype": "Payment Entry"},
+			fields=["parent", "tax_amount"],
+		)
+		total = 0.0
+		for row in rows:
+			docstatus, posted = frappe.db.get_value(
+				"Payment Entry", row.parent, ["docstatus", "posting_date"]
+			)
+			if docstatus == 1 and s.day(first) <= posted <= s.day(last):
+				total += row.tax_amount
+		return round(total, 2)
+
+	def test_the_accounts_not_yet_due_hold_the_tax_of_the_open_invoices_and_the_due_ones_the_transfers(self):
+		# The previous month and the current one are the two periods: the last days of the one, today in the other.
+		today = s.day(0)
+		last_of_previous = today.replace(day=1) - timedelta(days=1)
+		first = (today - last_of_previous.replace(day=1)).days
+		split = (today - last_of_previous).days
+		sold = {"days_ago": split + 20}
+		full = self.sale(1000.0, **sold)
+		in_two = self.sale(500.0, self.accounts.template_7, **sold)
+		half = self.sale(2000.0, **sold)
+		unpaid = self.sale(100.0, self.accounts.template_7, **sold)
+		undone = self.sale(300.0, **sold)
+		mixed = self.mixed()
+		self.pay(1190.0, full, days_ago=split + 2)
+		self.pay(214.0, in_two, days_ago=split + 1)
+		voucher = self.pay(357.0, undone, days_ago=split)["name"]
+		self.pay(321.0, in_two, days_ago=0)
+		self.pay(1190.0, half, days_ago=0)
+		self.pay(1725.0, mixed, days_ago=0)
+		row = frappe.db.get_value("Payment Entry", voucher, "reference_no")
+		answer = self.as_user(
+			s.ACCOUNTANT, api.undo, row, "Payment Entry", voucher, "cancel", "Wrong invoice"
+		)
+		self.assertTrue(answer["ok"], answer)
+		open_tax = {self.accounts.not_due_19: 0.0, self.accounts.not_due_7: 0.0}
+		for invoice, account, rate in (
+			(full, self.accounts.not_due_19, 19),
+			(in_two, self.accounts.not_due_7, 7),
+			(half, self.accounts.not_due_19, 19),
+			(unpaid, self.accounts.not_due_7, 7),
+			(undone, self.accounts.not_due_19, 19),
+		):
+			outstanding = frappe.db.get_value("Sales Invoice", invoice, "outstanding_amount")
+			open_tax[account] += round(outstanding * rate / (100 + rate), 2)
+		self.assertEqual(frappe.db.get_value("Sales Invoice", mixed, "outstanding_amount"), 0)
+		self.assertEqual(open_tax, {self.accounts.not_due_19: 247.0, self.accounts.not_due_7: 7.0})
+		for account, tax in open_tax.items():
+			with self.subTest(account=account):
+				entries = frappe.get_all(
+					"GL Entry", filters={"account": account, "is_cancelled": 0}, fields=["debit", "credit"]
+				)
+				self.assertEqual(round(sum(entry.credit - entry.debit for entry in entries), 2), tax)
+		for due, periods in (
+			(self.accounts.due_19, ((first, split, 190.0), (split - 1, 0, 380.0))),
+			(self.accounts.due_7, ((first, split, 14.0), (split - 1, 0, 56.0))),
+		):
+			for since, until, credited in periods:
+				with self.subTest(account=due, since=str(s.day(since))):
+					self.assertEqual(self.credits(due, since, until), credited)
+					self.assertEqual(self.transferred(due, since, until), credited)
