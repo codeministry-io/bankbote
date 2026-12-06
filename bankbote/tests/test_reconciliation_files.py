@@ -14,6 +14,7 @@ ROOT = APP.parent
 MODULE = APP / "bankbote_reconciliation"
 SETTINGS = MODULE / "doctype" / "reconciliation_settings"
 DISCOUNT_ACCOUNT = MODULE / "doctype" / "reconciliation_discount_account"
+VAT_TRANSFER_ACCOUNT = MODULE / "doctype" / "reconciliation_vat_transfer_account"
 PAGE = MODULE / "page" / "reconciliation_workbench"
 BUNDLE = APP / "public" / "js" / "reconciliation_workbench"
 
@@ -28,6 +29,8 @@ FIELDS = {
 	"propose_discount_accounts": ("Button", None),
 	"discount_accounts": ("Table", "Reconciliation Discount Account"),
 	"cash_accounting": ("Check", None),
+	"propose_vat_transfer_accounts": ("Button", None),
+	"vat_transfer_accounts": ("Table", "Reconciliation VAT Transfer Account"),
 	"logo_provider": ("Select", "\nLogo.dev"),
 	"logo_provider_key": ("Password", None),
 }
@@ -39,6 +42,13 @@ DISCOUNT_FIELDS = {
 	"item_account": ("Link", "Account"),
 	"use_item_account": ("Check", None),
 	"discount_account": ("Link", "Account"),
+	"note": ("Data", None),
+}
+VAT_TRANSFER_FIELDS = {
+	"not_due_account": ("Link", "Account"),
+	"not_due_rate": ("Percent", None),
+	"due_account": ("Link", "Account"),
+	"due_rate": ("Percent", None),
 	"note": ("Data", None),
 }
 RIGHTS = (
@@ -113,7 +123,11 @@ class ModuleTest(TestCase):
 				for path in (MODULE / "doctype").iterdir()
 				if path.is_dir() and path.name != "__pycache__"
 			),
-			["reconciliation_discount_account", "reconciliation_settings"],
+			[
+				"reconciliation_discount_account",
+				"reconciliation_settings",
+				"reconciliation_vat_transfer_account",
+			],
 		)
 		self.assertEqual(
 			sorted(
@@ -218,10 +232,11 @@ class SettingsDefinitionTest(TestCase):
 		self.assertEqual(set(re.findall(r'"([^"]+)"', listed[1])), set(settings.NOT_A_TRANSIT_ACCOUNT))
 		self.assertIn('account_type:["notin",NOT_A_TRANSIT],root_type:"Asset"', compact)
 		self.assertIn('root_type:"Expense"', compact)
-		# Two account fields of the settings and three of the table of discount accounts.
-		self.assertEqual(compact.count("company:frm.doc.company"), 5)
-		self.assertEqual(compact.count("is_group:0"), 5)
-		self.assertEqual(compact.count("disabled:0"), 5)
+		# Two account fields of the settings, three of the table of discount accounts and two of the table of VAT
+		# transfer accounts.
+		self.assertEqual(compact.count("company:frm.doc.company"), 7)
+		self.assertEqual(compact.count("is_group:0"), 7)
+		self.assertEqual(compact.count("disabled:0"), 7)
 
 	def test_the_controller_checks_every_rule_on_the_server(self):
 		source = (SETTINGS / "reconciliation_settings.py").read_text(encoding="utf-8")
@@ -404,14 +419,14 @@ class DiscountSectionTest(TestCase):
 		self.assertIn('root_type:row.side===RECEIVED?"Expense":"Income"', self.script)
 		self.assertIn('root_type:["in",["Income","Expense"]]', self.script)
 		self.assertIn('account_type:["notin",["Tax","Bank","Cash","Receivable","Payable"]]', self.script)
-		self.assertEqual(self.script.count("company:frm.doc.company"), 5)
+		self.assertEqual(self.script.count("company:frm.doc.company"), 7)
 
 	def test_the_button_and_the_account_filters_speak_the_language_of_the_person(self):
 		"""The desk puts the untranslated label of a button into its title and lists filters with their values."""
 		script = (SETTINGS / "reconciliation_settings.js").read_text(encoding="utf-8")
 		self.assertRegex(script, r'attr\("title", __\("Propose discount accounts"\)\)')
 		self.assertRegex(script, r'attr\("aria-label", __\("Propose discount accounts"\)\)')
-		self.assertGreaterEqual(script.count("filter_description"), 5)
+		self.assertGreaterEqual(script.count("filter_description"), 7)
 
 	def test_the_button_asks_the_server_and_creates_no_account_itself(self):
 		self.assertIn("propose_discount_accounts(frm)", self.script)
@@ -429,6 +444,133 @@ class DiscountSectionTest(TestCase):
 			with self.subTest(rule=rule):
 				self.assertIn(rule, self.source)
 		self.assertIn('@frappe.whitelist(methods=["POST"])', self.source)
+
+
+class VatTransferSectionTest(TestCase):
+	"""Cash accounting is the one switch of the transfer of output tax: the button and the table of the VAT transfer
+	accounts appear only with it, and no other field switches the transfer."""
+
+	def setUp(self):
+		self.definition = read_json(SETTINGS / "reconciliation_settings.json")
+		self.order = self.definition["field_order"]
+		self.fields = {field["fieldname"]: field for field in self.definition["fields"]}
+		self.script = (SETTINGS / "reconciliation_settings.js").read_text(encoding="utf-8")
+		self.compact = re.sub(r"\s+", "", self.script)
+
+	def test_a_section_shown_only_with_cash_accounting_holds_the_button_and_the_table(self):
+		start = self.order.index("section_vat_transfer")
+		self.assertEqual(
+			self.order[start : start + 4],
+			[
+				"section_vat_transfer",
+				"propose_vat_transfer_accounts",
+				"vat_transfer_accounts",
+				"section_discount",
+			],
+		)
+		section = self.fields["section_vat_transfer"]
+		self.assertEqual(section["fieldtype"], "Section Break")
+		self.assertEqual(section.get("depends_on"), "cash_accounting")
+		self.assertTrue(section.get("label"))
+		self.assertGreater(len(section.get("description") or ""), 30)
+
+	def test_cash_accounting_is_the_only_check_besides_enabled(self):
+		checks = sorted(name for name, field in self.fields.items() if field["fieldtype"] == "Check")
+		self.assertEqual(checks, ["cash_accounting", "enabled"])
+
+	def test_the_description_of_cash_accounting_names_the_transfer_and_the_pairs_and_keeps_its_label(self):
+		field = self.fields["cash_accounting"]
+		self.assertEqual(field["label"], "Taxed on payments received (cash accounting)")
+		for words in (
+			"each payment to a sales invoice",
+			"from output tax not yet due to output tax due",
+			"VAT transfer accounts",
+			"no early payment discount",
+		):
+			with self.subTest(words=words):
+				self.assertIn(words, field["description"])
+
+	def test_the_account_fields_of_the_pairs_offer_only_what_the_rules_accept(self):
+		for field in ("not_due_account", "due_account"):
+			with self.subTest(field=field):
+				found = re.search(
+					rf'set_query\("{field}","vat_transfer_accounts",\(\)=>\(\{{filters:\{{(.*?)\}},?\}}\)\)',
+					self.compact,
+				)
+				self.assertIsNotNone(found)
+				self.assertEqual(
+					found[1].rstrip(","),
+					"company:frm.doc.company,is_group:0,disabled:0,"
+					'root_type:["in",["Asset","Liability"]],'
+					'account_type:["notin",["Bank","Cash","Receivable","Payable"]],'
+					'tax_rate:[">",0]',
+				)
+
+	def test_unticking_cash_accounting_resets_nothing_and_a_new_company_clears_the_pairs(self):
+		self.assertNotRegex(self.script, r"\bcash_accounting\s*\(frm")
+		company = re.search(r"\tcompany\(frm\) \{(.*?)\n\t\},", self.script, re.DOTALL)
+		self.assertIsNotNone(company)
+		self.assertIn('frm.clear_table("vat_transfer_accounts");', company[1])
+		self.assertIn('frm.refresh_field("vat_transfer_accounts");', company[1])
+
+
+class VatTransferAccountDefinitionTest(TestCase):
+	def setUp(self):
+		self.definition = read_json(VAT_TRANSFER_ACCOUNT / "reconciliation_vat_transfer_account.json")
+		self.fields = {field["fieldname"]: field for field in self.definition["fields"]}
+		self.data = {name: field for name, field in self.fields.items() if name in VAT_TRANSFER_FIELDS}
+
+	def test_is_a_child_table_of_the_module_with_an_editable_grid(self):
+		self.assertEqual(
+			{key: self.definition.get(key, 0) for key in ("name", "module", "istable", "editable_grid")},
+			{
+				"name": "Reconciliation VAT Transfer Account",
+				"module": "Bankbote Reconciliation",
+				"istable": 1,
+				"editable_grid": 1,
+			},
+		)
+		self.assertEqual(self.definition["permissions"], [])
+		self.assertEqual(
+			self.definition["field_order"], [field["fieldname"] for field in self.definition["fields"]]
+		)
+		self.assertGreater(len(self.definition.get("description") or ""), 30)
+
+	def test_has_the_fields_of_a_pair_and_only_layout_besides(self):
+		self.assertEqual(
+			{name: (field["fieldtype"], field.get("options")) for name, field in self.data.items()},
+			VAT_TRANSFER_FIELDS,
+		)
+		self.assertEqual(
+			sorted(set(self.fields) - set(VAT_TRANSFER_FIELDS)),
+			sorted(name for name, field in self.fields.items() if field["fieldtype"] == "Column Break"),
+		)
+
+	def test_every_field_says_in_plain_words_what_it_is_for(self):
+		for name, field in self.data.items():
+			with self.subTest(field=name):
+				self.assertTrue(field.get("label"))
+				self.assertGreater(len(field.get("description") or ""), 30)
+
+	def test_the_rates_are_the_tax_rates_of_the_accounts_shown_to_check_the_row(self):
+		for rate, account in (("not_due_rate", "not_due_account"), ("due_rate", "due_account")):
+			with self.subTest(field=rate):
+				field = self.fields[rate]
+				self.assertEqual(
+					(field.get("read_only"), field.get("fetch_from")), (1, f"{account}.tax_rate")
+				)
+		# The rules of the settings name a row without both accounts; no field is required on its own.
+		self.assertEqual([name for name, field in self.data.items() if field.get("reqd")], [])
+
+	def test_the_grid_shows_both_accounts_and_their_rates(self):
+		shown = [name for name, field in self.fields.items() if field.get("in_list_view")]
+		self.assertEqual(shown, ["not_due_account", "not_due_rate", "due_account", "due_rate"])
+		self.assertLessEqual(sum(self.fields[name].get("columns", 0) for name in shown), 10)
+
+	def test_has_a_controller_of_its_own(self):
+		source = (VAT_TRANSFER_ACCOUNT / "reconciliation_vat_transfer_account.py").read_text(encoding="utf-8")
+		self.assertIn("class ReconciliationVATTransferAccount(Document):", source)
+		self.assertTrue((VAT_TRANSFER_ACCOUNT / "__init__.py").exists())
 
 
 class PageDefinitionTest(TestCase):
