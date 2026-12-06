@@ -16,7 +16,8 @@ left with the customer, a tax row on an account of no pair, a credit note, a par
 rates or with a part not taxed at its rate, an earlier payment without its transfer, an opening, rounded, written
 off or point-of-sale invoice, a settlement that is no Payment Entry, rows that cannot be told to belong to the
 invoice, a transfer beyond the tax not yet transferred). An invoice with nothing to transfer is paid as without the
-switch.
+switch; a company with the switch and without VAT transfer accounts gets every other payment to a sales invoice
+refused, never booked without its transfer.
 
 A row of a payment belongs to an invoice only when its description names the invoice as a word of its own, split at
 white space; it counts only when it names exactly one invoice, its payment is submitted and that payment settles the
@@ -43,6 +44,7 @@ SUBMITTED = 1
 DRAFT = 0
 CANCELLED = 2
 
+NO_PAIRS = "vat_transfer_no_pairs"
 UNALLOCATED = "vat_transfer_unallocated"
 ACCOUNT_WITHOUT_PAIR = "vat_transfer_account_without_pair"
 DUE_ACCOUNT = "vat_transfer_due_account"
@@ -66,6 +68,10 @@ EARLIER_SETTLEMENT = "vat_transfer_earlier_settlement"
 
 _MANUAL = "Book the payment with a manual voucher that carries the transfer of its tax."
 TEMPLATES = {
+	NO_PAIRS: "The company is marked as taxed on payments received (cash accounting), but its Reconciliation "
+	"Settings have no VAT transfer accounts, so the tax this payment contains cannot be transferred from not yet "
+	"due to due. Enter the VAT transfer accounts in the Reconciliation Settings, or let Propose VAT transfer "
+	"accounts propose them.",
 	UNALLOCATED: "The amount is more than the selected invoices. A payment that leaves credit with the customer "
 	"is not booked for a company taxed on payments received, since the tax on such an amount is not settled. "
 	"Select the invoices the amount pays, or " + _MANUAL[0].lower() + _MANUAL[1:],
@@ -457,9 +463,12 @@ def vat_transfers(
 	result: Allocation, details: Mapping[str, VatTransferDetails], settings: Settings
 ) -> tuple[VatTransfer, ...] | Refusal:
 	"""What the payment transfers, per invoice in the order chosen and per pair in the order of the invoice's tax
-	rows, or why it is refused. Nothing for a company without the switch and for a payment to purchase invoices,
-	whose input tax follows its own rules; ``details`` are keyed by the name of each sales invoice of the payment."""
-	if not settings.vat_transfer or result.doctype != SALES_INVOICE:
+	rows, or why it is refused. Nothing for a company not taxed on payments received and for a payment to purchase
+	invoices, whose input tax follows its own rules; ``details`` are keyed by the name of each sales invoice of the
+	payment. A company taxed on payments received without VAT transfer accounts gets a payment refused as soon as
+	one of its invoices has tax to transfer, before any other refusal, since only the pairs tell what is to be
+	transferred: booked without its transfer, the payment would leave due tax on the account not yet due."""
+	if not settings.cash_accounting or result.doctype != SALES_INVOICE:
 		return ()
 	names = [share.invoice.name for share in result.shares]
 	if set(names) - set(details):
@@ -468,6 +477,8 @@ def vat_transfers(
 	relevant = [
 		share for share in result.shares if not _nothing_to_transfer(details[share.invoice.name], settings)
 	]
+	if relevant and not settings.vat_transfer_pairs:
+		return Refusal("", NO_PAIRS, ())
 	try:
 		if relevant and result.unallocated > 0:
 			raise _refuse("", UNALLOCATED)
