@@ -482,6 +482,11 @@ class WorkedExamplesTest(DiscountCase):
 
 
 class TestCasesInASiteTest(DiscountCase):
+	@classmethod
+	def setUpClass(cls):
+		super().setUpClass()
+		cls.vat_transfer_accounts = s.make_vat_transfer_accounts()
+
 	def test_t13_after_the_period_the_amount_less_the_discount_is_a_partial_payment(self):
 		invoice = self.sale(days_ago=40, due_in=30)
 		row = s.bank_row(self.site.giro, 1166.20, iban=data.CUSTOMER_IBAN)
@@ -635,7 +640,8 @@ class TestCasesInASiteTest(DiscountCase):
 		)
 
 	def test_cash_accounting_books_no_discount_and_says_why(self):
-		frappe.db.set_value("Reconciliation Settings", COMPANY, "cash_accounting", 1)
+		# Cash accounting needs its VAT transfer accounts: without them the payment is refused before any discount.
+		s.set_cash_accounting_on(self.accounts.output_19, self.vat_transfer_accounts)
 		invoice = self.sale()
 		row = s.bank_row(self.site.giro, 1166.20, iban=data.CUSTOMER_IBAN)
 		preview, _version = self.shown(row, "pay_invoices", self.pay(row, ("Sales Invoice", invoice)))
