@@ -283,3 +283,23 @@ class CountryNamesTest(DocumentDataCase):
 	def test_a_code_the_site_does_not_know_has_no_name(self):
 		self.assertEqual(document_sources.country_names({"ZZ"}), {})
 		self.assertEqual(document_sources.country_names(set()), {})
+
+
+# The tests of the data of a document, which the inventory of spec 001 keeps unchanged, again for a company with cash
+# accounting and its VAT transfer accounts (ISC-33).
+
+
+class PostedDocumentWithCashAccountingTest(s.WithCashAccounting, PostedDocumentTest):
+	pass
+
+
+class EInvoiceWithCashAccountingTest(s.WithCashAccounting, EInvoiceTest):
+	pass
+
+
+class ProviderWithCashAccountingTest(s.WithCashAccounting, ProviderTest):
+	pass
+
+
+class CountryNamesWithCashAccountingTest(s.WithCashAccounting, CountryNamesTest):
+	pass

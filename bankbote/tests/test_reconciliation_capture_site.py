@@ -1374,3 +1374,51 @@ class CaptureWithCashAccountingTest(CaptureCase):
 		)
 		s.set_cash_accounting(self.vat_transfer_accounts.pairs())
 		self.assertEqual(self.booked(self.capture(row, documents, marked)), without)
+
+
+# The tests of capturing a document, which the inventory of spec 001 keeps unchanged, again for a company with cash
+# accounting and its VAT transfer accounts (ISC-33).
+
+
+class OptionsWithCashAccountingTest(s.WithCashAccounting, OptionsTest):
+	pass
+
+
+class SupplierLabelWithCashAccountingTest(s.WithCashAccounting, SupplierLabelTest):
+	pass
+
+
+class PreviewWithCashAccountingTest(s.WithCashAccounting, PreviewTest):
+	pass
+
+
+class PostWithCashAccountingTest(s.WithCashAccounting, PostTest):
+	pass
+
+
+class UndoWithCashAccountingTest(s.WithCashAccounting, UndoTest):
+	pass
+
+
+class FilesWithCashAccountingTest(s.WithCashAccounting, FilesTest):
+	pass
+
+
+class DroppedNamesWithCashAccountingTest(s.WithCashAccounting, DroppedNamesTest):
+	pass
+
+
+class PendingFilesWithCashAccountingTest(s.WithCashAccounting, PendingFilesTest):
+	pass
+
+
+class ItemRateWithCashAccountingTest(s.WithCashAccounting, ItemRateTest):
+	pass
+
+
+class PostingDateWithCashAccountingTest(s.WithCashAccounting, PostingDateTest):
+	pass
+
+
+class ReverseChargeWithCashAccountingTest(s.WithCashAccounting, ReverseChargeTest):
+	pass

@@ -177,3 +177,43 @@ class AccessTest(IntegrationTestCase):
 	def test_only_read_and_write_are_checked(self):
 		with self.assertRaises(ValueError):
 			api.check_access("submit")
+
+
+class WithCashAccountingInTheNorth:
+	"""Mixed in before a test class of the header or of the rights, which the inventory of spec 001 keeps unchanged:
+	the company North is taxed on payments received with its VAT transfer accounts, committed for the requests of
+	the tests, and as before after the class (ISC-33)."""
+
+	@classmethod
+	def setUpClass(cls):
+		super().setUpClass()
+		accounts = helpers.make_vat_transfer_accounts()
+		helpers.make_settings(NORTH)
+		settings = frappe.get_doc("Reconciliation Settings", NORTH)
+		settings.cash_accounting = 1
+		settings.set(
+			"vat_transfer_accounts",
+			[
+				{"not_due_account": accounts.not_due_19, "due_account": accounts.due_19},
+				{"not_due_account": accounts.not_due_7, "due_account": accounts.due_7},
+			],
+		)
+		settings.save(ignore_permissions=True)
+		frappe.db.commit()  # nosemgrep: frappe-manual-commit -- the requests of the tests run in their own connection
+
+	@classmethod
+	def tearDownClass(cls):
+		frappe.db.delete(
+			"Reconciliation VAT Transfer Account", {"parenttype": "Reconciliation Settings", "parent": NORTH}
+		)
+		frappe.db.set_value("Reconciliation Settings", NORTH, "cash_accounting", 0)
+		frappe.db.commit()  # nosemgrep: frappe-manual-commit -- undoes what setUpClass committed for the requests
+		super().tearDownClass()
+
+
+class ContextWithCashAccountingTest(WithCashAccountingInTheNorth, ContextTest):
+	pass
+
+
+class AccessWithCashAccountingTest(WithCashAccountingInTheNorth, AccessTest):
+	pass
