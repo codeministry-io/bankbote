@@ -24,6 +24,7 @@ from frappe.utils import getdate, strip_html
 from bankbote import bank_transaction_fields
 from bankbote.reconciliation import (
 	allocation,
+	cash_accounting,
 	discount,
 	document_sources,
 	facts,
@@ -1028,6 +1029,134 @@ def _discount_matches(rows: Sequence[BankRow]) -> Callable[[OpenInvoice, Terms],
 		return (invoice.direction, invoice.currency, expected) in amounts
 
 	return wanted
+
+
+def _settlements(company: str, names: Sequence[str]) -> dict[str, list[cash_accounting.Settlement]]:
+	"""The Payment Ledger Entries of other vouchers against the invoices, with the docstatus of their voucher. A
+	voucher of a type not joined here keeps none and counts as submitted, so it is refused, not passed over."""
+	entry = frappe.qb.DocType("Payment Ledger Entry")
+	payment = frappe.qb.DocType(PAYMENT_ENTRY)
+	journal = frappe.qb.DocType(JOURNAL_ENTRY)
+	invoice = frappe.qb.DocType(SALES_INVOICE)
+	found: dict[str, list[cash_accounting.Settlement]] = {}
+	for row in (
+		frappe.qb.from_(entry)
+		.left_join(payment)
+		.on((entry.voucher_type == PAYMENT_ENTRY) & (payment.name == entry.voucher_no))
+		.left_join(journal)
+		.on((entry.voucher_type == JOURNAL_ENTRY) & (journal.name == entry.voucher_no))
+		.left_join(invoice)
+		.on((entry.voucher_type == SALES_INVOICE) & (invoice.name == entry.voucher_no))
+		.select(
+			entry.against_voucher_no,
+			entry.voucher_type,
+			entry.voucher_no,
+			entry.amount,
+			entry.delinked,
+			payment.docstatus.as_("payment_docstatus"),
+			journal.docstatus.as_("journal_docstatus"),
+			invoice.docstatus.as_("invoice_docstatus"),
+		)
+		.where(
+			(entry.company == company)
+			& (entry.against_voucher_type == SALES_INVOICE)
+			& entry.against_voucher_no.isin(list(names))
+			& ~((entry.voucher_type == SALES_INVOICE) & (entry.voucher_no == entry.against_voucher_no))
+		)
+		.orderby(entry.creation)
+		.orderby(entry.name)
+	).run(as_dict=True):
+		docstatus = next(
+			(
+				value
+				for value in (row.payment_docstatus, row.journal_docstatus, row.invoice_docstatus)
+				if value is not None
+			),
+			cash_accounting.SUBMITTED,
+		)
+		found.setdefault(row.against_voucher_no, []).append(
+			cash_accounting.Settlement(
+				voucher_type=row.voucher_type,
+				voucher_no=row.voucher_no,
+				amount=row.amount or 0,
+				docstatus=docstatus,
+				delinked=bool(row.delinked),
+			)
+		)
+	return found
+
+
+def vat_transfer_details(company: str, names: Sequence[str]) -> dict[str, cash_accounting.VatTransferDetails]:
+	"""What the transfer of the output tax of the sales invoices depends on, in a fixed number of queries for any
+	number of invoices: their totals and what puts them out of the first version, their tax rows with the item-wise
+	details and the other vouchers that settle them. Amounts are those of the company currency; the invoices are in it, a foreign one is refused
+	before."""
+	names = list(dict.fromkeys(names))
+	if not names:
+		return {}
+	headers = frappe.get_all(
+		SALES_INVOICE,
+		filters={"name": ["in", names], "company": company},
+		fields=[
+			"name",
+			"base_grand_total",
+			"base_net_total",
+			"base_total_taxes_and_charges",
+			"is_opening",
+			"is_pos",
+			"base_write_off_amount",
+			"base_rounding_adjustment",
+		],
+	)
+	tax_rows: dict[str, list[dict]] = {}
+	for tax in frappe.get_all(
+		"Sales Taxes and Charges",
+		filters={"parenttype": SALES_INVOICE, "parentfield": "taxes", "parent": ["in", names]},
+		fields=[
+			"parent",
+			"name",
+			"account_head",
+			"rate",
+			"charge_type",
+			"base_tax_amount_after_discount_amount",
+		],
+		order_by="parent asc, idx asc",
+	):
+		tax_rows.setdefault(tax.parent, []).append(tax)
+	item_taxes: dict[str, list[cash_accounting.ItemTaxDetail]] = {}
+	for detail in frappe.get_all(
+		"Item Wise Tax Detail",
+		filters={"parenttype": SALES_INVOICE, "parent": ["in", names]},
+		fields=["tax_row", "rate", "taxable_amount"],
+	):
+		item_taxes.setdefault(detail.tax_row, []).append(
+			cash_accounting.ItemTaxDetail(rate=detail.rate or 0, taxable=detail.taxable_amount or 0)
+		)
+	settlements = _settlements(company, names)
+	return {
+		header.name: cash_accounting.VatTransferDetails(
+			invoice=header.name,
+			grand_total=header.base_grand_total or 0,
+			net_total=header.base_net_total or 0,
+			total_taxes=header.base_total_taxes_and_charges or 0,
+			taxes=tuple(
+				cash_accounting.TaxRow(
+					account=tax.account_head or "",
+					amount=tax.base_tax_amount_after_discount_amount or 0,
+					rate=tax.rate or 0,
+					charge_type=tax.charge_type or "",
+					item_taxes=tuple(item_taxes.get(tax.name, ())),
+				)
+				for tax in tax_rows.get(header.name, [])
+			),
+			settlements=tuple(settlements.get(header.name, ())),
+			opening=header.is_opening == "Yes",
+			pos=bool(header.is_pos),
+			write_off=header.base_write_off_amount or 0,
+			rounding_adjustment=header.base_rounding_adjustment or 0,
+		)
+		for header in headers
+	}
 
 
 def read_site(company: str, start: date, end: date, *, with_candidates: bool = True) -> Site:
