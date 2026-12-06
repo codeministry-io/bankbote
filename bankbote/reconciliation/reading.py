@@ -1801,9 +1801,11 @@ def plan(values: dict, kind: str, choice: object, proposals: Proposals = NO_PROP
 			counter_row=counter_row,
 		)
 	found = states(company, [values], proposals)
-	result.preview = views.shown(
-		preview, checks(with_state(row, found), found, company, company_currency, preview)
-	)
+	shown = checks(with_state(row, found), found, company, company_currency, preview)
+	if result.voucher is not None:
+		vat_transfer = vat_transfer_check(company, settings, result.voucher.doctype, result.voucher.name)
+		shown += [vat_transfer] if vat_transfer else []
+	result.preview = views.shown(preview, shown)
 	return result
 
 
@@ -1945,6 +1947,110 @@ def _vat_transfers(
 	if isinstance(found, cash_accounting.Refusal):
 		raise refuse_sentence(found.code, found.template, dict(found.params))
 	return found
+
+
+def _settled_sales_invoices(doctype: str, name: str) -> tuple[dict[str, Decimal], Decimal]:
+	"""The sales invoices a submitted voucher settles, with what it settles of each, in the order of its rows, and
+	what a Payment Entry leaves unallocated with the party."""
+	settled: dict[str, Decimal] = {}
+	if doctype == PAYMENT_ENTRY:
+		rows = frappe.get_all(
+			"Payment Entry Reference",
+			filters={"parenttype": PAYMENT_ENTRY, "parent": name, "reference_doctype": SALES_INVOICE},
+			fields=["reference_name", "allocated_amount"],
+			order_by="idx asc",
+		)
+		for row in rows:
+			settled[row.reference_name] = settled.get(row.reference_name, money.ZERO) + money.to_decimal(
+				row.allocated_amount or 0
+			)
+		unallocated = money.to_decimal(frappe.db.get_value(PAYMENT_ENTRY, name, "unallocated_amount") or 0)
+		return settled, unallocated
+	for row in frappe.get_all(
+		"Journal Entry Account",
+		filters={"parenttype": JOURNAL_ENTRY, "parent": name, "reference_type": SALES_INVOICE},
+		fields=["reference_name", "credit", "debit"],
+		order_by="idx asc",
+	):
+		settled[row.reference_name] = settled.get(row.reference_name, money.ZERO) + money.to_decimal(
+			(row.credit or 0) - (row.debit or 0)
+		)
+	return settled, money.ZERO
+
+
+def vat_transfer_check(company: str, settings: Settings, doctype: str, name: str) -> dict | None:
+	"""The check `vat_transfer` of a voucher booked beside the workbench that is to be assigned, for a company taxed
+	on payments received and only when the voucher settles a sales invoice with tax to transfer; None otherwise. The
+	voucher passes when it carries what the workbench would have booked: the rule of the transfer applied to the
+	invoices with this voucher as their payment, the other vouchers as earlier ones. A Journal Entry never carries
+	it (the contract knows the rows in the taxes of a Payment Entry only); without VAT transfer accounts the check
+	fails with vat_transfer_no_pairs."""
+	if not settings.cash_accounting or doctype not in (PAYMENT_ENTRY, JOURNAL_ENTRY):
+		return None
+	settled, unallocated = _settled_sales_invoices(doctype, name)
+	if not settled:
+		return None
+	details = vat_transfer_details(company, list(settled), settings.vat_transfer_pairs)
+	own = next(iter(details.values())).transfer_rows if details else ()
+	others = {
+		invoice: replace(
+			found,
+			settlements=tuple(
+				entry
+				for entry in found.settlements
+				if (entry.voucher_type, entry.voucher_no) != (doctype, name)
+			),
+			transfer_rows=tuple(row for row in found.transfer_rows if row.payment_entry != name),
+		)
+		for invoice, found in details.items()
+	}
+	taxed = [
+		invoice
+		for invoice in settled
+		if invoice in others and cash_accounting.has_tax_to_transfer(others[invoice], settings)
+	]
+	own_rows = tuple(row for row in own if row.payment_entry == name)
+	if not taxed and not own_rows:
+		return None
+	invoice = (taxed or list(settled))[0]
+	if not settings.vat_transfer_pairs:
+		return views.check(
+			views.VAT_TRANSFER_CHECK, views.VAT_TRANSFER_NO_PAIRS, voucher=name, invoice=invoice
+		)
+	missing = views.check(views.VAT_TRANSFER_CHECK, views.VAT_TRANSFER_MISSING, voucher=name, invoice=invoice)
+	if doctype != PAYMENT_ENTRY or set(settled) - set(others):
+		return missing
+	outstanding = {
+		row.name: money.to_decimal(row.outstanding_amount or 0)
+		for row in frappe.get_all(
+			SALES_INVOICE, filters={"name": ["in", list(settled)]}, fields=["name", "outstanding_amount"]
+		)
+	}
+	paid = allocation.Allocation(
+		amount=money.total(settled.values()) + unallocated,
+		shares=tuple(
+			allocation.Share(
+				invoice=OpenInvoice(
+					doctype=SALES_INVOICE,
+					name=each,
+					party_type="Customer",
+					party="",
+					party_name="",
+					party_account="",
+					posting_date=date.min,
+					due_date=None,
+					currency="",
+					outstanding=outstanding[each] + amount,
+				),
+				allocated=amount,
+			)
+			for each, amount in settled.items()
+		),
+	)
+	found = cash_accounting.vat_transfers(paid, others, settings)
+	if isinstance(found, cash_accounting.Refusal) or not cash_accounting.carries(found, own_rows):
+		return missing
+	return views.check(views.VAT_TRANSFER_CHECK, views.VAT_TRANSFER_CARRIED, voucher=name)
 
 
 def _assignable(

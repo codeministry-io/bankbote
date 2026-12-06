@@ -23,7 +23,7 @@ A row of a payment belongs to an invoice only when its description names the inv
 white space; it counts only when it names exactly one invoice, its payment is submitted and that payment settles the
 invoice. Vouchers that are cancelled count in no rule."""
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from decimal import Decimal
 from fractions import Fraction
@@ -302,6 +302,29 @@ def _nothing_to_transfer(details: VatTransferDetails, settings: Settings) -> boo
 		and details.total_taxes == 0
 		and all(row.amount == 0 and settings.vat_transfer_pair(row.account) is None for row in details.taxes)
 	)
+
+
+def has_tax_to_transfer(details: VatTransferDetails, settings: Settings) -> bool:
+	"""Whether a payment of the invoice transfers tax or is refused for it, which a tax-free invoice never is."""
+	return not _nothing_to_transfer(details, settings)
+
+
+def carries(transfers: Sequence[VatTransfer], rows: Sequence[TransferRow]) -> bool:
+	"""Whether the rows of a Payment Entry on the accounts of the pairs are exactly the rows of the transfers it
+	should carry: per transfer one row that deducts its amount from the account not yet due and one that adds it to
+	the due account, each naming exactly its invoice among those the Payment Entry settles, in any order."""
+	expected = sorted(
+		(account, add_deduct, amount, transfer.invoice)
+		for transfer in transfers
+		for account, add_deduct, amount in transfer.rows()
+	)
+	found = []
+	for row in rows:
+		names = named_invoices(row.description, row.candidates)
+		if len(names) != 1:
+			return False
+		found.append((row.account, row.add_deduct, row.amount, next(iter(names))))
+	return sorted(found) == expected
 
 
 @dataclass
