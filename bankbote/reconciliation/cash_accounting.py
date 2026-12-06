@@ -204,7 +204,8 @@ class TransferRow:
 class VatTransferDetails:
 	"""What the transfer of the tax of one sales invoice depends on, in the company currency: its grand total, its
 	net total (base_net_total), the total of its taxes and its tax rows, the other vouchers that settle it, the rows
-	of payments that transfer its tax or name it, and what puts it out of the first version."""
+	of payments that transfer its tax or name it, and what puts it out of the first version, among it the submitted
+	credit notes against it, also those that keep their own outstanding amount and so settle nothing of it."""
 
 	invoice: str
 	grand_total: Decimal
@@ -217,6 +218,7 @@ class VatTransferDetails:
 	pos: bool = False
 	write_off: Decimal = money.ZERO
 	rounding_adjustment: Decimal = money.ZERO
+	credit_notes: tuple[str, ...] = ()
 
 	def __post_init__(self):
 		for name in ("grand_total", "net_total", "total_taxes", "write_off", "rounding_adjustment"):
@@ -322,6 +324,8 @@ def _check_invoice(details: VatTransferDetails, settings: Settings) -> dict[VatT
 		raise _refuse(name, WRITE_OFF)
 	if details.pos:
 		raise _refuse(name, POS)
+	if details.credit_notes:
+		raise _refuse(name, CREDIT_NOTE, voucher=details.credit_notes[0])
 	taxes: dict[VatTransferPair, Decimal] = {}
 	for row in details.taxes:
 		if row.charge_type != ON_NET_TOTAL:

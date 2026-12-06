@@ -1177,20 +1177,35 @@ def vat_transfer_details(
 	names = list(dict.fromkeys(names))
 	if not names:
 		return {}
-	headers = frappe.get_all(
-		SALES_INVOICE,
-		filters={"name": ["in", names], "company": company},
-		fields=[
-			"name",
-			"base_grand_total",
-			"base_net_total",
-			"base_total_taxes_and_charges",
-			"is_opening",
-			"is_pos",
-			"base_write_off_amount",
-			"base_rounding_adjustment",
-		],
-	)
+	invoice = frappe.qb.DocType(SALES_INVOICE)
+	note = frappe.qb.DocType(SALES_INVOICE).as_("note")
+	headers = (
+		frappe.qb.from_(invoice)
+		.left_join(note)
+		.on(
+			(note.return_against == invoice.name)
+			& (note.is_return == 1)
+			& (note.docstatus == cash_accounting.SUBMITTED)
+		)
+		.select(
+			invoice.name,
+			invoice.base_grand_total,
+			invoice.base_net_total,
+			invoice.base_total_taxes_and_charges,
+			invoice.is_opening,
+			invoice.is_pos,
+			invoice.base_write_off_amount,
+			invoice.base_rounding_adjustment,
+			note.name.as_("credit_note"),
+		)
+		.where(invoice.name.isin(names) & (invoice.company == company))
+		.orderby(invoice.name)
+		.orderby(note.name)
+	).run(as_dict=True)
+	credit_notes: dict[str, list[str]] = {}
+	for header in headers:
+		credit_notes.setdefault(header.name, []).extend([header.credit_note] if header.credit_note else [])
+	headers = list({header.name: header for header in headers}.values())
 	tax_rows: dict[str, list[dict]] = {}
 	for tax in frappe.get_all(
 		"Sales Taxes and Charges",
@@ -1239,6 +1254,7 @@ def vat_transfer_details(
 			pos=bool(header.is_pos),
 			write_off=header.base_write_off_amount or 0,
 			rounding_adjustment=header.base_rounding_adjustment or 0,
+			credit_notes=tuple(credit_notes[header.name]),
 		)
 		for header in headers
 	}
