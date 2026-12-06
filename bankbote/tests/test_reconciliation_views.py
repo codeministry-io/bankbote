@@ -783,7 +783,10 @@ class ChecksTest(TestCase):
 		missing = views.check(
 			"vat_transfer", "vat_transfer_missing", voucher="ACC-JV-2027-00001", invoice="RE-2027-0003"
 		)
-		self.assertEqual(views.CHECKS["vat_transfer"], ("vat_transfer_carried", "vat_transfer_missing"))
+		self.assertEqual(
+			views.CHECKS["vat_transfer"],
+			("vat_transfer_carried", "vat_transfer_missing", "vat_transfer_no_pairs"),
+		)
 		self.assertEqual(
 			carried,
 			{
@@ -813,6 +816,27 @@ class ChecksTest(TestCase):
 		for code in views.CHECKS["vat_transfer"]:
 			with self.subTest(code=code):
 				self.assertIn(views.TEMPLATES[code], views.TEXTS)
+
+	def test_the_check_fails_without_vat_transfer_accounts_and_says_to_enter_or_propose_them(self):
+		no_pairs = views.check(
+			"vat_transfer", "vat_transfer_no_pairs", voucher="ACC-PAY-2027-00001", invoice="RE-2027-0003"
+		)
+		self.assertEqual(
+			no_pairs,
+			{
+				"code": "vat_transfer",
+				"passed": False,
+				"sentence": {
+					"code": "vat_transfer_no_pairs",
+					"template": "{voucher} settles invoice {invoice}, whose output tax a company taxed on payments "
+					"received transfers from not yet due to due with each payment, but the Reconciliation Settings "
+					"have no VAT transfer accounts. Enter the VAT transfer accounts in the Reconciliation Settings, "
+					"or let Propose VAT transfer accounts propose them, before you assign it.",
+					"params": {"voucher": "ACC-PAY-2027-00001", "invoice": "RE-2027-0003"},
+				},
+			},
+		)
+		self.assertIn(views.TEMPLATES["vat_transfer_no_pairs"], views.TEXTS)
 
 	def test_the_shown_preview_carries_checks_and_a_digest_of_the_voucher(self):
 		row = data.row(deposit=0, withdrawal=7.5, unallocated=7.5)
