@@ -384,9 +384,11 @@ class Settings:
 	"""The Reconciliation Settings of a company. A pattern, when set, is a regular expression an invoice number
 	must match completely before it is looked for in a text. ``payment_service_ibans`` are the IBANs a payment
 	service uses on the bank statement for transfers to and from its balance. ``discount_accounts`` are the rows of
-	the table of discount accounts; ``cash_accounting`` marks a company taxed on payments received, for which no
-	early payment discount is booked. ``vat_transfer_pairs`` are the rows of the VAT transfer accounts; an account
-	is in one of them at most."""
+	the table of discount accounts. ``cash_accounting`` marks a company taxed on payments received and is the one
+	switch of cash accounting: no early payment discount is booked, and each payment to a sales invoice transfers
+	its tax from not yet due to due. ``vat_transfer_pairs`` are the rows of the VAT transfer accounts that transfer
+	needs; an account is in one of them at most. A company may be marked without pairs, as one that had ticked the
+	switch before the pairs existed: its payments with tax to transfer are refused, not booked without it."""
 
 	transfer_window_days: int = 5
 	transit_account: str = ""
@@ -417,12 +419,6 @@ class Settings:
 		accounts = [account for pair in self.vat_transfer_pairs for account in (pair.not_due, pair.due)]
 		if len(accounts) != len(set(accounts)):
 			raise ValueError("an account is in one VAT transfer pair at most")
-
-	@property
-	def vat_transfer(self) -> bool:
-		"""Whether a payment to a sales invoice transfers its tax: the company is taxed on payments received and has
-		its pairs of accounts."""
-		return self.cash_accounting and bool(self.vat_transfer_pairs)
 
 	def vat_transfer_pair(self, not_due: str) -> VatTransferPair | None:
 		return next((pair for pair in self.vat_transfer_pairs if pair.not_due == not_due), None)
