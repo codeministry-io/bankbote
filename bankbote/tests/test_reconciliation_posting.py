@@ -2221,6 +2221,20 @@ class CashAccountingFurtherRefusalTest(CashAccountingCase):
 				)
 				self.refused_everywhere("vat_transfer_earlier_deductions", 595.0, invoice)
 
+	def test_an_earlier_payment_booked_by_hand_with_its_share_rounded(self):
+		"""The person books by hand the part payment the workbench refused with vat_transfer_share_not_exact, its
+		share of tax rounded to the cent, as the sentence says; a further payment of the invoice is refused with a
+		sentence that names that transfer and sends this payment to the Bank Reconciliation Tool as well."""
+		invoice = self.sale(1000.0)
+		self.refused_everywhere("vat_transfer_share_not_exact", 500.0, invoice)
+		voucher = self.manual_payment(invoice, 500.0, f"VAT transfer {invoice} 19 %")
+		self.refused_everywhere("vat_transfer_earlier_not_exact", 690.0, invoice)
+		row, choice = self.row(690.0, invoice)
+		message = self.preview(row, "pay_invoices", choice)["message"]
+		for word in (voucher, invoice, "79.83", "500.00", "Bank Reconciliation Tool"):
+			self.assertIn(word, message)
+		self.assertNotIn("does not carry", message)
+
 	def test_an_invoice_in_another_currency_on_a_party_account_in_the_company_currency(self):
 		"""ERPNext books such an invoice when the Accounts Settings allow invoices in several currencies against one
 		party account; its outstanding amount is in euro, so the payment passes the currency checks, but which

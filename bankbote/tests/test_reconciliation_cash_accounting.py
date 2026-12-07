@@ -245,9 +245,12 @@ class PartialPaymentTest(Case):
 		)
 		self.assert_refused(
 			pay(0.01, invoice(outstanding=0.01), **{"RE-1": twice}),
-			cash_accounting.EARLIER_WITHOUT_TRANSFER,
+			cash_accounting.EARLIER_NOT_EXACT,
 			invoice="RE-1",
 			voucher="PE-2",
+			amount="9.50",
+			settled="59.49",
+			rate="19",
 		)
 
 
@@ -406,7 +409,6 @@ class RefusalTest(Case):
 	def test_an_earlier_payment_without_its_transfer_is_refused(self):
 		for transfer_rows in (
 			(),
-			rows("PE-1", 90.0),
 			rows("PE-1", 95.0)[:1],
 			(rows("PE-1", 95.0)[0], rows("PE-1", 90.0)[1]),
 			rows("PE-1", 95.0, pair=PAIR_7),
@@ -423,6 +425,27 @@ class RefusalTest(Case):
 				)
 				self.assert_refused(
 					outcome, cash_accounting.EARLIER_WITHOUT_TRANSFER, invoice="RE-1", voucher="PE-1"
+				)
+
+	def test_an_earlier_payment_whose_transfer_is_not_its_exact_share_is_refused_with_a_booking_by_hand(self):
+		"""A part payment refused with vat_transfer_share_not_exact and booked by hand, as its sentence says, carries
+		its share rounded to the cent. The workbench builds the rest of the tax only on exact shares, so every further
+		payment of the invoice is refused with a sentence that names that transfer and sends this payment to a booking
+		by hand as well, not with one that says the earlier payment carries no transfer."""
+		self.assert_refused(
+			pay(500.0), cash_accounting.SHARE_NOT_EXACT, invoice="RE-1", amount="500.00", rate="19"
+		)
+		for settled, share, amount in ((500.0, 79.83, 690.0), (500.0, 79.83, 119.0), (595.0, 90.0, 595.0)):
+			with self.subTest(settled=settled, share=share, amount=amount):
+				earlier = details(settlements=(paid("PE-9", settled),), transfer_rows=rows("PE-9", share))
+				self.assert_refused(
+					pay(amount, invoice(outstanding=1190.0 - settled), **{"RE-1": earlier}),
+					cash_accounting.EARLIER_NOT_EXACT,
+					invoice="RE-1",
+					voucher="PE-9",
+					amount=f"{share:.2f}",
+					settled=f"{settled:.2f}",
+					rate="19",
 				)
 
 	def test_a_row_naming_another_invoice_of_the_payment_belongs_to_that_one(self):
@@ -470,6 +493,7 @@ class RefusalTest(Case):
 			cash_accounting.EARLIER_SETTLEMENT,
 			cash_accounting.DEDUCTIONS,
 			cash_accounting.EARLIER_DEDUCTIONS,
+			cash_accounting.EARLIER_NOT_EXACT,
 			cash_accounting.FOREIGN_CURRENCY,
 		}
 		for code, template in cash_accounting.TEMPLATES.items():
