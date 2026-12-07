@@ -578,6 +578,15 @@ class ConfirmWithCashAccountingTest(CashAccountingCase):
 		self.assertIn("Bank Reconciliation Tool", answer["message"])
 		self.assertEqual(frappe.db.get_value("Sales Invoice", invoice, "outstanding_amount"), 1190.0)
 
+	def test_a_payment_of_an_invoice_in_another_currency_is_rolled_back_and_says_so(self):
+		"""A voucher that pays an invoice in another currency on a receivable account in euro, with the transfer of its
+		tax in euro; the workbench books no such payment for a company taxed on payments received."""
+		invoice = self.foreign_sale()
+		answer, voucher = self.confirm(invoice, f"VAT transfer {invoice} 19 %", amount=1071.0, share=171.0)
+		self.assert_nothing_stands(answer, "vat_transfer_refused", voucher)
+		self.assertIn("Bank Reconciliation Tool", answer["message"])
+		self.assertEqual(frappe.db.get_value("Sales Invoice", invoice, "outstanding_amount"), 1071.0)
+
 	def test_without_cash_accounting_the_answer_is_passed_on_unchanged(self):
 		invoice = self.sale(1000.0)
 		frappe.db.set_value("Reconciliation Settings", COMPANY, "cash_accounting", 0)
@@ -653,6 +662,12 @@ class ConfirmWithoutPairsTest(ConfirmWithCashAccountingTest):
 		answer, voucher = self.confirm(
 			invoice, f"VAT transfer {invoice} 19 %", amount=1190.0, share=190.0, deduction=23.8
 		)
+		self.assert_nothing_stands(answer, "vat_transfer_no_pairs", voucher)
+
+	def test_a_payment_of_an_invoice_in_another_currency_is_rolled_back_and_says_so(self):
+		"""Without pairs the missing pairs are the reason, before the currency of the invoice."""
+		invoice = self.foreign_sale()
+		answer, voucher = self.confirm(invoice, f"VAT transfer {invoice} 19 %", amount=1071.0, share=171.0)
 		self.assert_nothing_stands(answer, "vat_transfer_no_pairs", voucher)
 
 

@@ -470,6 +470,7 @@ class RefusalTest(Case):
 			cash_accounting.EARLIER_SETTLEMENT,
 			cash_accounting.DEDUCTIONS,
 			cash_accounting.EARLIER_DEDUCTIONS,
+			cash_accounting.FOREIGN_CURRENCY,
 		}
 		for code, template in cash_accounting.TEMPLATES.items():
 			with self.subTest(code=code):
@@ -653,6 +654,49 @@ class DeductionsTest(Case):
 					1190.0, **{"RE-1": details(settlements=settlements, transfer_rows=transfer_rows)}
 				)
 				self.assertEqual(outcome, (VatTransfer("RE-1", PAIR_19, Decimal("190.00")),))
+
+
+class ForeignCurrencyTest(Case):
+	"""An invoice in another currency than the company is refused, also when its party account is in the company
+	currency so that the payment passes the currency checks of the allocation: which exchange rate fixes the tax due
+	on a consideration received in another currency (section 16 (6) UStG) is not settled."""
+
+	def test_a_payment_of_an_invoice_in_another_currency_is_refused_whether_it_settles_it_or_not(self):
+		for amount in (1071.0, 535.5):
+			with self.subTest(amount=amount):
+				found = {
+					"RE-1": details(
+						gross=1071.0,
+						taxes=(tax19(171.0),),
+						currency="USD",
+						company_currency="EUR",
+					)
+				}
+				self.assert_refused(
+					pay(amount, invoice(outstanding=1071.0), **found),
+					cash_accounting.FOREIGN_CURRENCY,
+					invoice="RE-1",
+					currency="USD",
+					company_currency="EUR",
+				)
+
+	def test_an_invoice_in_another_currency_is_refused_before_the_other_reasons_of_the_invoice(self):
+		found = {"RE-1": details(currency="USD", company_currency="EUR", opening=True, pos=True)}
+		self.assert_refused(
+			pay(1190.0, **found),
+			cash_accounting.FOREIGN_CURRENCY,
+			invoice="RE-1",
+			currency="USD",
+			company_currency="EUR",
+		)
+
+	def test_an_invoice_in_the_company_currency_is_transferred(self):
+		found = {"RE-1": details(currency="EUR", company_currency="EUR")}
+		self.assertEqual(pay(1190.0, **found), (VatTransfer("RE-1", PAIR_19, Decimal("190.00")),))
+
+	def test_an_invoice_in_another_currency_with_nothing_to_transfer_is_as_without_the_switch(self):
+		found = {"RE-1": details(gross=500.0, taxes=(), currency="USD", company_currency="EUR")}
+		self.assertEqual(pay(500.0, invoice(outstanding=500.0), **found), ())
 
 
 class SettlementRuleTest(Case):

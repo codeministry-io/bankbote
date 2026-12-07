@@ -1160,6 +1160,26 @@ class CashAccountingCase(PostingCase):
 			entry.submit()
 		return entry.name
 
+	def foreign_sale(self) -> str:
+		"""A sales invoice of net 1,000.00 USD at 19 % and the rate 0.9 on the receivable account in euro, which ERPNext
+		books when the Accounts Settings allow invoices in several currencies against one party account
+		(allow_multi_currency_invoices_against_single_party_account); its total in euro is 1,071.00 with 171.00
+		tax."""
+		frappe.db.set_single_value(
+			"Accounts Settings", "allow_multi_currency_invoices_against_single_party_account", 1
+		)
+		frappe.clear_document_cache("Accounts Settings", "Accounts Settings")
+		invoice = self.sale(1000.0, currency="USD", conversion_rate=0.9, debit_to=self.site.receivable)
+		self.assertEqual(
+			frappe.db.get_value(
+				"Sales Invoice",
+				invoice,
+				["party_account_currency", "base_grand_total", "base_total_taxes_and_charges"],
+			),
+			("EUR", 1071.0, 171.0),
+		)
+		return invoice
+
 	def assert_shown_and_booked_as_without(self, mark):
 		"""A sale with nothing to transfer, a purchase with and without input tax, a fee, a booking against a counter
 		account and a transfer leg are shown with the same preview and digest with cash accounting marked by ``mark``
@@ -2201,6 +2221,18 @@ class CashAccountingFurtherRefusalTest(CashAccountingCase):
 				)
 				self.refused_everywhere("vat_transfer_earlier_deductions", 595.0, invoice)
 
+	def test_an_invoice_in_another_currency_on_a_party_account_in_the_company_currency(self):
+		"""ERPNext books such an invoice when the Accounts Settings allow invoices in several currencies against one
+		party account; its outstanding amount is in euro, so the payment passes the currency checks, but which
+		exchange rate fixes the tax due on receipt is not settled."""
+		invoice = self.foreign_sale()
+		self.assertEqual(frappe.db.get_value("Sales Invoice", invoice, "outstanding_amount"), 1071.0)
+		self.refused_everywhere("vat_transfer_foreign_currency", 1071.0, invoice)
+		row, choice = self.row(1071.0, invoice)
+		message = self.preview(row, "pay_invoices", choice)["message"]
+		for word in (invoice, "USD", "EUR", "Bank Reconciliation Tool"):
+			self.assertIn(word, message)
+
 	def test_an_invoice_settled_by_a_journal_entry(self):
 		invoice = self.sale(1000.0)
 		entry = frappe.get_doc(
@@ -2393,6 +2425,21 @@ class CashAccountingAssignTest(CashAccountingAssignCase):
 				answer = self.assert_assigned(row, "Payment Entry", voucher, False)
 				self.assertEqual(answer["reason"], "vat_transfer_refused")
 				self.assertEqual(self.unallocated(row), 1166.2)
+
+	def test_a_payment_entry_of_an_invoice_in_another_currency_is_not_assigned_and_says_so(self):
+		"""A Payment Entry booked by hand that pays an invoice in another currency on a receivable account in euro,
+		with the transfer of its tax in euro on the bank date, is not assigned: the workbench books no such payment
+		for a company taxed on payments received, since which exchange rate fixes the tax due is not settled."""
+		invoice = self.foreign_sale()
+		voucher = self.manual_payment(invoice, 1071.0, f"VAT transfer {invoice} 19 %", share=171.0)
+		self.assertEqual(frappe.db.get_value("Sales Invoice", invoice, "outstanding_amount"), 0.0)
+		row = self.deposit(1071.0)
+		check = self.vat_check(row, "Payment Entry", voucher)
+		self.assertEqual((check["passed"], check["sentence"]["code"]), (False, "vat_transfer_refused"))
+		self.assertEqual(check["sentence"]["params"], {"voucher": voucher, "invoice": invoice})
+		answer = self.assert_assigned(row, "Payment Entry", voucher, False)
+		self.assertEqual(answer["reason"], "vat_transfer_refused")
+		self.assertEqual(self.unallocated(row), 1071.0)
 
 	def manual_journal_entry(self, invoice: str, amount: float) -> str:
 		"""A Journal Entry booked by hand on the bank day of a row five days ago that pays ``amount`` of the
