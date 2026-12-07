@@ -56,6 +56,7 @@ SEVERAL_RATES_PARTIAL = "vat_transfer_several_rates_partial"
 PARTLY_TAXED = "vat_transfer_partly_taxed"
 BEYOND_TAX = "vat_transfer_beyond_tax"
 EARLIER_WITHOUT_TRANSFER = "vat_transfer_earlier_without_transfer"
+EARLIER_NOT_EXACT = "vat_transfer_earlier_not_exact"
 SHARE_NOT_EXACT = "vat_transfer_share_not_exact"
 UNRECONCILED = "vat_transfer_unreconciled"
 ORPHAN_ROW = "vat_transfer_orphan_row"
@@ -106,6 +107,10 @@ TEMPLATES = {
 	"transfers of its earlier payments, or " + _MANUAL[0].lower() + _MANUAL[1:],
 	EARLIER_WITHOUT_TRANSFER: "The earlier payment {voucher} of invoice {invoice} does not carry the transfer of "
 	"its tax share. Correct that payment first.",
+	EARLIER_NOT_EXACT: "The earlier payment {voucher} of invoice {invoice} transfers {amount} of its tax, not the "
+	"exact share at {rate} % of the {settled} it settled, such as a share rounded by hand; the workbench builds the "
+	"rest of the tax only on exact shares, since no rule for rounding is settled. If that transfer is wrong, correct "
+	"it first; if it is right, " + _MANUAL[0].lower() + _MANUAL[1:],
 	SHARE_NOT_EXACT: "The tax in {amount} paid on invoice {invoice} at {rate} % is not a whole number of cents, "
 	"and no rule for rounding it is settled. " + _MANUAL,
 	UNRECONCILED: "The payment {voucher} was unlinked from invoice {invoice}. Settle that payment and its "
@@ -491,7 +496,9 @@ def _transferred(
 	"""What the earlier payments of an invoice taxed in full on one pair transferred. Each payment carries one row
 	that deducts from the account not yet due and one that adds the same amount to the due account; the amount is the
 	exact share of what the payment settled, or, once, the rest of the tax of the invoice when that payment settled
-	it."""
+	it. A payment without these two rows is refused as one without its transfer; one whose rows carry another amount,
+	such as a share rounded by hand, is refused with that amount, so the sentence can send this payment to a booking
+	by hand as well."""
 	gross = details.grand_total
 	closing_seen = False
 	total = money.ZERO
@@ -499,11 +506,21 @@ def _transferred(
 		own = [row for row in rows if row.payment_entry == voucher]
 		deducted = money.total(r.amount for r in own if (r.account, r.add_deduct) == (pair.not_due, DEDUCT))
 		added = money.total(r.amount for r in own if (r.account, r.add_deduct) == (pair.due, ADD))
-		expected = len(own) == 2 and deducted == added
+		kinds = {(row.account, row.add_deduct) for row in own}
+		expected = len(own) == 2 and kinds == {(pair.not_due, DEDUCT), (pair.due, ADD)} and deducted == added
 		exact = Fraction(deducted) == _share(settled, pair.rate)
 		closing = Fraction(deducted - tax) == _share(settled - gross, pair.rate)
-		if not expected or not (exact or (closing and not closing_seen)):
+		if not expected:
 			raise _refuse(details.invoice, EARLIER_WITHOUT_TRANSFER, voucher=voucher)
+		if not (exact or (closing and not closing_seen)):
+			raise _refuse(
+				details.invoice,
+				EARLIER_NOT_EXACT,
+				voucher=voucher,
+				amount=money.text(deducted),
+				settled=money.text(settled),
+				rate=_rate_text(pair.rate),
+			)
 		closing_seen = closing_seen or not exact
 		total += deducted
 	return total
