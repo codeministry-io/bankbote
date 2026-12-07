@@ -1204,8 +1204,9 @@ def vat_transfer_details(
 	"""What the transfer of the output tax of the sales invoices depends on, in a fixed number of queries for any
 	number of invoices: their totals and what puts them out of the first version, their tax rows with the item-wise
 	details, the other vouchers that settle them and the rows of payments on the accounts of the pairs that settle
-	or name them. Amounts are those of the company currency; the invoices are in it, a foreign one is refused
-	before."""
+	or name them. Amounts are those of the company currency, with the currency of each invoice and that of the
+	company: an invoice in another currency can stand on a party account in the company currency and pass the
+	currency checks of the allocation, so the rule of the transfer refuses it itself."""
 	names = list(dict.fromkeys(names))
 	if not names:
 		return {}
@@ -1221,6 +1222,7 @@ def vat_transfer_details(
 		)
 		.select(
 			invoice.name,
+			invoice.currency,
 			invoice.base_grand_total,
 			invoice.base_net_total,
 			invoice.base_total_taxes_and_charges,
@@ -1264,6 +1266,7 @@ def vat_transfer_details(
 		)
 	settlements = _settlements(company, names)
 	transfer_rows = _vat_transfer_rows(company, names, pairs)
+	company_currency = frappe.get_cached_value("Company", company, "default_currency") or ""
 	return {
 		header.name: cash_accounting.VatTransferDetails(
 			invoice=header.name,
@@ -1287,6 +1290,8 @@ def vat_transfer_details(
 			write_off=header.base_write_off_amount or 0,
 			rounding_adjustment=header.base_rounding_adjustment or 0,
 			credit_notes=tuple(credit_notes[header.name]),
+			currency=header.currency or "",
+			company_currency=company_currency,
 		)
 		for header in headers
 	}
@@ -2076,12 +2081,12 @@ def vat_transfer_check(
 	the rows in the taxes of a Payment Entry only); without VAT transfer accounts the check fails with
 	vat_transfer_no_pairs, and for a case the rule refuses with vat_transfer_refused, since the workbench would book
 	no such payment, so the person is not sent back to it; among them a Payment Entry with deductions, which settles
-	more or less than it receives. A Payment Entry with the right rows dated on another day
-	fails with vat_transfer_date_differs, since the tax is due in the advance return period in which the payment is
-	received (section 13 (1) no. 1 (b) UStG), and without a bank date with vat_transfer_no_bank_date. One whose
-	counter lines of the rows stand on the bank account apart from its own line, booked without similar account heads
-	merged, fails with vat_transfer_unmerged: the bank reconciliation would count it as more than it moves and leave
-	it open for another bank transaction."""
+	more or less than it receives, and one of an invoice in another currency than the company. A Payment Entry with
+	the right rows dated on another day fails with vat_transfer_date_differs, since the tax is due in the advance
+	return period in which the payment is received (section 13 (1) no. 1 (b) UStG), and without a bank date with
+	vat_transfer_no_bank_date. One whose counter lines of the rows stand on the bank account apart from its own line,
+	booked without similar account heads merged, fails with vat_transfer_unmerged: the bank reconciliation would count
+	it as more than it moves and leave it open for another bank transaction."""
 	if not settings.cash_accounting or doctype not in (PAYMENT_ENTRY, JOURNAL_ENTRY):
 		return None
 	settled, unallocated, posting_date = _settled_sales_invoices(doctype, name)

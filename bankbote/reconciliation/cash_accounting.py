@@ -12,12 +12,13 @@ A part payment contains tax at the share rate / (100 + rate) of the amount paid 
 plus tax at that rate; the payment that settles the invoice transfers what is left of its tax, so the transfers of
 an invoice add up to its tax to the cent. Nothing here rounds: a part payment whose share is not a whole number of
 cents is refused until a rounding rule is settled, and so is everything the first version does not cover (an amount
-left with the customer, a payment that settles more than it receives through deductions, a tax row on an account of no pair, a credit note, a part payment of an invoice with several
-rates or with a part not taxed at its rate, an earlier payment without its transfer, an opening, rounded, written
-off or point-of-sale invoice, a settlement that is no Payment Entry, an earlier payment with deductions, rows that cannot be told to belong to the
-invoice, a transfer beyond the tax not yet transferred). An invoice with nothing to transfer is paid as without the
-switch; a company with the switch and without VAT transfer accounts gets every other payment to a sales invoice
-refused, never booked without its transfer.
+left with the customer, a payment that settles more than it receives through deductions, an invoice in another
+currency than the company, a tax row on an account of no pair, a credit note, a part payment of an invoice with
+several rates or with a part not taxed at its rate, an earlier payment without its transfer, an opening, rounded,
+written off or point-of-sale invoice, a settlement that is no Payment Entry, an earlier payment with deductions,
+rows that cannot be told to belong to the invoice, a transfer beyond the tax not yet transferred). An invoice with
+nothing to transfer is paid as without the switch; a company with the switch and without VAT transfer accounts gets
+every other payment to a sales invoice refused, never booked without its transfer.
 
 A row of a payment belongs to an invoice only when its description names the invoice as a word of its own, split at
 white space; it counts only when it names exactly one invoice, its payment is submitted and that payment settles the
@@ -68,6 +69,7 @@ EARLIER_SETTLEMENT = "vat_transfer_earlier_settlement"
 UNMERGED = "vat_transfer_unmerged"
 DEDUCTIONS = "vat_transfer_deductions"
 EARLIER_DEDUCTIONS = "vat_transfer_earlier_deductions"
+FOREIGN_CURRENCY = "vat_transfer_foreign_currency"
 
 # A voucher booked by hand for a case refused here fails the check vat_transfer of an assignment as well, so the
 # payment is reconciled in ERPNext's own tool.
@@ -133,6 +135,8 @@ TEMPLATES = {
 	EARLIER_DEDUCTIONS: "The earlier payment {voucher} of invoice {invoice} settled more of it than it received, "
 	"through an early payment discount or another deduction; how the tax of such a payment is transferred is not "
 	"settled. " + _MANUAL,
+	FOREIGN_CURRENCY: "Invoice {invoice} is in {currency}, not in {company_currency}, the currency of the company; "
+	"which exchange rate fixes the tax that becomes due with a payment of it is not settled. " + _MANUAL,
 }
 # The rows of a payment carry this description, translated and filled in by the module that posts them; the name of
 # the invoice stands as a word of its own, which is how a row is told to belong to it (named_invoices).
@@ -225,7 +229,8 @@ class VatTransferDetails:
 	"""What the transfer of the tax of one sales invoice depends on, in the company currency: its grand total, its
 	net total (base_net_total), the total of its taxes and its tax rows, the other vouchers that settle it, the rows
 	of payments that transfer its tax or name it, and what puts it out of the first version, among it the submitted
-	credit notes against it, also those that keep their own outstanding amount and so settle nothing of it."""
+	credit notes against it, also those that keep their own outstanding amount and so settle nothing of it, and
+	``currency``, the invoice's own, which is to be ``company_currency``."""
 
 	invoice: str
 	grand_total: Decimal
@@ -239,6 +244,8 @@ class VatTransferDetails:
 	write_off: Decimal = money.ZERO
 	rounding_adjustment: Decimal = money.ZERO
 	credit_notes: tuple[str, ...] = ()
+	currency: str = ""
+	company_currency: str = ""
 
 	def __post_init__(self):
 		for name in ("grand_total", "net_total", "total_taxes", "write_off", "rounding_adjustment"):
@@ -382,8 +389,16 @@ class _PairTax:
 
 def _check_invoice(details: VatTransferDetails, settings: Settings) -> dict[VatTransferPair, _PairTax]:
 	"""The tax of the invoice per pair, in the order of its rows, or the refusal of what the first version does not
-	transfer. Each line is taxed on a row at the rate of its pair or not at all."""
+	transfer. Each line is taxed on a row at the rate of its pair or not at all. An invoice in another currency than
+	the company is refused first, also on a party account in the company currency, which ERPNext allows with
+	allow_multi_currency_invoices_against_single_party_account and whose payment passes the currency checks of the
+	allocation: its amounts in the company currency stand at the exchange rate of the invoice, and which rate converts
+	a consideration in another currency for the tax due on its receipt (section 16 (6) UStG) is not settled."""
 	name = details.invoice
+	if details.currency != details.company_currency:
+		raise _refuse(
+			name, FOREIGN_CURRENCY, currency=details.currency, company_currency=details.company_currency
+		)
 	if details.opening:
 		raise _refuse(name, OPENING)
 	if details.rounding_adjustment != 0:
