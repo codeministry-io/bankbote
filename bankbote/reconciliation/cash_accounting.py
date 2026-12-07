@@ -12,9 +12,9 @@ A part payment contains tax at the share rate / (100 + rate) of the amount paid 
 plus tax at that rate; the payment that settles the invoice transfers what is left of its tax, so the transfers of
 an invoice add up to its tax to the cent. Nothing here rounds: a part payment whose share is not a whole number of
 cents is refused until a rounding rule is settled, and so is everything the first version does not cover (an amount
-left with the customer, a tax row on an account of no pair, a credit note, a part payment of an invoice with several
+left with the customer, a payment that settles more than it receives through deductions, a tax row on an account of no pair, a credit note, a part payment of an invoice with several
 rates or with a part not taxed at its rate, an earlier payment without its transfer, an opening, rounded, written
-off or point-of-sale invoice, a settlement that is no Payment Entry, rows that cannot be told to belong to the
+off or point-of-sale invoice, a settlement that is no Payment Entry, an earlier payment with deductions, rows that cannot be told to belong to the
 invoice, a transfer beyond the tax not yet transferred). An invoice with nothing to transfer is paid as without the
 switch; a company with the switch and without VAT transfer accounts gets every other payment to a sales invoice
 refused, never booked without its transfer.
@@ -66,6 +66,8 @@ WRITE_OFF = "vat_transfer_write_off"
 POS = "vat_transfer_pos"
 EARLIER_SETTLEMENT = "vat_transfer_earlier_settlement"
 UNMERGED = "vat_transfer_unmerged"
+DEDUCTIONS = "vat_transfer_deductions"
+EARLIER_DEDUCTIONS = "vat_transfer_earlier_deductions"
 
 # A voucher booked by hand for a case refused here fails the check vat_transfer of an assignment as well, so the
 # payment is reconciled in ERPNext's own tool.
@@ -126,6 +128,11 @@ TEMPLATES = {
 	"similar Account Heads off in the Accounts Settings these stay lines of their own, which the bank reconciliation "
 	"adds to the payment, so the payment would never be cleared. Tick Merge similar Account Heads in the Accounts "
 	"Settings.",
+	DEDUCTIONS: "This payment settles more of invoice {invoice} than it receives, through an early payment discount "
+	"or another deduction; how the tax of such a payment is transferred is not settled. " + _MANUAL,
+	EARLIER_DEDUCTIONS: "The earlier payment {voucher} of invoice {invoice} settled more of it than it received, "
+	"through an early payment discount or another deduction; how the tax of such a payment is transferred is not "
+	"settled. " + _MANUAL,
 }
 # The rows of a payment carry this description, translated and filled in by the module that posts them; the name of
 # the invoice stands as a word of its own, which is how a row is told to belong to it (named_invoices).
@@ -175,13 +182,15 @@ class TaxRow:
 @dataclass(frozen=True)
 class Settlement:
 	"""A Payment Ledger Entry of another voucher against the invoice: ``amount`` as the entry has it, negative where
-	it lowers the outstanding amount; ``docstatus`` that of the voucher."""
+	it lowers the outstanding amount; ``docstatus`` that of the voucher; ``deducted`` whether the voucher, a Payment
+	Entry, has a deduction with an amount, so that it settles more or less than it receives."""
 
 	voucher_type: str
 	voucher_no: str
 	amount: Decimal
 	docstatus: int
 	delinked: bool = False
+	deducted: bool = False
 
 	def __post_init__(self):
 		object.__setattr__(self, "amount", money.to_decimal(self.amount))
@@ -405,8 +414,10 @@ def _earlier_payments(details: VatTransferDetails) -> dict[str, Decimal]:
 	"""The amount each other voucher settles of the invoice, by voucher, after the rule of settlements: entries of
 	cancelled vouchers do not count, with or without the immutable ledger (ERPNext delinks the entry and writes its
 	reversal delinked, or keeps both, which cancel out); the others are added per voucher, and a voucher that comes
-	to nothing does not count. Only Payment Entries remain."""
+	to nothing does not count. Only Payment Entries without deductions remain: what such a payment settled is what it
+	received, the amount the share of its tax is checked against (see _deductions_refused)."""
 	totals: dict[tuple[str, str], Decimal] = {}
+	deducted: set[tuple[str, str]] = set()
 	for entry in details.settlements:
 		if entry.docstatus == CANCELLED:
 			continue
@@ -414,6 +425,8 @@ def _earlier_payments(details: VatTransferDetails) -> dict[str, Decimal]:
 			raise _refuse(details.invoice, UNRECONCILED, voucher=entry.voucher_no)
 		key = (entry.voucher_type, entry.voucher_no)
 		totals[key] = totals.get(key, money.ZERO) - entry.amount
+		if entry.deducted:
+			deducted.add(key)
 	payments = {}
 	for (voucher_type, voucher), amount in totals.items():
 		if amount == 0:
@@ -422,6 +435,8 @@ def _earlier_payments(details: VatTransferDetails) -> dict[str, Decimal]:
 			raise _refuse(details.invoice, CREDIT_NOTE, voucher=voucher)
 		if voucher_type != PAYMENT_ENTRY:
 			raise _refuse(details.invoice, EARLIER_SETTLEMENT, voucher=voucher)
+		if (voucher_type, voucher) in deducted:
+			raise _refuse(details.invoice, EARLIER_DEDUCTIONS, voucher=voucher)
 		payments[voucher] = amount
 	return payments
 
@@ -522,15 +537,32 @@ def _transfers(
 	return [VatTransfer(name, pair, amount)] if amount != 0 else []
 
 
+def _deductions_refused(relevant: Sequence[Share], deducted: bool) -> None:
+	"""Refuses a payment that settles more or less of its invoices than it receives: a Payment Entry with deductions
+	(``deducted``), or a share settled in part by an adjustment. The share of tax is taken from the amount received
+	(section 13 (1) no. 1 (b) UStG: the tax is due when the consideration is received), and whether a deduction lowers
+	the consideration, as an early payment discount does (section 17 (1) UStG), or is a cost of the company, such as
+	a fee a payment service keeps, decides the tax the payment contains and is not settled; the workbench refuses
+	the discount for a company taxed on payments received (discount.CASH_ACCOUNTING) and books no other deduction
+	on a sales invoice."""
+	adjusted = next((share for share in relevant if share.adjustments), None)
+	if relevant and (deducted or adjusted):
+		raise _refuse((adjusted or relevant[0]).invoice.name, DEDUCTIONS)
+
+
 def vat_transfers(
-	result: Allocation, details: Mapping[str, VatTransferDetails], settings: Settings
+	result: Allocation,
+	details: Mapping[str, VatTransferDetails],
+	settings: Settings,
+	deducted: bool = False,
 ) -> tuple[VatTransfer, ...] | Refusal:
 	"""What the payment transfers, per invoice in the order chosen and per pair in the order of the invoice's tax
 	rows, or why it is refused. Nothing for a company not taxed on payments received and for a payment to purchase
 	invoices, whose input tax follows its own rules; ``details`` are keyed by the name of each sales invoice of the
-	payment. A company taxed on payments received without VAT transfer accounts gets a payment refused as soon as
-	one of its invoices has tax to transfer, before any other refusal, since only the pairs tell what is to be
-	transferred: booked without its transfer, the payment would leave due tax on the account not yet due."""
+	payment, and ``deducted`` says that the payment, a Payment Entry booked beside the workbench, has deductions. A
+	company taxed on payments received without VAT transfer accounts gets a payment refused as soon as one of its
+	invoices has tax to transfer, before any other refusal, since only the pairs tell what is to be transferred:
+	booked without its transfer, the payment would leave due tax on the account not yet due."""
 	if not settings.cash_accounting or result.doctype != SALES_INVOICE:
 		return ()
 	names = [share.invoice.name for share in result.shares]
@@ -543,6 +575,7 @@ def vat_transfers(
 	if relevant and not settings.vat_transfer_pairs:
 		return Refusal("", NO_PAIRS, ())
 	try:
+		_deductions_refused(relevant, deducted)
 		if relevant and result.unallocated > 0:
 			raise _refuse("", UNALLOCATED)
 		found = []

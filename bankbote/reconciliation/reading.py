@@ -1041,14 +1041,15 @@ def _discount_matches(rows: Sequence[BankRow]) -> Callable[[OpenInvoice, Terms],
 
 
 def _settlements(company: str, names: Sequence[str]) -> dict[str, list[cash_accounting.Settlement]]:
-	"""The Payment Ledger Entries of other vouchers against the invoices, with the docstatus of their voucher. A
-	voucher of a type not joined here keeps none and counts as submitted, so it is refused, not passed over."""
+	"""The Payment Ledger Entries of other vouchers against the invoices, with the docstatus of their voucher and
+	whether a Payment Entry among them has deductions. A voucher of a type not joined here keeps none and counts as
+	submitted, so it is refused, not passed over."""
 	entry = frappe.qb.DocType("Payment Ledger Entry")
 	payment = frappe.qb.DocType(PAYMENT_ENTRY)
 	journal = frappe.qb.DocType(JOURNAL_ENTRY)
 	invoice = frappe.qb.DocType(SALES_INVOICE)
 	found: dict[str, list[cash_accounting.Settlement]] = {}
-	for row in (
+	rows = (
 		frappe.qb.from_(entry)
 		.left_join(payment)
 		.on((entry.voucher_type == PAYMENT_ENTRY) & (payment.name == entry.voucher_no))
@@ -1074,7 +1075,9 @@ def _settlements(company: str, names: Sequence[str]) -> dict[str, list[cash_acco
 		)
 		.orderby(entry.creation)
 		.orderby(entry.name)
-	).run(as_dict=True):
+	).run(as_dict=True)
+	deducted = _with_deductions(row.voucher_no for row in rows if row.voucher_type == PAYMENT_ENTRY)
+	for row in rows:
 		docstatus = next(
 			(
 				value
@@ -1090,9 +1093,30 @@ def _settlements(company: str, names: Sequence[str]) -> dict[str, list[cash_acco
 				amount=row.amount or 0,
 				docstatus=docstatus,
 				delinked=bool(row.delinked),
+				deducted=row.voucher_type == PAYMENT_ENTRY and row.voucher_no in deducted,
 			)
 		)
 	return found
+
+
+def _with_deductions(payment_entries: Iterable[str]) -> set[str]:
+	"""The Payment Entries among the names that have a deduction with an amount (Payment Entry Deduction), such as an
+	early payment discount or a fee kept back: they settle more or less than they receive. One query."""
+	names = list(dict.fromkeys(payment_entries))
+	if not names:
+		return set()
+	return set(
+		frappe.get_all(
+			"Payment Entry Deduction",
+			filters={
+				"parenttype": PAYMENT_ENTRY,
+				"parentfield": "deductions",
+				"parent": ["in", names],
+				"amount": ["!=", 0],
+			},
+			pluck="parent",
+		)
+	)
 
 
 def _vat_transfer_rows(
@@ -2051,7 +2075,8 @@ def vat_transfer_check(
 	bank transaction, on which the workbench books the transfer. A Journal Entry never carries it (the contract knows
 	the rows in the taxes of a Payment Entry only); without VAT transfer accounts the check fails with
 	vat_transfer_no_pairs, and for a case the rule refuses with vat_transfer_refused, since the workbench would book
-	no such payment, so the person is not sent back to it. A Payment Entry with the right rows dated on another day
+	no such payment, so the person is not sent back to it; among them a Payment Entry with deductions, which settles
+	more or less than it receives. A Payment Entry with the right rows dated on another day
 	fails with vat_transfer_date_differs, since the tax is due in the advance return period in which the payment is
 	received (section 13 (1) no. 1 (b) UStG), and without a bank date with vat_transfer_no_bank_date. One whose
 	counter lines of the rows stand on the bank account apart from its own line, booked without similar account heads
@@ -2119,7 +2144,8 @@ def vat_transfer_check(
 			for each, amount in settled.items()
 		),
 	)
-	found = cash_accounting.vat_transfers(paid, others, settings)
+	deducted = doctype == PAYMENT_ENTRY and name in _with_deductions([name])
+	found = cash_accounting.vat_transfers(paid, others, settings, deducted=deducted)
 	if isinstance(found, cash_accounting.Refusal):
 		return views.check(
 			views.VAT_TRANSFER_CHECK, views.VAT_TRANSFER_REFUSED, voucher=name, invoice=invoice
