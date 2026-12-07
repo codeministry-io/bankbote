@@ -488,19 +488,25 @@ class ConfirmWithCashAccountingTest(CashAccountingCase):
 		reconciled: bool = True,
 		amount: float = 595.0,
 		share: float | None = None,
+		deduction: float = 0.0,
 	) -> tuple[dict, str]:
 		"""Confirms a proposal whose voucher pays ``amount`` of the invoice, booked ``days_ago`` and, as interface 1
-		says confirm does, reconciled with the bank transaction of the proposal, a deposit five days ago; with
-		``reconciled`` False the provider leaves it unreconciled."""
+		says confirm does, reconciled with the bank transaction of the proposal, a deposit five days ago of what the
+		voucher receives, ``amount`` less a ``deduction``; with ``reconciled`` False the provider leaves it
+		unreconciled."""
 		from erpnext.accounts.doctype.bank_reconciliation_tool.bank_reconciliation_tool import (
 			reconcile_vouchers,
 		)
 
-		row = s.bank_row(self.site.giro, amount, iban=data.CUSTOMER_IBAN, days_ago=5)
+		row = s.bank_row(self.site.giro, round(amount - deduction, 2), iban=data.CUSTOMER_IBAN, days_ago=5)
 		booked = []
 
 		def books() -> dict:
-			booked.append(self.manual_payment(invoice, amount, description, share=share, days_ago=days_ago))
+			booked.append(
+				self.manual_payment(
+					invoice, amount, description, share=share, days_ago=days_ago, deduction=deduction
+				)
+			)
 			if reconciled:
 				reconcile_vouchers(
 					row, json.dumps([{"payment_doctype": "Payment Entry", "payment_name": booked[0]}])
@@ -560,6 +566,17 @@ class ConfirmWithCashAccountingTest(CashAccountingCase):
 		answer, voucher = self.confirm(invoice, f"VAT transfer {invoice} 19 %", amount=100.0, share=15.97)
 		self.assert_nothing_stands(answer, "vat_transfer_refused", voucher)
 		self.assertIn("Bank Reconciliation Tool", answer["message"])
+
+	def test_a_payment_with_a_deduction_is_rolled_back_and_says_so(self):
+		"""A voucher that settles the invoice in full with an early payment discount as its deduction receives less than
+		it settles; the workbench books no such payment for a company taxed on payments received."""
+		invoice = self.sale(1000.0)
+		answer, voucher = self.confirm(
+			invoice, f"VAT transfer {invoice} 19 %", amount=1190.0, share=190.0, deduction=23.8
+		)
+		self.assert_nothing_stands(answer, "vat_transfer_refused", voucher)
+		self.assertIn("Bank Reconciliation Tool", answer["message"])
+		self.assertEqual(frappe.db.get_value("Sales Invoice", invoice, "outstanding_amount"), 1190.0)
 
 	def test_without_cash_accounting_the_answer_is_passed_on_unchanged(self):
 		invoice = self.sale(1000.0)
@@ -628,6 +645,14 @@ class ConfirmWithoutPairsTest(ConfirmWithCashAccountingTest):
 		"""Without pairs the missing pairs are the reason, before the rule of the transfer."""
 		invoice = self.sale(1000.0)
 		answer, voucher = self.confirm(invoice, f"VAT transfer {invoice} 19 %", amount=100.0, share=15.97)
+		self.assert_nothing_stands(answer, "vat_transfer_no_pairs", voucher)
+
+	def test_a_payment_with_a_deduction_is_rolled_back_and_says_so(self):
+		"""Without pairs the missing pairs are the reason, before the deduction."""
+		invoice = self.sale(1000.0)
+		answer, voucher = self.confirm(
+			invoice, f"VAT transfer {invoice} 19 %", amount=1190.0, share=190.0, deduction=23.8
+		)
 		self.assert_nothing_stands(answer, "vat_transfer_no_pairs", voucher)
 
 

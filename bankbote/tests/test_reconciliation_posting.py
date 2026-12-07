@@ -1116,10 +1116,12 @@ class CashAccountingCase(PostingCase):
 		submit: bool = True,
 		share: float | None = None,
 		days_ago: int = 5,
+		deduction: float = 0.0,
 	) -> str:
 		"""A Payment Entry booked by hand, by default on the bank day of a row five days ago, that pays ``amount`` of
 		the invoice; with a description it carries the two rows of a transfer of ``share``, by default the share of
-		tax at 19 % the amount contains."""
+		tax at 19 % the amount contains. With a ``deduction``, such as an early payment discount, it settles
+		``amount`` of the invoice and receives that much less, the rest on the deduction account."""
 		entry = get_payment_entry(
 			"Sales Invoice", invoice, party_amount=amount, bank_account=self.site.giro_ledger
 		)
@@ -1130,6 +1132,13 @@ class CashAccountingCase(PostingCase):
 				"posting_date": s.day(days_ago),
 			}
 		)
+		if deduction:
+			entry.paid_amount = entry.received_amount = round(amount - deduction, 2)
+			entry.base_paid_amount = entry.base_received_amount = entry.paid_amount
+			entry.append(
+				"deductions",
+				{"account": self.site.fee, "cost_center": self.site.cost_center, "amount": deduction},
+			)
 		share = round(amount * 19 / 119, 2) if share is None else share
 		for account, add_deduct in ((self.accounts.not_due_19, "Deduct"), (self.accounts.due_19, "Add")):
 			if not description:
@@ -2180,6 +2189,18 @@ class CashAccountingFurtherRefusalTest(CashAccountingCase):
 		)
 		self.refused_everywhere("vat_transfer_write_off", 1180.0, written_off)
 
+	def test_an_earlier_payment_with_a_deduction(self):
+		"""An earlier Payment Entry booked by hand that settles part of the invoice with a deduction received less than
+		it settled; the share of tax it transferred cannot be told from what it settled, so the rest is not paid in
+		the workbench."""
+		for share in (95.0, 93.1):
+			with self.subTest(share=share):
+				invoice = self.sale(1000.0)
+				self.manual_payment(
+					invoice, 595.0, f"VAT transfer {invoice} 19 %", share=share, deduction=11.9
+				)
+				self.refused_everywhere("vat_transfer_earlier_deductions", 595.0, invoice)
+
 	def test_an_invoice_settled_by_a_journal_entry(self):
 		invoice = self.sale(1000.0)
 		entry = frappe.get_doc(
@@ -2349,6 +2370,29 @@ class CashAccountingAssignTest(CashAccountingAssignCase):
 				answer = self.assert_assigned(row, doctype, voucher, False)
 				self.assertEqual(answer["reason"], "vat_transfer_refused")
 				self.assertIn("Bank Reconciliation Tool", answer["message"])
+
+	def test_a_payment_entry_with_a_deduction_is_not_assigned_and_says_so(self):
+		"""A Payment Entry booked by hand that settles the invoice in full with an early payment discount as its
+		deduction receives less than it settles. The workbench books no such payment for a company taxed on payments
+		received (the discount is refused, the amount less it is a part payment), so the voucher is not assigned even
+		with the transfer of the whole tax, nor with the share of what it receives."""
+		for share in (190.0, 186.2):
+			with self.subTest(share=share):
+				invoice = self.sale(1000.0)
+				voucher = self.manual_payment(
+					invoice, 1190.0, f"VAT transfer {invoice} 19 %", share=share, deduction=23.8
+				)
+				self.assertEqual(frappe.db.get_value("Payment Entry", voucher, "paid_amount"), 1166.2)
+				self.assertEqual(frappe.db.get_value("Sales Invoice", invoice, "outstanding_amount"), 0.0)
+				row = self.deposit(1166.2)
+				check = self.vat_check(row, "Payment Entry", voucher)
+				self.assertEqual(
+					(check["passed"], check["sentence"]["code"]), (False, "vat_transfer_refused")
+				)
+				self.assertEqual(check["sentence"]["params"], {"voucher": voucher, "invoice": invoice})
+				answer = self.assert_assigned(row, "Payment Entry", voucher, False)
+				self.assertEqual(answer["reason"], "vat_transfer_refused")
+				self.assertEqual(self.unallocated(row), 1166.2)
 
 	def manual_journal_entry(self, invoice: str, amount: float) -> str:
 		"""A Journal Entry booked by hand on the bank day of a row five days ago that pays ``amount`` of the

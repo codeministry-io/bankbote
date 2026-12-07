@@ -468,6 +468,8 @@ class RefusalTest(Case):
 			cash_accounting.WRITE_OFF,
 			cash_accounting.POS,
 			cash_accounting.EARLIER_SETTLEMENT,
+			cash_accounting.DEDUCTIONS,
+			cash_accounting.EARLIER_DEDUCTIONS,
 		}
 		for code, template in cash_accounting.TEMPLATES.items():
 			with self.subTest(code=code):
@@ -580,6 +582,77 @@ class OutOfScopeTest(Case):
 			**{"RE-1": details(settlements=(paid("ACC-JV-1", voucher_type="Journal Entry"),))},
 		)
 		self.assert_refused(outcome, cash_accounting.EARLIER_SETTLEMENT, invoice="RE-1", voucher="ACC-JV-1")
+
+
+class DeductionsTest(Case):
+	"""A payment that settles more of an invoice than it receives, through an early payment discount or another
+	deduction, is refused: the rule takes the share of tax from what is received, and how the tax of such a payment
+	is transferred is not settled (the workbench refuses the discount for a company taxed on payments received)."""
+
+	def test_a_payment_with_deductions_is_refused_also_when_it_settles_the_invoice(self):
+		for amount, item in ((1190.0, invoice()), (595.0, invoice(outstanding=1190.0))):
+			with self.subTest(amount=amount):
+				result = allocation.allocate(data.row(deposit=amount, unallocated=amount), (item,))
+				outcome = cash_accounting.vat_transfers(result, {"RE-1": details()}, SETTINGS, deducted=True)
+				self.assert_refused(outcome, cash_accounting.DEDUCTIONS, invoice="RE-1")
+
+	def test_a_share_settled_in_part_by_an_adjustment_is_refused(self):
+		share = allocation.Share(
+			invoice=invoice(),
+			allocated=Decimal("1166.20"),
+			adjustments=(allocation.Adjustment("discount", Decimal("23.80"), "Skonto - BBN"),),
+		)
+		result = allocation.Allocation(amount=Decimal("1166.20"), shares=(share,))
+		self.assert_refused(
+			cash_accounting.vat_transfers(result, {"RE-1": details()}, SETTINGS),
+			cash_accounting.DEDUCTIONS,
+			invoice="RE-1",
+		)
+
+	def test_deductions_name_the_first_invoice_with_tax_to_transfer(self):
+		export, taxed = invoice("RE-1", 500.0), invoice("RE-2")
+		result = allocation.allocate(data.row(deposit=1690.0, unallocated=1690.0), (export, taxed))
+		found = {"RE-1": details("RE-1", 500.0, taxes=()), "RE-2": details("RE-2")}
+		self.assert_refused(
+			cash_accounting.vat_transfers(result, found, SETTINGS, deducted=True),
+			cash_accounting.DEDUCTIONS,
+			invoice="RE-2",
+		)
+
+	def test_a_payment_with_deductions_of_an_invoice_with_nothing_to_transfer_is_as_without_the_switch(self):
+		result = allocation.allocate(
+			data.row(deposit=500.0, unallocated=500.0), (invoice(outstanding=500.0),)
+		)
+		found = {"RE-1": details(gross=500.0, taxes=())}
+		self.assertEqual(cash_accounting.vat_transfers(result, found, SETTINGS, deducted=True), ())
+
+	def test_an_earlier_payment_with_deductions_is_refused_whatever_it_transferred(self):
+		for transferred in (95.0, 93.1):
+			with self.subTest(transferred=transferred):
+				outcome = pay(
+					595.0,
+					invoice(outstanding=595.0),
+					**{
+						"RE-1": details(
+							settlements=(paid("PE-1", deducted=True),),
+							transfer_rows=rows("PE-1", transferred),
+						)
+					},
+				)
+				self.assert_refused(
+					outcome, cash_accounting.EARLIER_DEDUCTIONS, invoice="RE-1", voucher="PE-1"
+				)
+
+	def test_deductions_of_a_cancelled_or_reversed_payment_do_not_count(self):
+		for settlements, transfer_rows in (
+			((paid("PE-1", docstatus=2, deducted=True),), rows("PE-1", docstatus=2)),
+			((paid("PE-1", deducted=True), paid("PE-1", -595.0, deducted=True)), ()),
+		):
+			with self.subTest(settlements=settlements):
+				outcome = pay(
+					1190.0, **{"RE-1": details(settlements=settlements, transfer_rows=transfer_rows)}
+				)
+				self.assertEqual(outcome, (VatTransfer("RE-1", PAIR_19, Decimal("190.00")),))
 
 
 class SettlementRuleTest(Case):
