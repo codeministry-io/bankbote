@@ -25,6 +25,8 @@
   <a href="docs/bilder/abgleich-ein-kandidat.png"><img src="docs/bilder/abgleich-ein-kandidat.png" width="820" alt="Reconciliation Workbench with the list of bank transactions grouped by what was found, an incoming payment of 1,190.00 EUR with the invoice number marked in its text and its IBAN marked, one candidate, sales invoice RE-2027-0003, with number, amount, IBAN, due date and name confirmed, and the print of that invoice beside it"></a>
 </p>
 
+<div align="center">
+
 <table width="820">
   <tr>
     <td align="center" valign="top" width="33%">
@@ -41,6 +43,8 @@
     </td>
   </tr>
 </table>
+
+</div>
 
 <p align="center"><sub>All data shown is invented example data.</sub></p>
 

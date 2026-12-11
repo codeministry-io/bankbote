@@ -25,6 +25,8 @@
   <a href="docs/bilder/abgleich-ein-kandidat.png"><img src="docs/bilder/abgleich-ein-kandidat.png" width="820" alt="Der Bankabgleich mit der Liste der Banktransaktionen nach Fundlage gruppiert, ein Zahlungseingang über 1.190,00 € mit markierter Rechnungsnummer im Text und markierter IBAN, ein Kandidat, die Ausgangsrechnung RE-2027-0003 mit bestätigter Nummer, Betrag, IBAN, Frist und Name, daneben der Druck dieser Rechnung"></a>
 </p>
 
+<div align="center">
+
 <table width="820">
   <tr>
     <td align="center" valign="top" width="33%">
@@ -41,6 +43,8 @@
     </td>
   </tr>
 </table>
+
+</div>
 
 <p align="center"><sub>Alle gezeigten Daten sind erfundene Beispielwerte.</sub></p>
 
