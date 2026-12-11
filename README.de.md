@@ -4,7 +4,7 @@
 
 # Bankbote
 
-**Kontoumsätze von einem Hibiscus Server in ERPNext 16 und ein Bankabgleich, auf dem eine Person sie abgleicht.**
+**Kontoumsätze von einem Hibiscus Server in ERPNext 16 und ein Bankabgleich dazu: von Hand oder mit den Regelvorschlägen und automatischen Buchungen von Automatisierungsbote.**
 
 Bestandteil von [ERP-Germany](https://github.com/encircle360-oss/erp-germany), dem freien ERP für deutsche Unternehmen auf Basis von ERPNext.
 
@@ -53,6 +53,8 @@ Bestandteil von [ERP-Germany](https://github.com/encircle360-oss/erp-germany), d
 > **Status: vor 1.0, der erste produktive Einsatz steht noch bevor.** Konfigurationsschlüssel, die Dokumente der App und ihre Schnittstellen können sich vor 1.0 noch ändern. Siehe [Stand](#stand).
 
 Bankbote liefert Kontoumsätze von einem [Hibiscus Server](https://github.com/willuhn/hibiscus.server) an ERPNext 16: Jeder gebuchte Umsatz eines Kontos wird ein eingereichter Bankumsatz (`Bank Transaction`) in der ERPNext-Installation des Unternehmens, dem das Konto gehört. Als zweite Quelle liest Bankbote auf Wunsch PayPal-Geschäftskonten.
+
+**Zusammen mit Automatisierungsbote.** Bankbote allein gleicht nichts von selbst ab; auf seinem Bankabgleich tut das eine Person. Mit [Automatisierungsbote](https://github.com/encircle360-oss/automatisierungsbote) auf derselben Site entscheiden dessen Regeln die eingereichten Banktransaktionen, der Bankabgleich zeigt ihre Vorschläge, die eine Person bestätigt oder ablehnt, und Automatisierungsbote hält fest, was eine Person von Hand bucht ([Rule proposals](docs/reconciliation.md#rule-proposals)). Eine Regel beginnt im Modus Schatten und lässt sich erst nach erreichter Trefferquoten-Schwelle auf Automatisch setzen; dann, und nur wenn das Unternehmen Automatische Ausführung erlauben eingeschaltet hat, bucht Automatisierungsbote einen sicheren Fall, der seine Prüfungen besteht, ohne eine Person und gleicht ihn ab, alles andere bleibt ein Vorschlag für eine Person.
 
 Bankbote ist für Unternehmen und Unternehmensgruppen, die ihre Konten mit Hibiscus Server über FinTS/HBCI abrufen und mit ERPNext buchen, eine ERPNext-Installation je Unternehmen.
 
