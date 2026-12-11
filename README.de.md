@@ -1,12 +1,58 @@
+<div align="center">
+
+<img src="bankbote/public/images/bankbote-logo.svg" alt="" width="88" height="88">
+
 # Bankbote
 
-[English](README.md)
+**Kontoumsätze von einem Hibiscus Server in ERPNext 16 und ein Bankabgleich, auf dem eine Person sie abgleicht.**
+
+[![Tests](https://github.com/encircle360-oss/bankbote/actions/workflows/tests.yml/badge.svg)](https://github.com/encircle360-oss/bankbote/actions/workflows/tests.yml)
+[![App](https://github.com/encircle360-oss/bankbote/actions/workflows/app.yml/badge.svg)](https://github.com/encircle360-oss/bankbote/actions/workflows/app.yml)
+[![Integration](https://github.com/encircle360-oss/bankbote/actions/workflows/integration.yml/badge.svg)](https://github.com/encircle360-oss/bankbote/actions/workflows/integration.yml)
+[![Sicherheit](https://github.com/encircle360-oss/bankbote/actions/workflows/security.yml/badge.svg)](https://github.com/encircle360-oss/bankbote/actions/workflows/security.yml)
+[![Release](https://img.shields.io/github/v/release/encircle360-oss/bankbote?label=Release&color=blue)](https://github.com/encircle360-oss/bankbote/releases/latest)
+[![Letzter Commit](https://img.shields.io/github/last-commit/encircle360-oss/bankbote?label=Letzter%20Commit)](https://github.com/encircle360-oss/bankbote/commits/main)
+[![Lizenz](https://img.shields.io/github/license/encircle360-oss/bankbote?label=Lizenz)](LICENSE)
+[![Image](https://img.shields.io/badge/ghcr.io-bankbote--connector-blue?logo=docker&logoColor=white)](https://github.com/encircle360-oss/bankbote/pkgs/container/bankbote-connector)
+[![ERPNext 16](https://img.shields.io/badge/ERPNext-16-0089FF)](https://github.com/frappe/erpnext)
+[![Matrix](https://img.shields.io/badge/Matrix-Chat%20beitreten-0dbd8b?logo=matrix&logoColor=white)](https://matrix.to/#/#oss:encircle360.com)
+
+[Einblick](#einblick) · [Stand](#stand) · [Dokumentation](#dokumentation) · [English](README.md)
+
+</div>
+
+<p align="center">
+  <a href="docs/bilder/abgleich-ein-kandidat.png"><img src="docs/bilder/abgleich-ein-kandidat.png" width="820" alt="Der Bankabgleich mit der Liste der Banktransaktionen nach Fundlage gruppiert, ein Zahlungseingang über 1.190,00 € mit markierter Rechnungsnummer im Text und markierter IBAN, ein Kandidat, die Ausgangsrechnung RE-2027-0003 mit bestätigter Nummer, Betrag, IBAN, Frist und Name, daneben der Druck dieser Rechnung"></a>
+</p>
+
+<div align="center">
+
+<table width="820">
+  <tr>
+    <td align="center" valign="top" width="33%">
+      <a href="docs/bilder/abgleich-zwei-rechnungen.png"><img src="docs/bilder/abgleich-zwei-rechnungen.png" width="260" alt="Eine Zahlung über 952,00 € an einen Bürobedarfshändler mit zwei Kandidaten, Eingangsrechnungen über 595,00 € und 357,00 €, beide gewählt mit ihren Gründen; die gewählten Rechnungen ergeben den Betrag mit Unterschied 0; daneben die Daten der E-Rechnung der ersten Rechnung"></a>
+      <br><sub>Eine Zahlung, zwei Rechnungen</sub>
+    </td>
+    <td align="center" valign="top" width="33%">
+      <a href="docs/bilder/abgleich-beleg-erfassen.png"><img src="docs/bilder/abgleich-beleg-erfassen.png" width="260" alt="Eingangsrechnung aus einem wartenden Beleg erfassen: der Lieferant über die hinterlegte IBAN, mit seinem Namen unter dem Feld, mit dem Hinweis, dass ERPNext einen anderen Lieferanten vorgeschlagen hatte und der stärkere Nachweis vorausgefüllt ist; Rechnungsnummer, Rechnungs- und Buchungsdatum, drei Zeilen mit Beschreibung, Bruttobetrag, Aufwandskonto und Steuersatz 7 % oder 19 %; daneben das PDF des Belegs"></a>
+      <br><sub>Eingangsrechnung erfassen</sub>
+    </td>
+    <td align="center" valign="top" width="33%">
+      <a href="docs/bilder/abgleich-e-rechnung.png"><img src="docs/bilder/abgleich-e-rechnung.png" width="260" alt="Die Daten einer E-Rechnung in der großen Ansicht: Verkäufer und Käufer mit USt-IdNr., drei Positionen mit Menge, Einzelpreis, Steuersatz und Nettobetrag, die Aufschlüsselung der Umsatzsteuer zu 19 % und 7 %, die Summen, Zahlungsbedingungen und das Konto für die Zahlung; links die Banktransaktion und der Kandidat im Blick"></a>
+      <br><sub>Daten der E-Rechnung</sub>
+    </td>
+  </tr>
+</table>
+
+</div>
+
+<p align="center"><sub>Alle gezeigten Daten sind erfundene Beispielwerte.</sub></p>
+
+> **Status: vor 1.0, der erste produktive Einsatz steht noch bevor.** Konfigurationsschlüssel, die Dokumente der App und ihre Schnittstellen können sich vor 1.0 noch ändern. Siehe [Stand](#stand).
 
 Bankbote liefert Kontoumsätze von einem [Hibiscus Server](https://github.com/willuhn/hibiscus.server) an ERPNext 16: Jeder gebuchte Umsatz eines Kontos wird ein eingereichter Bankumsatz (`Bank Transaction`) in der ERPNext-Installation des Unternehmens, dem das Konto gehört. Als zweite Quelle liest Bankbote auf Wunsch PayPal-Geschäftskonten.
 
 Bankbote ist für Unternehmen und Unternehmensgruppen, die ihre Konten mit Hibiscus Server über FinTS/HBCI abrufen und mit ERPNext buchen, eine ERPNext-Installation je Unternehmen.
-
-> **Status: vor 1.0, der erste produktive Einsatz steht noch bevor.** Connector und die Module der App ohne Frappe sind durch Unit-Tests mit 100 % Zeilen- und Zweigabdeckung abgedeckt, der Connector auch als ganzer Dienst gegen nachgebildete Server. In der CI laufen außerdem die Tests der App in einer Frappe-Site mit ERPNext 16, und der Connector läuft gegen einen laufenden Hibiscus Server aus dem Image von [hibiscus-server-image](https://github.com/encircle360-oss/hibiscus-server-image) mit Konten und Umsätzen, die der Test selbst in seine Datenbank schreibt, gegen ein laufendes ERPNext 16 mit erfundenen Unternehmen und durch die ganze Kette vom Hibiscus Server über Bankbote bis in ERPNext. Die PayPal-Quelle hat bisher ein echtes PayPal-Geschäftskonto gelesen. Was nur eine echte Bank und eine echte ERPNext-Installation zeigen können, steht unter [What is tested and what is not](README.md#what-is-tested-and-what-is-not). Konfigurationsschlüssel, die Dokumente der App und ihre Schnittstellen können sich vor 1.0 noch ändern. Bevor Sie sich auf Bankbote verlassen, probieren Sie es mit einer Kopie Ihrer ERPNext-Site aus und gleichen Sie die gelieferten Umsätze weiter mit den Kontoauszügen Ihrer Bank ab.
 
 Das Wichtigste:
 
@@ -51,6 +97,10 @@ Die Bilder stammen aus dem [Schaukasten des Bankabgleichs](bankbote/tests/workbe
     </td>
   </tr>
 </table>
+
+## Stand
+
+**Status: vor 1.0, der erste produktive Einsatz steht noch bevor.** Connector und die Module der App ohne Frappe sind durch Unit-Tests mit 100 % Zeilen- und Zweigabdeckung abgedeckt, der Connector auch als ganzer Dienst gegen nachgebildete Server. In der CI laufen außerdem die Tests der App in einer Frappe-Site mit ERPNext 16, und der Connector läuft gegen einen laufenden Hibiscus Server aus dem Image von [hibiscus-server-image](https://github.com/encircle360-oss/hibiscus-server-image) mit Konten und Umsätzen, die der Test selbst in seine Datenbank schreibt, gegen ein laufendes ERPNext 16 mit erfundenen Unternehmen und durch die ganze Kette vom Hibiscus Server über Bankbote bis in ERPNext. Die PayPal-Quelle hat bisher ein echtes PayPal-Geschäftskonto gelesen. Was nur eine echte Bank und eine echte ERPNext-Installation zeigen können, steht unter [What is tested and what is not](README.md#what-is-tested-and-what-is-not). Konfigurationsschlüssel, die Dokumente der App und ihre Schnittstellen können sich vor 1.0 noch ändern. Bevor Sie sich auf Bankbote verlassen, probieren Sie es mit einer Kopie Ihrer ERPNext-Site aus und gleichen Sie die gelieferten Umsätze weiter mit den Kontoauszügen Ihrer Bank ab.
 
 ## Dokumentation
 
