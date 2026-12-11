@@ -1,0 +1,52 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 520" width="480" height="520" role="img" aria-label="Bankbote">
+  <defs>
+    <linearGradient id="suit-bankbote" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#3A74C4"/>
+      <stop offset="1" stop-color="#1D4F91"/>
+    </linearGradient>
+    <linearGradient id="cape-bankbote" x1="1" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#173F76"/>
+      <stop offset="1" stop-color="#0D2648"/>
+    </linearGradient>
+  </defs>
+  <ellipse cx="244" cy="490" rx="120" ry="13" fill="#000000" fill-opacity="0.12"/>
+  <path d="M200 198 C150 214 84 250 30 344 C62 336 86 348 96 378 C122 356 152 362 168 392 C192 372 220 378 236 404 L296 300 L296 198 Z" fill="url(#cape-bankbote)"/>
+  <path d="M200 198 C168 232 150 300 168 392 C192 372 220 378 236 404 L296 300 L296 198 Z" fill="#000000" fill-opacity="0.14"/>
+  <path d="M204 344 h34 l-18 100 h-34 Z" fill="#14213A"/>
+  <path d="M250 344 h34 l18 100 h-34 Z" fill="#14213A"/>
+  <path d="M176 440 h46 v30 a6 6 0 0 1 -6 6 h-50 a6 6 0 0 1 -6 -6 a24 24 0 0 1 16 -30 Z" fill="url(#suit-bankbote)"/>
+  <path d="M312 440 h-46 v30 a6 6 0 0 0 6 6 h50 a6 6 0 0 0 6 -6 a24 24 0 0 0 -16 -30 Z" fill="url(#suit-bankbote)"/>
+  <path d="M182 222 L140 276 L190 318" fill="none" stroke="url(#suit-bankbote)" stroke-width="30" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M306 222 L334 286 L378 272" fill="none" stroke="url(#suit-bankbote)" stroke-width="30" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M170 214 Q244 186 318 214 L296 332 Q244 350 192 332 Z" fill="url(#suit-bankbote)"/>
+  <path d="M192 332 Q244 350 296 332 L288 360 Q244 372 200 360 Z" fill="#17407A"/>
+  <path d="M189 314 Q244 332 299 314 L296 334 Q244 352 192 334 Z" fill="#14213A"/>
+  <rect x="226" y="322" width="36" height="24" rx="7" fill="#FFCC00"/>
+  <rect x="236" y="329" width="16" height="10" rx="3" fill="#14213A" fill-opacity="0.35"/>
+  <g transform="translate(374.0 187.0) scale(1.0) rotate(-10 38.0 49.0)">
+    <rect x="0" y="0" width="76" height="98" rx="7" fill="#FFFFFF" stroke="#9CC3EF" stroke-width="3"/>
+    <rect x="0" y="0" width="76" height="20" rx="7" fill="#1D4F91"/>
+    <rect x="0" y="12" width="76" height="8" fill="#1D4F91"/>
+    <path d="M10 34h30M10 48h24M10 62h32" fill="none" stroke="#9CC3EF" stroke-width="4" stroke-linecap="round"/>
+    <path d="M54 34h12M50 48h16M56 62h10" fill="none" stroke="#1D4F91" stroke-width="4" stroke-linecap="round"/>
+    <path d="M10 76h56" fill="none" stroke="#9CC3EF" stroke-width="2"/>
+    <path d="M44 86h22" fill="none" stroke="#1D4F91" stroke-width="5" stroke-linecap="round"/>
+  </g>
+  <circle cx="190" cy="318" r="18" fill="#FFFFFF"/>
+  <circle cx="378" cy="272" r="18" fill="#FFFFFF"/>
+  <circle cx="244" cy="258" r="32" fill="#FFFFFF"/>
+  <g transform="translate(215 229) scale(1.45)" fill="none" stroke="#1D4F91" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M20 8 8 15.5h24Z" fill="#9CC3EF"/>
+    <path d="M9.5 31.5h21M12.5 18.5v10M17.5 18.5v10M22.5 18.5v10M27.5 18.5v10M10.5 28.5h19"/>
+  </g>
+  <path d="M196 204 Q244 232 292 204 L288 194 H200 Z" fill="#0D2648"/>
+  <g transform="rotate(0 244 200)">
+    <rect x="176" y="70" width="136" height="130" rx="60" fill="#F1F6FC"/>
+    <path d="M176 142 v-12 a68 62 0 0 1 136 0 v12 q-10 -10 -24 -10 h-88 q-14 0 -24 10 Z" fill="url(#suit-bankbote)"/>
+    <path d="M236 70 h16 v62 h-16 Z" fill="#FFFFFF" fill-opacity="0.85"/>
+    <rect x="190" y="132" width="108" height="40" rx="20" fill="#14213A"/>
+    <rect x="207" y="146" width="24" height="13" rx="6.5" fill="#FFFFFF" transform="rotate(12 219 152)"/>
+    <rect x="257" y="146" width="24" height="13" rx="6.5" fill="#FFFFFF" transform="rotate(-12 269 152)"/>
+    <path d="M232.0 182 q12 7 24 -2" fill="none" stroke="#14213A" stroke-width="4" stroke-linecap="round"/>
+  </g>
+</svg>

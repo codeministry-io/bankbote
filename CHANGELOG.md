@@ -2,6 +2,17 @@
 
 All notable changes to Bankbote are documented in this file. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/). Each release gets a section `## [X.Y.Z] - YYYY-MM-DD`; the Release workflow copies it into the release notes.
 
+## [0.14.1] - 2026-12-11
+
+### Added
+
+- **The "About Bankbote" block links the community chat.** Its row of links now reads "Source Code", "Documentation", "Report a Problem", "Community (Matrix)" and "Disclaimer"; the new link opens the room on Matrix in a new tab like the others.
+
+### Changed
+
+- **The README, in English and German, opens with the figure of the Bankbote, the badges and the pictures of the Reconciliation Workbench.** The figure takes the place of the logo tile at the top; the logo tile stays the icon of the app in the desk. A line under the tagline says that Bankbote is part of [ERP-Germany](https://github.com/encircle360-oss/erp-germany), the distribution that bundles it with its sister apps, and the section on community points to the list of those who use the projects.
+- **The README says what the Reconciliation Workbench does together with Automatisierungsbote.** Bankbote alone reconciles nothing by itself; with Automatisierungsbote on the same site, the workbench shows the proposals of its rules for a person to confirm or reject, and a rule in the mode Automatic posts a certain case without a person only after its hit-rate gate has passed and when the company has switched on Allow Automatic Execution.
+
 ## [0.14.0] - 2026-12-03
 
 ### Added

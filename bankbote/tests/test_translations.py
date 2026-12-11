@@ -165,9 +165,11 @@ class TranslationsTest(TestCase):
 				self.assertEqual(placeholders(english), placeholders(german))
 
 	def test_a_german_row_says_it_in_german(self):
-		"""A label left in English reads as untranslated; only words German uses as they are stay."""
+		"""A label left in English reads as untranslated; only words German uses as they are and names stay."""
 		same = {english for english, german in self.german.items() if english == german}
-		self.assertLessEqual(same, {"IBAN", "BIC", "Name", "Original", "{0} KB", "{0} MB"})
+		self.assertLessEqual(
+			same, {"IBAN", "BIC", "Name", "Original", "{0} KB", "{0} MB", "Community (Matrix)"}
+		)
 
 
 class WordsOfBookkeepingTest(TestCase):
