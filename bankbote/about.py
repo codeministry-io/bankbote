@@ -1,6 +1,7 @@
-"""Über Bankbote: who makes Bankbote and where its source, documentation, issues and disclaimer are, the block at
-the bottom of the workspace Bankbote (about_block.py serves it to the desk). The block loads nothing from another
-site; its links open in a new tab and tell their target nothing of the site."""
+"""Über Bankbote: who makes Bankbote and where its source, documentation, issues, community chat and
+disclaimer are, the block at the bottom of the workspace Bankbote (about_block.py serves it to the desk). The
+block loads nothing from another site; its links open in a new tab and tell their target nothing of the
+site."""
 
 from collections.abc import Callable
 from html import escape
@@ -13,10 +14,12 @@ BLOCK = "Über Bankbote"
 REPOSITORY = "https://github.com/encircle360-oss/bankbote"
 LOGO = "/assets/bankbote/images/bankbote-logo.svg"
 SERVICES = "https://encircle360.com/?ref=bankbote"
+COMMUNITY = "https://matrix.to/#/#oss:encircle360.com"
 LINKS = (
 	("Source Code", REPOSITORY),
 	("Documentation", f"{REPOSITORY}/blob/main/docs/app.md"),
 	("Report a Problem", f"{REPOSITORY}/issues"),
+	("Community (Matrix)", COMMUNITY),
 	("Disclaimer", f"{REPOSITORY}#disclaimer"),
 )
 TITLE = "About Bankbote"

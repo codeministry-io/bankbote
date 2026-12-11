@@ -1,5 +1,5 @@
 """Über Bankbote, read from the files without a bench: the block at the bottom of the workspace Bankbote that says
-who makes Bankbote, which version is installed and where its source, documentation and issues are."""
+who makes Bankbote, which version is installed and where its source, documentation, issues and community chat are."""
 
 import csv
 import json
@@ -30,6 +30,7 @@ GERMAN_LINKS = [
 	("Quelltext", REPOSITORY),
 	("Dokumentation", f"{REPOSITORY}/blob/main/docs/app.md"),
 	("Fehler melden", f"{REPOSITORY}/issues"),
+	("Community (Matrix)", "https://matrix.to/#/#oss:encircle360.com"),
 	("Haftungsausschluss", f"{REPOSITORY}#disclaimer"),
 	("encircle360.com", "https://encircle360.com/?ref=bankbote"),
 ]

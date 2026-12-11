@@ -2,6 +2,12 @@
 
 All notable changes to Bankbote are documented in this file. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/). Each release gets a section `## [X.Y.Z] - YYYY-MM-DD`; the Release workflow copies it into the release notes.
 
+## [Unreleased]
+
+### Added
+
+- **The "About Bankbote" block links the community chat.** Its row of links now reads "Source Code", "Documentation", "Report a Problem", "Community (Matrix)" and "Disclaimer"; the new link opens the room on Matrix in a new tab like the others.
+
 ## [0.14.0] - 2026-12-03
 
 ### Added
