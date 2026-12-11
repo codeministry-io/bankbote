@@ -19,12 +19,12 @@ import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.containers.Network;
 
 /**
- * A real ERPNext 16 from the image of encircle360-oss/erpnext_germanized, with MariaDB 11.8 and
- * Redis, set up as the site test of that repository does it, with ERPNext as the only app on a new
- * site. The site is named {@code localhost}, the host its clients reach it by, because Frappe picks
- * the site by the host of a request. The password of the Administrator and the root password of the
- * database are generated for each start. {@link #startWithApp} installs the Bankbote app of this
- * checkout on the site as well.
+ * A real ERPNext 16 from the image of ERP-Germany, with MariaDB 11.8 and Redis, set up as the site
+ * test of that repository does it, with ERPNext as the only app on a new site. The site is named
+ * {@code localhost}, the host its clients reach it by, because Frappe picks the site by the host of
+ * a request. The password of the Administrator and the root password of the database are generated
+ * for each start. {@link #startWithApp} installs the Bankbote app of this checkout on the site as
+ * well.
  */
 public final class ErpNextServer implements AutoCloseable, LogSource {
 
