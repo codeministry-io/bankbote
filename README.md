@@ -1,14 +1,56 @@
+<div align="center">
+
+<img src="bankbote/public/images/bankbote-logo.svg" alt="" width="88" height="88">
+
 # Bankbote
 
-[Deutsch](README.de.md)
+**Bank transactions from a Hibiscus Server into ERPNext 16, and a workbench on which a person reconciles them.**
+
+[![Tests](https://github.com/encircle360-oss/bankbote/actions/workflows/tests.yml/badge.svg)](https://github.com/encircle360-oss/bankbote/actions/workflows/tests.yml)
+[![App](https://github.com/encircle360-oss/bankbote/actions/workflows/app.yml/badge.svg)](https://github.com/encircle360-oss/bankbote/actions/workflows/app.yml)
+[![Integration](https://github.com/encircle360-oss/bankbote/actions/workflows/integration.yml/badge.svg)](https://github.com/encircle360-oss/bankbote/actions/workflows/integration.yml)
+[![Security](https://github.com/encircle360-oss/bankbote/actions/workflows/security.yml/badge.svg)](https://github.com/encircle360-oss/bankbote/actions/workflows/security.yml)
+[![Release](https://img.shields.io/github/v/release/encircle360-oss/bankbote?label=Release&color=blue)](https://github.com/encircle360-oss/bankbote/releases/latest)
+[![Last commit](https://img.shields.io/github/last-commit/encircle360-oss/bankbote?label=Last%20commit)](https://github.com/encircle360-oss/bankbote/commits/main)
+[![License](https://img.shields.io/github/license/encircle360-oss/bankbote?label=License)](LICENSE)
+[![Image](https://img.shields.io/badge/ghcr.io-bankbote--connector-blue?logo=docker&logoColor=white)](https://github.com/encircle360-oss/bankbote/pkgs/container/bankbote-connector)
+[![ERPNext 16](https://img.shields.io/badge/ERPNext-16-0089FF)](https://github.com/frappe/erpnext)
+[![Matrix](https://img.shields.io/badge/Matrix-Join%20Chat-0dbd8b?logo=matrix&logoColor=white)](https://matrix.to/#/#oss:encircle360.com)
+
+[Pictures](#the-reconciliation-workbench-in-pictures) · [Quick start](#quick-start) · [Documentation](#documentation) · [Community](#contributing-and-community) · [Deutsch](README.de.md)
+
+</div>
+
+<p align="center">
+  <a href="docs/bilder/abgleich-ein-kandidat.png"><img src="docs/bilder/abgleich-ein-kandidat.png" width="820" alt="Reconciliation Workbench with the list of bank transactions grouped by what was found, an incoming payment of 1,190.00 EUR with the invoice number marked in its text and its IBAN marked, one candidate, sales invoice RE-2027-0003, with number, amount, IBAN, due date and name confirmed, and the print of that invoice beside it"></a>
+</p>
+
+<table width="820">
+  <tr>
+    <td align="center" valign="top" width="33%">
+      <a href="docs/bilder/abgleich-zwei-rechnungen.png"><img src="docs/bilder/abgleich-zwei-rechnungen.png" width="260" alt="A payment of 952.00 EUR to a stationer with two candidates, purchase invoices of 595.00 and 357.00 EUR, both chosen with their reasons; the chosen invoices meet the bank amount with a difference of 0; beside it the data of the e-invoice of the first invoice"></a>
+      <br><sub>One payment, two invoices</sub>
+    </td>
+    <td align="center" valign="top" width="33%">
+      <a href="docs/bilder/abgleich-beleg-erfassen.png"><img src="docs/bilder/abgleich-beleg-erfassen.png" width="260" alt="Capturing a purchase invoice from a waiting document: the supplier found by the IBAN on record, named by its name under its field, with the note that ERPNext had suggested another supplier and the stronger evidence is pre-filled; invoice number, invoice and posting date, three lines with description, gross amount, expense account and tax rate 7 % or 19 %; beside it the PDF of the receipt"></a>
+      <br><sub>Capture a purchase invoice</sub>
+    </td>
+    <td align="center" valign="top" width="33%">
+      <a href="docs/bilder/abgleich-e-rechnung.png"><img src="docs/bilder/abgleich-e-rechnung.png" width="260" alt="The data of an e-invoice in the large view: seller and buyer with VAT ids, three lines with quantity, unit price, rate and net amount, the VAT breakdown at 19 % and 7 %, the totals, payment terms and the account to pay to; on the left the bank transaction and the candidate in view"></a>
+      <br><sub>E-invoice data</sub>
+    </td>
+  </tr>
+</table>
+
+<p align="center"><sub>All data shown is invented example data.</sub></p>
+
+> **Status: before 1.0, first production use still ahead.** Configuration keys, the app's documents and its interfaces may still change before 1.0. See [Status](#status).
 
 Bankbote delivers bank transactions from a [Hibiscus Server](https://github.com/willuhn/hibiscus.server) to ERPNext 16: every booked transaction of an account becomes a submitted `Bank Transaction` in the ERPNext installation of the company that owns the account. Bankbote runs permanently next to the Hibiscus Server, fetches the new transactions after every synchronisation and on a schedule, and pushes them through the REST API of ERPNext to the right company. ERPNext needs no app for this and never gets access to the Hibiscus Server.
 
 The name is German: "Bank" means bank, and "Bote" means messenger.
 
 As a second source, Bankbote can read **PayPal business accounts** through PayPal's Reporting API and deliver each currency of an account to a bank account without an IBAN in the company's ERPNext, with one row per payment and one per fee, see [PayPal](docs/paypal.md). **The PayPal source has read one real business account so far**; what that showed and what is still unchecked is under [PayPal](docs/paypal.md#observed-in-a-real-account).
-
-> **Status: before 1.0, first production use still ahead.** The connector and the modules of the app without Frappe are covered by unit tests with 100% line and branch coverage, the connector also as a whole service against fake servers. In the CI, the app's tests also run in a Frappe site with ERPNext 16, and the connector runs against a running Hibiscus Server from the image of [hibiscus-server-image](https://github.com/encircle360-oss/hibiscus-server-image), with accounts and transactions the test writes into its database, against a running ERPNext 16 with invented companies, and through the whole chain from Hibiscus Server through Bankbote into ERPNext. What only a real bank and a real ERPNext installation can show is listed under [What is tested and what is not](#what-is-tested-and-what-is-not). Configuration keys, the app's documents and its interfaces may still change before 1.0. Before relying on Bankbote, try it with a copy of your ERPNext site, and keep reconciling the delivered transactions with your bank's statements.
 
 ## Who it is for
 
@@ -40,6 +82,45 @@ For companies and groups of companies that fetch their accounts with Hibiscus Se
 6. **Report.** Every run ends with a summary per target and account (found, delivered, already present, pending, failed, with the bank's transaction id) in the log and in the health endpoint, with masked IBANs and without purpose texts or names.
 
 Details: [Architecture](docs/architecture.md).
+
+## The Reconciliation Workbench in pictures
+
+The pictures come from the [harness of the workbench](bankbote/tests/workbench_harness/README.md) and show the page of the app in German with its invented data: companies, names, IBANs, invoice numbers and amounts are made up. A click on a picture opens it in full size.
+
+<table>
+  <tr>
+    <td align="center" valign="top">
+      <a href="docs/bilder/abgleich-ein-kandidat.png"><img src="docs/bilder/abgleich-ein-kandidat.png" width="400" alt="Reconciliation Workbench with the list of bank transactions grouped by what was found, an incoming payment of 1,190.00 EUR with the invoice number marked in its text and its IBAN marked, one candidate, sales invoice RE-2027-0003, with number, amount, IBAN, due date and name confirmed, and the print of that invoice beside it"></a><br>
+      List, booking and document side by side: one candidate with all its evidence, the matching number and IBAN marked in the bank transaction, the invoice beside it.
+    </td>
+    <td align="center" valign="top">
+      <a href="docs/bilder/abgleich-zwei-rechnungen.png"><img src="docs/bilder/abgleich-zwei-rechnungen.png" width="400" alt="A payment of 952.00 EUR to a stationer with two candidates, purchase invoices of 595.00 and 357.00 EUR, both chosen with their reasons; the chosen invoices meet the bank amount with a difference of 0; beside it the data of the e-invoice of the first invoice"></a><br>
+      One payment for two invoices: both chosen, each with the reasons why it fits, and the sum that meets the bank amount.
+    </td>
+  </tr>
+  <tr>
+    <td align="center" valign="top">
+      <a href="docs/bilder/abgleich-skonto-nach-frist.png"><img src="docs/bilder/abgleich-skonto-nach-frist.png" width="400" alt="An incoming payment of 1,516.06 EUR for an invoice of 1,547.00 EUR less its 2 % early payment discount, paid after the discount's last day; the invoice chosen as the one candidate, the preview books a partial payment with 30.94 EUR left open, says that the discount period ended on 14.01.2027 and offers a button to take the discount when the other party accepts it; beside it the print of the invoice"></a><br>
+      A discount after its period: the payment is booked as a partial payment, and the discount is taken only when the person confirms that the other party accepts it.
+    </td>
+    <td align="center" valign="top">
+      <a href="docs/bilder/abgleich-ohne-kandidat.png"><img src="docs/bilder/abgleich-ohne-kandidat.png" width="400" alt="The group of bank transactions without a candidate, each with the brand or category icon of its counterparty; an account fee of the bank, booked as a bank fee with one key, with the journal entry it would post and the checks it passed"></a><br>
+      Without a candidate: the counterparties by their icons, and a bank fee booked with one key after its preview.
+    </td>
+  </tr>
+  <tr>
+    <td align="center" valign="top">
+      <a href="docs/bilder/abgleich-beleg-erfassen.png"><img src="docs/bilder/abgleich-beleg-erfassen.png" width="400" alt="Capturing a purchase invoice from a waiting document: the supplier found by the IBAN on record, named by its name under its field, with the note that ERPNext had suggested another supplier and the stronger evidence is pre-filled; invoice number, invoice and posting date, three lines with description, gross amount, expense account and tax rate 7 % or 19 %; beside it the PDF of the receipt"></a><br>
+      A waiting document becomes a purchase invoice beside its PDF: the supplier by the stronger evidence, a line per position, each with its tax rate.
+    </td>
+    <td align="center" valign="top">
+      <a href="docs/bilder/abgleich-e-rechnung.png"><img src="docs/bilder/abgleich-e-rechnung.png" width="400" alt="The data of an e-invoice in the large view: seller and buyer with VAT ids, three lines with quantity, unit price, rate and net amount, the VAT breakdown at 19 % and 7 %, the totals, payment terms and the account to pay to; on the left the bank transaction and the candidate in view"></a><br>
+      The data of an attached e-invoice, large: parties, lines, the VAT breakdown per rate and the totals, beside the bank transaction.
+    </td>
+  </tr>
+</table>
+
+To make the pictures again, see [Pictures of the README](docs/development.md#pictures-of-the-readme).
 
 ## Security model
 
@@ -91,6 +172,10 @@ bankbote:
 ```
 
 Two targets with the same name, two targets with the same address, an account with an unknown target, or the same account mapped twice: Bankbote does not start and names every error on its own.
+
+## Status
+
+**Status: before 1.0, first production use still ahead.** The connector and the modules of the app without Frappe are covered by unit tests with 100% line and branch coverage, the connector also as a whole service against fake servers. In the CI, the app's tests also run in a Frappe site with ERPNext 16, and the connector runs against a running Hibiscus Server from the image of [hibiscus-server-image](https://github.com/encircle360-oss/hibiscus-server-image), with accounts and transactions the test writes into its database, against a running ERPNext 16 with invented companies, and through the whole chain from Hibiscus Server through Bankbote into ERPNext. What only a real bank and a real ERPNext installation can show is listed under [What is tested and what is not](#what-is-tested-and-what-is-not). Configuration keys, the app's documents and its interfaces may still change before 1.0. Before relying on Bankbote, try it with a copy of your ERPNext site, and keep reconciling the delivered transactions with your bank's statements.
 
 ## Quick start
 
@@ -204,45 +289,6 @@ The repository holds two parts with one version and one tag:
 
 - **Bankbote Connector** under `connector/`: the service as described above, as the image `ghcr.io/encircle360-oss/bankbote-connector` and, for running without containers, as an executable jar and a native program for Linux on the GitHub release, see [Running without containers](docs/without-containers.md). For transactions, ERPNext needs nothing else.
 - **The Frappe app `bankbote`** in the root directory, optional: it gives ERPNext 16 a document type of its own for electronic statements (`Bank Statement`), the role `Bankbote` for the service user, fields for structured bank data on Bank Transaction, an API through which the connector delivers statements, and the [Reconciliation Workbench](docs/reconciliation.md), a page on which a person reconciles bank transactions with invoices and vouchers, posts payments, fees and transfers and captures missing purchase invoices from their documents. Installation with `bench get-app` and `bench install-app`, see [App](docs/app.md). With `statement-mode: document`, the connector delivers statements to the app; without it, it attaches them to the bank account as before, see [Operation](docs/operation.md#attachment-or-document).
-
-## The Reconciliation Workbench in pictures
-
-The pictures come from the [harness of the workbench](bankbote/tests/workbench_harness/README.md) and show the page of the app in German with its invented data: companies, names, IBANs, invoice numbers and amounts are made up. A click on a picture opens it in full size.
-
-<table>
-  <tr>
-    <td align="center" valign="top">
-      <a href="docs/bilder/abgleich-ein-kandidat.png"><img src="docs/bilder/abgleich-ein-kandidat.png" width="400" alt="Reconciliation Workbench with the list of bank transactions grouped by what was found, an incoming payment of 1,190.00 EUR with the invoice number marked in its text and its IBAN marked, one candidate, sales invoice RE-2027-0003, with number, amount, IBAN, due date and name confirmed, and the print of that invoice beside it"></a><br>
-      List, booking and document side by side: one candidate with all its evidence, the matching number and IBAN marked in the bank transaction, the invoice beside it.
-    </td>
-    <td align="center" valign="top">
-      <a href="docs/bilder/abgleich-zwei-rechnungen.png"><img src="docs/bilder/abgleich-zwei-rechnungen.png" width="400" alt="A payment of 952.00 EUR to a stationer with two candidates, purchase invoices of 595.00 and 357.00 EUR, both chosen with their reasons; the chosen invoices meet the bank amount with a difference of 0; beside it the data of the e-invoice of the first invoice"></a><br>
-      One payment for two invoices: both chosen, each with the reasons why it fits, and the sum that meets the bank amount.
-    </td>
-  </tr>
-  <tr>
-    <td align="center" valign="top">
-      <a href="docs/bilder/abgleich-skonto-nach-frist.png"><img src="docs/bilder/abgleich-skonto-nach-frist.png" width="400" alt="An incoming payment of 1,516.06 EUR for an invoice of 1,547.00 EUR less its 2 % early payment discount, paid after the discount's last day; the invoice chosen as the one candidate, the preview books a partial payment with 30.94 EUR left open, says that the discount period ended on 14.01.2027 and offers a button to take the discount when the other party accepts it; beside it the print of the invoice"></a><br>
-      A discount after its period: the payment is booked as a partial payment, and the discount is taken only when the person confirms that the other party accepts it.
-    </td>
-    <td align="center" valign="top">
-      <a href="docs/bilder/abgleich-ohne-kandidat.png"><img src="docs/bilder/abgleich-ohne-kandidat.png" width="400" alt="The group of bank transactions without a candidate, each with the brand or category icon of its counterparty; an account fee of the bank, booked as a bank fee with one key, with the journal entry it would post and the checks it passed"></a><br>
-      Without a candidate: the counterparties by their icons, and a bank fee booked with one key after its preview.
-    </td>
-  </tr>
-  <tr>
-    <td align="center" valign="top">
-      <a href="docs/bilder/abgleich-beleg-erfassen.png"><img src="docs/bilder/abgleich-beleg-erfassen.png" width="400" alt="Capturing a purchase invoice from a waiting document: the supplier found by the IBAN on record, named by its name under its field, with the note that ERPNext had suggested another supplier and the stronger evidence is pre-filled; invoice number, invoice and posting date, three lines with description, gross amount, expense account and tax rate 7 % or 19 %; beside it the PDF of the receipt"></a><br>
-      A waiting document becomes a purchase invoice beside its PDF: the supplier by the stronger evidence, a line per position, each with its tax rate.
-    </td>
-    <td align="center" valign="top">
-      <a href="docs/bilder/abgleich-e-rechnung.png"><img src="docs/bilder/abgleich-e-rechnung.png" width="400" alt="The data of an e-invoice in the large view: seller and buyer with VAT ids, three lines with quantity, unit price, rate and net amount, the VAT breakdown at 19 % and 7 %, the totals, payment terms and the account to pay to; on the left the bank transaction and the candidate in view"></a><br>
-      The data of an attached e-invoice, large: parties, lines, the VAT breakdown per rate and the totals, beside the bank transaction.
-    </td>
-  </tr>
-</table>
-
-To make the pictures again, see [Pictures of the README](docs/development.md#pictures-of-the-readme).
 
 ## Documentation
 
