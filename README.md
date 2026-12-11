@@ -323,6 +323,8 @@ Contributions are welcome: pull requests, tests with other banks and ERPNext set
 
 For introduction, operation and customisation: **hello@encircle360.com**
 
+Who uses the projects is listed at ERP-Germany under [Used by](https://github.com/encircle360-oss/erp-germany/blob/main/ADOPTERS.md).
+
 ## Disclaimer
 
 Bankbote is provided "AS IS" and without warranty of any kind, express or implied, including but not limited to the warranties of merchantability, fitness for a particular purpose and non-infringement of third-party rights.
