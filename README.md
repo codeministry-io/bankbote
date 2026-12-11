@@ -4,7 +4,7 @@
 
 # Bankbote
 
-**Bank transactions from a Hibiscus Server into ERPNext 16, and a workbench on which a person reconciles them.**
+**Bank transactions from a Hibiscus Server into ERPNext 16, and a workbench to reconcile them: by hand, or with the rule proposals and automatic postings of Automatisierungsbote.**
 
 Part of [ERP-Germany](https://github.com/encircle360-oss/erp-germany), the free ERP for German companies, built on ERPNext.
 
@@ -53,6 +53,8 @@ Part of [ERP-Germany](https://github.com/encircle360-oss/erp-germany), the free 
 > **Status: before 1.0, first production use still ahead.** Configuration keys, the app's documents and its interfaces may still change before 1.0. See [Status](#status).
 
 Bankbote delivers bank transactions from a [Hibiscus Server](https://github.com/willuhn/hibiscus.server) to ERPNext 16: every booked transaction of an account becomes a submitted `Bank Transaction` in the ERPNext installation of the company that owns the account. Bankbote runs permanently next to the Hibiscus Server, fetches the new transactions after every synchronisation and on a schedule, and pushes them through the REST API of ERPNext to the right company. ERPNext needs no app for this and never gets access to the Hibiscus Server.
+
+**Together with Automatisierungsbote.** Bankbote alone reconciles nothing by itself; on its workbench, a person does. With [Automatisierungsbote](https://github.com/encircle360-oss/automatisierungsbote) on the same site, its rules decide the submitted bank transactions, the workbench shows their proposals for a person to confirm or reject, and Automatisierungsbote records what a person posts by hand ([Rule proposals](docs/reconciliation.md#rule-proposals)). A rule starts in the mode Shadow and may be set to Automatic only after its hit-rate gate has passed; then, and only when the company has switched on Allow Automatic Execution, Automatisierungsbote posts and reconciles, without a person, a case that is certain and passes its checks, and everything else stays a proposal for a person.
 
 The name is German: "Bank" means bank, and "Bote" means messenger.
 
@@ -285,7 +287,7 @@ Against **PayPal** in the CI only with the fake server `FakePayPal`, which follo
 - **No deleting, no changing.** What is in ERPNext once, Bankbote does not change, not even when it is changed or deleted in the Hibiscus Server. A transaction cancelled in ERPNext stays cancelled.
 - **The notification of the Hibiscus Server is a hint.** It comes per account after the balance fetch, not after the transaction fetch, and only when the balance is synchronised too. The schedule catches what it misses.
 - **Purpose texts as Hibiscus stores them.** The lines are joined; SEPA markers such as `EREF+` stay in place.
-- **Reconciliation by a person, not automatic.** The connector creates Bank Transactions and reconciles nothing. With the app, a person reconciles them on the [Reconciliation Workbench](docs/reconciliation.md): candidates with the reasons why they fit, the payment posted and reconciled in one step, an early payment discount within its period and, when the person accepts it, after it, a missing purchase invoice captured from a dropped document with the supplier pre-filled by evidence, holding a row and undoing a booking. Nothing is booked without a person's confirmation; proposals of rules come only from an optional app, see [Rule proposals](docs/reconciliation.md#rule-proposals). ERPNext's own reconciliation tools keep working beside it.
+- **Reconciliation by a person, not automatic.** The connector creates Bank Transactions and reconciles nothing. With the app, a person reconciles them on the [Reconciliation Workbench](docs/reconciliation.md): candidates with the reasons why they fit, the payment posted and reconciled in one step, an early payment discount within its period and, when the person accepts it, after it, a missing purchase invoice captured from a dropped document with the supplier pre-filled by evidence, holding a row and undoing a booking. Nothing is booked without a person's confirmation; proposals of rules come only from an optional app, see [Rule proposals](docs/reconciliation.md#rule-proposals). ERPNext's own reconciliation tools keep working beside it. This holds for Bankbote alone; with Automatisierungsbote, rules in the mode Automatic may post and reconcile without a person, see **Together with Automatisierungsbote** at the top of this page.
 - **Statements as attachments need Write on the bank account.** This applies to `statement-mode: attachment`, the default; with the Bankbote app and `document`, its role is enough. Frappe attaches a file only to a document that the user may write. Whoever switches on statements shares the bank accounts with the service user for writing; the key can then also change these bank accounts. See [Operation](docs/operation.md#permissions-for-statements).
 - **Statements only from files.** Hibiscus Server has no interface for them; Bankbote needs the folder into which Hibiscus stores them, and its default folder template `${iban}/${jahr}`. The fetch interval cannot be set in the server's web console.
 
