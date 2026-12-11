@@ -1,10 +1,12 @@
 <div align="center">
 
-<img src="bankbote/public/images/bankbote-logo.svg" alt="" width="88" height="88">
+<img src="docs/bilder/bankbote-bote.svg" alt="The Bankbote: a messenger figure in blue with a helmet, a mask and a cape, the mark of Bankbote on its chest and a bank statement in its hand" width="200">
 
 # Bankbote
 
 **Bank transactions from a Hibiscus Server into ERPNext 16, and a workbench on which a person reconciles them.**
+
+Part of [ERP-Germany](https://github.com/encircle360-oss/erp-germany), the free ERP for German companies, built on ERPNext.
 
 [![Tests](https://github.com/encircle360-oss/bankbote/actions/workflows/tests.yml/badge.svg)](https://github.com/encircle360-oss/bankbote/actions/workflows/tests.yml)
 [![App](https://github.com/encircle360-oss/bankbote/actions/workflows/app.yml/badge.svg)](https://github.com/encircle360-oss/bankbote/actions/workflows/app.yml)

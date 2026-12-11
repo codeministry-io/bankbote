@@ -1,10 +1,12 @@
 <div align="center">
 
-<img src="bankbote/public/images/bankbote-logo.svg" alt="" width="88" height="88">
+<img src="docs/bilder/bankbote-bote.svg" alt="Der Bankbote: eine Botenfigur in Blau mit Helm, Maske und Umhang, dem Zeichen von Bankbote auf der Brust und einem Kontoauszug in der Hand" width="200">
 
 # Bankbote
 
 **Kontoumsätze von einem Hibiscus Server in ERPNext 16 und ein Bankabgleich, auf dem eine Person sie abgleicht.**
+
+Bestandteil von [ERP-Germany](https://github.com/encircle360-oss/erp-germany), dem freien ERP für deutsche Unternehmen auf Basis von ERPNext.
 
 [![Tests](https://github.com/encircle360-oss/bankbote/actions/workflows/tests.yml/badge.svg)](https://github.com/encircle360-oss/bankbote/actions/workflows/tests.yml)
 [![App](https://github.com/encircle360-oss/bankbote/actions/workflows/app.yml/badge.svg)](https://github.com/encircle360-oss/bankbote/actions/workflows/app.yml)
