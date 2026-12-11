@@ -331,20 +331,35 @@ class ToolingTest(TestCase):
 
 
 class ReadmePicturesTest(TestCase):
-	"""The pictures of the workbench under docs/bilder are the ones both READMEs show."""
+	"""Both READMEs show every picture of the workbench under docs/bilder and, at the top, the figure of the
+	Bankbote, and nothing else from there."""
 
 	ROOT = Path(__file__).resolve().parents[2]
+	FIGURE = "docs/bilder/bankbote-bote.svg"
+	READMES = ("README.md", "README.de.md")
+
+	def text(self, readme: str) -> str:
+		return (self.ROOT / readme).read_text(encoding="utf-8")
 
 	def shown(self, readme: str) -> set[str]:
-		text = (self.ROOT / readme).read_text(encoding="utf-8")
-		return set(re.findall(r'<img src="(docs/bilder/[^"]+)"', text))
+		return set(re.findall(r'<img src="(docs/bilder/[^"]+)"', self.text(readme)))
 
 	def test_every_picture_is_shown_by_both_readmes_and_every_picture_shown_is_there(self):
 		pictures = {f"docs/bilder/{path.name}" for path in (self.ROOT / "docs" / "bilder").glob("*.png")}
-		self.assertTrue(pictures)
-		for readme in ("README.md", "README.de.md"):
+		self.assertEqual(len(pictures), 6)
+		for readme in self.READMES:
 			with self.subTest(readme=readme):
-				self.assertEqual(self.shown(readme), pictures)
+				self.assertEqual(self.shown(readme), pictures | {self.FIGURE})
+				for picture in self.shown(readme):
+					self.assertTrue((self.ROOT / picture).is_file(), picture)
+
+	def test_the_figure_takes_the_place_of_the_logo_tile_at_the_top_of_both_readmes(self):
+		for readme in self.READMES:
+			with self.subTest(readme=readme):
+				header = self.text(readme).split("</div>", 1)[0]
+				self.assertRegex(header, rf'<img src="{re.escape(self.FIGURE)}" alt="[^"]+" width="200">')
+				self.assertNotIn("bankbote-logo.svg", header)
+				self.assertIn("https://github.com/encircle360-oss/erp-germany", header)
 
 	def test_the_script_makes_each_picture(self):
 		script = (Path(__file__).resolve().parent / "workbench_harness" / "readme.mjs").read_text(
