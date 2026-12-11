@@ -117,3 +117,5 @@ Die Dokumentation ist englisch:
 - [Contributing](CONTRIBUTING.md), [Security policy](SECURITY.md), [Changelog](CHANGELOG.md)
 
 Fragen auf Deutsch sind in den [Discussions](https://github.com/encircle360-oss/bankbote/discussions) willkommen. Bankbote steht unter der [AGPL-3.0-or-later](LICENSE) und wird ohne Gewähr bereitgestellt, siehe [Disclaimer](README.md#disclaimer).
+
+Wer die Projekte einsetzt, steht bei ERP-Germany unter [Im Einsatz bei](https://github.com/encircle360-oss/erp-germany/blob/main/ADOPTERS.md).
