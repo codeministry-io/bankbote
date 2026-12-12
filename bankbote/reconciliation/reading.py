@@ -2103,6 +2103,7 @@ def vat_transfer_check(
 				if (entry.voucher_type, entry.voucher_no) != (doctype, name)
 			),
 			transfer_rows=tuple(row for row in found.transfer_rows if row.payment_entry != name),
+			withdrawn=money.to_decimal(settled.get(invoice, 0)),
 		)
 		for invoice, found in details.items()
 	}

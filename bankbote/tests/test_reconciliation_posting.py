@@ -1096,6 +1096,18 @@ class CashAccountingCase(PostingCase):
 	def sale(self, net: float, template: str = "", **values) -> str:
 		return s.sales_invoice(net, **s.taxes_of(template or self.accounts.template_19), **values)
 
+	def mixed_sale(self, **values) -> str:
+		"""An invoice of 1,000.00 at 19 % and 500.00 at 7 %."""
+		return s.sales_invoice(
+			1500.0,
+			items=[
+				{"item_code": s.ITEM_NOT_DUE_19, "qty": 1, "rate": 1000.0},
+				{"item_code": s.ITEM_NOT_DUE_7, "qty": 1, "rate": 500.0},
+			],
+			**s.taxes_of(self.accounts.template_19_and_7),
+			**values,
+		)
+
 	def pay(self, amount: float, *invoices: str, days_ago: int = 5) -> dict:
 		"""The voucher the workbench books for a deposit of the customer paying the invoices."""
 		name = s.bank_row(
@@ -2053,14 +2065,7 @@ class CashAccountingRefusalTest(CashAccountingCase):
 				self.refused_everywhere("vat_transfer_credit_note", amount, invoice)
 
 	def test_a_part_payment_of_an_invoice_with_two_rates_or_with_a_part_not_taxed(self):
-		mixed = s.sales_invoice(
-			1500.0,
-			items=[
-				{"item_code": s.ITEM_NOT_DUE_19, "qty": 1, "rate": 1000.0},
-				{"item_code": s.ITEM_NOT_DUE_7, "qty": 1, "rate": 500.0},
-			],
-			**s.taxes_of(self.accounts.template_19_and_7),
-		)
+		mixed = self.mixed_sale()
 		self.refused_everywhere("vat_transfer_several_rates_partial", 1000.0, mixed)
 		frappe.get_doc(
 			{
@@ -2099,8 +2104,17 @@ class CashAccountingRefusalTest(CashAccountingCase):
 		frappe.db.set_value("Reconciliation Settings", COMPANY, "cash_accounting", 1)
 		self.refused_everywhere("vat_transfer_earlier_without_transfer", 595.0, invoice)
 
-	def test_a_part_payment_whose_tax_is_not_a_whole_number_of_cents(self):
-		self.refused_everywhere("vat_transfer_share_not_exact", 100.0, self.sale(1000.0))
+	def test_a_part_payment_whose_tax_is_not_a_whole_number_of_cents_is_booked_with_its_share_rounded(self):
+		"""100.00 of an invoice at 19 % contains 15.966... of tax: the payment is booked with 15.97, and the payments
+		that follow take the share rounded and, the last one, the rest of the tax."""
+		invoice = self.sale(1000.0)
+		vouchers = []
+		for amount, not_due, due in ((100.0, 174.03, 15.97), (500.0, 94.2, 95.8), (590.0, 0.0, 190.0)):
+			vouchers.append(self.pay(amount, invoice, days_ago=5 - len(vouchers))["name"])
+			with self.subTest(payment=len(vouchers)):
+				self.assertEqual(self.balance(self.accounts.not_due_19, invoice, *vouchers), not_due)
+				self.assertEqual(self.balance(self.accounts.due_19, invoice, *vouchers), due)
+		self.assertEqual(frappe.db.get_value("Sales Invoice", invoice, "outstanding_amount"), 0.0)
 
 
 class CashAccountingFurtherRefusalTest(CashAccountingCase):
@@ -2221,19 +2235,33 @@ class CashAccountingFurtherRefusalTest(CashAccountingCase):
 				)
 				self.refused_everywhere("vat_transfer_earlier_deductions", 595.0, invoice)
 
-	def test_an_earlier_payment_booked_by_hand_with_its_share_rounded(self):
-		"""The person books by hand the part payment the workbench refused with vat_transfer_share_not_exact, its
-		share of tax rounded to the cent, as the sentence says; a further payment of the invoice is refused with a
-		sentence that names that transfer and sends this payment to the Bank Reconciliation Tool as well."""
+	def test_an_earlier_payment_booked_by_hand_with_its_share_a_cent_off(self):
+		"""The person books a part payment of 500.00 by hand with 79.82 of tax, not its share rounded to the cent,
+		79.83; a further payment of the invoice is refused with a sentence that names that transfer and sends this
+		payment to the Bank Reconciliation Tool as well."""
 		invoice = self.sale(1000.0)
-		self.refused_everywhere("vat_transfer_share_not_exact", 500.0, invoice)
-		voucher = self.manual_payment(invoice, 500.0, f"VAT transfer {invoice} 19 %")
+		voucher = self.manual_payment(invoice, 500.0, f"VAT transfer {invoice} 19 %", share=79.82)
 		self.refused_everywhere("vat_transfer_earlier_not_exact", 690.0, invoice)
 		row, choice = self.row(690.0, invoice)
 		message = self.preview(row, "pay_invoices", choice)["message"]
-		for word in (voucher, invoice, "79.83", "500.00", "Bank Reconciliation Tool"):
+		for word in (voucher, invoice, "79.82", "500.00", "Bank Reconciliation Tool"):
 			self.assertIn(word, message)
 		self.assertNotIn("does not carry", message)
+
+	def test_an_earlier_payment_booked_by_hand_with_its_share_rounded_counts(self):
+		"""A part payment of 500.00 booked by hand with its share rounded to the cent, 79.83, is an earlier payment
+		like one of the workbench: the payment of the rest is booked with the rest of the tax, 110.17."""
+		invoice = self.sale(1000.0)
+		voucher = self.manual_payment(invoice, 500.0, f"VAT transfer {invoice} 19 %")
+		booked = self.pay(690.0, invoice, days_ago=4)["name"]
+		self.assertEqual(self.balance(self.accounts.not_due_19, invoice, voucher, booked), 0.0)
+		self.assertEqual(self.balance(self.accounts.due_19, invoice, voucher, booked), 190.0)
+		self.assertEqual(
+			frappe.db.get_value(
+				"Advance Taxes and Charges", {"parent": booked, "add_deduct_tax": "Add"}, "tax_amount"
+			),
+			110.17,
+		)
 
 	def test_an_invoice_in_another_currency_on_a_party_account_in_the_company_currency(self):
 		"""ERPNext books such an invoice when the Accounts Settings allow invoices in several currencies against one
@@ -2307,7 +2335,8 @@ class CashAccountingAssignCase(CashAccountingCase):
 
 class CashAccountingAssignTest(CashAccountingAssignCase):
 	def test_a_payment_entry_with_its_transfer_is_assigned(self):
-		for amount in (595.0, 1190.0):
+		"""Among them a part payment of 100.00 whose share of tax, 15.966..., is booked rounded to the cent, 15.97."""
+		for amount in (595.0, 1190.0, 100.0):
 			with self.subTest(amount=amount):
 				invoice = self.sale(1000.0)
 				voucher = self.manual_payment(invoice, amount, f"VAT transfer {invoice} 19 %")
@@ -2316,6 +2345,25 @@ class CashAccountingAssignTest(CashAccountingAssignCase):
 				self.assertEqual((check["passed"], check["sentence"]["code"]), (True, "vat_transfer_carried"))
 				self.assert_assigned(row, "Payment Entry", voucher, True)
 				self.assert_cleared(voucher, amount, s.day(5))
+
+	def test_a_part_payment_booked_by_hand_is_assigned_after_the_workbench_settled_the_invoice(self):
+		"""Two part payments of 100.00 booked by hand with 15.97 each, then the workbench books the rest of 990.00 with
+		the rest of the tax, 158.06; the share of the 200.00 together rounded would be 31.93. A part payment booked by
+		hand is then assigned to its bank row: the payment of the workbench counts with the rest it took."""
+		invoice = self.sale(1000.0)
+		first = self.manual_payment(invoice, 100.0, f"VAT transfer {invoice} 19 %")
+		self.manual_payment(invoice, 100.0, f"VAT transfer {invoice} 19 %")
+		settled = self.pay(990.0, invoice, days_ago=4)["name"]
+		self.assertEqual(
+			frappe.db.get_value(
+				"Advance Taxes and Charges", {"parent": settled, "add_deduct_tax": "Add"}, "tax_amount"
+			),
+			158.06,
+		)
+		row = self.deposit(100.0)
+		check = self.vat_check(row, "Payment Entry", first)
+		self.assertEqual((check["passed"], check["sentence"]["code"]), (True, "vat_transfer_carried"))
+		self.assert_assigned(row, "Payment Entry", first, True)
 
 	def test_a_payment_entry_with_its_transfer_dated_off_the_bank_date_is_not_assigned(self):
 		"""The tax becomes due in the period in which the payment is received (§ 13 (1) no. 1 (b) UStG), and the
@@ -2364,13 +2412,18 @@ class CashAccountingAssignTest(CashAccountingAssignCase):
 				self.assertEqual(self.unallocated(row), amount)
 
 	def test_a_payment_entry_without_its_transfer_or_with_another_share_is_not_assigned(self):
-		for description, share in (("", None), ("VAT transfer {invoice} 19 %", 90.0)):
+		"""Among them a part payment of 100.00 with 15.96 of tax, a cent off its share rounded, 15.97."""
+		for description, share, amount in (
+			("", None, 595.0),
+			("VAT transfer {invoice} 19 %", 90.0, 595.0),
+			("VAT transfer {invoice} 19 %", 15.96, 100.0),
+		):
 			with self.subTest(share=share):
 				invoice = self.sale(1000.0)
 				voucher = self.manual_payment(
-					invoice, 595.0, description.format(invoice=invoice), share=share
+					invoice, amount, description.format(invoice=invoice), share=share
 				)
-				row = self.deposit(595.0)
+				row = self.deposit(amount)
 				check = self.vat_check(row, "Payment Entry", voucher)
 				self.assertEqual(
 					(check["passed"], check["sentence"]["code"]), (False, "vat_transfer_missing")
@@ -2397,12 +2450,12 @@ class CashAccountingAssignTest(CashAccountingAssignCase):
 		self.assert_assigned(row, "Payment Entry", entry.name, False)
 
 	def test_a_voucher_for_a_case_the_workbench_books_no_transfer_for_is_not_assigned_and_says_so(self):
-		"""A part payment of 100.00 of an invoice at 19 % contains tax that is no whole number of cents, which the rule
-		refuses until a rounding rule is settled: a voucher booked by hand for it, with rows of 15.97 or as a Journal
-		Entry, is not assigned, and the sentence does not send the person back to the workbench."""
+		"""A part payment of an invoice at 19 % and 7 % is a case the rule refuses (how it splits over the rates is not
+		settled): a voucher booked by hand for it, a Payment Entry with rows of its share at 19 % or a Journal Entry,
+		is not assigned, and the sentence does not send the person back to the workbench."""
 		for doctype in ("Payment Entry", "Journal Entry"):
 			with self.subTest(doctype=doctype):
-				invoice = self.sale(1000.0)
+				invoice = self.mixed_sale()
 				if doctype == "Payment Entry":
 					voucher = self.manual_payment(invoice, 100.0, f"VAT transfer {invoice} 19 %", share=15.97)
 				else:
@@ -2545,17 +2598,6 @@ class CashAccountingMonthTest(CashAccountingCase):
 	the open invoices contain, and the credits of each due account in a period are the transfers with a bank date
 	in it: the check Steuerbote reads from these bookings."""
 
-	def mixed(self) -> str:
-		return s.sales_invoice(
-			1500.0,
-			days_ago=0,
-			items=[
-				{"item_code": s.ITEM_NOT_DUE_19, "qty": 1, "rate": 1000.0},
-				{"item_code": s.ITEM_NOT_DUE_7, "qty": 1, "rate": 500.0},
-			],
-			**s.taxes_of(self.accounts.template_19_and_7),
-		)
-
 	def credits(self, account: str, first: int, last: int) -> float:
 		"""The credits on the account of the vouchers that stand, from ``first`` to ``last`` days ago."""
 		entries = frappe.get_all(
@@ -2597,7 +2639,7 @@ class CashAccountingMonthTest(CashAccountingCase):
 		half = self.sale(2000.0, **sold)
 		unpaid = self.sale(100.0, self.accounts.template_7, **sold)
 		undone = self.sale(300.0, **sold)
-		mixed = self.mixed()
+		mixed = self.mixed_sale(days_ago=0)
 		self.pay(1190.0, full, days_ago=split + 2)
 		self.pay(214.0, in_two, days_ago=split + 1)
 		voucher = self.pay(357.0, undone, days_ago=split)["name"]
