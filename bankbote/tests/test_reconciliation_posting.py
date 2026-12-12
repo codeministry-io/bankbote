@@ -2346,6 +2346,25 @@ class CashAccountingAssignTest(CashAccountingAssignCase):
 				self.assert_assigned(row, "Payment Entry", voucher, True)
 				self.assert_cleared(voucher, amount, s.day(5))
 
+	def test_a_part_payment_booked_by_hand_is_assigned_after_the_workbench_settled_the_invoice(self):
+		"""Two part payments of 100.00 booked by hand with 15.97 each, then the workbench books the rest of 990.00 with
+		the rest of the tax, 158.06; the share of the 200.00 together rounded would be 31.93. A part payment booked by
+		hand is then assigned to its bank row: the payment of the workbench counts with the rest it took."""
+		invoice = self.sale(1000.0)
+		first = self.manual_payment(invoice, 100.0, f"VAT transfer {invoice} 19 %")
+		self.manual_payment(invoice, 100.0, f"VAT transfer {invoice} 19 %")
+		settled = self.pay(990.0, invoice, days_ago=4)["name"]
+		self.assertEqual(
+			frappe.db.get_value(
+				"Advance Taxes and Charges", {"parent": settled, "add_deduct_tax": "Add"}, "tax_amount"
+			),
+			158.06,
+		)
+		row = self.deposit(100.0)
+		check = self.vat_check(row, "Payment Entry", first)
+		self.assertEqual((check["passed"], check["sentence"]["code"]), (True, "vat_transfer_carried"))
+		self.assert_assigned(row, "Payment Entry", first, True)
+
 	def test_a_payment_entry_with_its_transfer_dated_off_the_bank_date_is_not_assigned(self):
 		"""The tax becomes due in the period in which the payment is received (§ 13 (1) no. 1 (b) UStG), and the
 		workbench books the transfer on the bank date: a voucher with the right amounts on another day, such as a draft

@@ -272,10 +272,23 @@ class PartialPaymentTest(Case):
 			(VatTransfer("RE-1", PAIR_19, Decimal("15.97")),),
 		)
 
-	def test_one_of_several_part_payments_cancelled_after_the_settling_one_refuses_the_next(self):
-		"""The settling payment took the rest after two part payments of 10.00 (186.80); with one of them cancelled its
-		transfer is neither its own share rounded (186.81) nor the rest after one part payment of 20.00 (186.81), so
-		the next payment is refused and booked by hand."""
+	def test_the_settling_payment_after_several_part_payments_counts_with_the_rest_it_took(self):
+		"""Two part payments of 10.00 carry 1.60 each and the settling one the rest, 186.80, while the share of the 20.00
+		left to pay rounded is 3.19 (186.81). Looked at from one of the part payments, as the check of an assignment does,
+		the others are earlier payments, and the settling one counts with the rest after the shares of the others."""
+		others = details(
+			settlements=(paid("PE-2", 10.0), paid("PE-3", 1170.0)),
+			transfer_rows=(*rows("PE-2", 1.60), *rows("PE-3", 186.80)),
+		)
+		self.assertEqual(
+			pay(10.0, invoice(outstanding=10.0), **{"RE-1": others}),
+			(VatTransfer("RE-1", PAIR_19, Decimal("1.60")),),
+		)
+
+	def test_one_of_several_part_payments_cancelled_after_the_settling_one_leaves_its_share_to_the_next(self):
+		"""The settling payment took the rest after two part payments of 10.00 (186.80); with one of them cancelled the
+		next payment of 10.00 takes the place of the cancelled one, and its share, 1.60, makes the transfers add up to
+		the tax again."""
 		cancelled = details(
 			settlements=(paid("PE-1", 10.0, docstatus=2), paid("PE-2", 10.0), paid("PE-3", 1170.0)),
 			transfer_rows=(
@@ -284,8 +297,32 @@ class PartialPaymentTest(Case):
 				*rows("PE-3", 186.80),
 			),
 		)
-		self.assert_refused(
+		self.assertEqual(
 			pay(10.0, invoice(outstanding=10.0), **{"RE-1": cancelled}),
+			(VatTransfer("RE-1", PAIR_19, Decimal("1.60")),),
+		)
+
+	def test_two_of_several_part_payments_cancelled_after_the_settling_one_refuse_a_part_of_what_is_open(
+		self,
+	):
+		"""With both part payments of 10.00 cancelled, 20.00 are open, and a payment of 10.00 pays part of them: the
+		rest of 186.80 the settling payment took is neither its share rounded (186.81), nor the rest after the 20.00
+		open (190.00 less 3.19), nor the rest after this payment (190.00 less 1.60), so the payment is refused and
+		booked by hand."""
+		cancelled = details(
+			settlements=(
+				paid("PE-1", 10.0, docstatus=2),
+				paid("PE-2", 10.0, docstatus=2),
+				paid("PE-3", 1170.0),
+			),
+			transfer_rows=(
+				*rows("PE-1", 1.60, docstatus=2),
+				*rows("PE-2", 1.60, docstatus=2),
+				*rows("PE-3", 186.80),
+			),
+		)
+		self.assert_refused(
+			pay(10.0, invoice(outstanding=20.0), **{"RE-1": cancelled}),
 			cash_accounting.EARLIER_NOT_EXACT,
 			invoice="RE-1",
 			voucher="PE-3",
