@@ -12,6 +12,17 @@ All notable changes to Bankbote are documented in this file. The format follows 
 
 - **Reconciliation Workbench: a company that has cash accounting ticked needs its VAT transfer accounts.** Until now the check only switched off the early payment discount. This is a deliberate change of behaviour: under cash accounting a payment booked without the transfer of its tax is a wrong booking, since the tax it makes due stays on the account not yet due and the VAT return reports too little. After the update, `bench migrate` changes no stored value, so a company that ticked the check before keeps it and has no VAT transfer accounts. Until it has them, its settings cannot be saved, and every payment to a sales invoice with tax to transfer is refused with `vat_transfer_no_pairs` (preview, post, bulk post, draft, assigning a voucher, confirming a rule proposal); the list, the detail, purchases, fees, transfer legs, bank entries, captures, holds, duplicates, undo and payments to invoices with nothing to transfer work as before. **What to do:** open the Reconciliation Settings of the company, press **Propose VAT transfer accounts** or enter the pairs by hand, and save, and tick **Merge similar Account Heads** in ERPNext's Accounts Settings. See [A company that ticked cash accounting before](docs/reconciliation.md#a-company-that-ticked-cash-accounting-before).
 
+## [0.14.1] - 2026-12-11
+
+### Added
+
+- **The "About Bankbote" block links the community chat.** Its row of links now reads "Source Code", "Documentation", "Report a Problem", "Community (Matrix)" and "Disclaimer"; the new link opens the room on Matrix in a new tab like the others.
+
+### Changed
+
+- **The README, in English and German, opens with the figure of the Bankbote, the badges and the pictures of the Reconciliation Workbench.** The figure takes the place of the logo tile at the top; the logo tile stays the icon of the app in the desk. A line under the tagline says that Bankbote is part of [ERP-Germany](https://github.com/encircle360-oss/erp-germany), the distribution that bundles it with its sister apps, and the section on community points to the list of those who use the projects.
+- **The README says what the Reconciliation Workbench does together with Automatisierungsbote.** Bankbote alone reconciles nothing by itself; with Automatisierungsbote on the same site, the workbench shows the proposals of its rules for a person to confirm or reject, and a rule in the mode Automatic posts a certain case without a person only after its hit-rate gate has passed and when the company has switched on Allow Automatic Execution.
+
 ## [0.14.0] - 2026-12-03
 
 ### Added
