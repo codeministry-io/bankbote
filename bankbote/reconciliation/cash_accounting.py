@@ -233,8 +233,9 @@ class VatTransferDetails:
 	"""What the transfer of the tax of one sales invoice depends on, in the company currency: its grand total, its
 	net total (base_net_total), the total of its taxes and its tax rows, the other vouchers that settle it, the rows
 	of payments that transfer its tax or name it, and what puts it out of the first version, among it the submitted
-	credit notes against it, also those that keep their own outstanding amount and so settle nothing of it, and
-	``currency``, the invoice's own, which is to be ``company_currency``."""
+	credit notes against it, also those that keep their own outstanding amount and so settle nothing of it,
+	``currency``, the invoice's own, which is to be ``company_currency``, and ``withdrawn``, what the voucher an
+	assignment checks settles of the invoice, taken out of the settlements so that it is priced like a payment now."""
 
 	invoice: str
 	grand_total: Decimal
@@ -250,9 +251,17 @@ class VatTransferDetails:
 	credit_notes: tuple[str, ...] = ()
 	currency: str = ""
 	company_currency: str = ""
+	withdrawn: Decimal = money.ZERO
 
 	def __post_init__(self):
-		for name in ("grand_total", "net_total", "total_taxes", "write_off", "rounding_adjustment"):
+		for name in (
+			"grand_total",
+			"net_total",
+			"total_taxes",
+			"write_off",
+			"rounding_adjustment",
+			"withdrawn",
+		):
 			object.__setattr__(self, name, money.to_decimal(getattr(self, name)))
 
 
@@ -498,10 +507,16 @@ def _transferred(
 	share of what the payment settled rounded to the cent, or, once, the rest of the tax of the invoice when that
 	payment settled it: the tax less the shares of the other payments rounded one by one, this one of ``allocated``
 	among them, or the tax less the share of what was left to pay rounded, which is what is left after one part
-	payment cancelled since. A payment without these two rows is refused as one without its transfer; one whose rows
+	payment cancelled since. An earlier payment can have settled the invoice only when what is open now was settled
+	when it was booked and reopened since: by a cancelled payment, or by the voucher an assignment checks
+	(``withdrawn``). A payment without these two rows is refused as one without its transfer; one whose rows
 	carry another amount, such as a share a cent off, is refused with that amount, so the sentence can send this
 	payment to a booking by hand as well."""
 	gross = details.grand_total
+	reopened = details.withdrawn + money.total(
+		-entry.amount for entry in details.settlements if entry.docstatus == CANCELLED and entry.amount < 0
+	)
+	may_close = gross - money.total(payments.values()) <= reopened
 	closing_seen = False
 	total = money.ZERO
 	for voucher, settled in payments.items():
@@ -515,7 +530,10 @@ def _transferred(
 			rounded_cents(_share(amount, pair.rate))
 			for amount in (*(each for other, each in payments.items() if other != voucher), allocated)
 		)
-		closing = deducted in (tax - others, tax - rounded_cents(_share(gross - settled, pair.rate)))
+		closing = may_close and deducted in (
+			tax - others,
+			tax - rounded_cents(_share(gross - settled, pair.rate)),
+		)
 		if not expected:
 			raise _refuse(details.invoice, EARLIER_WITHOUT_TRANSFER, voucher=voucher)
 		if not (exact or (closing and not closing_seen)):
