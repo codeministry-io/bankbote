@@ -4,6 +4,7 @@ payments received, without a bench (section 20 UStG, section 13 (1) no. 1 (b) US
 import csv
 import dataclasses
 from decimal import Decimal
+from fractions import Fraction
 from pathlib import Path
 from unittest import TestCase
 
@@ -173,18 +174,142 @@ class PartialPaymentTest(Case):
 		self.assertEqual(pay(595.0), (VatTransfer("RE-1", PAIR_19, Decimal("95.00")),))
 		self.assertEqual(pay(238.0), (VatTransfer("RE-1", PAIR_19, Decimal("38.00")),))
 
-	def test_a_part_payment_whose_share_is_not_a_whole_number_of_cents_is_refused(self):
-		self.assert_refused(
-			pay(100.0), cash_accounting.SHARE_NOT_EXACT, invoice="RE-1", amount="100.00", rate="19"
+	def test_a_part_payment_whose_share_is_not_a_whole_number_of_cents_transfers_it_rounded_half_up(self):
+		# 100.00 at 19 % contains 15.966..., 500.00 contains 79.831..., 0.12 contains 0.0191...
+		self.assertEqual(pay(100.0), (VatTransfer("RE-1", PAIR_19, Decimal("15.97")),))
+		self.assertEqual(pay(500.0), (VatTransfer("RE-1", PAIR_19, Decimal("79.83")),))
+		self.assertEqual(pay(0.12), (VatTransfer("RE-1", PAIR_19, Decimal("0.02")),))
+
+	def test_a_part_payment_at_7_percent_transfers_its_share_rounded_half_up(self):
+		# 100.00 at 7 % contains 6.542...; 50.00 contains 3.271...
+		seven = {"RE-1": details(gross=1070.0, taxes=(tax7(70.0),))}
+		for amount, share in ((100.0, "6.54"), (50.0, "3.27")):
+			with self.subTest(amount=amount):
+				self.assertEqual(
+					pay(amount, invoice(outstanding=1070.0), **seven),
+					(VatTransfer("RE-1", PAIR_7, Decimal(share)),),
+				)
+
+	def test_a_part_payment_of_fractions_of_a_cent_transfers_its_share_rounded(self):
+		self.assertEqual(
+			pay(0.119, invoice(outstanding=1190.0)), (VatTransfer("RE-1", PAIR_19, Decimal("0.02")),)
 		)
 
-	def test_a_part_payment_of_fractions_of_a_cent_is_refused(self):
+	def test_the_share_is_rounded_to_the_cent_half_away_from_zero(self):
+		"""At 19 % and 7 % an amount in whole cents never contains exactly half a cent of tax (38 times the cents is
+		even, 119 times an odd number is odd; likewise 14 and 107), so the half is shown on the rule itself."""
+		for value, cents in (
+			(Fraction(1, 200), "0.01"),
+			(Fraction(-1, 200), "-0.01"),
+			(Fraction(1, 300), "0.00"),
+			(Fraction(-1, 300), "0.00"),
+			(Fraction(3, 200), "0.02"),
+			(Fraction(1597, 100), "15.97"),
+		):
+			with self.subTest(value=value):
+				self.assertEqual(cash_accounting.rounded_cents(value), Decimal(cents))
+
+	def test_three_part_payments_with_shares_rounded_transfer_together_the_tax_of_the_invoice(self):
+		first = pay(100.0)
+		second = pay(
+			500.0,
+			invoice(outstanding=1090.0),
+			**{"RE-1": details(settlements=(paid("PE-1", 100.0),), transfer_rows=rows("PE-1", 15.97))},
+		)
+		third = pay(
+			590.0,
+			invoice(outstanding=590.0),
+			**{
+				"RE-1": details(
+					settlements=(paid("PE-1", 100.0), paid("PE-2", 500.0)),
+					transfer_rows=(*rows("PE-1", 15.97), *rows("PE-2", 79.83)),
+				)
+			},
+		)
+		amounts = [outcome[0].amount for outcome in (first, second, third)]
+		# The last one takes the rest of the tax, 190.00 less 15.97 and 79.83.
+		self.assertEqual(amounts, [Decimal("15.97"), Decimal("79.83"), Decimal("94.20")])
+		self.assertEqual(sum(amounts), Decimal("190.00"))
+
+	def test_the_payment_that_settles_takes_the_rest_not_its_rounded_share(self):
+		# 10.00 and 10.00 carry 1.60 each (1.5966... rounded); the rest of 1,170.00 is 186.80, its own share 186.81.
+		earlier = details(
+			settlements=(paid("PE-1", 10.0), paid("PE-2", 10.0)),
+			transfer_rows=(*rows("PE-1", 1.60), *rows("PE-2", 1.60)),
+		)
+		self.assertEqual(
+			pay(1170.0, invoice(outstanding=1170.0), **{"RE-1": earlier}),
+			(VatTransfer("RE-1", PAIR_19, Decimal("186.80")),),
+		)
+
+	def test_an_earlier_payment_with_its_share_rounded_counts_and_one_a_cent_off_is_refused(self):
+		for share, refused in ((15.97, False), (15.96, True), (15.98, True)):
+			with self.subTest(share=share):
+				earlier = details(settlements=(paid("PE-9", 100.0),), transfer_rows=rows("PE-9", share))
+				outcome = pay(500.0, invoice(outstanding=1090.0), **{"RE-1": earlier})
+				if refused:
+					self.assert_refused(
+						outcome,
+						cash_accounting.EARLIER_NOT_EXACT,
+						invoice="RE-1",
+						voucher="PE-9",
+						amount=f"{share:.2f}",
+						settled="100.00",
+						rate="19",
+					)
+				else:
+					self.assertEqual(outcome, (VatTransfer("RE-1", PAIR_19, Decimal("79.83")),))
+
+	def test_one_part_payment_cancelled_after_the_settling_one_leaves_its_share_to_the_next(self):
+		# PE-1 100.00 with 15.97, PE-2 1,090.00 settled with the rest 174.03; PE-1 is cancelled, so 100.00 is open again.
+		# PE-2 is the rest after one part payment: 190.00 less 100.00's share rounded.
+		cancelled = details(
+			settlements=(paid("PE-1", 100.0, docstatus=2), paid("PE-2", 1090.0)),
+			transfer_rows=(*rows("PE-1", 15.97, docstatus=2), *rows("PE-2", 174.03)),
+		)
+		self.assertEqual(
+			pay(100.0, invoice(outstanding=100.0), **{"RE-1": cancelled}),
+			(VatTransfer("RE-1", PAIR_19, Decimal("15.97")),),
+		)
+
+	def test_one_of_several_part_payments_cancelled_after_the_settling_one_refuses_the_next(self):
+		"""The settling payment took the rest after two part payments of 10.00 (186.80); with one of them cancelled its
+		transfer is neither its own share rounded (186.81) nor the rest after one part payment of 20.00 (186.81), so
+		the next payment is refused and booked by hand."""
+		cancelled = details(
+			settlements=(paid("PE-1", 10.0, docstatus=2), paid("PE-2", 10.0), paid("PE-3", 1170.0)),
+			transfer_rows=(
+				*rows("PE-1", 1.60, docstatus=2),
+				*rows("PE-2", 1.60),
+				*rows("PE-3", 186.80),
+			),
+		)
 		self.assert_refused(
-			pay(0.119, invoice(outstanding=1190.0)),
-			cash_accounting.SHARE_NOT_EXACT,
+			pay(10.0, invoice(outstanding=10.0), **{"RE-1": cancelled}),
+			cash_accounting.EARLIER_NOT_EXACT,
 			invoice="RE-1",
-			amount="0.119",
+			voucher="PE-3",
+			amount="186.80",
+			settled="1170.00",
 			rate="19",
+		)
+
+	def test_shares_rounded_up_beyond_the_tax_are_refused(self):
+		"""1.00 net at 19 % is 1.19 with 0.19 tax; each part payment of 0.04 carries 0.01 (0.0063... rounded). After 19
+		of them the tax is transferred while 0.43 is still open, and the next one would go beyond it."""
+		earlier = [f"PE-{n}" for n in range(1, 20)]
+		item = details(
+			gross=1.19,
+			taxes=(tax19(0.19, base=1.0),),
+			settlements=tuple(paid(voucher, 0.04) for voucher in earlier),
+			transfer_rows=tuple(row for voucher in earlier for row in rows(voucher, 0.01)),
+		)
+		self.assert_refused(
+			pay(0.04, invoice(outstanding=0.43), **{"RE-1": item}),
+			cash_accounting.BEYOND_TAX,
+			invoice="RE-1",
+			amount="0.01",
+			rest="0.00",
 		)
 
 	def test_the_payment_that_settles_the_invoice_transfers_what_is_left_of_its_tax(self):
@@ -231,25 +356,26 @@ class PartialPaymentTest(Case):
 		self.assertEqual(sum(amounts), Decimal("190.00"))
 
 	def test_an_earlier_row_that_matches_the_rest_of_the_tax_counts_once(self):
-		# 59.49 at 19 % is 9.4984: only the rest of the tax, 19.00 less 9.50, explains a row of 9.50.
+		# 59.03 at 19 % is 9.4253..., rounded 9.42; only the rest of the tax, 19.00 less the share of the 59.96 left to
+		# pay rounded (9.5734... → 9.57), explains a row of 9.43.
 		closing = {"gross": 118.99, "taxes": (tax19(19.0, base=99.99),)}
-		once = details(**closing, settlements=(paid("PE-1", 59.49),), transfer_rows=rows("PE-1", 9.50))
+		once = details(**closing, settlements=(paid("PE-1", 59.03),), transfer_rows=rows("PE-1", 9.43))
 		self.assertEqual(
-			pay(59.50, invoice(outstanding=59.50), **{"RE-1": once}),
-			(VatTransfer("RE-1", PAIR_19, Decimal("9.50")),),
+			pay(59.96, invoice(outstanding=59.96), **{"RE-1": once}),
+			(VatTransfer("RE-1", PAIR_19, Decimal("9.57")),),
 		)
 		twice = details(
 			**closing,
-			settlements=(paid("PE-1", 59.49), paid("PE-2", 59.49)),
-			transfer_rows=(*rows("PE-1", 9.50), *rows("PE-2", 9.50)),
+			settlements=(paid("PE-1", 59.03), paid("PE-2", 59.03)),
+			transfer_rows=(*rows("PE-1", 9.43), *rows("PE-2", 9.43)),
 		)
 		self.assert_refused(
-			pay(0.01, invoice(outstanding=0.01), **{"RE-1": twice}),
+			pay(0.93, invoice(outstanding=0.93), **{"RE-1": twice}),
 			cash_accounting.EARLIER_NOT_EXACT,
 			invoice="RE-1",
 			voucher="PE-2",
-			amount="9.50",
-			settled="59.49",
+			amount="9.43",
+			settled="59.03",
 			rate="19",
 		)
 
@@ -427,15 +553,14 @@ class RefusalTest(Case):
 					outcome, cash_accounting.EARLIER_WITHOUT_TRANSFER, invoice="RE-1", voucher="PE-1"
 				)
 
-	def test_an_earlier_payment_whose_transfer_is_not_its_exact_share_is_refused_with_a_booking_by_hand(self):
-		"""A part payment refused with vat_transfer_share_not_exact and booked by hand, as its sentence says, carries
-		its share rounded to the cent. The workbench builds the rest of the tax only on exact shares, so every further
-		payment of the invoice is refused with a sentence that names that transfer and sends this payment to a booking
-		by hand as well, not with one that says the earlier payment carries no transfer."""
-		self.assert_refused(
-			pay(500.0), cash_accounting.SHARE_NOT_EXACT, invoice="RE-1", amount="500.00", rate="19"
-		)
-		for settled, share, amount in ((500.0, 79.83, 690.0), (500.0, 79.83, 119.0), (595.0, 90.0, 595.0)):
+	def test_an_earlier_payment_whose_transfer_is_not_its_share_rounded_is_refused_with_a_booking_by_hand(
+		self,
+	):
+		"""A part payment booked by hand whose transfer is not its share rounded to the cent, such as 79.82 or 79.84
+		for 500.00 (79.83), or 90.00 for 595.00 (95.00). The workbench builds the rest of the tax only on the rule, so
+		every further payment of the invoice is refused with a sentence that names that transfer and sends this payment
+		to a booking by hand as well, not with one that says the earlier payment carries no transfer."""
+		for settled, share, amount in ((500.0, 79.82, 690.0), (500.0, 79.84, 119.0), (595.0, 90.0, 595.0)):
 			with self.subTest(settled=settled, share=share, amount=amount):
 				earlier = details(settlements=(paid("PE-9", settled),), transfer_rows=rows("PE-9", share))
 				self.assert_refused(
@@ -485,7 +610,6 @@ class RefusalTest(Case):
 			cash_accounting.SEVERAL_RATES_PARTIAL,
 			cash_accounting.PARTLY_TAXED,
 			cash_accounting.BEYOND_TAX,
-			cash_accounting.SHARE_NOT_EXACT,
 			cash_accounting.OPENING,
 			cash_accounting.ROUNDING_ADJUSTMENT,
 			cash_accounting.WRITE_OFF,
