@@ -50,7 +50,9 @@ public final class ErpNextServer implements AutoCloseable, LogSource {
    *
    * <p>The app is installed as the image installs its own apps: its sources in {@code apps/} and a
    * {@code .pth} file that puts them on the path of the Python of the bench, which needs neither
-   * pip nor the network.
+   * pip nor the network. The image carries a release of the app in {@code apps/bankbote}; the
+   * sources of this checkout replace it, and each step is a command of its own, so that {@code set
+   * -e} stops the script when one fails.
    */
   private static String script(boolean withApp) {
     return String.join(
@@ -59,13 +61,17 @@ public final class ErpNextServer implements AutoCloseable, LogSource {
         "root_password=$(head -n 1 " + SECRETS + "/db-root-password)",
         "admin_password=$(head -n 1 " + SECRETS + "/admin-password)",
         withApp
-            ? "mkdir apps/bankbote && cp -r "
-                + APP_SOURCES
-                + "/bankbote "
-                + APP_SOURCES
-                + "/pyproject.toml apps/bankbote/"
-                + " && echo \"$PWD/apps/bankbote\""
-                + " > \"$(ls -d env/lib/python3*/site-packages | head -n 1)/bankbote.pth\""
+            ? String.join(
+                "\n",
+                "rm -rf apps/bankbote",
+                "mkdir apps/bankbote",
+                "cp -r "
+                    + APP_SOURCES
+                    + "/bankbote "
+                    + APP_SOURCES
+                    + "/pyproject.toml apps/bankbote/",
+                "echo \"$PWD/apps/bankbote\""
+                    + " > \"$(ls -d env/lib/python3*/site-packages | head -n 1)/bankbote.pth\"")
             : "true",
         "ls -1 apps > sites/apps.txt",
         "bench set-config -g db_host db",
