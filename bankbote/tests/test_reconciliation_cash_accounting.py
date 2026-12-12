@@ -279,10 +279,29 @@ class PartialPaymentTest(Case):
 		others = details(
 			settlements=(paid("PE-2", 10.0), paid("PE-3", 1170.0)),
 			transfer_rows=(*rows("PE-2", 1.60), *rows("PE-3", 186.80)),
+			withdrawn=Decimal("10.00"),
 		)
 		self.assertEqual(
 			pay(10.0, invoice(outstanding=10.0), **{"RE-1": others}),
 			(VatTransfer("RE-1", PAIR_19, Decimal("1.60")),),
+		)
+
+	def test_an_earlier_payment_settled_the_invoice_only_if_what_is_open_now_was_reopened_since(self):
+		"""PE-1 and PE-9 paid 100.00 each, PE-9 booked by hand with 15.96, a cent off its share rounded; the 990.00 paid
+		now were open when each of them was booked, so neither settled the invoice, and 15.96 is not taken as the rest
+		of the tax (190.00 less 15.97 and 158.07) although it would add up."""
+		hand = details(
+			settlements=(paid("PE-1", 100.0), paid("PE-9", 100.0)),
+			transfer_rows=(*rows("PE-1", 15.97), *rows("PE-9", 15.96)),
+		)
+		self.assert_refused(
+			pay(990.0, invoice(outstanding=990.0), **{"RE-1": hand}),
+			cash_accounting.EARLIER_NOT_EXACT,
+			invoice="RE-1",
+			voucher="PE-9",
+			amount="15.96",
+			settled="100.00",
+			rate="19",
 		)
 
 	def test_one_of_several_part_payments_cancelled_after_the_settling_one_leaves_its_share_to_the_next(self):
@@ -396,14 +415,19 @@ class PartialPaymentTest(Case):
 		# 59.03 at 19 % is 9.4253..., rounded 9.42; only the rest of the tax, 19.00 less the share of the 59.96 left to
 		# pay rounded (9.5734... → 9.57), explains a row of 9.43.
 		closing = {"gross": 118.99, "taxes": (tax19(19.0, base=99.99),)}
-		once = details(**closing, settlements=(paid("PE-1", 59.03),), transfer_rows=rows("PE-1", 9.43))
+		# PE-0 paid 59.96 before PE-1 settled the invoice and was cancelled since.
+		once = details(
+			**closing,
+			settlements=(paid("PE-0", 59.96, docstatus=2), paid("PE-1", 59.03)),
+			transfer_rows=rows("PE-1", 9.43),
+		)
 		self.assertEqual(
 			pay(59.96, invoice(outstanding=59.96), **{"RE-1": once}),
 			(VatTransfer("RE-1", PAIR_19, Decimal("9.57")),),
 		)
 		twice = details(
 			**closing,
-			settlements=(paid("PE-1", 59.03), paid("PE-2", 59.03)),
+			settlements=(paid("PE-0", 0.93, docstatus=2), paid("PE-1", 59.03), paid("PE-2", 59.03)),
 			transfer_rows=(*rows("PE-1", 9.43), *rows("PE-2", 9.43)),
 		)
 		self.assert_refused(
