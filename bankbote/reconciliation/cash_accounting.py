@@ -9,9 +9,11 @@ it contains to the account of output tax due, in the Payment Entry of the paymen
 accounts a row that deducts the share from the account not yet due and one that adds it to the due account.
 
 A part payment contains tax at the share rate / (100 + rate) of the amount paid when the whole invoice is net amount
-plus tax at that rate; the payment that settles the invoice transfers what is left of its tax, so the transfers of
-an invoice add up to its tax to the cent. Nothing here rounds: a part payment whose share is not a whole number of
-cents is refused until a rounding rule is settled, and so is everything the first version does not cover (an amount
+plus tax at that rate; it transfers that share rounded commercially to the cent (half a cent away from zero), and
+the payment that settles the invoice transfers what is left of its tax, so the transfers of an invoice add up to its
+tax to the cent. No statute sets this rounding: the tax due follows the consideration received (section 13 (1)
+no. 1 (b), section 10 (1) UStG) and adds up to the tax the invoice shows; the rule is the operator's assumption,
+provisional until a tax adviser confirms it. Everything the first version does not cover is refused (an amount
 left with the customer, a payment that settles more than it receives through deductions, an invoice in another
 currency than the company, a tax row on an account of no pair, a credit note, a part payment of an invoice with
 several rates or with a part not taxed at its rate, an earlier payment without its transfer, an opening, rounded,
@@ -57,7 +59,6 @@ PARTLY_TAXED = "vat_transfer_partly_taxed"
 BEYOND_TAX = "vat_transfer_beyond_tax"
 EARLIER_WITHOUT_TRANSFER = "vat_transfer_earlier_without_transfer"
 EARLIER_NOT_EXACT = "vat_transfer_earlier_not_exact"
-SHARE_NOT_EXACT = "vat_transfer_share_not_exact"
 UNRECONCILED = "vat_transfer_unreconciled"
 ORPHAN_ROW = "vat_transfer_orphan_row"
 UNCLEAR = "vat_transfer_unclear"
@@ -107,12 +108,10 @@ TEMPLATES = {
 	"transfers of its earlier payments, or " + _MANUAL[0].lower() + _MANUAL[1:],
 	EARLIER_WITHOUT_TRANSFER: "The earlier payment {voucher} of invoice {invoice} does not carry the transfer of "
 	"its tax share. Correct that payment first.",
-	EARLIER_NOT_EXACT: "The earlier payment {voucher} of invoice {invoice} transfers {amount} of its tax, not the "
-	"exact share at {rate} % of the {settled} it settled, such as a share rounded by hand; the workbench builds the "
-	"rest of the tax only on exact shares, since no rule for rounding is settled. If that transfer is wrong, correct "
-	"it first; if it is right, " + _MANUAL[0].lower() + _MANUAL[1:],
-	SHARE_NOT_EXACT: "The tax in {amount} paid on invoice {invoice} at {rate} % is not a whole number of cents, "
-	"and no rule for rounding it is settled. " + _MANUAL,
+	EARLIER_NOT_EXACT: "The earlier payment {voucher} of invoice {invoice} transfers {amount} of its tax, not its "
+	"share at {rate} % of the {settled} it settled rounded to the cent, nor the rest of the tax of the invoice; the "
+	"workbench builds the rest of the tax only on such transfers. If that transfer is wrong, correct it first; if it "
+	"is right, " + _MANUAL[0].lower() + _MANUAL[1:],
 	UNRECONCILED: "The payment {voucher} was unlinked from invoice {invoice}. Settle that payment and its "
 	"transfer of tax first.",
 	ORPHAN_ROW: "The payment {voucher} carries a transfer of the tax of invoice {invoice} but does not settle it. "
@@ -318,12 +317,11 @@ def _share(amount: Decimal, rate: Decimal) -> Fraction:
 	return Fraction(amount) * rate / (_HUNDRED + rate)
 
 
-def _cents(value: Fraction) -> Decimal | None:
-	"""The value in whole cents, None when it is none."""
-	cents = value * 100
-	if cents.denominator != 1:
-		return None
-	return Decimal(cents.numerator).scaleb(-2)
+def rounded_cents(value: Fraction) -> Decimal:
+	"""The value rounded commercially to the cent: half a cent and more away from zero, less towards it."""
+	cents = abs(value) * 100
+	whole = (cents.numerator * 2 + cents.denominator) // (cents.denominator * 2)
+	return Decimal(whole if value >= 0 else -whole).scaleb(-2)
 
 
 def _nothing_to_transfer(details: VatTransferDetails, settings: Settings) -> bool:
@@ -495,10 +493,11 @@ def _transferred(
 ) -> Decimal:
 	"""What the earlier payments of an invoice taxed in full on one pair transferred. Each payment carries one row
 	that deducts from the account not yet due and one that adds the same amount to the due account; the amount is the
-	exact share of what the payment settled, or, once, the rest of the tax of the invoice when that payment settled
-	it. A payment without these two rows is refused as one without its transfer; one whose rows carry another amount,
-	such as a share rounded by hand, is refused with that amount, so the sentence can send this payment to a booking
-	by hand as well."""
+	share of what the payment settled rounded to the cent, or, once, the rest of the tax of the invoice when that
+	payment settled it: the tax less the share of what was left to pay rounded to the cent. A payment without these
+	two rows is refused as one without its transfer; one whose rows carry another amount, such as a share a cent off,
+	or the rest after several part payments of which one was cancelled since, is refused with that amount, so the
+	sentence can send this payment to a booking by hand as well."""
 	gross = details.grand_total
 	closing_seen = False
 	total = money.ZERO
@@ -508,8 +507,8 @@ def _transferred(
 		added = money.total(r.amount for r in own if (r.account, r.add_deduct) == (pair.due, ADD))
 		kinds = {(row.account, row.add_deduct) for row in own}
 		expected = len(own) == 2 and kinds == {(pair.not_due, DEDUCT), (pair.due, ADD)} and deducted == added
-		exact = Fraction(deducted) == _share(settled, pair.rate)
-		closing = Fraction(deducted - tax) == _share(settled - gross, pair.rate)
+		exact = deducted == rounded_cents(_share(settled, pair.rate))
+		closing = deducted == tax - rounded_cents(_share(gross - settled, pair.rate))
 		if not expected:
 			raise _refuse(details.invoice, EARLIER_WITHOUT_TRANSFER, voucher=voucher)
 		if not (exact or (closing and not closing_seen)):
@@ -553,17 +552,7 @@ def _transfers(
 			raise _refuse(name, PARTLY_TAXED, rate=_rate_text(pair.rate))
 		return [VatTransfer(name, each, value.tax) for each, value in carried.items() if value.tax != 0]
 	rest = found.tax - _transferred(details, pair, found.tax, payments, rows)
-	if settles:
-		amount = rest
-	else:
-		amount = _cents(_share(share.allocated, pair.rate))
-		if amount is None:
-			raise _refuse(
-				name,
-				SHARE_NOT_EXACT,
-				amount=money.text(share.allocated),
-				rate=_rate_text(pair.rate),
-			)
+	amount = rest if settles else rounded_cents(_share(share.allocated, pair.rate))
 	if amount < 0 or amount > rest:
 		raise _refuse(name, BEYOND_TAX, amount=money.text(amount), rest=money.text(rest))
 	return [VatTransfer(name, pair, amount)] if amount != 0 else []
