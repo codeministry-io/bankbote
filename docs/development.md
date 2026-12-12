@@ -164,7 +164,7 @@ cd bankbote/tests/workbench_harness
 nix shell nixpkgs#chromium nixpkgs#pngquant -c node readme.mjs     # writes ../../../docs/bilder/*.png
 ```
 
-It finds `chromium` and `pngquant` on the `PATH`, or takes `--chromium <path>` and `--pngquant <path>` (or the variables `CHROMIUM` and `PNGQUANT`); `--out <folder>` writes elsewhere. Each entry of `PICTURES` in `readme.mjs` is one picture. `test_workbench_harness.py` checks that every picture under `docs/bilder/` is shown by both READMEs and every picture they show is there.
+It finds `chromium` and `pngquant` on the `PATH`, or takes `--chromium <path>` and `--pngquant <path>` (or the variables `CHROMIUM` and `PNGQUANT`); `--out <folder>` writes elsewhere. Each entry of `PICTURES` in `readme.mjs` is one picture. `test_workbench_harness.py` checks that every picture under `docs/bilder/` is shown by both READMEs and every picture they show is there. The one picture there that is not of the workbench is the figure of the Bankbote, `bankbote-bote.svg`, which both READMEs show at the top in place of the logo tile; the logo tile stays the icon of the app in the desk.
 
 ## Integration tests
 
@@ -173,7 +173,7 @@ The integration tests under `connector/src/integrationTest` run Bankbote against
 | Task | Tag | Server | Duration, memory |
 |---|---|---|---|
 | `./gradlew hibiscusTest` | `hibiscus` | Hibiscus Server 2.12.4 from the image of encircle360-oss/hibiscus-server-image with MariaDB 11.8 | locally about 40 s after loading the images; Hibiscus Server up to about 500 MiB, MariaDB about 150 MiB, plus the JVM of the tests |
-| `./gradlew erpnextTest` | `erpnext` | ERPNext 16.61 from the image of encircle360-oss/erpnext_germanized with MariaDB 11.8 and Redis, for `ErpNextStatementDocumentsIT` with the app Bankbote from this checkout; plus Hibiscus Server with MariaDB for the whole chain | locally about 7 min after loading the images, of which about 1.5 min per test class for a new site; ERPNext (gunicorn with two workers) about 300 MiB, MariaDB about 250 MiB, Redis a few MiB; the whole chain together with Hibiscus Server under 1.5 GiB |
+| `./gradlew erpnextTest` | `erpnext` | ERPNext 16.61 from the image of [ERP-Germany](https://github.com/encircle360-oss/erp-germany) with MariaDB 11.8 and Redis, for `ErpNextStatementDocumentsIT` with the app Bankbote from this checkout; plus Hibiscus Server with MariaDB for the whole chain | locally about 7 min after loading the images, of which about 1.5 min per test class for a new site; ERPNext (gunicorn with two workers) about 300 MiB, MariaDB about 250 MiB, Redis a few MiB; the whole chain together with Hibiscus Server under 1.5 GiB |
 
 You need a Docker that Testcontainers can reach, and a JDK 25. Every task has a time limit (`hibiscusTest` 10 min, `erpnextTest` 20 min), and every wait for a container has a deadline: `LogOrExit` waits for a line of output and fails at once with the exit code and the end of the output if the container ends before that; `Readiness` waits through refused connections, closed handshakes, timeouts and 5xx. A failed test carries the end of the servers' logs with masked passwords (`ServerLogOnFailure`). Every test class starts its containers itself and holds them together with Testcontainers; Testcontainers' helper `ryuk` cleans up after an abort. Run the suites one after the other, not at the same time.
 
