@@ -13,7 +13,7 @@ plus tax at that rate; it transfers that share rounded commercially to the cent 
 the payment that settles the invoice transfers what is left of its tax, so the transfers of an invoice add up to its
 tax to the cent. No statute sets this rounding: the tax due follows the consideration received (section 13 (1)
 no. 1 (b), section 10 (1) UStG) and adds up to the tax the invoice shows; the rule is the operator's assumption,
-provisional until a tax adviser confirms it. Everything the first version does not cover is refused (an amount
+provisional until a tax advisor confirms it. Everything the first version does not cover is refused (an amount
 left with the customer, a payment that settles more than it receives through deductions, an invoice in another
 currency than the company, a tax row on an account of no pair, a credit note, a part payment of an invoice with
 several rates or with a part not taxed at its rate, an earlier payment without its transfer, an opening, rounded,
@@ -318,7 +318,8 @@ def _share(amount: Decimal, rate: Decimal) -> Fraction:
 
 
 def rounded_cents(value: Fraction) -> Decimal:
-	"""The value rounded commercially to the cent: half a cent and more away from zero, less towards it."""
+	"""The value rounded commercially to the cent: half a cent and more away from zero, less towards it. The twin of
+	discount.round_cents for an exact fraction, so that a share is rounded once and not after a division in decimals."""
 	cents = abs(value) * 100
 	whole = (cents.numerator * 2 + cents.denominator) // (cents.denominator * 2)
 	return Decimal(whole if value >= 0 else -whole).scaleb(-2)
@@ -490,14 +491,16 @@ def _transferred(
 	tax: Decimal,
 	payments: Mapping[str, Decimal],
 	rows: list[TransferRow],
+	allocated: Decimal,
 ) -> Decimal:
 	"""What the earlier payments of an invoice taxed in full on one pair transferred. Each payment carries one row
 	that deducts from the account not yet due and one that adds the same amount to the due account; the amount is the
 	share of what the payment settled rounded to the cent, or, once, the rest of the tax of the invoice when that
-	payment settled it: the tax less the share of what was left to pay rounded to the cent. A payment without these
-	two rows is refused as one without its transfer; one whose rows carry another amount, such as a share a cent off,
-	or the rest after several part payments of which one was cancelled since, is refused with that amount, so the
-	sentence can send this payment to a booking by hand as well."""
+	payment settled it: the tax less the shares of the other payments rounded one by one, this one of ``allocated``
+	among them, or the tax less the share of what was left to pay rounded, which is what is left after one part
+	payment cancelled since. A payment without these two rows is refused as one without its transfer; one whose rows
+	carry another amount, such as a share a cent off, is refused with that amount, so the sentence can send this
+	payment to a booking by hand as well."""
 	gross = details.grand_total
 	closing_seen = False
 	total = money.ZERO
@@ -508,7 +511,11 @@ def _transferred(
 		kinds = {(row.account, row.add_deduct) for row in own}
 		expected = len(own) == 2 and kinds == {(pair.not_due, DEDUCT), (pair.due, ADD)} and deducted == added
 		exact = deducted == rounded_cents(_share(settled, pair.rate))
-		closing = deducted == tax - rounded_cents(_share(gross - settled, pair.rate))
+		others = money.total(
+			rounded_cents(_share(amount, pair.rate))
+			for amount in (*(each for other, each in payments.items() if other != voucher), allocated)
+		)
+		closing = deducted in (tax - others, tax - rounded_cents(_share(gross - settled, pair.rate)))
 		if not expected:
 			raise _refuse(details.invoice, EARLIER_WITHOUT_TRANSFER, voucher=voucher)
 		if not (exact or (closing and not closing_seen)):
@@ -551,7 +558,7 @@ def _transfers(
 				raise _refuse(name, SEVERAL_RATES_PARTIAL)
 			raise _refuse(name, PARTLY_TAXED, rate=_rate_text(pair.rate))
 		return [VatTransfer(name, each, value.tax) for each, value in carried.items() if value.tax != 0]
-	rest = found.tax - _transferred(details, pair, found.tax, payments, rows)
+	rest = found.tax - _transferred(details, pair, found.tax, payments, rows, share.allocated)
 	amount = rest if settles else rounded_cents(_share(share.allocated, pair.rate))
 	if amount < 0 or amount > rest:
 		raise _refuse(name, BEYOND_TAX, amount=money.text(amount), rest=money.text(rest))
