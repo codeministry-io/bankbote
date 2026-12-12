@@ -509,7 +509,9 @@ def _transferred(
 	among them, or the tax less the share of what was left to pay rounded, which is what is left after one part
 	payment cancelled since. An earlier payment can have settled the invoice only when what is open now was settled
 	when it was booked and reopened since: by a cancelled payment, or by the voucher an assignment checks
-	(``withdrawn``). A payment without these two rows is refused as one without its transfer; one whose rows
+	(``withdrawn``). The facts carry no order of the vouchers, so a cancellation counts as reopened even when it came
+	before the earlier payments; the transfers of the invoice then still add up to its tax, but a cent can stand with
+	another payment than the rule would put it. A payment without these two rows is refused as one without its transfer; one whose rows
 	carry another amount, such as a share a cent off, is refused with that amount, so the sentence can send this
 	payment to a booking by hand as well."""
 	gross = details.grand_total

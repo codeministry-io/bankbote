@@ -415,16 +415,22 @@ class PartialPaymentTest(Case):
 		# 59.03 at 19 % is 9.4253..., rounded 9.42; only the rest of the tax, 19.00 less the share of the 59.96 left to
 		# pay rounded (9.5734... → 9.57), explains a row of 9.43.
 		closing = {"gross": 118.99, "taxes": (tax19(19.0, base=99.99),)}
-		# PE-0 paid 59.96 before PE-1 settled the invoice and was cancelled since.
-		once = details(
-			**closing,
-			settlements=(paid("PE-0", 59.96, docstatus=2), paid("PE-1", 59.03)),
-			transfer_rows=rows("PE-1", 9.43),
-		)
-		self.assertEqual(
-			pay(59.96, invoice(outstanding=59.96), **{"RE-1": once}),
-			(VatTransfer("RE-1", PAIR_19, Decimal("9.57")),),
-		)
+		# PE-0 paid 59.96 before PE-1 settled the invoice and was cancelled since: its entry delinked, or with the
+		# immutable ledger its entry and the reversal, both of the cancelled voucher; it reopened 59.96 either way.
+		for cancelled in (
+			(paid("PE-0", 59.96, docstatus=2),),
+			(paid("PE-0", 59.96, docstatus=2), paid("PE-0", -59.96, docstatus=2)),
+		):
+			with self.subTest(entries=len(cancelled)):
+				once = details(
+					**closing,
+					settlements=(*cancelled, paid("PE-1", 59.03)),
+					transfer_rows=rows("PE-1", 9.43),
+				)
+				self.assertEqual(
+					pay(59.96, invoice(outstanding=59.96), **{"RE-1": once}),
+					(VatTransfer("RE-1", PAIR_19, Decimal("9.57")),),
+				)
 		twice = details(
 			**closing,
 			settlements=(paid("PE-0", 0.93, docstatus=2), paid("PE-1", 59.03), paid("PE-2", 59.03)),
