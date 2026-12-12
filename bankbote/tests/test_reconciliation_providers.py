@@ -562,7 +562,8 @@ class ConfirmWithCashAccountingTest(CashAccountingCase):
 		self.assert_nothing_stands(answer, "vat_transfer_no_bank_date", voucher)
 
 	def test_a_payment_for_a_case_the_workbench_books_no_transfer_for_is_rolled_back_and_says_so(self):
-		invoice = self.sale(1000.0)
+		"""A part payment of an invoice at 19 % and 7 %: how it splits over the rates is not settled."""
+		invoice = self.mixed_sale()
 		answer, voucher = self.confirm(invoice, f"VAT transfer {invoice} 19 %", amount=100.0, share=15.97)
 		self.assert_nothing_stands(answer, "vat_transfer_refused", voucher)
 		self.assertIn("Bank Reconciliation Tool", answer["message"])
@@ -652,7 +653,7 @@ class ConfirmWithoutPairsTest(ConfirmWithCashAccountingTest):
 
 	def test_a_payment_for_a_case_the_workbench_books_no_transfer_for_is_rolled_back_and_says_so(self):
 		"""Without pairs the missing pairs are the reason, before the rule of the transfer."""
-		invoice = self.sale(1000.0)
+		invoice = self.mixed_sale()
 		answer, voucher = self.confirm(invoice, f"VAT transfer {invoice} 19 %", amount=100.0, share=15.97)
 		self.assert_nothing_stands(answer, "vat_transfer_no_pairs", voucher)
 
