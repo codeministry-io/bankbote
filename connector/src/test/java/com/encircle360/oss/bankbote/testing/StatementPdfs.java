@@ -50,6 +50,69 @@ public final class StatementPdfs {
     return write(List.of(List.of(lines)), false, userPassword);
   }
 
+  /**
+   * The statement the native program reads for its self-check: the heading {@code Kontoauszug
+   * 13/2026} in an embedded font and one line each in Helvetica-Bold, Courier and Times-Roman,
+   * three standard fonts that are not embedded and whose metrics come from the resources of PDFBox.
+   */
+  public static byte[] selfCheck() {
+    try (PDDocument document = new PDDocument()) {
+      PDFont embedded;
+      try (InputStream in = StatementPdfs.class.getResourceAsStream(EMBEDDED_FONT)) {
+        embedded = PDType0Font.load(document, in);
+      }
+      PDPage page = new PDPage();
+      document.addPage(page);
+      try (PDPageContentStream content = new PDPageContentStream(document, page)) {
+        line(content, embedded, 750, "Kontoauszug 13/2026");
+        line(content, new PDType1Font(Standard14Fonts.FontName.HELVETICA_BOLD), 720, "Testbank");
+        line(content, new PDType1Font(Standard14Fonts.FontName.COURIER), 700, "Konto 0000000001");
+        line(content, new PDType1Font(Standard14Fonts.FontName.TIMES_ROMAN), 680, "Seite 1 von 1");
+      }
+      return save(document);
+    } catch (IOException e) {
+      throw new UncheckedIOException(e);
+    }
+  }
+
+  /** One page with the heading and then the given number of further characters in small print. */
+  public static byte[] manyCharacters(String heading, int count) {
+    try (PDDocument document = new PDDocument()) {
+      PDFont font = new PDType1Font(Standard14Fonts.FontName.HELVETICA);
+      PDPage page = new PDPage();
+      document.addPage(page);
+      try (PDPageContentStream content = new PDPageContentStream(document, page)) {
+        line(content, font, 760, heading);
+        String row = "x".repeat(1000);
+        for (int written = 0, y = 740; written < count; written += row.length(), y -= 1) {
+          content.beginText();
+          content.setFont(font, 1);
+          content.newLineAtOffset(20, y);
+          content.showText(row);
+          content.endText();
+        }
+      }
+      return save(document);
+    } catch (IOException e) {
+      throw new UncheckedIOException(e);
+    }
+  }
+
+  private static void line(PDPageContentStream content, PDFont font, float y, String text)
+      throws IOException {
+    content.beginText();
+    content.setFont(font, 11);
+    content.newLineAtOffset(50, y);
+    content.showText(text);
+    content.endText();
+  }
+
+  private static byte[] save(PDDocument document) throws IOException {
+    ByteArrayOutputStream out = new ByteArrayOutputStream();
+    document.save(out);
+    return out.toByteArray();
+  }
+
   private static byte[] write(List<List<String>> pages, boolean standard, String userPassword) {
     try (PDDocument document = new PDDocument()) {
       PDFont font;

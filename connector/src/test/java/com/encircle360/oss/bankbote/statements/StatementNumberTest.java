@@ -7,14 +7,19 @@ import com.encircle360.oss.bankbote.testing.StatementPdfs;
 import java.nio.charset.StandardCharsets;
 import java.util.Optional;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 
 /**
- * Year and number from the text of a statement in PDF, otherwise only from a path in the default
- * layout of Hibiscus with a number above 1, see docs/hibiscus.md.
+ * Year and number from the heading of a statement in PDF, in or next to the year of its folder and
+ * not against the number of its name, otherwise only from a path in the default layout of Hibiscus
+ * with a number above 1, see docs/hibiscus.md.
  */
+@ExtendWith(OutputCaptureExtension.class)
 class StatementNumberTest {
 
   @ParameterizedTest(name = "{0}")
@@ -56,32 +61,54 @@ class StatementNumberTest {
   }
 
   @Test
-  void theTextOfTheStatementWinsOverItsName() {
+  void theHeadingOfTheStatementGivesYearAndNumberWhereTheNameGivesNone() {
     byte[] pdf = StatementPdfs.page("Kontoauszug 13/2026");
 
     assertThat(StatementNumber.of("2026/2026-001.pdf", pdf))
         .contains(new StatementNumber(2026, 13));
-    assertThat(StatementNumber.of("2026/2026-010.pdf", pdf))
+    assertThat(StatementNumber.of("2026/2026-001-00001.pdf", pdf))
         .contains(new StatementNumber(2026, 13));
-    assertThat(StatementNumber.of("2025/2025-099.pdf", pdf))
-        .contains(new StatementNumber(2026, 13));
-    assertThat(StatementNumber.of("archiv/Auszug.pdf", pdf))
+    assertThat(StatementNumber.of("2026/2026-013.pdf", pdf))
         .contains(new StatementNumber(2026, 13));
   }
 
+  /** A statement of December may lie in the folder of the next year, and one of January before. */
   @Test
-  void aNameWithTheCounterOfHibiscusGetsItsNumberOnlyFromTheText() {
-    assertThat(
-            StatementNumber.of(
-                "2026/2026-001-00001.pdf", StatementPdfs.page("Kontoauszug 14/2026")))
-        .contains(new StatementNumber(2026, 14));
+  void theYearOfTheHeadingIsTheYearOfTheFolderOrNextToIt() {
+    byte[] pdf = StatementPdfs.page("Kontoauszug 13/2026");
+
+    assertThat(StatementNumber.of("2027/2027-001.pdf", pdf))
+        .contains(new StatementNumber(2026, 13));
+    assertThat(StatementNumber.of("2025/2025-001-00001.pdf", pdf))
+        .contains(new StatementNumber(2026, 13));
+    assertThat(StatementNumber.of("2028/2028-001.pdf", pdf)).isEmpty();
+    assertThat(StatementNumber.of("2024/2024-001-00002.pdf", pdf)).isEmpty();
+    assertThat(StatementNumber.of("archiv/Auszug.pdf", pdf)).isEmpty();
+    assertThat(StatementNumber.of("Auszug.pdf", pdf)).isEmpty();
+  }
+
+  @Test
+  void aHeadingThatContradictsANumberOfTheNameGivesNeither(CapturedOutput output) {
+    byte[] pdf = StatementPdfs.page("Kontoauszug 13/2026");
+
+    assertThat(StatementNumber.of("2026/2026-099.pdf", pdf)).isEmpty();
+    assertThat(StatementNumber.of("2027/2027-002.pdf", pdf)).isEmpty();
+    assertThat(output)
+        .containsPattern(
+            "WARN .*The heading of a statement names another year or number than its file")
+        .doesNotContain("13/2026")
+        .doesNotContain("2026-099");
+  }
+
+  @Test
+  void aNameWithTheCounterOfHibiscusAndNoHeadingGivesNeither() {
     assertThat(StatementNumber.of("2026/2026-001-00001.pdf", FakeStatements.pdf("A1"))).isEmpty();
     assertThat(StatementNumber.of("2026/2026-010-00002.pdf", StatementPdfs.page("Umsätze")))
         .isEmpty();
   }
 
   @Test
-  void withoutTheTextTheNameCountsFromNumberTwo() {
+  void withoutTheHeadingTheNameCountsFromNumberTwo() {
     byte[] noText = StatementPdfs.page("Umsätze");
 
     assertThat(StatementNumber.of("2026/2026-010.pdf", noText))
@@ -95,7 +122,7 @@ class StatementNumberTest {
   }
 
   @Test
-  void withoutTheTextTheNumberOneOfTheNameIsNotSent() {
+  void withoutTheHeadingTheNumberOneOfTheNameIsNotSent() {
     assertThat(StatementNumber.of("2026/2026-001.pdf", StatementPdfs.page("Umsätze"))).isEmpty();
     assertThat(StatementNumber.of("2026/2026-001.pdf", FakeStatements.pdf("A1"))).isEmpty();
     assertThat(
@@ -105,7 +132,7 @@ class StatementNumberTest {
   }
 
   @Test
-  void anAmbiguousTextFallsBackToTheName() {
+  void anAmbiguousHeadingFallsBackToTheName() {
     byte[] pdf = StatementPdfs.page("Kontoauszug 13/2026", "Kontoauszug 12/2026");
 
     assertThat(StatementNumber.of("2026/2026-013.pdf", pdf))

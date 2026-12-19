@@ -38,7 +38,19 @@ public final class StatementText {
               + "[\\s\\h]*:?[\\s\\h]*([0-9]{1,3})[\\s\\h]*/[\\s\\h]*([1-9][0-9]{3})(?![0-9/])",
           Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
 
+  /** The statement the program carries for {@link #selfCheck()}. */
+  static final String SELF_CHECK = "/com/encircle360/oss/bankbote/statements/self-check.pdf";
+
   private StatementText() {}
+
+  /** Whether this program reads the statement it carries. */
+  public static boolean selfCheck() {
+    return false;
+  }
+
+  static boolean selfCheck(byte[] content) {
+    return false;
+  }
 
   /**
    * The year and number the first page of a PDF states unambiguously, empty otherwise: for content
