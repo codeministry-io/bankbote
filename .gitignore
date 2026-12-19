@@ -26,3 +26,6 @@ htmlcov/
 *.p12
 secrets/
 application-local.yaml
+
+# Git worktrees of local work
+.worktrees/

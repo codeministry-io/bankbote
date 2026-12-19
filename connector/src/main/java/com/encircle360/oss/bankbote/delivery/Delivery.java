@@ -550,10 +550,11 @@ public final class Delivery {
     }
 
     /**
-     * Hands a statement to the Bankbote app, with its year and number only where its path follows
-     * the default layout of Hibiscus. An answer that it existed already, although the list of the
-     * Bank Account did not show it, means another run delivered it meanwhile: it counts as
-     * existing.
+     * Hands a statement to the Bankbote app, with its year and number only where its first page
+     * states them or, failing that, its path follows the default layout of Hibiscus with a number
+     * above 1 (see {@link StatementNumber#of}). An answer that it existed already, although the
+     * list of the Bank Account did not show it, means another run delivered it meanwhile: it counts
+     * as existing.
      */
     private void deliverDocument(
         Iban iban,
@@ -573,7 +574,16 @@ public final class Delivery {
               bankAccount,
               statement.sourceName(),
               statement.sourcePath(),
-              StatementNumber.fromSourcePath(statement.sourcePath()).orElse(null),
+              StatementNumber.of(
+                      statement.sourcePath(),
+                      content,
+                      () ->
+                          LOG.warn(
+                              "The heading of statement {} of account {} names another year or"
+                                  + " number than its file name; neither is sent",
+                              statement.sourceName(),
+                              iban))
+                  .orElse(null),
               content);
       if (!kept.privateFile()
           || !kept.fileUrl().startsWith(PRIVATE_FILES)

@@ -224,7 +224,7 @@ Per target, `bankbote.targets[n].statement-mode` chooses how the statements arri
 
 | | `attachment` (default) | `document` |
 |---|---|---|
-| in ERPNext | private file on the bank account, in the folder `bankbote.statements.folder` | one "Bank Statement" document (German "Kontoauszug") per statement with private file, bank account, company and, where the path provides them, year and number |
+| in ERPNext | private file on the bank account, in the folder `bankbote.statements.folder` | one "Bank Statement" document (German "Kontoauszug") per statement with private file, bank account, company and, where the first page of the statement or its path provides them, year and number |
 | needs | only ERPNext 16 | the Bankbote app from this repository in the site, see [App](app.md) |
 | permissions of the service user | the role above and Write on the bank accounts delivered to, by sharing, see [Permissions for statements](#permissions-for-statements) | only the role "Bankbote" that the app brings; no bank account needs to be shared |
 | a statement exists if | a file with its MD5 (`content_hash`) is attached to the bank account | the bank account has a Bank Statement with its SHA-256 (`content_sha256`) |

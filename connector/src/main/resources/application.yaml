@@ -45,3 +45,10 @@ bankbote:
   time-zone: Europe/Berlin
   schedule: "0 0 * * * *"
   notify-delay: 60s
+
+# PDFBox and FontBox log what they find odd in a PDF, with names taken from the document and long
+# stack traces. Bankbote logs a statement it cannot read itself, without its content.
+logging:
+  level:
+    org.apache.pdfbox: "off"
+    org.apache.fontbox: "off"

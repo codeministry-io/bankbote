@@ -39,6 +39,9 @@ dependencies {
     implementation("org.springframework.boot:spring-boot-starter-webmvc")
     implementation("org.springframework.boot:spring-boot-starter-actuator")
     implementation("org.springframework.boot:spring-boot-starter-validation")
+    // Reads the text of the first page of a statement in PDF for the year and number it states
+    // (statements/StatementText); Apache License 2.0. Its optional Bouncy Castle stays out.
+    implementation("org.apache.pdfbox:pdfbox:3.0.8")
 
     testImplementation(platform(SpringBootPlugin.BOM_COORDINATES))
     testImplementation("org.springframework.boot:spring-boot-starter-test")

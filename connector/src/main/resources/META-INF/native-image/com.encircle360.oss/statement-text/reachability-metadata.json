@@ -1,0 +1,11 @@
+{
+  "resources": [
+    { "glob": "org/apache/pdfbox/resources/afm/*.afm" },
+    { "glob": "org/apache/pdfbox/resources/glyphlist/*.txt" },
+    { "glob": "org/apache/pdfbox/resources/text/*.txt" },
+    { "glob": "org/apache/pdfbox/resources/ttf/LiberationSans-Regular.ttf" },
+    { "glob": "org/apache/fontbox/cmap/*" },
+    { "glob": "org/apache/fontbox/unicode/*.txt" },
+    { "glob": "com/encircle360/oss/bankbote/statements/self-check.pdf" }
+  ]
+}

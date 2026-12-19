@@ -2,6 +2,13 @@
 
 All notable changes to Bankbote are documented in this file. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/). Each release gets a section `## [X.Y.Z] - YYYY-MM-DD`; the Release workflow copies it into the release notes.
 
+## [Unreleased]
+
+### Fixed
+
+- **Year and number of a statement come from its heading before its file name.** A bank that delivers no number over FinTS makes Hibiscus name its statements `2026/2026-001.pdf`, `2026/2026-001-00001.pdf` and so on, so in the mode `document` the first one became number 1 and the next ones got no number at all, although each says `Kontoauszug 13/2026` on its first page. The connector now reads the first page of a statement in PDF and sends year and number from its heading when the page names exactly one statement, its year is that of the year folder or next to it, and a number above 1 in the file name does not contradict it (then neither is sent, with a warning that names the file and the masked IBAN). Otherwise it falls back to the name as before, but no longer sends the number `001`, which Hibiscus also writes for a statement without a number. Only a heading at the start of a line counts, and a mention of another statement on the page makes it ambiguous. Reading is bounded to 65,536 characters and 200,000 operators; a PDF that cannot be read is delivered without year and number, with a warning that names only the kind of failure. PDFBox's own log lines are switched off. The native program checks with `--check-statement-text` that it can read statements, and the smoke test runs that check. The connector now depends on Apache PDFBox 3.0.8 (Apache License 2.0). Statements delivered before keep their year and number. See [Year and number in the path](docs/hibiscus.md#electronic-statements).
+
+
 ## [0.14.1] - 2026-12-11
 
 ### Added

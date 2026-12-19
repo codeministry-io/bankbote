@@ -16,6 +16,9 @@ import java.util.regex.Pattern;
  */
 public record StatementNumber(int year, int number) {
 
+  /** The folder of the year in which Hibiscus keeps a statement by default. */
+  private static final Pattern FOLDER_YEAR = Pattern.compile("([1-9][0-9]{3})/");
+
   /**
    * The year twice, as folder and in the name, and the number as {@code %03d} formats it; the
    * extensions are those of the formats Hibiscus knows. A name with the counter Hibiscus appends to
@@ -38,5 +41,38 @@ public record StatementNumber(int year, int number) {
       return Optional.empty();
     }
     return Optional.of(new StatementNumber(Integer.parseInt(matcher.group(1)), number));
+  }
+
+  /**
+   * The year and number to send for a statement with the given path and content. The heading on its
+   * first page decides when its year is that of the folder of the path or next to it (a statement
+   * of December may come in January); when the name gives a number above 1 as well, both must
+   * agree, otherwise neither is sent. Without such a heading, the name decides, but not with the
+   * number 1: Hibiscus writes {@code 001} for a statement the bank delivered without a number, so a
+   * name cannot tell the first statement of a year from one without a number. A name with the
+   * counter of a taken name gives nothing.
+   */
+  public static Optional<StatementNumber> of(String sourcePath, byte[] content) {
+    return of(sourcePath, content, () -> {});
+  }
+
+  /** As {@link #of(String, byte[])}, telling {@code conflict} when heading and name disagree. */
+  public static Optional<StatementNumber> of(String sourcePath, byte[] content, Runnable conflict) {
+    Optional<StatementNumber> named = fromSourcePath(sourcePath).filter(n -> n.number() > 1);
+    Matcher folder = FOLDER_YEAR.matcher(sourcePath);
+    if (!folder.lookingAt()) {
+      return named;
+    }
+    int year = Integer.parseInt(folder.group(1));
+    Optional<StatementNumber> stated =
+        StatementText.stated(content).filter(s -> Math.abs(s.year() - year) <= 1);
+    if (stated.isEmpty()) {
+      return named;
+    }
+    if (named.isPresent() && !named.equals(stated)) {
+      conflict.run();
+      return Optional.empty();
+    }
+    return stated;
   }
 }
