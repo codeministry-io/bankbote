@@ -40,8 +40,18 @@ public record StatementNumber(int year, int number) {
     return Optional.of(new StatementNumber(Integer.parseInt(matcher.group(1)), number));
   }
 
-  /** The year and number to send for a statement with the given path and content. */
+  /**
+   * The year and number to send for a statement with the given path and content: those its first
+   * page states unambiguously, otherwise those of a path in the default layout, but not the number
+   * 1. Hibiscus writes {@code 001} for a statement the bank delivered without a number, so a name
+   * cannot tell the first statement of a year from one without a number; a name with the counter of
+   * a taken name gives nothing anyway.
+   */
   public static Optional<StatementNumber> of(String sourcePath, byte[] content) {
-    return fromSourcePath(sourcePath);
+    Optional<StatementNumber> stated = StatementText.stated(content);
+    if (stated.isPresent()) {
+      return stated;
+    }
+    return fromSourcePath(sourcePath).filter(number -> number.number() > 1);
   }
 }
