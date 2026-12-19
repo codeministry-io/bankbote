@@ -3,11 +3,16 @@ package com.encircle360.oss.bankbote.testing;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.OutputStream;
 import java.io.UncheckedIOException;
+import java.nio.charset.StandardCharsets;
 import java.util.List;
+import org.apache.pdfbox.cos.COSName;
 import org.apache.pdfbox.pdmodel.PDDocument;
 import org.apache.pdfbox.pdmodel.PDPage;
 import org.apache.pdfbox.pdmodel.PDPageContentStream;
+import org.apache.pdfbox.pdmodel.PDResources;
+import org.apache.pdfbox.pdmodel.common.PDStream;
 import org.apache.pdfbox.pdmodel.encryption.AccessPermission;
 import org.apache.pdfbox.pdmodel.encryption.StandardProtectionPolicy;
 import org.apache.pdfbox.pdmodel.font.PDFont;
@@ -92,6 +97,36 @@ public final class StatementPdfs {
           content.endText();
         }
       }
+      return save(document);
+    } catch (IOException e) {
+      throw new UncheckedIOException(e);
+    }
+  }
+
+  /**
+   * One page with the heading and then the given number of operators that show an empty string,
+   * written straight into the content stream.
+   */
+  public static byte[] emptyOperators(String heading, int count) {
+    try (PDDocument document = new PDDocument()) {
+      PDPage page = new PDPage();
+      document.addPage(page);
+      PDResources resources = new PDResources();
+      COSName font = resources.add(new PDType1Font(Standard14Fonts.FontName.HELVETICA));
+      page.setResources(resources);
+      PDStream stream = new PDStream(document);
+      try (OutputStream out = stream.createOutputStream(COSName.FLATE_DECODE)) {
+        StringBuilder content = new StringBuilder();
+        content.append("BT /").append(font.getName()).append(" 11 Tf 50 750 Td (");
+        content.append(heading).append(") Tj ET\nBT\n");
+        out.write(content.toString().getBytes(StandardCharsets.ISO_8859_1));
+        byte[] empty = "() Tj\n".getBytes(StandardCharsets.ISO_8859_1);
+        for (int i = 0; i < count; i++) {
+          out.write(empty);
+        }
+        out.write("ET\n".getBytes(StandardCharsets.ISO_8859_1));
+      }
+      page.setContents(stream);
       return save(document);
     } catch (IOException e) {
       throw new UncheckedIOException(e);

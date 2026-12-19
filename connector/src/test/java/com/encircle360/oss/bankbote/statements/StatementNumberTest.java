@@ -7,19 +7,15 @@ import com.encircle360.oss.bankbote.testing.StatementPdfs;
 import java.nio.charset.StandardCharsets;
 import java.util.Optional;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
-import org.springframework.boot.test.system.CapturedOutput;
-import org.springframework.boot.test.system.OutputCaptureExtension;
 
 /**
  * Year and number from the heading of a statement in PDF, in or next to the year of its folder and
  * not against the number of its name, otherwise only from a path in the default layout of Hibiscus
  * with a number above 1, see docs/hibiscus.md.
  */
-@ExtendWith(OutputCaptureExtension.class)
 class StatementNumberTest {
 
   @ParameterizedTest(name = "{0}")
@@ -88,16 +84,20 @@ class StatementNumberTest {
   }
 
   @Test
-  void aHeadingThatContradictsANumberOfTheNameGivesNeither(CapturedOutput output) {
+  void aHeadingThatContradictsANumberOfTheNameGivesNeitherAndSaysSo() {
     byte[] pdf = StatementPdfs.page("Kontoauszug 13/2026");
+    java.util.concurrent.atomic.AtomicInteger conflicts =
+        new java.util.concurrent.atomic.AtomicInteger();
 
+    assertThat(StatementNumber.of("2026/2026-099.pdf", pdf, conflicts::incrementAndGet)).isEmpty();
+    assertThat(StatementNumber.of("2027/2027-002.pdf", pdf, conflicts::incrementAndGet)).isEmpty();
+    assertThat(conflicts).hasValue(2);
+    assertThat(StatementNumber.of("2026/2026-013.pdf", pdf, conflicts::incrementAndGet))
+        .contains(new StatementNumber(2026, 13));
+    assertThat(StatementNumber.of("2026/2026-001.pdf", pdf, conflicts::incrementAndGet))
+        .contains(new StatementNumber(2026, 13));
+    assertThat(conflicts).hasValue(2);
     assertThat(StatementNumber.of("2026/2026-099.pdf", pdf)).isEmpty();
-    assertThat(StatementNumber.of("2027/2027-002.pdf", pdf)).isEmpty();
-    assertThat(output)
-        .containsPattern(
-            "WARN .*The heading of a statement names another year or number than its file")
-        .doesNotContain("13/2026")
-        .doesNotContain("2026-099");
   }
 
   @Test

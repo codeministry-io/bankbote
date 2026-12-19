@@ -57,6 +57,11 @@ public record StatementNumber(int year, int number) {
    * counter of a taken name gives nothing.
    */
   public static Optional<StatementNumber> of(String sourcePath, byte[] content) {
+    return of(sourcePath, content, () -> {});
+  }
+
+  /** As {@link #of(String, byte[])}, telling {@code conflict} when heading and name disagree. */
+  public static Optional<StatementNumber> of(String sourcePath, byte[] content, Runnable conflict) {
     Optional<StatementNumber> named = fromSourcePath(sourcePath).filter(n -> n.number() > 1);
     Matcher folder = FOLDER_YEAR.matcher(sourcePath);
     if (!folder.lookingAt()) {

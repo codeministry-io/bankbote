@@ -245,6 +245,29 @@ class StatementDocumentDeliveryTest {
   }
 
   @Test
+  void aHeadingThatContradictsTheNameSendsNeitherAndNamesAccountAndFile(CapturedOutput output) {
+    FakeErpNext a = erp("a").withApp().bankAccount("Main - A", A1, true);
+    source.account("1", A1).booked("1", "11", "2026-11-20", "-10.00");
+    statements.statement(A1, "2026/2026-099.pdf", StatementPdfs.page("Kontoauszug 13/2026"));
+
+    RunReport report = delivery(List.of(route(A1, "a")), client("a", a)).run(FROM);
+
+    assertThat(account(report, "a", A1).statements())
+        .isEqualTo(new StatementReport(1, 1, 0, 0, 0, null));
+    assertThat(a.bankStatements())
+        .extracting(
+            doc -> doc.get("statement_year").asInt(), doc -> doc.get("statement_number").asInt())
+        .containsExactly(org.assertj.core.groups.Tuple.tuple(0, 0));
+    assertThat(output)
+        .containsPattern(
+            "WARN .*The heading of statement 2026-099.pdf of account "
+                + java.util.regex.Pattern.quote(Iban.parse(A1).masked())
+                + " names another year or number than its file name; neither is sent")
+        .doesNotContain("13/2026")
+        .doesNotContain(A1);
+  }
+
+  @Test
   void anErpNextWithoutTheAppGetsNoStatementsAndNoAttachmentsButItsTransactions(
       CapturedOutput output) {
     FakeErpNext a = erp("a").bankAccount("Main - A", A1, true).bankAccount("Savings - A", A2, true);

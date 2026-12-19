@@ -132,6 +132,17 @@ class StatementTextTest {
     assertThat(output).containsPattern("WARN .*" + UNREADABLE + " \\(TooMuchText\\)");
   }
 
+  /** Operators that draw nothing are bounded too: a page of them stops being read. */
+  @Test
+  void aFirstPageWithTooManyOperatorsGivesNeither(CapturedOutput output) {
+    byte[] pdf = StatementPdfs.emptyOperators("Kontoauszug 13/2026", 300_000);
+
+    assertThat(StatementText.stated(StatementPdfs.emptyOperators("Kontoauszug 13/2026", 1_000)))
+        .contains(new StatementNumber(2026, 13));
+    assertThat(StatementText.stated(pdf)).isEmpty();
+    assertThat(output).containsPattern("WARN .*" + UNREADABLE + " \\(TooMuchText\\)");
+  }
+
   @Test
   void pathologicalWhiteSpaceIsMatchedInLinearTime() {
     String spaces = " ".repeat(60_000);
@@ -180,6 +191,7 @@ class StatementTextTest {
         "Kontoauszugsnummer 13/2026",
         "Kontoauszug Nr.: 013/2026",
         "KONTOAUSZUG 13/2026",
+        "  Kontoauszug 13/2026",
         "Kontoauszug\u00a013/2026",
         "Kontoauszug\t13/2026",
         "Kontoauszug 13/2026 Seite 1",
@@ -219,7 +231,17 @@ class StatementTextTest {
         "Kontoauszug 13/0999",
         "Kontoauszug 2026/13",
         "Kontoauszug vom 13.12.2026",
-        "Kontoauszugs 13/2026"
+        "Kontoauszugs 13/2026",
+        "Kontoauszug Nr. 13 vom 30.11.2026, alter Saldo lt. Kontoauszug 12/2026",
+        "Rechnungsabschluss siehe Kontoauszug 3/2026",
+        "Kontoauszug 12/2026 bis 13/2026",
+        "Kontoauszug 12/2026 \u2013 13/2026",
+        "Kontoauszug 12/2026\u201413/2026",
+        "Depot Kontoauszug 5/2026",
+        "Depot- Kontoauszug 5/2026",
+        "Depot\u2013Kontoauszug 5/2026",
+        "Depot\u00adKontoauszug 5/2026",
+        "Giro\nkontoauszug 5/2026"
       })
   void givesNeitherForAnythingElse(String text) {
     assertThat(StatementText.statedIn(text)).isEqualTo(Optional.empty());
