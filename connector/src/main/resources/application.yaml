@@ -50,5 +50,5 @@ bankbote:
 # stack traces. Bankbote logs a statement it cannot read itself, without its content.
 logging:
   level:
-    org.apache.pdfbox: off
-    org.apache.fontbox: off
+    org.apache.pdfbox: "off"
+    org.apache.fontbox: "off"

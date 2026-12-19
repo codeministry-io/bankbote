@@ -5,11 +5,14 @@ import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import org.apache.pdfbox.Loader;
+import org.apache.pdfbox.contentstream.operator.Operator;
+import org.apache.pdfbox.cos.COSBase;
 import org.apache.pdfbox.pdmodel.PDDocument;
 import org.apache.pdfbox.text.PDFTextStripper;
 import org.apache.pdfbox.text.TextPosition;
@@ -33,24 +36,38 @@ public final class StatementText {
   /** More characters than the first page of any statement holds; reading stops there. */
   private static final int MAX_CHARACTERS = 65_536;
 
+  /** More operators than the first page of any statement holds, drawing included; reading stops. */
+  private static final int MAX_OPERATORS = 200_000;
+
   private static final byte[] PDF_HEADER = "%PDF-".getBytes(StandardCharsets.ISO_8859_1);
 
   /**
-   * The heading: the word {@code Kontoauszug}, not part of a longer word or of one joined with a
-   * hyphen, optionally with {@code Nr.} or {@code Nummer} or as {@code Kontoauszugsnummer}, then
-   * the number in at most three digits, a slash and the year in four; between them only a few
-   * horizontal white space characters, and after the year no digit, slash, nor a further part such
-   * as {@code -01}, {@code .1} or {@code - 13/2026}. A bare {@code Auszug} does not count:
-   * statements name their predecessor that way. Every quantifier is bounded, so matching takes
-   * linear time.
+   * The heading: at the start of its line, with nothing but white space before it, the word {@code
+   * Kontoauszug} (capitalised or in capitals, so not the end of a word broken over two lines),
+   * optionally with {@code Nr.} or {@code Nummer} or as {@code Kontoauszugsnummer}, then the number
+   * in at most three digits, a slash and the year in four; between them only a few horizontal white
+   * space characters, and after the year no digit, slash, nor a further part such as {@code -01},
+   * {@code .1}, {@code - 13/2026}, {@code – 13/2026} or {@code bis 13/2026}. A bare {@code Auszug}
+   * or a {@code Kontoauszug} within a line does not count: statements name their predecessor that
+   * way. Every quantifier is bounded, so matching takes linear time.
    */
   private static final Pattern HEADING =
       Pattern.compile(
-          "(?<![\\p{L}\\p{N}-])kontoauszug"
+          "(?m)^\\h{0,40}(?:Kontoauszug|KONTOAUSZUG)(?iu)"
               + "(?:snummer|\\h{0,3}-?\\h{0,3}(?:nr\\.?|nummer)(?!\\p{L}))?"
               + "\\h{0,3}:?\\h{0,3}([0-9]{1,3})\\h{0,3}/\\h{0,3}([1-9][0-9]{3})"
-              + "(?![0-9/]|[-./][0-9]|\\h{0,3}-\\h{0,3}[0-9])",
-          Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
+              + "(?![0-9/]|[-./\u2013\u2014][0-9]|\\h{0,3}(?:[-\u2013\u2014]|bis)\\h{0,3}[0-9])");
+
+  /**
+   * Any mention of a statement in the same form, also within a line, such as {@code Übertrag aus
+   * Kontoauszug 12/2026}: one that names another statement than the heading makes the page
+   * ambiguous.
+   */
+  private static final Pattern MENTION =
+      Pattern.compile(
+          "(?iu)(?<![\\p{L}\\p{N}])kontoauszug"
+              + "(?:snummer|\\h{0,3}-?\\h{0,3}(?:nr\\.?|nummer)(?!\\p{L}))?"
+              + "\\h{0,3}:?\\h{0,3}([0-9]{1,3})\\h{0,3}/\\h{0,3}([1-9][0-9]{3})(?![0-9])");
 
   private StatementText() {}
 
@@ -104,21 +121,38 @@ public final class StatementText {
 
   /** The year and number the headings in a text state unambiguously, empty otherwise. */
   static Optional<StatementNumber> statedIn(String text) {
+    Set<StatementNumber> headings = found(HEADING, text);
+    if (headings.size() != 1 || !headings.containsAll(found(MENTION, text))) {
+      return Optional.empty();
+    }
+    return Optional.of(headings.iterator().next());
+  }
+
+  private static Set<StatementNumber> found(Pattern pattern, String text) {
     Set<StatementNumber> found = new HashSet<>();
-    Matcher matcher = HEADING.matcher(text);
+    Matcher matcher = pattern.matcher(text);
     while (matcher.find()) {
       int number = Integer.parseInt(matcher.group(1));
       if (number >= 1) {
         found.add(new StatementNumber(Integer.parseInt(matcher.group(2)), number));
       }
     }
-    return found.size() == 1 ? Optional.of(found.iterator().next()) : Optional.empty();
+    return found;
   }
 
-  /** Stops reading once the page holds more characters than any statement. */
+  /** Stops reading once the page holds more characters or operators than any statement. */
   private static final class BoundedStripper extends PDFTextStripper {
 
     private int characters;
+    private int operators;
+
+    @Override
+    protected void processOperator(Operator operator, List<COSBase> operands) throws IOException {
+      if (++operators > MAX_OPERATORS) {
+        throw new TooMuchText();
+      }
+      super.processOperator(operator, operands);
+    }
 
     @Override
     protected void processTextPosition(TextPosition text) {
@@ -129,7 +163,7 @@ public final class StatementText {
     }
   }
 
-  /** The first page holds more characters than any statement. */
+  /** The first page holds more characters or operators than any statement. */
   private static final class TooMuchText extends RuntimeException {
     private static final long serialVersionUID = 1L;
 

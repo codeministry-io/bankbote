@@ -4,8 +4,6 @@ import java.util.Locale;
 import java.util.Optional;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 
 /**
  * The year and number of a statement as Hibiscus names its file by default: the folder template
@@ -17,8 +15,6 @@ import org.slf4j.LoggerFactory;
  * @param number the number of the statement within its year, as Hibiscus holds it
  */
 public record StatementNumber(int year, int number) {
-
-  private static final Logger LOG = LoggerFactory.getLogger(StatementNumber.class);
 
   /** The folder of the year in which Hibiscus keeps a statement by default. */
   private static final Pattern FOLDER_YEAR = Pattern.compile("([1-9][0-9]{3})/");
@@ -74,9 +70,7 @@ public record StatementNumber(int year, int number) {
       return named;
     }
     if (named.isPresent() && !named.equals(stated)) {
-      LOG.warn(
-          "The heading of a statement names another year or number than its file name; neither is"
-              + " sent");
+      conflict.run();
       return Optional.empty();
     }
     return stated;

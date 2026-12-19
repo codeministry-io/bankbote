@@ -574,7 +574,16 @@ public final class Delivery {
               bankAccount,
               statement.sourceName(),
               statement.sourcePath(),
-              StatementNumber.of(statement.sourcePath(), content).orElse(null),
+              StatementNumber.of(
+                      statement.sourcePath(),
+                      content,
+                      () ->
+                          LOG.warn(
+                              "The heading of statement {} of account {} names another year or"
+                                  + " number than its file name; neither is sent",
+                              statement.sourceName(),
+                              iban))
+                  .orElse(null),
               content);
       if (!kept.privateFile()
           || !kept.fileUrl().startsWith(PRIVATE_FILES)
