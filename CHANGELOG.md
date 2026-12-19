@@ -2,6 +2,12 @@
 
 All notable changes to Bankbote are documented in this file. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/). Each release gets a section `## [X.Y.Z] - YYYY-MM-DD`; the Release workflow copies it into the release notes.
 
+## [Unreleased]
+
+### Fixed
+
+- **Year and number of a statement come from its first page before its file name.** A bank that delivers no number over FinTS makes Hibiscus name its statements `2026/2026-001.pdf`, `2026/2026-001-00001.pdf` and so on, so in the mode `document` the first one became number 1 and the next ones got no number at all, although each says `Kontoauszug 13/2026` on its first page. The connector now reads the text of the first page of a statement in PDF and sends year and number from it when the page names exactly one statement; otherwise it falls back to the name as before, but no longer sends the number `001`, which Hibiscus also writes for a statement without a number. A PDF that cannot be read is delivered without year and number, with one line in the log. The connector now depends on Apache PDFBox 3.0.8 (Apache License 2.0). Statements delivered before keep their year and number. See [Year and number in the path](docs/hibiscus.md#electronic-statements).
+
 ## [0.14.1] - 2026-12-11
 
 ### Added

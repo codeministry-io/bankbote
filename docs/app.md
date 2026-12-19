@@ -88,7 +88,7 @@ A bank statement (`Bank Statement`) belongs to exactly one bank account with "Is
 |---|---|
 | Bank Account (`bank_account`) | the bank account; set only on creation |
 | Company (`company`) | taken from the bank account |
-| Year (`statement_year`), Number (`statement_number`) | from the path of the file at Hibiscus, 0 if unknown; never unique |
+| Year (`statement_year`), Number (`statement_number`) | from the first page of the statement, otherwise from the path of the file at Hibiscus, 0 if unknown; never unique |
 | File (`file`) | the private PDF file, attached to the document and to this field |
 | File Name (`file_name`), Source Path (`source_path`) | what the file was called at Hibiscus and where it lay below the folder of the account |
 | Content SHA-256 (`content_sha256`) | computed by ERPNext from the content of the file, never taken from the request |
