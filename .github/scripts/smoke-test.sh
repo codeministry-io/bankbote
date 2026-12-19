@@ -346,4 +346,21 @@ grep -q 'is mapped to the unknown target company-x' "$work/broken.log" || {
   cat "$work/broken.log"
   fail "the start did not name the broken mapping"
 }
+stop
+
+# The program reads the invented statement it carries, with an embedded font and three standard
+# fonts that are not embedded; a native program that lacks a resource of PDFBox fails here.
+if [[ $mode == image ]]; then
+  checked=0
+  docker run --name "$container" --network none "${hardened[@]}" "$image" --check-statement-text \
+    > "$work/check.log" 2>&1 || checked=$?
+else
+  next_unit
+  checked=0
+  service "$root/empty" -- --check-statement-text > "$work/check.log" 2>&1 || checked=$?
+fi
+[[ $checked == 0 ]] && grep -q "statement text: read" "$work/check.log" || {
+  cat "$work/check.log"
+  fail "the program could not read the year and number of the statement it carries"
+}
 echo "smoke test passed"
