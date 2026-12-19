@@ -11,6 +11,7 @@ import com.encircle360.oss.bankbote.testing.FakeHttpServer.Request;
 import com.encircle360.oss.bankbote.testing.FakeHttpServer.Response;
 import com.encircle360.oss.bankbote.testing.FakeSource;
 import com.encircle360.oss.bankbote.testing.FakeStatements;
+import com.encircle360.oss.bankbote.testing.StatementPdfs;
 import com.encircle360.oss.bankbote.tls.TlsContexts;
 import java.io.IOException;
 import java.io.UncheckedIOException;
@@ -201,6 +202,46 @@ class StatementDocumentDeliveryTest {
         .isLessThan(paths.indexOf("POST /api/resource/Bank%20Transaction"));
     assertThat(paths.lastIndexOf("POST /api/resource/Bank%20Transaction"))
         .isLessThan(paths.indexOf("POST /api/method/bankbote.api.deliver_statement"));
+  }
+
+  /**
+   * A bank that sends no number: Hibiscus names the first statement {@code 2026-001.pdf} and the
+   * next one, with the same name taken, {@code 2026-001-00001.pdf}. The text of each statement
+   * names its real number; a statement without it gets no number rather than a wrong one, and every
+   * statement is delivered.
+   */
+  @Test
+  void takesYearAndNumberFromTheTextOfAStatementBeforeItsName() {
+    FakeErpNext a = erp("a").withApp().bankAccount("Main - A", A1, true);
+    source.account("1", A1).booked("1", "11", "2026-11-20", "-10.00");
+    statements
+        .statement(A1, "2026/2026-001.pdf", StatementPdfs.page("Kontoauszug 13/2026"))
+        .statement(A1, "2026/2026-001-00001.pdf", StatementPdfs.page("Kontoauszug 14/2026"))
+        .statement(A1, "2026/2026-001-00002.pdf", pdf("A1 without text"))
+        .statement(A1, "2027/2027-001.pdf", StatementPdfs.page("Umsätze"))
+        .statement(A1, "2027/2027-005.pdf", pdf("A1 5"));
+
+    RunReport report = delivery(List.of(route(A1, "a")), client("a", a)).run(FROM);
+
+    assertThat(account(report, "a", A1).statements())
+        .isEqualTo(new StatementReport(5, 5, 0, 0, 0, null));
+    assertThat(a.bankStatements())
+        .extracting(
+            doc -> doc.get("source_path").asString(),
+            doc -> doc.get("statement_year").asInt(),
+            doc -> doc.get("statement_number").asInt())
+        .containsExactly(
+            org.assertj.core.groups.Tuple.tuple("2026/2026-001.pdf", 2026, 13),
+            org.assertj.core.groups.Tuple.tuple("2026/2026-001-00001.pdf", 2026, 14),
+            org.assertj.core.groups.Tuple.tuple("2026/2026-001-00002.pdf", 0, 0),
+            org.assertj.core.groups.Tuple.tuple("2027/2027-001.pdf", 0, 0),
+            org.assertj.core.groups.Tuple.tuple("2027/2027-005.pdf", 2027, 5));
+    List<Request> sent =
+        a.requests().stream().filter(r -> r.uri().getPath().endsWith("deliver_statement")).toList();
+    assertThat(FakeErpNext.multipart(sent.get(2)).keySet())
+        .containsExactly("bank_account", "source_path", "file");
+    assertThat(FakeErpNext.multipart(sent.get(3)).keySet())
+        .containsExactly("bank_account", "source_path", "file");
   }
 
   @Test

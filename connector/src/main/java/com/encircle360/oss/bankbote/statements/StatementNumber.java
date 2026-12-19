@@ -39,4 +39,9 @@ public record StatementNumber(int year, int number) {
     }
     return Optional.of(new StatementNumber(Integer.parseInt(matcher.group(1)), number));
   }
+
+  /** The year and number to send for a statement with the given path and content. */
+  public static Optional<StatementNumber> of(String sourcePath, byte[] content) {
+    return fromSourcePath(sourcePath);
+  }
 }

@@ -2,12 +2,19 @@ package com.encircle360.oss.bankbote.statements;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.encircle360.oss.bankbote.testing.FakeStatements;
+import com.encircle360.oss.bankbote.testing.StatementPdfs;
+import java.nio.charset.StandardCharsets;
 import java.util.Optional;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
-/** Year and number only from a path in the default layout of Hibiscus, see docs/hibiscus.md. */
+/**
+ * Year and number from the text of a statement in PDF, otherwise only from a path in the default
+ * layout of Hibiscus with a number above 1, see docs/hibiscus.md.
+ */
 class StatementNumberTest {
 
   @ParameterizedTest(name = "{0}")
@@ -46,5 +53,63 @@ class StatementNumberTest {
       })
   void sendsNeitherForAnyOtherPath(String path) {
     assertThat(StatementNumber.fromSourcePath(path)).isEqualTo(Optional.empty());
+  }
+
+  @Test
+  void theTextOfTheStatementWinsOverItsName() {
+    byte[] pdf = StatementPdfs.page("Kontoauszug 13/2026");
+
+    assertThat(StatementNumber.of("2026/2026-001.pdf", pdf))
+        .contains(new StatementNumber(2026, 13));
+    assertThat(StatementNumber.of("2026/2026-010.pdf", pdf))
+        .contains(new StatementNumber(2026, 13));
+    assertThat(StatementNumber.of("2025/2025-099.pdf", pdf))
+        .contains(new StatementNumber(2026, 13));
+    assertThat(StatementNumber.of("archiv/Auszug.pdf", pdf))
+        .contains(new StatementNumber(2026, 13));
+  }
+
+  @Test
+  void aNameWithTheCounterOfHibiscusGetsItsNumberOnlyFromTheText() {
+    assertThat(
+            StatementNumber.of(
+                "2026/2026-001-00001.pdf", StatementPdfs.page("Kontoauszug 14/2026")))
+        .contains(new StatementNumber(2026, 14));
+    assertThat(StatementNumber.of("2026/2026-001-00001.pdf", FakeStatements.pdf("A1"))).isEmpty();
+    assertThat(StatementNumber.of("2026/2026-010-00002.pdf", StatementPdfs.page("Umsätze")))
+        .isEmpty();
+  }
+
+  @Test
+  void withoutTheTextTheNameCountsFromNumberTwo() {
+    byte[] noText = StatementPdfs.page("Umsätze");
+
+    assertThat(StatementNumber.of("2026/2026-010.pdf", noText))
+        .contains(new StatementNumber(2026, 10));
+    assertThat(StatementNumber.of("2026/2026-002.pdf", FakeStatements.pdf("A1")))
+        .contains(new StatementNumber(2026, 2));
+    assertThat(
+            StatementNumber.of(
+                "2026/2026-007.sta", ":20:STARTUMS\n".getBytes(StandardCharsets.ISO_8859_1)))
+        .contains(new StatementNumber(2026, 7));
+  }
+
+  @Test
+  void withoutTheTextTheNumberOneOfTheNameIsNotSent() {
+    assertThat(StatementNumber.of("2026/2026-001.pdf", StatementPdfs.page("Umsätze"))).isEmpty();
+    assertThat(StatementNumber.of("2026/2026-001.pdf", FakeStatements.pdf("A1"))).isEmpty();
+    assertThat(
+            StatementNumber.of(
+                "2026/2026-001.sta", ":20:STARTUMS\n".getBytes(StandardCharsets.ISO_8859_1)))
+        .isEmpty();
+  }
+
+  @Test
+  void anAmbiguousTextFallsBackToTheName() {
+    byte[] pdf = StatementPdfs.page("Kontoauszug 13/2026", "Kontoauszug 12/2026");
+
+    assertThat(StatementNumber.of("2026/2026-013.pdf", pdf))
+        .contains(new StatementNumber(2026, 13));
+    assertThat(StatementNumber.of("2026/2026-001.pdf", pdf)).isEmpty();
   }
 }
