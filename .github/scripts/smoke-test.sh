@@ -359,8 +359,9 @@ else
   checked=0
   service "$root/empty" -- --check-statement-text > "$work/check.log" 2>&1 || checked=$?
 fi
-[[ $checked == 0 ]] && grep -q "statement text: read" "$work/check.log" || {
+if [[ $checked != 0 ]] || ! grep -q "statement text: read" "$work/check.log"; then
   cat "$work/check.log"
   fail "the program could not read the year and number of the statement it carries"
-}
+fi
+grep "statement text: read" "$work/check.log"
 echo "smoke test passed"
