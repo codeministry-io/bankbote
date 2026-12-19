@@ -1,6 +1,7 @@
 package com.encircle360.oss.bankbote.statements;
 
 import java.io.IOException;
+import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.HashSet;
@@ -11,51 +12,69 @@ import java.util.regex.Pattern;
 import org.apache.pdfbox.Loader;
 import org.apache.pdfbox.pdmodel.PDDocument;
 import org.apache.pdfbox.text.PDFTextStripper;
+import org.apache.pdfbox.text.TextPosition;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 /**
- * The year and number a statement in PDF states on its first page, such as {@code Kontoauszug
- * 13/2026}. A bank that delivers no number over FinTS still prints it on the statement, while
- * Hibiscus then names the file with {@code 001} or a counter; see docs/hibiscus.md.
+ * The year and number a statement in PDF states in its heading on the first page, such as {@code
+ * Kontoauszug 13/2026}. A bank that delivers no number over FinTS still prints it on the statement,
+ * while Hibiscus then names the file with {@code 001} or a counter; see docs/hibiscus.md.
  */
 public final class StatementText {
 
   private static final Logger LOG = LoggerFactory.getLogger(StatementText.class);
 
-  private static final byte[] PDF_HEADER = "%PDF-".getBytes(StandardCharsets.ISO_8859_1);
-
-  /**
-   * {@code Kontoauszug} or {@code Auszug}, as a word of its own, optionally with {@code Nr.},
-   * {@code Nummer} or as {@code Kontoauszugsnummer}, then the number in at most three digits, a
-   * slash and the year in four; nothing but white space between them, and no digit or slash after
-   * the year.
-   */
-  private static final Pattern STATED =
-      Pattern.compile(
-          "(?<![\\p{L}\\p{N}])(?:konto)?auszug"
-              + "(?:snummer|[\\s\\h]*-?[\\s\\h]*(?:nr\\.?|nummer)(?![\\p{L}]))?"
-              + "[\\s\\h]*:?[\\s\\h]*([0-9]{1,3})[\\s\\h]*/[\\s\\h]*([1-9][0-9]{3})(?![0-9/])",
-          Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
-
   /** The statement the program carries for {@link #selfCheck()}. */
   static final String SELF_CHECK = "/com/encircle360/oss/bankbote/statements/self-check.pdf";
 
+  private static final StatementNumber SELF_CHECK_NUMBER = new StatementNumber(2026, 13);
+
+  /** More characters than the first page of any statement holds; reading stops there. */
+  private static final int MAX_CHARACTERS = 65_536;
+
+  private static final byte[] PDF_HEADER = "%PDF-".getBytes(StandardCharsets.ISO_8859_1);
+
+  /**
+   * The heading: the word {@code Kontoauszug}, not part of a longer word or of one joined with a
+   * hyphen, optionally with {@code Nr.} or {@code Nummer} or as {@code Kontoauszugsnummer}, then
+   * the number in at most three digits, a slash and the year in four; between them only a few
+   * horizontal white space characters, and after the year no digit, slash, nor a further part such
+   * as {@code -01}, {@code .1} or {@code - 13/2026}. A bare {@code Auszug} does not count:
+   * statements name their predecessor that way. Every quantifier is bounded, so matching takes
+   * linear time.
+   */
+  private static final Pattern HEADING =
+      Pattern.compile(
+          "(?<![\\p{L}\\p{N}-])kontoauszug"
+              + "(?:snummer|\\h{0,3}-?\\h{0,3}(?:nr\\.?|nummer)(?!\\p{L}))?"
+              + "\\h{0,3}:?\\h{0,3}([0-9]{1,3})\\h{0,3}/\\h{0,3}([1-9][0-9]{3})"
+              + "(?![0-9/]|[-./][0-9]|\\h{0,3}-\\h{0,3}[0-9])",
+          Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
+
   private StatementText() {}
 
-  /** Whether this program reads the statement it carries. */
-  public static boolean selfCheck() {
-    return false;
+  /**
+   * Whether this program reads the statement it carries: an invented one with its heading in an
+   * embedded font and lines in three standard fonts that are not embedded. A native program that
+   * lacks a resource of PDFBox fails here instead of silently reading no statement.
+   */
+  public static boolean selfCheck() throws IOException {
+    try (InputStream in = StatementText.class.getResourceAsStream(SELF_CHECK)) {
+      return selfCheck(in.readAllBytes());
+    }
   }
 
   static boolean selfCheck(byte[] content) {
-    return false;
+    return stated(content).equals(Optional.of(SELF_CHECK_NUMBER));
   }
 
   /**
-   * The year and number the first page of a PDF states unambiguously, empty otherwise: for content
-   * that is no PDF, a PDF that cannot be read, such as one that needs a password, a first page
-   * without them and one that names two different statements. Nothing of the content is logged.
+   * The year and number the heading on the first page of a PDF states unambiguously, empty
+   * otherwise: for content that is no PDF, a PDF that cannot be read, such as one that needs a
+   * password or holds more text than a statement, a first page without the heading and one that
+   * names two different statements. A PDF that cannot be read gives one warning that names the kind
+   * of failure only, nothing of the content.
    */
   public static Optional<StatementNumber> stated(byte[] content) {
     if (content.length < PDF_HEADER.length
@@ -64,24 +83,29 @@ public final class StatementText {
     }
     String text;
     try (PDDocument document = Loader.loadPDF(content)) {
-      PDFTextStripper stripper = new PDFTextStripper();
+      PDFTextStripper stripper = new BoundedStripper();
       stripper.setSortByPosition(true);
       stripper.setStartPage(1);
       stripper.setEndPage(1);
       text = stripper.getText(document);
-    } catch (IOException | RuntimeException | LinkageError e) {
-      LOG.info(
-          "A statement in PDF could not be read for its year and number ({}); its name decides",
+    } catch (IOException
+        | RuntimeException
+        | LinkageError
+        | OutOfMemoryError
+        | StackOverflowError e) {
+      LOG.warn(
+          "A statement in PDF could not be read for its year and number ({}); it is delivered"
+              + " without them unless its name gives them",
           e.getClass().getSimpleName());
       return Optional.empty();
     }
     return statedIn(text);
   }
 
-  /** The year and number a text states unambiguously, empty otherwise. */
+  /** The year and number the headings in a text state unambiguously, empty otherwise. */
   static Optional<StatementNumber> statedIn(String text) {
     Set<StatementNumber> found = new HashSet<>();
-    Matcher matcher = STATED.matcher(text);
+    Matcher matcher = HEADING.matcher(text);
     while (matcher.find()) {
       int number = Integer.parseInt(matcher.group(1));
       if (number >= 1) {
@@ -89,5 +113,28 @@ public final class StatementText {
       }
     }
     return found.size() == 1 ? Optional.of(found.iterator().next()) : Optional.empty();
+  }
+
+  /** Stops reading once the page holds more characters than any statement. */
+  private static final class BoundedStripper extends PDFTextStripper {
+
+    private int characters;
+
+    @Override
+    protected void processTextPosition(TextPosition text) {
+      if (++characters > MAX_CHARACTERS) {
+        throw new TooMuchText();
+      }
+      super.processTextPosition(text);
+    }
+  }
+
+  /** The first page holds more characters than any statement. */
+  private static final class TooMuchText extends RuntimeException {
+    private static final long serialVersionUID = 1L;
+
+    TooMuchText() {
+      super(null, null, false, false);
+    }
   }
 }

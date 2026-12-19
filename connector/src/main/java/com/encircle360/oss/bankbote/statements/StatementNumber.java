@@ -4,6 +4,8 @@ import java.util.Locale;
 import java.util.Optional;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 /**
  * The year and number of a statement as Hibiscus names its file by default: the folder template
@@ -15,6 +17,11 @@ import java.util.regex.Pattern;
  * @param number the number of the statement within its year, as Hibiscus holds it
  */
 public record StatementNumber(int year, int number) {
+
+  private static final Logger LOG = LoggerFactory.getLogger(StatementNumber.class);
+
+  /** The folder of the year in which Hibiscus keeps a statement by default. */
+  private static final Pattern FOLDER_YEAR = Pattern.compile("([1-9][0-9]{3})/");
 
   /**
    * The year twice, as folder and in the name, and the number as {@code %03d} formats it; the
@@ -41,17 +48,32 @@ public record StatementNumber(int year, int number) {
   }
 
   /**
-   * The year and number to send for a statement with the given path and content: those its first
-   * page states unambiguously, otherwise those of a path in the default layout, but not the number
-   * 1. Hibiscus writes {@code 001} for a statement the bank delivered without a number, so a name
-   * cannot tell the first statement of a year from one without a number; a name with the counter of
-   * a taken name gives nothing anyway.
+   * The year and number to send for a statement with the given path and content. The heading on its
+   * first page decides when its year is that of the folder of the path or next to it (a statement
+   * of December may come in January); when the name gives a number above 1 as well, both must
+   * agree, otherwise neither is sent. Without such a heading, the name decides, but not with the
+   * number 1: Hibiscus writes {@code 001} for a statement the bank delivered without a number, so a
+   * name cannot tell the first statement of a year from one without a number. A name with the
+   * counter of a taken name gives nothing.
    */
   public static Optional<StatementNumber> of(String sourcePath, byte[] content) {
-    Optional<StatementNumber> stated = StatementText.stated(content);
-    if (stated.isPresent()) {
-      return stated;
+    Optional<StatementNumber> named = fromSourcePath(sourcePath).filter(n -> n.number() > 1);
+    Matcher folder = FOLDER_YEAR.matcher(sourcePath);
+    if (!folder.lookingAt()) {
+      return named;
     }
-    return fromSourcePath(sourcePath).filter(number -> number.number() > 1);
+    int year = Integer.parseInt(folder.group(1));
+    Optional<StatementNumber> stated =
+        StatementText.stated(content).filter(s -> Math.abs(s.year() - year) <= 1);
+    if (stated.isEmpty()) {
+      return named;
+    }
+    if (named.isPresent() && !named.equals(stated)) {
+      LOG.warn(
+          "The heading of a statement names another year or number than its file name; neither is"
+              + " sent");
+      return Optional.empty();
+    }
+    return stated;
   }
 }
