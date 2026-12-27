@@ -315,7 +315,7 @@ class PayPalConfigurationTest {
                 + " decimals: XAU",
             "bankbote.accounts[5].currency is not an ISO 4217 currency code with a fixed number of"
                 + " decimals: ZZZ",
-            "bankbote.accounts[6].currency belongs to a PayPal account only",
+            "bankbote.accounts[6].currency belongs to a PayPal or Stripe account only",
             "bankbote.accounts[9] (PAYPAL:AB…MN:USD) is mapped to the unknown target company-c",
             "bankbote.accounts[10].target is missing",
             "bankbote.accounts: the account PAYPAL:AB…MN:EUR is mapped 2 times");
