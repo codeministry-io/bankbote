@@ -3,6 +3,7 @@ package com.encircle360.oss.bankbote.stripe;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Currency;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
@@ -27,7 +28,7 @@ final class StripeValues {
 
   /**
    * The currencies whose amounts Stripe gives without decimals, per "Zero-decimal currencies" of
-   * "Supported currencies"; every other currency has two.
+   * "Supported currencies".
    */
   static final Set<String> ZERO_DECIMAL =
       Set.of(
@@ -40,6 +41,12 @@ final class StripeValues {
    * 4217, which the page does not mention.
    */
   static final Set<String> UNCERTAIN_UNIT = Set.of("UGX", "BHD", "JOD", "KWD", "OMR", "TND");
+
+  /**
+   * The currencies without decimals in ISO 4217 whose amounts Stripe gives with two, per "Special
+   * cases" of "Supported currencies".
+   */
+  static final Set<String> TWO_DECIMAL_AT_STRIPE = Set.of("ISK");
 
   private static final Pattern CURRENCY = Pattern.compile("[A-Za-z]{3}");
   private static final Set<String> STATUS = Set.of("available", "pending");
@@ -86,10 +93,7 @@ final class StripeValues {
       throw new IllegalArgumentException("currency is no currency code");
     }
     currency = currency.toUpperCase(Locale.ROOT);
-    if (UNCERTAIN_UNIT.contains(currency)) {
-      throw new IllegalArgumentException(
-          "the minor unit of the currency " + currency + " is not certain");
-    }
+    int decimals = decimals(currency);
     long amount = whole(row, "amount");
     long fee = whole(row, "fee");
     if (amount - fee != whole(row, "net")) {
@@ -110,8 +114,8 @@ final class StripeValues {
         created,
         time(row.path("available_on")),
         currency,
-        amount(amount, currency),
-        amount(-fee, currency),
+        BigDecimal.valueOf(amount, decimals),
+        BigDecimal.valueOf(-fee, decimals),
         type,
         NAME.matcher(category).matches() ? category : "",
         text(row.path("description")),
@@ -123,7 +127,35 @@ final class StripeValues {
 
   /** An amount of Stripe's smallest unit in the unit of the currency. */
   static BigDecimal amount(long minor, String currency) {
-    return BigDecimal.valueOf(minor, ZERO_DECIMAL.contains(currency) ? 0 : 2);
+    return BigDecimal.valueOf(minor, decimals(currency));
+  }
+
+  /**
+   * The decimals of the amounts of a currency in upper case: none for Stripe's zero-decimal
+   * currencies, two for ISK and for every currency with two in ISO 4217. Any other currency is
+   * refused, since a wrong guess would deliver amounts off by a power of ten.
+   */
+  static int decimals(String currency) {
+    if (ZERO_DECIMAL.contains(currency)) {
+      return 0;
+    }
+    if (UNCERTAIN_UNIT.contains(currency)) {
+      throw new IllegalArgumentException(
+          "the minor unit of the currency " + currency + " is not certain");
+    }
+    if (TWO_DECIMAL_AT_STRIPE.contains(currency) || isoDecimals(currency) == 2) {
+      return 2;
+    }
+    throw new IllegalArgumentException(
+        "the minor unit of the currency " + currency + " is not known");
+  }
+
+  private static int isoDecimals(String currency) {
+    try {
+      return Currency.getInstance(currency).getDefaultFractionDigits();
+    } catch (IllegalArgumentException e) {
+      return -1;
+    }
   }
 
   /** One line per fee, as Stripe states it; a fee in another currency refuses the row. */

@@ -581,6 +581,14 @@ public final class ConfigurationCheck {
         if (missingCurrency(prefix, account.currency(), problems)) {
           continue;
         }
+        if (!StripeSource.knowsMinorUnit(account.currency())) {
+          problems.add(
+              prefix
+                  + ".currency names a currency whose minor unit Bankbote does not know for"
+                  + " Stripe: "
+                  + account.currency());
+          continue;
+        }
         key = StripeSource.key(account.stripe(), account.currency());
         if (!stripeAccounts.contains(account.stripe())) {
           problems.add(

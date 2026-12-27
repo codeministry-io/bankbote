@@ -76,6 +76,19 @@ public final class StripeSource implements TransactionSource {
     return AccountNumber.parse(start(accountId) + currency);
   }
 
+  /**
+   * Whether Bankbote knows the minor unit in which Stripe gives the amounts of a currency, ISO 4217
+   * in upper case; the balance transactions of any other currency are unreadable.
+   */
+  public static boolean knowsMinorUnit(String currency) {
+    try {
+      StripeValues.decimals(currency);
+      return true;
+    } catch (IllegalArgumentException e) {
+      return false;
+    }
+  }
+
   private static String start(String accountId) {
     return KEY_PREFIX + ":" + accountId.substring(5).toUpperCase(Locale.ROOT) + ":";
   }
