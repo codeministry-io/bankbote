@@ -88,6 +88,22 @@ class StripeClientTest {
         maxBytes);
   }
 
+  private StripeClient withMaxPages(int maxPages) {
+    return new StripeClient(
+        ACCOUNT,
+        stripe.server().uri(),
+        secret(KEY),
+        TlsContexts.trustingAuthorities(stripe.certificate()),
+        Duration.ofSeconds(5),
+        Duration.ofSeconds(5),
+        Duration.ZERO,
+        false,
+        false,
+        waits::add,
+        1 << 20,
+        maxPages);
+  }
+
   private StripeClient inTestMode() {
     return new StripeClient(
         ACCOUNT,
@@ -436,6 +452,35 @@ class StripeClientTest {
               + " not lead to the next one");
     }
     assertThat(requests(LIST)).hasSize(4);
+  }
+
+  @Test
+  void aReadingThatNeedsMorePagesThanTheBoundIsRefusedWholeNeverReturnedInPart() {
+    stripe.maxPage(1);
+    stripe.transaction("txn_1", at("2026-12-02T10:00:00Z"), 1000, 0, "eur");
+    stripe.transaction("txn_2", at("2026-12-03T10:00:00Z"), 2000, 0, "eur");
+    stripe.transaction("txn_3", at("2026-12-04T10:00:00Z"), 3000, 0, "eur");
+
+    assertFails(
+        () -> withMaxPages(2).transactions(FROM, TO),
+        Kind.INVALID_ANSWER,
+        0,
+        "Stripe for account 1A…k6 answered to v1/balance_transactions with more balance"
+            + " transactions than Bankbote reads in one run");
+    assertThat(requests(LIST)).hasSize(2);
+    assertThat(StripeClient.MAX_PAGES).isEqualTo(1_000);
+  }
+
+  @Test
+  void exactlyTheBoundNumberOfPagesIsReadWhole() throws Exception {
+    stripe.maxPage(1);
+    stripe.transaction("txn_1", at("2026-12-02T10:00:00Z"), 1000, 0, "eur");
+    stripe.transaction("txn_2", at("2026-12-03T10:00:00Z"), 2000, 0, "eur");
+
+    StripeReading reading = withMaxPages(2).transactions(FROM, TO);
+
+    assertThat(reading.entries()).extracting(StripeEntry::id).containsExactly("txn_2", "txn_1");
+    assertThat(requests(LIST)).hasSize(2);
   }
 
   @Test
