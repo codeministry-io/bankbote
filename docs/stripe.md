@@ -20,7 +20,11 @@ bankbote:
       target: unternehmen-a
 ```
 
-The key should be a restricted key that may read the balance and the account it belongs to and nothing else: "Balance" on Read (`balance_read`) for the balance transactions and "Accounts" on Read (`connected_account_read`) for the check of the account, see [Keys and permissions](#keys-and-permissions). Bankbote reads nothing from the key, not even its prefix: with the key of a sandbox it reads the sandbox, which is the way to try the source out.
+The key should be a restricted key that may read the balance and the account it belongs to and nothing else: "Balance" on Read (`balance_read`) for the balance transactions and the mode of the key, and "Accounts" on Read (`connected_account_read`) for the check of the account, see [Keys and permissions](#keys-and-permissions). Bankbote reads nothing from the key, not even its prefix; whether a key is one of live mode, Stripe says in every run, see [The account of a key](#the-account-of-a-key).
+
+| Key | Default | Meaning |
+|---|---|---|
+| `bankbote.stripe.accounts[n].test-mode` | `false` | `false` reads the account only with a key of live mode; `true` only with a key of test mode or of a sandbox, which is the way to try the source out. A key of the other mode delivers nothing |
 
 Without `bankbote.stripe`, everything is off. `bankbote.hibiscus` may be missing when a Stripe account is configured. In reports, the log and the health output, the source of an account is named `stripe-` followed by its masked id, for example `stripe-1A…k6`; if two accounts share the mask, the later one also gets its position in the list, for example `stripe-1A…k6-3`. An account is named `STRIPE:1A…K6:EUR` there.
 
@@ -33,7 +37,7 @@ Without `bankbote.stripe`, everything is off. `bankbote.hibiscus` may be missing
 3. For each currency, a **bank account** (*Bank Account*): bank "Stripe", *Is Company Account* on, the ledger account from step 2, **no IBAN**, and in *Bank Account No* `STRIPE:<ACCOUNT-ID>:<CURRENCY>`: the account id **without `acct_`**, for example `STRIPE:1AB2CD3EF4GH5JK6:EUR` for `acct_1Ab2Cd3Ef4Gh5Jk6` (27 characters; the field holds 30). Case and spaces do not matter in the comparison. Exactly one bank account of the company may carry this value; ERPNext does not check this, and otherwise Bankbote delivers nothing to this account.
 4. The service user needs nothing extra, as for PayPal.
 
-**Why the id is shortened:** an account number of Bankbote holds only letters and digits in segments and at most 30 characters, the length of *Bank Account No*. `STRIPE:` and `:EUR` take 11, the id of a Stripe account with its prefix 21 and an underscore; without the prefix it takes 16. Bankbote therefore accepts an account id of `acct_` and up to 19 letters and digits. The comparison ignores case, while Stripe's ids distinguish it; two accounts whose ids differ only in case would share a key. The configuration then refuses them when they share a currency.
+**Why the id is shortened:** an account number of Bankbote holds only letters and digits in segments and at most 30 characters, the length of *Bank Account No*. `STRIPE:` takes 7 characters and `:EUR` 4. The id of a Stripe account begins with `acct_`, whose underscore an account number does not hold; the example `acct_1Ab2Cd3Ef4Gh5Jk6` has 21 characters with the prefix and 16 without. Bankbote therefore leaves the prefix out and accepts an account id of `acct_` and up to 19 letters and digits: 7 + 19 + 4 = 30 characters at most. The comparison ignores case, while Stripe's ids distinguish it; two accounts whose ids differ only in case would share a key. The configuration therefore refuses two entries under `bankbote.stripe.accounts` whose ids differ only in case, as one account configured twice.
 
 **Mapping the counterparty:** with `source-details`, the id of the customer (`cus_…`) goes into *Bank Party Account Number* and the name of the billing details into *Bank Party Name*. A party with a *Bank Account* (not a company account) that carries the customer id in *Bank Account No* is then found by ERPNext's party matching, under the conditions described for [PayPal](paypal.md#setting-up-in-erpnext). Not checked against a real ERPNext.
 
@@ -103,7 +107,7 @@ Without `source-details`, a row carries what Stripe writes into `description` of
 
 ## Balance check
 
-**There is none: `balance` is always `not checked`, and no setting claims otherwise.** Stripe gives the balance of an account only as of now (`GET /v1/balance`: `available` and `pending` per currency, Balance object); it has no balance at an earlier time and none per balance transaction. A check as for PayPal needs the balance at the start of the window. The balance of now equals the sum of all balance transactions since the account began, which no window reads. Comparing two runs would need a stored balance, and Bankbote stores nothing. Bankbote therefore does not ask for the balance at all.
+**There is none: `balance` is always `not checked`, and no setting claims otherwise.** Stripe gives the balance of an account only as of now (`GET /v1/balance`: `available` and `pending` per currency, Balance object); it has no balance at an earlier time and none per balance transaction. A check as for PayPal needs the balance at the start of the window. The balance of now equals the sum of all balance transactions since the account began, which no window reads. Comparing two runs would need a stored balance, and Bankbote stores nothing. Bankbote therefore reads none of the amounts of the balance; it asks for the balance only for its `livemode`, see [The account of a key](#the-account-of-a-key).
 
 What the source proves instead, per balance transaction: `net` equals `amount - fee`, every fee of `fee_details` is in the currency of the amount, and the gross and the fee row sum to `net`. What nothing proves: that the list returned every balance transaction of the window. See [Ideas](#ideas-not-built) for a check through the payouts.
 
@@ -111,7 +115,8 @@ What the source proves instead, per balance transaction: `net` equals `amount - 
 
 - **Window:** as for every source, `bankbote.lookback-days` (default 14) back, by `created`.
 - **Currencies:** the accounts of a Stripe account are the currencies under `bankbote.accounts`. A balance transaction in another currency is not delivered; the source names the currency in a note (`records in GBP have no account in bankbote.accounts and are not delivered`).
-- **Minor units:** Stripe gives amounts in the smallest unit of the currency. Bankbote divides by 100 unless the currency is one of Stripe's zero-decimal currencies (BIF, CLP, DJF, GNF, JPY, KMF, KRW, MGA, PYG, RWF, VND, VUV, XAF, XOF, XPF; Supported currencies). UGX, which the same page lists as zero-decimal and describes with two decimals, and the currencies with three decimals in ISO 4217 (BHD, JOD, KWD, OMR, TND), which the page does not mention, make a record unreadable.
+- **Minor units:** Stripe gives amounts in the smallest unit of the currency. Bankbote does not divide for Stripe's zero-decimal currencies (BIF, CLP, DJF, GNF, JPY, KMF, KRW, MGA, PYG, RWF, VND, VUV, XAF, XOF, XPF; Supported currencies), and divides by 100 for every currency that has two decimals in ISO 4217 and for ISK, which Stripe gives with two decimals although ISO 4217 has none. UGX, which the same page lists as zero-decimal and describes with two decimals, and the currencies with three decimals in ISO 4217 (BHD, JOD, KWD, OMR, TND), which the page does not mention, make a record unreadable (`the minor unit of the currency UGX is not certain`), and so does every other currency (`the minor unit of the currency LYD is not known`): a wrong guess would deliver amounts off by a power of ten. The configuration refuses an account under `bankbote.accounts` that routes such a currency to a Stripe account.
+- **Pages:** one reading asks for at most 1,000 pages of 100 balance transactions. A window that holds more is refused as a whole (`… with more balance transactions than Bankbote reads in one run`) and never delivered in part.
 - **Rate:** on HTTP 429, Bankbote waits for the time of `Retry-After` when Stripe names one in seconds, otherwise 1 s, then 2 s, then 4 s and so on, at most `bankbote.stripe.rate-limit-wait` per call in total; after that, the fetch for this account ends for the run.
 - **Errors:** an error while checking the account ends this account's run before any transaction is read: its accounts appear in the report with `the source stripe-1A…k6 could not be read in this run`, the other sources carry on. An error while reading the balance transactions affects all currencies of this account, without asking Stripe again per currency.
 - **Unreadable records** carry no id of Stripe in the report, only the reason; they appear with every currency of the account, because a record that cannot be read has no certain currency.
@@ -119,10 +124,10 @@ What the source proves instead, per balance transaction: `net` equals `amount - 
 
 ## Checklist before the first real run
 
-On a **copy** of the site, first with the key of a sandbox, then with a restricted key of the real account:
+On a **copy** of the site, first with the key of a sandbox and `test-mode: true` on its account, then with a restricted key of the real account and `test-mode` removed:
 
 1. Create the restricted key as described under [Keys and permissions](#keys-and-permissions), with "Balance" and "Accounts" on Read, and enter the account id. If the first run fails with `HTTP 403 … to v1/account`, the key may not read the account it belongs to, and nothing is delivered: in the observed account the missing permission was "Accounts" on Read (`connected_account_read`). Bankbote does not show Stripe's message, which names the missing permission; find the request at Stripe by the id in Bankbote's message. If Stripe names another permission for your account, report it in the issue tracker, without the id of the account.
-2. The first run must not fail with "another account" either.
+2. The first run must not fail with "another account" or with "answered in test mode" or "answered in live mode" either; the latter two mean that `test-mode` does not fit the key.
 3. Create bank accounts and ledger accounts per currency as described above; the report must not show `has no company bank account with this account number`.
 4. Do a run over a month with known transactions and check in ERPNext: per payment a gross row and a fee row with the right sign, date and amount; a refund, a dispute and a payout as rows of their own; nothing twice.
 5. Do a second run: `delivered 0`.
@@ -177,6 +182,7 @@ A restricted key (`rk_live_…`, in a sandbox `rk_test_…`) carries one of None
 | Request | Permission | Known from |
 |---|---|---|
 | `GET /v1/balance_transactions` | `balance_read` ("Balance", Read) | the reference; enough in the observed account |
+| `GET /v1/balance`, for `livemode` only | `balance_read` ("Balance", Read) | the reference; enough in the observed account |
 | `GET /v1/account` | `connected_account_read` ("Accounts", Read) | the observed account; not in the reference, see [The account of a key](#the-account-of-a-key) |
 | with `source-details`: `expand[]=data.source` | `balance_transaction_source_read` ("Balance Transaction Sources", Read) | the observed account |
 | with `source-details`: charges and refunds | `charge_read` | an assumption; set in the observed run, not tested without |
@@ -192,6 +198,8 @@ Bankbote sends only `GET` requests. No permission of the key needs Write.
 ## The account of a key
 
 Each run begins with `GET /v1/account` and compares `id` of the answer with the configured account id. If they differ, the account delivers nothing (`StripeException.Kind.WRONG_ACCOUNT`); so a key file that was swapped with that of another company never delivers one company's Stripe account into another's ERPNext. If Stripe refuses the request, the account delivers nothing either: Bankbote does not deliver from a key whose account it cannot name.
+
+**The mode of the key:** once the id matches, the run reads `GET /v1/balance` and takes `livemode` from it, which the Balance object documents as a boolean that is true when the object exists in live mode and false in test mode. With `bankbote.stripe.accounts[n].test-mode` false, the default, only `livemode: true` is accepted; with `true`, only `livemode: false`. Either mismatch delivers nothing (`StripeException.Kind.WRONG_MODE`), also a key of live mode under `test-mode: true`, and so does an answer without `livemode` as true or false (`INVALID_ANSWER`); after a refusal, no balance transaction is read. So a key of test mode or of a sandbox that answers with the configured id never delivers test data as Bank Transactions. Nothing else of the balance is read: its amounts are not kept, logged or put into a message. The same budget for HTTP 429 covers both requests of the check.
 
 `GET /v1/account` without an id is **not on the pages read**: the reference shows `GET /v1/accounts/{id}` (Retrieve account, permission `connected_account_read` in the Permissions reference), and the Permissions reference has no row for `/v1/account`. In the observed account the endpoint exists and answers with the account of the key: with a restricted key that had only Balance on Read, it answered HTTP 403 with the code `more_permissions_required`, and the message named Accounts Read (`connected_account_read`), the permission the reference gives for `GET /v1/accounts/{id}`; with that permission set, it answered HTTP 200, and `id` was the account id of the key. So the check works with a restricted key, and the key needs this second permission for it. This is known from one account; a key that may not read its account delivers nothing, and the message of Bankbote says `HTTP 403 … to v1/account`.
 
@@ -223,7 +231,7 @@ For automatic payouts, Stripe can list the balance transactions a payout pays ou
 
 ## Reading balances
 
-Bankbote does not read `GET /v1/balance`, see [Balance check](#balance-check).
+Bankbote reads `GET /v1/balance` in every run for `livemode` only, see [The account of a key](#the-account-of-a-key); it reads none of the amounts, see [Balance check](#balance-check).
 
 ## Errors and limits
 
@@ -236,16 +244,17 @@ Bankbote does not read `GET /v1/balance`, see [Balance check](#balance-check).
 | HTTP 429 beyond `rate-limit-wait` | `RATE_LIMITED` | the same |
 | another HTTP 4xx | `REFUSED` | the same |
 | HTTP 3xx, 5xx, no answer, an interrupted wait | `UNAVAILABLE` | the same |
-| an answer that is no JSON object, no page of a list, or larger than 32 MiB | `INVALID_ANSWER` | the same |
+| an answer that is no JSON object, no page of a list, a balance without `livemode`, more than 1,000 pages, or larger than 32 MiB | `INVALID_ANSWER` | the same |
 | the key belongs to another account | `WRONG_ACCOUNT` | the same |
+| the key is of another mode than `test-mode` says | `WRONG_MODE` | the same |
 
-**Rate limits** (Rate limits): 100 requests per second in live mode and 25 in a sandbox, and 25 per second per endpoint; beyond that HTTP 429, with the header `Stripe-Rate-Limited-Reason`. Stripe recommends an exponential backoff with jitter and documents no `Retry-After`. The client sends one request at a time, honours `Retry-After` should Stripe send it, and otherwise doubles its wait from one second; it adds no jitter, because it never sends two requests at once. A run of 14 days reads one page per 100 balance transactions and one request for the account.
+**Rate limits** (Rate limits): 100 requests per second in live mode and 25 in a sandbox, and 25 per second per endpoint; beyond that HTTP 429, with the header `Stripe-Rate-Limited-Reason`. Stripe recommends an exponential backoff with jitter and documents no `Retry-After`. The client sends one request at a time, honours `Retry-After` should Stripe send it, and otherwise doubles its wait from one second; it adds no jitter, because it never sends two requests at once. A run of 14 days reads one page per 100 balance transactions and two requests for the account and the mode of its key.
 
-**Read allocation:** the same page names an allocation of read requests per account: 500 per transaction of the account over 30 days, and at least 10,000 a month. An hourly run uses about 1,500 requests a month for a small account.
+**Read allocation:** the same page names an allocation of read requests per account: 500 per transaction of the account over 30 days, and at least 10,000 a month. An hourly run uses about 2,200 requests a month for a small account.
 
 ## The fake server
 
-`testing/FakeStripe` answers as the pages above describe: the key as the user of HTTP Basic, otherwise HTTP 401; `GET /v1/account`; the list with `created[gte]`, `created[lt]`, `limit`, `starting_after` and `expand[]=data.source`, newest first, with `has_more`; Stripe's error object with a `Request-Id`. `testing/StripeFront` serves several accounts at one address, each by its key, as Stripe does. Everything in it is invented, also the code of its HTTP 403 (`permission_denied`): the observed account answered a missing permission with the code `more_permissions_required`. Bankbote decides by the HTTP status and only repeats the code in its message.
+`testing/FakeStripe` answers as the pages above describe: the key as the user of HTTP Basic, otherwise HTTP 401; `GET /v1/account`; `GET /v1/balance` with `livemode` true unless a test switches it; the list with `created[gte]`, `created[lt]`, `limit`, `starting_after` and `expand[]=data.source`, newest first, with `has_more`; Stripe's error object with a `Request-Id`. `testing/StripeFront` serves several accounts at one address, each by its key, as Stripe does. Everything in it is invented, also the code of its HTTP 403 (`permission_denied`): the observed account answered a missing permission with the code `more_permissions_required`. Bankbote decides by the HTTP status and only repeats the code in its message.
 
 ## Decisions
 
@@ -253,11 +262,14 @@ Bankbote does not read `GET /v1/balance`, see [Balance check](#balance-check).
 |---|---|
 | The key is `STRIPE:<account id without acct_, upper case>:<currency>` | the form of the PayPal key within what an account number and *Bank Account No* hold |
 | The account id is required and checked in every run | a swapped key file must not deliver into another company's ERPNext |
+| The mode of the key is checked in every run against `test-mode`, from `livemode` of the balance | a key of test mode or of a sandbox that answers with the configured id must not deliver test data as Bank Transactions; Stripe's answer says the mode, while the prefix of a key is not read |
+| A currency whose minor unit is not known is refused | a guessed number of decimals can be off by a power of ten |
+| At most 1,000 pages per reading | a reading is complete or refused; a part of it would leave rows out without a sign |
 | One gross row and one fee row per balance transaction | as the PayPal source; the two sum to `net`, and a rule on the type does not book the fee as the payment |
 | The booking date is the day of `created` | the day the payment was made; it never changes, unlike availability |
 | Pending balance transactions are delivered | Stripe reverses with a new balance transaction; waiting for `available` can outlast the window |
 | No balance check | Stripe has no balance at an earlier time; a check that proves nothing is not offered |
-| `source-details` is off by default | the least permissions of the key (`balance_read` for the balance transactions, `connected_account_read` for the check of the account) are enough without it, and nothing personal is fetched |
+| `source-details` is off by default | the least permissions of the key (`balance_read` for the balance transactions and the mode, `connected_account_read` for the check of the account) are enough without it, and nothing personal is fetched |
 | A missing permission fails the reading instead of leaving texts out | a row is never changed later, so rows delivered without the texts would keep lacking them without a sign |
 | No list of types | every movement of the balance belongs to the account; a new type must not go missing |
 
@@ -266,7 +278,7 @@ Bankbote does not read `GET /v1/balance`, see [Balance check](#balance-check).
 `StripeClient` and `StripeSource`, built as `BankboteConfiguration` builds them, read one real live account on 2026-12-27 with a restricted key, and the answers of the API were looked at beside it, read-only: counts and yes/no only, no contents. Afterwards the same window was delivered into an ERPNext 16 in a container, the site the suite `erpnextTest` starts, which held nothing else and was removed after the run. The account is a German one whose only currency is the euro; the requests named the pinned version `2026-12-16.endive`. These are observations of one account on one day, not rules of Stripe; where the documentation says something else or nothing, both are named.
 
 - **The account of the key:** `GET /v1/account` without an id exists. With a key that had only Balance on Read, it answered HTTP 403 with the code `more_permissions_required`, and the message named the missing permission as Accounts Read (`connected_account_read`). With that permission on Read, it answered HTTP 200, and `id` was the account id of the key.
-- **Balance on Read alone** was enough for `GET /v1/balance_transactions`, and for `GET /v1/balance`, which Bankbote does not read.
+- **Balance on Read alone** was enough for `GET /v1/balance_transactions` and for `GET /v1/balance`, from which Bankbote reads `livemode`.
 - **The expansion:** `GET /v1/balance_transactions` with `expand[]=data.source` answered HTTP 403 `more_permissions_required` while the key had Balance, Charges, Disputes and Payouts on Read; the message named Balance Transaction Sources Read (`balance_transaction_source_read`). With that permission added, it answered HTTP 200. Charges, Disputes and Payouts stayed on Read the whole time; whether the expansion needs them was not tried.
 - **The newest 100 balance transactions** were 28 of type `payment`, 20 of type `payout` and 52 of type `stripe_fee`, and of no other type. All had the `balance_type` `payments` and the one currency; 97 had the `status` `available` and 3 `pending`. `net` was `amount - fee` on all 100. `reporting_category` was `charge` for the payments and `fee` for the `stripe_fee` rows, as Reporting categories says, and `payout` for the payouts.
 - **The 28 payments** each had a fee, with entries of the type `stripe_fee` only in `fee_details`. The id in `source` began with `py_`, not with `ch_`; expanded, it was an object `charge`, paid by SEPA Direct Debit (`payment_method_details.type` was `sepa_debit`), with `customer`, `billing_details`, `payment_intent`, `description` and `receipt_email` filled. `statement_descriptor` was filled on 6 of the 28. The charge carried no field that names an invoice, as [the description of a row](#the-description-of-a-row) assumes.
@@ -283,15 +295,15 @@ Bankbote does not read `GET /v1/balance`, see [Balance check](#balance-check).
 What the one observed account and the one delivery did not show. Each item is an assumption of the code or of this page.
 
 - **Delivery into an ERPNext that is used for accounting.** The one delivery went into a site that held nothing else: **ERPNext's party matching** through the customer id in *Bank Account No*, the reconciliation of a payment with an invoice and of a payout with the inflow at the bank, and the checks of the [checklist](#checklist-before-the-first-real-run) that follow a payment or a payout over days are open.
-- **Refunds, disputes and their reversals, failed and cancelled payouts, and every type other than `payment`, `payout` and `stripe_fee`:** none occurred. The fields read from the objects of a refund and a dispute (`charge`) rest on memory; the fields of a charge and a payout were read on the pages above and were filled in the observed account, `trace_id.value` only by its description.
+- **Refunds, disputes and their reversals, failed and cancelled payouts, and every type other than `payment`, `payout` and `stripe_fee`:** none occurred. The fields read from the objects of a refund and a dispute (`charge`) are not on the pages read; the fields of a charge and a payout were read on the pages above and were filled in the observed account, `trace_id.value` only by its description.
 - **Payments other than SEPA Direct Debit,** such as a card payment of type `charge` with an id `ch_…`.
 - **Other currencies:** a converted charge with `exchange_rate`, an account with several currencies, amounts in zero-decimal currencies and the special cases of ISK, HUF and TWD, which Stripe gives with two decimals. **That `fee` and `fee_details` are in the currency of the balance transaction** was seen for one currency only; a fee detail in another currency makes the record unreadable.
-- **A sandbox** and its keys (`rk_test_…`).
+- **A sandbox and test mode** and their keys (`rk_test_…`). That `GET /v1/balance` answers `livemode` is taken from the API reference (Balance object) and was not seen against a key of test mode or of a sandbox; the observed run used a key of live mode. The pages read do not say which account id `GET /v1/account` answers with for a key of test mode or of a sandbox.
 - **Permissions beyond the observed key:** whether an expansion needs the read permission of the objects beside `balance_transaction_source_read`, whether Stripe asks the same of every account and every version, and what the objects of further kinds need (application fees are the one documented case).
 - **Whether a balance transaction ever changes** after its creation, in `amount`, `fee` or `created`, for example while it is pending. The identifier holds the amount: a changed amount would deliver a second row beside the first. `status` and `available_on` may change freely. The pending balance transactions that were seen were not followed until they became available.
 - **What Stripe writes into `description`** of a balance transaction for a payment of an invoice of Stripe Billing, and whether a bookkeeper can tell the invoice from it.
 - **The text of a payout on the bank statement** and whether the bank receives exactly the `amount` of the payout, also for an instant payout with a fee.
-- **The header `Request-Id`** of an answer, which rests on memory.
+- **The header `Request-Id`** of an answer, which is not on the pages read.
 - **Balance transactions of other balances** (`issuing` and the others) and whether a balance transaction without `balance_type` occurs under the pinned version.
 - **More than one page:** the window that was read fit into one page, so `has_more` and `starting_after` have only run against the fake server. **The order within one second** and pages while new balance transactions arrive: the cursor names an id, so a new object should not shift a page.
 - **Rate limits:** HTTP 429 and what Stripe sends with it have only run against the fake server.

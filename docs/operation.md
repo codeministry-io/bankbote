@@ -303,7 +303,7 @@ If Qonto fails or refuses the key of an organization, only the accounts of this 
 
 ## Stripe
 
-> **The Stripe source has read one real Stripe account and delivered it once, into an ERPNext set up only for that run**, see [Observed in a real account](stripe.md#observed-in-a-real-account). Before the first run with an account of your own, go through the [checklist](stripe.md#checklist-before-the-first-real-run) on a copy of the site, first with the key of a sandbox.
+> **The Stripe source has read one real Stripe account and delivered it once, into an ERPNext set up only for that run**, see [Observed in a real account](stripe.md#observed-in-a-real-account). Before the first run with an account of your own, go through the [checklist](stripe.md#checklist-before-the-first-real-run) on a copy of the site, first with the key of a sandbox and `bankbote.stripe.accounts[n].test-mode: true`.
 
 1. At Stripe, create a restricted API key just for Bankbote that may read the balance and the account it belongs to and nothing else ("Balance" and "Accounts" on Read), and write it into a file, see [Keys and permissions](stripe.md#keys-and-permissions).
 2. Enter the account id (`acct_…`) from Stripe's account settings under `bankbote.stripe.accounts[n].account-id`, and per currency an account under `bankbote.accounts` with `stripe`, `currency` and `target`, see [Configuration](configuration.md#stripe).
@@ -319,7 +319,7 @@ target unternehmen-a account STRIPE:1A…K6:EUR: found 6, delivered 6, existing 
 
 Of the counters after the semicolon, a Stripe account uses only `outside window`, for balance transactions that Stripe returned although they were created outside the window; `pending`, `denied`, `holds` and the releases stay 0, because every balance transaction is delivered whether its funds are available yet or not, see [Stripe](stripe.md#fields-in-erpnext). `balance` is always `not checked`: Stripe has no balance at an earlier time, see [Balance check](stripe.md#balance-check). The notes of the source name the currencies that have balance transactions but no account under `bankbote.accounts`, and how many balance transactions of another balance than the payments balance it left out.
 
-If Stripe fails, the key belongs to another account or Stripe does not tell the key which account it belongs to, only this account gets nothing, see [A source fails](#a-source-fails); the message names the account masked, the HTTP status, the type and code of the error at Stripe, the path and Stripe's id of the request.
+If Stripe fails, the key belongs to another account, the key is of another mode than `test-mode` names (`answered in test mode, while the configuration expects live mode`) or Stripe does not tell the key which account or mode it belongs to, only this account gets nothing, see [A source fails](#a-source-fails); the message names the account masked, the HTTP status, the type and code of the error at Stripe, the path and Stripe's id of the request.
 
 ## Backfill
 

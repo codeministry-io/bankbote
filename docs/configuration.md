@@ -90,14 +90,15 @@ BANKBOTE_PAYPAL_MERCHANTS_0_CLIENT_SECRET_FILE=/run/secrets/paypal-a/client-secr
 
 ## Stripe
 
-One entry (`accounts[n]`) per Stripe account; each is a source of its own. What Stripe delivers and how it arrives in ERPNext: [Stripe](stripe.md). **The source has read one real Stripe account, read-only, and has delivered nothing from Stripe yet**, see [Observed in a real account](stripe.md#observed-in-a-real-account).
+One entry (`accounts[n]`) per Stripe account; each is a source of its own. What Stripe delivers and how it arrives in ERPNext: [Stripe](stripe.md). **The source has read one real Stripe account and delivered it once, into an ERPNext set up only for that run**, see [Observed in a real account](stripe.md#observed-in-a-real-account).
 
 | Key | Default | Meaning and check |
 |---|---|---|
 | `bankbote.stripe.url` | `https://api.stripe.com` | address of Stripe. Only `https`, without user, path, query or fragment. Another address only with `certificate-authorities` |
 | `bankbote.stripe.certificate-authorities` | – | PEM file with certificate authorities instead of those of the system, for example for a proxy with its own authority. Not needed for Stripe itself |
-| `bankbote.stripe.accounts[n].account-id` | – | id of the Stripe account, `acct_` and 1 to 19 letters and digits, as Stripe shows it in the account settings; unique. Every run checks that the key belongs to this account, see [Stripe](stripe.md#the-account-of-a-key) |
-| `bankbote.stripe.accounts[n].api-key-file` | – | file with the API key, one line; a restricted key that may read the balance and the account it belongs to ("Balance" and "Accounts" on Read), see [Keys and permissions](stripe.md#keys-and-permissions). The key of a sandbox reads the sandbox |
+| `bankbote.stripe.accounts[n].account-id` | – | id of the Stripe account, `acct_` and 1 to 19 letters and digits, as Stripe shows it in the account settings; unique, also without regard to case (`bankbote.stripe.accounts: the account 1A…k6 is configured 2 times`). Every run checks that the key belongs to this account, see [Stripe](stripe.md#the-account-of-a-key) |
+| `bankbote.stripe.accounts[n].api-key-file` | – | file with the API key, one line; a restricted key that may read the balance and the account it belongs to ("Balance" and "Accounts" on Read), see [Keys and permissions](stripe.md#keys-and-permissions) |
+| `bankbote.stripe.accounts[n].test-mode` | `false` | `false` expects a key of live mode, `true` a key of test mode or of a sandbox. Every run reads `livemode` of `GET /v1/balance` and delivers nothing from a key of the other mode, see [Stripe](stripe.md#the-account-of-a-key) |
 | `bankbote.stripe.connect-timeout` | `10s` | timeout for establishing the connection, positive |
 | `bankbote.stripe.request-timeout` | `60s` | timeout for a response, positive |
 | `bankbote.stripe.rate-limit-wait` | `60s` | how long a call waits for Stripe in total on HTTP 429, not negative; after that, the fetch for the account ends for this run |
@@ -162,7 +163,7 @@ An account is an account with an IBAN at Hibiscus Server, an account with an IBA
 | `bankbote.accounts[n].qonto` | only with `iban`: the name of the organization under `bankbote.qonto.organizations` that holds the account. An unknown name prevents the start (`… names an organization that bankbote.qonto.organizations does not configure`), and so does `qonto` on a PayPal or Stripe account (`bankbote.accounts[1].qonto belongs to an account with IBAN only`) |
 | `bankbote.accounts[n].paypal` | instead of `iban`: the merchant id of a business account configured under `bankbote.paypal.merchants` |
 | `bankbote.accounts[n].stripe` | instead of `iban`: the account id of a Stripe account configured under `bankbote.stripe.accounts` |
-| `bankbote.accounts[n].currency` | only with `paypal` or `stripe`: the currency, ISO 4217 in upper case with a fixed number of decimal places, such as `EUR` |
+| `bankbote.accounts[n].currency` | only with `paypal` or `stripe`: the currency, ISO 4217 in upper case with a fixed number of decimal places, such as `EUR`. With `stripe`, only a currency whose minor unit Bankbote knows for Stripe: one of Stripe's zero-decimal currencies, ISK, or one with two decimals in ISO 4217, see [Stripe](stripe.md#limits-and-errors-of-the-source); any other prevents the start (`bankbote.accounts[3].currency names a currency whose minor unit Bankbote does not know for Stripe: LYD`) |
 | `bankbote.accounts[n].target` | name of a configured target |
 
 Each IBAN, each pair of merchant and currency and each pair of Stripe account and currency may appear only once, and not once per target either. At least one account is required. Accounts of Hibiscus Server or of a Qonto organization and currencies of a merchant that are missing here are delivered nowhere by Bankbote; they appear as unmapped in the report. In ERPNext, a PayPal account needs a bank account of the company without an IBAN, with `PAYPAL:<MERCHANT-ID>:<CURRENCY>` in the *Bank Account No* field (`bank_account_no`), see [PayPal](paypal.md#setting-up-in-erpnext). A Stripe account needs the same with `STRIPE:<ACCOUNT-ID>:<CURRENCY>`, the account id without `acct_`, see [Stripe](stripe.md#setting-up-in-erpnext); a currency of a Stripe account that is missing here is not reported as unmapped but named in a note of the source.
@@ -178,6 +179,9 @@ BANKBOTE_ACCOUNTS_1_TARGET=unternehmen-a
 BANKBOTE_ACCOUNTS_2_IBAN=DE87123456780000000002
 BANKBOTE_ACCOUNTS_2_QONTO=unternehmen-b
 BANKBOTE_ACCOUNTS_2_TARGET=unternehmen-b
+BANKBOTE_ACCOUNTS_3_STRIPE=acct_1Ab2Cd3Ef4Gh5Jk6
+BANKBOTE_ACCOUNTS_3_CURRENCY=EUR
+BANKBOTE_ACCOUNTS_3_TARGET=unternehmen-a
 ```
 
 ## Statements
