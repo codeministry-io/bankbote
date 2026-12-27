@@ -146,6 +146,25 @@ class StripeSourceTest {
   }
 
   @Test
+  void aRunFailsClosedWhenTheKeyIsOfAnotherModeAndReadsNoTransactions() {
+    stripe.livemode(false);
+    stripe.transaction("txn_1", at("2026-12-02T10:00:00Z"), 1000, 0, "eur");
+    StripeSource source = source(false, "EUR");
+
+    assertThatThrownBy(source::accounts)
+        .isInstanceOf(SourceException.class)
+        .hasMessage(
+            "Stripe for account 1A…k6 answered in test mode, while the configuration expects live"
+                + " mode; the API key is one of test mode or of a sandbox");
+    assertThatThrownBy(
+            () -> source.transactions(SourceAccount.withNumber("EUR", null, "EUR"), FROM))
+        .isInstanceOf(SourceException.class);
+    assertThat(requests("/v1/balance")).hasSize(2);
+    assertThat(requests(LIST)).isEmpty();
+    assertThat(source.notes()).isEmpty();
+  }
+
+  @Test
   void aBalanceTransactionBecomesAGrossRowAndAFeeRowThatTogetherAreItsNet() throws Exception {
     stripe
         .transaction("txn_1Charge", at("2026-12-02T23:30:00Z"), 11900, 379, "eur")

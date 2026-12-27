@@ -19,14 +19,18 @@ import tools.jackson.databind.json.JsonMapper;
 
 /**
  * A stand-in for Stripe's API over HTTPS, built from Stripe's documentation as {@code
- * docs/stripe.md} cites it: the key as the user of HTTP Basic, {@code GET /v1/account} and {@code
- * GET /v1/balance_transactions} with {@code created}, {@code limit}, {@code starting_after} and
- * {@code expand[]=data.source}, newest first, and Stripe's error object. All data is invented.
+ * docs/stripe.md} cites it: the key as the user of HTTP Basic, {@code GET /v1/account}, {@code GET
+ * /v1/balance} with {@code livemode}, {@code GET /v1/balance_transactions} with {@code created},
+ * {@code limit}, {@code starting_after} and {@code expand[]=data.source}, newest first, and
+ * Stripe's error object. All data is invented.
  */
 public final class FakeStripe implements AutoCloseable {
 
   /** An invented account id in the form of Stripe's. */
   public static final String ACCOUNT = "acct_1Ab2Cd3Ef4Gh5Jk6";
+
+  /** The invented amount of the balance, in the smallest unit; it must never reach a log. */
+  public static final long BALANCE = 5551237;
 
   private static final JsonMapper JSON = JsonMapper.builder().build();
 
@@ -110,6 +114,7 @@ public final class FakeStripe implements AutoCloseable {
   private volatile String accountId = ACCOUNT;
   private volatile int maxPage = 100;
   private volatile boolean refuseExpand;
+  private volatile boolean livemode = true;
 
   public FakeStripe(Path dir, String apiKey) {
     this.apiKey = apiKey;
@@ -142,6 +147,12 @@ public final class FakeStripe implements AutoCloseable {
   /** Returns at most this many balance transactions per page, whatever {@code limit} asks for. */
   public FakeStripe maxPage(int size) {
     this.maxPage = size;
+    return this;
+  }
+
+  /** Answers {@code GET /v1/balance} with this {@code livemode}: false for a key of test mode. */
+  public FakeStripe livemode(boolean value) {
+    this.livemode = value;
     return this;
   }
 
@@ -204,6 +215,14 @@ public final class FakeStripe implements AutoCloseable {
       account.put("country", "DE");
       account.put("default_currency", "eur");
       return Response.json(200, JSON.writeValueAsString(account));
+    }
+    if (path.equals("/v1/balance")) {
+      Map<String, Object> balance = new LinkedHashMap<>();
+      balance.put("object", "balance");
+      balance.put("available", List.of(Map.of("amount", BALANCE, "currency", "eur")));
+      balance.put("livemode", livemode);
+      balance.put("pending", List.of(Map.of("amount", BALANCE / 7, "currency", "eur")));
+      return Response.json(200, JSON.writeValueAsString(balance));
     }
     if (path.equals("/v1/balance_transactions")) {
       return transactions(query(request));

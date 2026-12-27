@@ -37,6 +37,7 @@ class StripeClientTest {
   private static final Instant FROM = Instant.parse("2026-12-01T00:00:00Z");
   private static final Instant TO = Instant.parse("2026-12-15T09:00:00Z");
   private static final String LIST = "/v1/balance_transactions";
+  private static final String BALANCE = "/v1/balance";
 
   @TempDir Path dir;
   private FakeStripe stripe;
@@ -85,6 +86,19 @@ class StripeClientTest {
         details,
         sleeper,
         maxBytes);
+  }
+
+  private StripeClient inTestMode() {
+    return new StripeClient(
+        ACCOUNT,
+        stripe.server().uri(),
+        secret(KEY),
+        TlsContexts.trustingAuthorities(stripe.certificate()),
+        Duration.ofSeconds(5),
+        Duration.ofSeconds(5),
+        Duration.ZERO,
+        false,
+        true);
   }
 
   private static Instant at(String text) {
@@ -174,6 +188,106 @@ class StripeClientTest {
         401,
         "Stripe for account 1A…k6 answered HTTP 401 invalid_request_error to v1/account, request"
             + " req_Example123; Stripe refuses the API key");
+  }
+
+  // The mode of the key
+
+  @Test
+  void aKeyOfLiveModeIsReadUnderTheDefaultAndOnlyAfterTheAccountMatches() throws Exception {
+    client.verifyAccount();
+
+    Request request = requests(BALANCE).getFirst();
+    assertThat(request.method()).isEqualTo("GET");
+    assertThat(request.header("Stripe-Version")).isEqualTo(StripeClient.VERSION);
+    assertThat(request.uri().getRawQuery()).isNull();
+    assertThat(stripe.server().requests())
+        .extracting(r -> r.uri().getPath())
+        .containsExactly("/v1/account", BALANCE);
+
+    stripe.accountId("acct_9Zy8Xw7Vu6Ts5Rq4");
+    assertThatThrownBy(client::verifyAccount).isInstanceOf(StripeException.class);
+    assertThat(requests(BALANCE)).hasSize(1);
+  }
+
+  @Test
+  void aKeyOfTestModeIsRefusedUnlessTheAccountIsConfiguredForTestMode() throws Exception {
+    stripe.livemode(false);
+
+    assertFails(
+        client::verifyAccount,
+        Kind.WRONG_MODE,
+        0,
+        "Stripe for account 1A…k6 answered in test mode, while the configuration expects live"
+            + " mode; the API key is one of test mode or of a sandbox");
+    assertThat(requests(LIST)).isEmpty();
+
+    inTestMode().verifyAccount();
+  }
+
+  @Test
+  void aKeyOfLiveModeIsRefusedWhenTheAccountIsConfiguredForTestMode() {
+    assertFails(
+        inTestMode()::verifyAccount,
+        Kind.WRONG_MODE,
+        0,
+        "Stripe for account 1A…k6 answered in live mode, while the configuration expects test"
+            + " mode; the API key is one of live mode");
+    assertThat(requests(LIST)).isEmpty();
+  }
+
+  @Test
+  void aBalanceWithoutTheModeIsAnInvalidAnswerAndNothingOfItIsShown() {
+    for (String body :
+        List.of(
+            "{\"object\":\"balance\",\"available\":[{\"amount\":5551237,\"currency\":\"eur\"}]}",
+            "{\"livemode\":\"true\"}",
+            "{\"livemode\":null}",
+            "{\"livemode\":1}")) {
+      stripe.override(BALANCE, request -> Response.json(200, body));
+
+      assertFails(
+          client::verifyAccount,
+          Kind.INVALID_ANSWER,
+          0,
+          "Stripe for account 1A…k6 answered to v1/balance without livemode as true or false");
+    }
+  }
+
+  @Test
+  void aKeyThatMayNotReadTheBalanceIsRefusedWithThePermissionError() {
+    stripe.override(
+        BALANCE, request -> FakeStripe.error(403, "invalid_request_error", "permission_denied"));
+
+    assertFails(
+        client::verifyAccount,
+        Kind.NOT_PERMITTED,
+        403,
+        "Stripe for account 1A…k6 answered HTTP 403 invalid_request_error permission_denied to"
+            + " v1/balance, request req_Example123; the API key lacks the permission to read this");
+  }
+
+  @Test
+  void theAccountAndTheModeShareOneBudgetForHttp429() {
+    stripe.override(
+        "/v1/account",
+        request -> {
+          stripe.override("/v1/account", null);
+          return new Response(429, "application/json", "{}", Map.of("Retry-After", "5"));
+        });
+    stripe.override(
+        BALANCE,
+        request -> new Response(429, "application/json", "{}", Map.of("Retry-After", "2")));
+    StripeClient patient = client(stripe.server().uri(), KEY, false, Duration.ofSeconds(6));
+
+    assertFails(
+        patient::verifyAccount,
+        Kind.RATE_LIMITED,
+        429,
+        "Stripe for account 1A…k6 limits the rate of requests (HTTP 429) for longer than Bankbote"
+            + " waits");
+    assertThat(waits).containsExactly(Duration.ofSeconds(5));
+    assertThat(requests("/v1/account")).hasSize(2);
+    assertThat(requests(BALANCE)).hasSize(1);
   }
 
   // The list of balance transactions

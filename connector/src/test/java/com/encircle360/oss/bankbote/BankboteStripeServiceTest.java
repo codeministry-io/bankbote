@@ -84,6 +84,7 @@ class BankboteStripeServiceTest {
           "txn_6ExampleOther",
           "txn_7ExampleLater",
           "txn_8ExampleWrong",
+          "txn_9ExampleTestMode",
           "ch_3ExampleCharge",
           "po_1ExamplePayout",
           "cus_Example0000001",
@@ -95,6 +96,8 @@ class BankboteStripeServiceTest {
           "TRACE0001",
           "4242.42",
           "63.79",
+          Long.toString(FakeStripe.BALANCE),
+          "55512.37",
           KEY_A,
           KEY_B,
           S1,
@@ -448,5 +451,21 @@ class BankboteStripeServiceTest {
             doc -> assertThat(doc.get("bank_account").asString()).isEqualTo("Stripe EUR - B"));
     assertNothingOfStripe(output.getAll());
     assertThat(output.getAll()).doesNotContain("acct_5Mn4Lk3Jh2Gf1Dc0");
+  }
+
+  @Test
+  @Order(7)
+  void aKeyOfTestModeDeliversNothingOfThatAccount(CapturedOutput output) throws Exception {
+    stripeB.accountId(S2).livemode(false);
+    stripeB.transaction("txn_9ExampleTestMode", at(1), 1400, 0, "eur");
+
+    RunReport refused = run();
+
+    assertThat(rows(erpB, "Stripe EUR - B")).hasSize(2);
+    assertThat(account(refused, "STRIPE:9Z…Q4:EUR").error())
+        .isEqualTo("the source stripe-9Z…q4 could not be read in this run");
+    assertThat(refused.sources().get(2).error()).contains("answered in test mode");
+    assertThat(refused.sources().get(1).successful()).isTrue();
+    assertNothingOfStripe(output.getAll());
   }
 }

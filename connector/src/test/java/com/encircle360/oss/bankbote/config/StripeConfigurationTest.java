@@ -392,4 +392,22 @@ class StripeConfigurationTest {
     assertThat(detailed.stripe().accounts()).isEmpty();
     assertThat(none.stripe()).isNull();
   }
+
+  @Test
+  void bindsTheModeOfEachAccountAndExpectsLiveModeByDefault() {
+    BankboteProperties properties =
+        bind(
+            Map.of(
+                "BANKBOTE_STRIPE_ACCOUNTS_0_ACCOUNT_ID", S1,
+                "BANKBOTE_STRIPE_ACCOUNTS_0_API_KEY_FILE", "/run/secrets/stripe-a/api-key",
+                "BANKBOTE_STRIPE_ACCOUNTS_1_ACCOUNT_ID", S2,
+                "BANKBOTE_STRIPE_ACCOUNTS_1_API_KEY_FILE", "/run/secrets/stripe-b/api-key",
+                "BANKBOTE_STRIPE_ACCOUNTS_1_TEST_MODE", "true"));
+
+    assertThat(properties.stripe().accounts())
+        .containsExactly(
+            new StripeAccount(S1, Path.of("/run/secrets/stripe-a/api-key"), false),
+            new StripeAccount(S2, Path.of("/run/secrets/stripe-b/api-key"), true));
+    assertThat(new StripeAccount(S1, file).testMode()).isFalse();
+  }
 }
