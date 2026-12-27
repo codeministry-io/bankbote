@@ -36,6 +36,7 @@ import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Currency;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -225,12 +226,16 @@ public final class ConfigurationCheck {
     if (stripe.accounts().isEmpty()) {
       problems.add(prefix + ".accounts is empty");
     }
+    // Upper case, as in the account number, which does not tell ids apart by case.
     Map<String, Integer> counts = new LinkedHashMap<>();
+    Map<String, String> firstSpelling = new HashMap<>();
     for (int i = 0; i < stripe.accounts().size(); i++) {
       StripeAccount account = stripe.accounts().get(i);
       String key = prefix + ".accounts[" + i + "]";
       if (StripeClient.validAccountId(account.accountId())) {
-        counts.merge(account.accountId(), 1, Integer::sum);
+        String id = account.accountId().toUpperCase(Locale.ROOT);
+        counts.merge(id, 1, Integer::sum);
+        firstSpelling.putIfAbsent(id, account.accountId());
       } else {
         problems.add(key + ".account-id" + STRIPE_ID);
       }
@@ -241,7 +246,7 @@ public final class ConfigurationCheck {
         problems.add(
             prefix
                 + ".accounts: the account "
-                + StripeClient.mask(id)
+                + StripeClient.mask(firstSpelling.get(id))
                 + " is configured "
                 + count
                 + " times");

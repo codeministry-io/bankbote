@@ -236,11 +236,11 @@ public final class StripeClient {
   }
 
   /**
-   * An account id as logs may show it: the first and last two characters after {@code acct_}, or
-   * only an ellipsis for anything shorter than four.
+   * An account id as logs may show it: the first and last two characters after {@code acct_} when
+   * at least eight follow it, as an account number shows its number, otherwise only an ellipsis.
    */
   public static String mask(String accountId) {
-    String id = accountId == null || accountId.length() < 9 ? "" : accountId.substring(5);
+    String id = accountId == null || accountId.length() < 13 ? "" : accountId.substring(5);
     return id.isEmpty() ? "…" : id.substring(0, 2) + "…" + id.substring(id.length() - 2);
   }
 
