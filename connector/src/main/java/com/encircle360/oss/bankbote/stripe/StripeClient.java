@@ -49,6 +49,9 @@ public final class StripeClient {
   /** The largest answer read; 100 balance transactions with their objects fit many times over. */
   static final int DEFAULT_MAX_BYTES = 32 * 1024 * 1024;
 
+  /** The most pages one reading asks for, 100,000 balance transactions. */
+  static final int MAX_PAGES = 1_000;
+
   private static final String ACCOUNT = "v1/account";
   private static final String BALANCE = "v1/balance";
   private static final String TRANSACTIONS = "v1/balance_transactions";
@@ -76,6 +79,7 @@ public final class StripeClient {
   private final boolean testMode;
   private final Sleeper sleeper;
   private final int maxBytes;
+  private final int maxPages;
 
   /** A client that expects a key of live mode. */
   public StripeClient(
@@ -134,7 +138,8 @@ public final class StripeClient {
         sourceDetails,
         testMode,
         Thread::sleep,
-        DEFAULT_MAX_BYTES);
+        DEFAULT_MAX_BYTES,
+        MAX_PAGES);
   }
 
   StripeClient(
@@ -159,7 +164,8 @@ public final class StripeClient {
         sourceDetails,
         false,
         sleeper,
-        maxBytes);
+        maxBytes,
+        MAX_PAGES);
   }
 
   StripeClient(
@@ -173,7 +179,8 @@ public final class StripeClient {
       boolean sourceDetails,
       boolean testMode,
       Sleeper sleeper,
-      int maxBytes) {
+      int maxBytes,
+      int maxPages) {
     if (!validAccountId(accountId)) {
       throw new IllegalArgumentException("the account id is not a Stripe account id");
     }
@@ -196,6 +203,7 @@ public final class StripeClient {
     this.testMode = testMode;
     this.sleeper = sleeper;
     this.maxBytes = maxBytes;
+    this.maxPages = maxPages;
   }
 
   private static URI base(URI url) {
@@ -281,7 +289,8 @@ public final class StripeClient {
 
   /**
    * The balance transactions of the payments balance created in {@code [from, to)}, page by page
-   * with 100 per page. Stripe filters by {@code created}; what it returns outside the range all the
+   * with 100 per page, at most 1,000 pages: a range that holds more is refused as a whole, never
+   * returned in part. Stripe filters by {@code created}; what it returns outside the range all the
    * same is counted, not returned, and so is what moves another balance.
    */
   public synchronized StripeReading transactions(Instant from, Instant to) throws StripeException {
@@ -304,6 +313,7 @@ public final class StripeClient {
     int outside = 0;
     int otherBalances = 0;
     String cursor = "";
+    int pages = 0;
     boolean more;
     do {
       JsonNode answer =
@@ -314,6 +324,13 @@ public final class StripeClient {
         throw invalid("to " + TRANSACTIONS + " with something other than a page of a list");
       }
       more = hasMore.booleanValue();
+      pages++;
+      if (more && pages >= maxPages) {
+        throw invalid(
+            "to "
+                + TRANSACTIONS
+                + " with more balance transactions than Bankbote reads in one run");
+      }
       if (more) {
         JsonNode id = data.path(data.size() - 1).path("id");
         String last = id.isString() ? id.stringValue() : "";
