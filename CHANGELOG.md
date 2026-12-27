@@ -2,6 +2,16 @@
 
 All notable changes to Bankbote are documented in this file. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/). Each release gets a section `## [X.Y.Z] - YYYY-MM-DD`; the Release workflow copies it into the release notes.
 
+## [Unreleased]
+
+### Added
+
+- **Stripe accounts as a source.** `bankbote.stripe.accounts` names, per Stripe account, the account id and the file with an API key, best a restricted key that may read the balance and the account it belongs to and nothing else ("Balance" and "Accounts" on Read); `bankbote.accounts[n]` with `stripe`, `currency` and `target` maps a currency of the account to a target. In ERPNext, the account is a bank account of the company without an IBAN, with `STRIPE:<ACCOUNT-ID>:<CURRENCY>` in *Bank Account No*, the account id without `acct_`. Every balance transaction of the payments balance (charges, refunds, disputes, Stripe's fees, payouts and their failures) becomes a gross row and, if it has a fee, a fee row; the two sum to its `net`, so the rows of an account add up to what Stripe pays out, and a payout is one outflow with the amount that arrives on the bank account. Rows are delivered as soon as Stripe lists them, whether the funds are available yet or not. Every run checks that the key belongs to the configured account and, through `livemode` of `GET /v1/balance`, that it is a key of live mode, or of test mode or a sandbox with `bankbote.stripe.accounts[n].test-mode: true`; otherwise the account delivers nothing, and nothing of the balance is kept or shown. A balance transaction in a currency whose minor unit Bankbote does not know for Stripe (neither a zero-decimal currency of Stripe nor ISK nor two decimals in ISO 4217) is unreadable, and the configuration refuses to route such a currency to a Stripe account. One reading asks for at most 1,000 pages of 100 balance transactions and refuses a window that holds more as a whole. Two account ids that differ only in case count as one account configured twice, and an id with fewer than eight characters after `acct_` is masked as `…` alone. There is no balance check, because Stripe gives a balance only as of now. `bankbote.stripe.source-details: true` adds customer, e-mail address and Stripe's ids of the charge, and for a payout its statement descriptor, arrival and bank reference, to the description of a row, from the same request; the key then needs "Balance Transaction Sources" on Read as well, and the permission to read those objects was set where this was tried. **The source has read one real Stripe account and delivered it once, into an ERPNext set up only for that run**; apart from that it follows Stripe's documentation as read on 2026-12-27 and is checked against a fake server, see [Stripe](docs/stripe.md), with what the real account showed, what is unchecked and a checklist for the first real run.
+
+### Changed
+
+- **The message about a currency on an account with an IBAN names PayPal and Stripe:** `bankbote.accounts[n].currency belongs to a PayPal or Stripe account only`, before `belongs to a PayPal account only`.
+
 ## [0.15.0] - 2026-12-27
 
 ### Added

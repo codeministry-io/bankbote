@@ -29,6 +29,7 @@ import org.springframework.util.unit.DataSize;
  * @param qonto the Qonto organizations, or null when there are none
  * @param earliestDate the first booking date that is delivered at all, or null when every booking
  *     date is delivered
+ * @param stripe the Stripe accounts, or null when there are none
  */
 @ConfigurationProperties("bankbote")
 public record BankboteProperties(
@@ -43,12 +44,43 @@ public record BankboteProperties(
     Statements statements,
     PayPal paypal,
     Qonto qonto,
-    LocalDate earliestDate) {
+    LocalDate earliestDate,
+    Stripe stripe) {
 
   @ConstructorBinding
   public BankboteProperties {
     targets = targets == null ? List.of() : List.copyOf(targets);
     accounts = accounts == null ? List.of() : List.copyOf(accounts);
+  }
+
+  /** The configuration without Stripe. */
+  public BankboteProperties(
+      int lookbackDays,
+      LocalDate backfillFrom,
+      String timeZone,
+      String schedule,
+      Duration notifyDelay,
+      Hibiscus hibiscus,
+      List<Target> targets,
+      List<Account> accounts,
+      Statements statements,
+      PayPal paypal,
+      Qonto qonto,
+      LocalDate earliestDate) {
+    this(
+        lookbackDays,
+        backfillFrom,
+        timeZone,
+        schedule,
+        notifyDelay,
+        hibiscus,
+        targets,
+        accounts,
+        statements,
+        paypal,
+        qonto,
+        earliestDate,
+        null);
   }
 
   /** The configuration without an earliest date. */
@@ -220,19 +252,27 @@ public record BankboteProperties(
 
   /**
    * An account and the one target it goes to: an account with IBAN at Hibiscus Server, an account
-   * with IBAN at the Qonto organization it names, or one currency of a PayPal business account.
+   * with IBAN at the Qonto organization it names, or one currency of a PayPal business account or
+   * of a Stripe account.
    *
-   * @param iban the IBAN of the account, or null for a PayPal account
+   * @param iban the IBAN of the account, or null for a PayPal or a Stripe account
    * @param paypal the merchant id of the PayPal business account, or null
-   * @param currency the currency of the PayPal account, ISO 4217
+   * @param currency the currency of the PayPal or Stripe account, ISO 4217
    * @param target the name of the target
    * @param qonto the name of the Qonto organization that holds the account with this IBAN, or null
-   *     for an account at Hibiscus Server or at PayPal
+   *     for an account at Hibiscus Server, at PayPal or at Stripe
+   * @param stripe the account id of the Stripe account, or null
    */
-  public record Account(String iban, String paypal, String currency, String target, String qonto) {
+  public record Account(
+      String iban, String paypal, String currency, String target, String qonto, String stripe) {
 
     @ConstructorBinding
     public Account {}
+
+    /** An account with IBAN or one currency of a PayPal business account. */
+    public Account(String iban, String paypal, String currency, String target, String qonto) {
+      this(iban, paypal, currency, target, qonto, null);
+    }
 
     /** An account at Hibiscus Server or one currency of a PayPal business account. */
     public Account(String iban, String paypal, String currency, String target) {
@@ -247,6 +287,11 @@ public record BankboteProperties(
     /** An account with IBAN at a Qonto organization. */
     public static Account atQonto(String iban, String organization, String target) {
       return new Account(iban, null, null, target, organization);
+    }
+
+    /** One currency of a Stripe account. */
+    public static Account atStripe(String accountId, String currency, String target) {
+      return new Account(null, null, currency, target, null, accountId);
     }
   }
 
@@ -321,6 +366,53 @@ public record BankboteProperties(
    * @param secretKeyFile the file with the secret key
    */
   public record Organization(String name, Path loginFile, Path secretKeyFile) {}
+
+  /**
+   * Stripe accounts, each a source of its own.
+   *
+   * @param url Stripe's address
+   * @param certificateAuthorities a PEM file with the authorities to trust instead of those of the
+   *     system, or null; only with it another host than Stripe's is accepted
+   * @param accounts the Stripe accounts
+   * @param connectTimeout the limit for a connection
+   * @param requestTimeout the limit for one answer
+   * @param rateLimitWait the longest time one call waits in total for HTTP 429
+   * @param sourceDetails whether Stripe is asked for the object behind every balance transaction,
+   *     which fills the texts of a row and needs more permissions of the key
+   */
+  public record Stripe(
+      @DefaultValue("https://api.stripe.com") URI url,
+      Path certificateAuthorities,
+      List<StripeAccount> accounts,
+      @DefaultValue("10s") Duration connectTimeout,
+      @DefaultValue("60s") Duration requestTimeout,
+      @DefaultValue("60s") Duration rateLimitWait,
+      @DefaultValue("false") boolean sourceDetails) {
+
+    public Stripe {
+      accounts = accounts == null ? List.of() : List.copyOf(accounts);
+    }
+  }
+
+  /**
+   * A Stripe account and its key, as a file.
+   *
+   * @param accountId the id of the account, {@code acct_} and letters and digits
+   * @param apiKeyFile the file with the key, a restricted one that reads the balance
+   * @param testMode whether the key is one of test mode or a sandbox; without it, only a key of
+   *     live mode is read
+   */
+  public record StripeAccount(
+      String accountId, Path apiKeyFile, @DefaultValue("false") boolean testMode) {
+
+    @ConstructorBinding
+    public StripeAccount {}
+
+    /** An account read with a key of live mode. */
+    public StripeAccount(String accountId, Path apiKeyFile) {
+      this(accountId, apiKeyFile, false);
+    }
+  }
 
   /**
    * The electronic statements that Hibiscus stores as files.

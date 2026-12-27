@@ -235,7 +235,7 @@ class QontoConfigurationTest {
                     null)))
         .containsExactly(
             "bankbote.accounts[1].qonto belongs to an account with IBAN only",
-            "bankbote.accounts[2].currency belongs to a PayPal account only",
+            "bankbote.accounts[2].currency belongs to a PayPal or Stripe account only",
             "bankbote.accounts[3] has both iban and paypal; an account has exactly one");
   }
 

@@ -1,5 +1,6 @@
 package com.encircle360.oss.bankbote.config;
 
+import com.encircle360.oss.bankbote.account.AccountKey;
 import com.encircle360.oss.bankbote.account.Iban;
 import com.encircle360.oss.bankbote.config.BankboteProperties.Account;
 import com.encircle360.oss.bankbote.config.BankboteProperties.Hibiscus;
@@ -8,6 +9,8 @@ import com.encircle360.oss.bankbote.config.BankboteProperties.Organization;
 import com.encircle360.oss.bankbote.config.BankboteProperties.PayPal;
 import com.encircle360.oss.bankbote.config.BankboteProperties.Qonto;
 import com.encircle360.oss.bankbote.config.BankboteProperties.Statements;
+import com.encircle360.oss.bankbote.config.BankboteProperties.Stripe;
+import com.encircle360.oss.bankbote.config.BankboteProperties.StripeAccount;
 import com.encircle360.oss.bankbote.config.BankboteProperties.Target;
 import com.encircle360.oss.bankbote.delivery.Delivery;
 import com.encircle360.oss.bankbote.delivery.Route;
@@ -23,6 +26,8 @@ import com.encircle360.oss.bankbote.qonto.QontoClient;
 import com.encircle360.oss.bankbote.qonto.QontoSource;
 import com.encircle360.oss.bankbote.secret.Secret;
 import com.encircle360.oss.bankbote.statements.StatementDirectory;
+import com.encircle360.oss.bankbote.stripe.StripeClient;
+import com.encircle360.oss.bankbote.stripe.StripeSource;
 import com.encircle360.oss.bankbote.tls.TlsContexts;
 import java.time.Clock;
 import java.time.ZoneId;
@@ -39,10 +44,10 @@ import org.springframework.scheduling.annotation.EnableScheduling;
 
 /**
  * Builds Bankbote from its checked configuration: Hibiscus Server as the source {@value
- * Delivery.Source#HIBISCUS}, the PayPal merchants and the Qonto organizations, each a source of its
- * own, and after them every further source in the context, each a bean of type {@link
- * Delivery.Source} with a name of its own. Every part reads the time from one clock: the system
- * clock, or a bean of type {@link Clock} in the context.
+ * Delivery.Source#HIBISCUS}, the PayPal merchants, the Qonto organizations and the Stripe accounts,
+ * each a source of its own, and after them every further source in the context, each a bean of type
+ * {@link Delivery.Source} with a name of its own. Every part reads the time from one clock: the
+ * system clock, or a bean of type {@link Clock} in the context.
  */
 @Configuration(proxyBeanMethods = false)
 @EnableScheduling
@@ -97,17 +102,15 @@ public class BankboteConfiguration {
     if (properties.qonto() != null) {
       sources.addAll(qonto(properties.qonto(), properties.accounts(), clock));
     }
+    if (properties.stripe() != null) {
+      sources.addAll(stripe(properties.stripe(), properties.accounts(), clock));
+    }
     sources.addAll(furtherSources);
     List<ErpNextClient> targets =
         properties.targets().stream().map(BankboteConfiguration::client).toList();
     List<Route> routes =
         properties.accounts().stream()
-            .map(account ->
-                new Route(
-                    account.paypal() == null
-                        ? Iban.parse(account.iban())
-                        : PayPalSource.key(account.paypal(), account.currency()),
-                    account.target()))
+            .map(account -> new Route(key(account), account.target()))
             .toList();
     Statements statements = properties.statements();
     Delivery delivery =
@@ -139,6 +142,48 @@ public class BankboteConfiguration {
         properties.backfillFrom(),
         properties.notifyDelay(),
         RunReportLog::log);
+  }
+
+  /** What identifies a routed account: its IBAN, or the account number of its source. */
+  private static AccountKey key(Account account) {
+    if (account.stripe() != null) {
+      return StripeSource.key(account.stripe(), account.currency());
+    }
+    return account.paypal() == null
+        ? Iban.parse(account.iban())
+        : PayPalSource.key(account.paypal(), account.currency());
+  }
+
+  /** One source per Stripe account, each with the currencies its accounts route. */
+  private static List<Delivery.Source> stripe(Stripe stripe, List<Account> accounts, Clock clock) {
+    List<String> ids = stripe.accounts().stream().map(StripeAccount::accountId).toList();
+    List<String> names = sourceNames("stripe-", ids.stream().map(StripeClient::mask).toList());
+    List<Delivery.Source> sources = new ArrayList<>();
+    for (int i = 0; i < ids.size(); i++) {
+      String id = ids.get(i);
+      StripeClient client =
+          new StripeClient(
+              id,
+              stripe.url(),
+              Secret.fromFile(stripe.accounts().get(i).apiKeyFile()),
+              stripe.certificateAuthorities() == null
+                  ? TlsContexts.system()
+                  : TlsContexts.trustingAuthorities(stripe.certificateAuthorities()),
+              stripe.connectTimeout(),
+              stripe.requestTimeout(),
+              stripe.rateLimitWait(),
+              stripe.sourceDetails(),
+              stripe.accounts().get(i).testMode());
+      Set<String> currencies =
+          accounts.stream()
+              .filter(account -> id.equals(account.stripe()))
+              .map(Account::currency)
+              .collect(Collectors.toSet());
+      sources.add(
+          new Delivery.Source(
+              names.get(i), new StripeSource(client, id, currencies, clock.getZone(), clock)));
+    }
+    return sources;
   }
 
   /** One source per merchant, each with the currencies its accounts route. */
@@ -218,10 +263,15 @@ public class BankboteConfiguration {
    * merchant, from 1, so two sources never share a name.
    */
   static List<String> sourceNames(List<String> merchantIds) {
+    return sourceNames("paypal-", merchantIds.stream().map(PayPalClient::mask).toList());
+  }
+
+  /** The names of sources of one kind from their masked ids, by the rule of the merchants. */
+  static List<String> sourceNames(String prefix, List<String> masked) {
     Set<String> taken = new HashSet<>();
     List<String> names = new ArrayList<>();
-    for (int i = 0; i < merchantIds.size(); i++) {
-      String name = "paypal-" + PayPalClient.mask(merchantIds.get(i));
+    for (int i = 0; i < masked.size(); i++) {
+      String name = prefix + masked.get(i);
       names.add(taken.add(name) ? name : name + "-" + (i + 1));
     }
     return names;
