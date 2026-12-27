@@ -22,7 +22,12 @@ public class StripeException extends Exception {
     /** Stripe answers with something Bankbote cannot read safely. */
     INVALID_ANSWER,
     /** The key belongs to another account than the configured one. */
-    WRONG_ACCOUNT
+    WRONG_ACCOUNT,
+    /**
+     * The key is of another mode than the configured one: of test mode or a sandbox where live mode
+     * is expected, or of live mode where test mode is.
+     */
+    WRONG_MODE
   }
 
   private final Kind kind;

@@ -399,8 +399,20 @@ public record BankboteProperties(
    *
    * @param accountId the id of the account, {@code acct_} and letters and digits
    * @param apiKeyFile the file with the key, a restricted one that reads the balance
+   * @param testMode whether the key is one of test mode or a sandbox; without it, only a key of
+   *     live mode is read
    */
-  public record StripeAccount(String accountId, Path apiKeyFile) {}
+  public record StripeAccount(
+      String accountId, Path apiKeyFile, @DefaultValue("false") boolean testMode) {
+
+    @ConstructorBinding
+    public StripeAccount {}
+
+    /** An account read with a key of live mode. */
+    public StripeAccount(String accountId, Path apiKeyFile) {
+      this(accountId, apiKeyFile, false);
+    }
+  }
 
   /**
    * The electronic statements that Hibiscus stores as files.

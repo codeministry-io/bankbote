@@ -31,8 +31,9 @@ import tools.jackson.databind.node.MissingNode;
  * <p>Every request is a {@code GET} to an address built from the configured base URL and a fixed
  * path, over {@code https} only, and redirects are never followed, so the key reaches no other
  * host. Requests go one after another, each with the version of the API this client was written
- * for. The client reads nothing from the key, not even its prefix: a key of a sandbox reads the
- * sandbox.
+ * for. The client reads nothing from the key, not even its prefix; whether the key is one of live
+ * mode it learns from Stripe's answer, and it reads only from the mode the configuration expects:
+ * live mode, or with {@code testMode} test mode, in which a key of a sandbox reads the sandbox.
  */
 public final class StripeClient {
 
@@ -49,6 +50,7 @@ public final class StripeClient {
   static final int DEFAULT_MAX_BYTES = 32 * 1024 * 1024;
 
   private static final String ACCOUNT = "v1/account";
+  private static final String BALANCE = "v1/balance";
   private static final String TRANSACTIONS = "v1/balance_transactions";
   private static final Pattern ACCOUNT_ID = Pattern.compile("acct_[A-Za-z0-9]{1,19}");
   private static final Pattern REQUEST_ID = Pattern.compile("req_[A-Za-z0-9]{1,64}");
@@ -71,21 +73,11 @@ public final class StripeClient {
   private final Duration requestTimeout;
   private final Duration rateLimitWait;
   private final boolean sourceDetails;
+  private final boolean testMode;
   private final Sleeper sleeper;
   private final int maxBytes;
 
-  /**
-   * @param accountId the id of the Stripe account, {@code acct_} and up to 19 letters and digits
-   * @param url {@link #LIVE} or another bare {@code https} address
-   * @param apiKey the key, a restricted one with the permissions to read the balance and the
-   *     account it belongs to
-   * @param tls the TLS context, with host name verification; the system's authorities for Stripe
-   * @param connectTimeout the limit for a connection
-   * @param requestTimeout the limit for one answer
-   * @param rateLimitWait the longest time one call waits in total for HTTP 429
-   * @param sourceDetails whether Stripe is asked to expand the object behind every balance
-   *     transaction, which needs the permission to read every kind of object that occurs
-   */
+  /** A client that expects a key of live mode. */
   public StripeClient(
       String accountId,
       URI url,
@@ -104,6 +96,43 @@ public final class StripeClient {
         requestTimeout,
         rateLimitWait,
         sourceDetails,
+        false);
+  }
+
+  /**
+   * @param accountId the id of the Stripe account, {@code acct_} and up to 19 letters and digits
+   * @param url {@link #LIVE} or another bare {@code https} address
+   * @param apiKey the key, a restricted one with the permissions to read the balance and the
+   *     account it belongs to
+   * @param tls the TLS context, with host name verification; the system's authorities for Stripe
+   * @param connectTimeout the limit for a connection
+   * @param requestTimeout the limit for one answer
+   * @param rateLimitWait the longest time one call waits in total for HTTP 429
+   * @param sourceDetails whether Stripe is asked to expand the object behind every balance
+   *     transaction, which needs the permission to read every kind of object that occurs
+   * @param testMode whether the key is expected to be one of test mode or a sandbox instead of one
+   *     of live mode
+   */
+  public StripeClient(
+      String accountId,
+      URI url,
+      Secret apiKey,
+      SSLContext tls,
+      Duration connectTimeout,
+      Duration requestTimeout,
+      Duration rateLimitWait,
+      boolean sourceDetails,
+      boolean testMode) {
+    this(
+        accountId,
+        url,
+        apiKey,
+        tls,
+        connectTimeout,
+        requestTimeout,
+        rateLimitWait,
+        sourceDetails,
+        testMode,
         Thread::sleep,
         DEFAULT_MAX_BYTES);
   }
@@ -117,6 +146,32 @@ public final class StripeClient {
       Duration requestTimeout,
       Duration rateLimitWait,
       boolean sourceDetails,
+      Sleeper sleeper,
+      int maxBytes) {
+    this(
+        accountId,
+        url,
+        apiKey,
+        tls,
+        connectTimeout,
+        requestTimeout,
+        rateLimitWait,
+        sourceDetails,
+        false,
+        sleeper,
+        maxBytes);
+  }
+
+  StripeClient(
+      String accountId,
+      URI url,
+      Secret apiKey,
+      SSLContext tls,
+      Duration connectTimeout,
+      Duration requestTimeout,
+      Duration rateLimitWait,
+      boolean sourceDetails,
+      boolean testMode,
       Sleeper sleeper,
       int maxBytes) {
     if (!validAccountId(accountId)) {
@@ -138,6 +193,7 @@ public final class StripeClient {
     this.requestTimeout = requestTimeout;
     this.rateLimitWait = rateLimitWait;
     this.sourceDetails = sourceDetails;
+    this.testMode = testMode;
     this.sleeper = sleeper;
     this.maxBytes = maxBytes;
   }
@@ -186,12 +242,15 @@ public final class StripeClient {
   }
 
   /**
-   * Checks that the key belongs to the configured account; fails closed otherwise, and also when
-   * Stripe does not say whose key it is, so a swapped key file never delivers one company's Stripe
-   * account into another's ERPNext.
+   * Checks that the key belongs to the configured account and then that it is of the configured
+   * mode; fails closed otherwise, and also when Stripe does not say whose key it is or of which
+   * mode, so a swapped key file never delivers one company's Stripe account into another's ERPNext
+   * and a key of test mode never delivers test data as bank transactions. Of the balance, only
+   * {@code livemode} is read; its amounts are neither kept nor shown.
    */
   public synchronized void verifyAccount() throws StripeException {
-    JsonNode account = get(ACCOUNT, "", new Duration[] {rateLimitWait});
+    Duration[] budget = {rateLimitWait};
+    JsonNode account = get(ACCOUNT, "", budget);
     JsonNode id = account.path("id");
     if (!id.isString() || !validAccountId(id.stringValue())) {
       throw invalid("to " + ACCOUNT + " without the id of an account");
@@ -202,6 +261,21 @@ public final class StripeClient {
           prefix()
               + " answered for another account than the configured one;"
               + " the API key belongs to another Stripe account");
+    }
+    JsonNode livemode = get(BALANCE, "", budget).path("livemode");
+    if (!livemode.isBoolean()) {
+      throw invalid("to " + BALANCE + " without livemode as true or false");
+    }
+    if (livemode.booleanValue() == testMode) {
+      throw new StripeException(
+          Kind.WRONG_MODE,
+          testMode
+              ? prefix()
+                  + " answered in live mode, while the configuration expects test mode;"
+                  + " the API key is one of live mode"
+              : prefix()
+                  + " answered in test mode, while the configuration expects live mode;"
+                  + " the API key is one of test mode or of a sandbox");
     }
   }
 

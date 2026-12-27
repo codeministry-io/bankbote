@@ -172,7 +172,8 @@ public class BankboteConfiguration {
               stripe.connectTimeout(),
               stripe.requestTimeout(),
               stripe.rateLimitWait(),
-              stripe.sourceDetails());
+              stripe.sourceDetails(),
+              stripe.accounts().get(i).testMode());
       Set<String> currencies =
           accounts.stream()
               .filter(account -> id.equals(account.stripe()))
