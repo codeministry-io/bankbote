@@ -451,4 +451,20 @@ class StripeConfigurationTest {
             "bankbote.accounts[8].currency is not an ISO 4217 currency code with a fixed number of"
                 + " decimals: QQQ");
   }
+
+  @Test
+  void twoAccountIdsThatDifferOnlyInCaseAreConfiguredTwice() {
+    String upper = "acct_1AB2CD3EF4GH5JK6";
+
+    assertThat(
+            problems(
+                properties(
+                    null,
+                    null,
+                    stripe(account(S1), account(upper)),
+                    List.of(
+                        stripeAccount(S1, "EUR", "company-a"),
+                        stripeAccount(upper, "USD", "company-b")))))
+        .containsExactly("bankbote.stripe.accounts: the account 1A…k6 is configured 2 times");
+  }
 }

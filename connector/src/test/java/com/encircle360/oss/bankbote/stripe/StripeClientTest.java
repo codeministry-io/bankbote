@@ -734,4 +734,12 @@ class StripeClientTest {
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessage("the account id is not a Stripe account id");
   }
+
+  @Test
+  void masksOnlyAnIdWithAtLeastEightCharactersAfterThePrefix() {
+    assertThat(StripeClient.mask("acct_1234567")).isEqualTo("…");
+    assertThat(StripeClient.mask("acct_1Ab2")).isEqualTo("…");
+    assertThat(StripeClient.mask("acct_12345678")).isEqualTo("12…78");
+    assertThat(StripeClient.mask("acct_1Unknown")).isEqualTo("1U…wn");
+  }
 }
