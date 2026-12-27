@@ -410,4 +410,45 @@ class StripeConfigurationTest {
             new StripeAccount(S2, Path.of("/run/secrets/stripe-b/api-key"), true));
     assertThat(new StripeAccount(S1, file).testMode()).isFalse();
   }
+
+  @Test
+  void aCurrencyWhoseMinorUnitAtStripeIsNotKnownIsRefusedForAStripeAccountOnly() {
+    PayPal paypal =
+        new PayPal(
+            com.encircle360.oss.bankbote.paypal.PayPalClient.LIVE,
+            null,
+            List.of(new Merchant(M1, file, file)),
+            TEN,
+            TEN,
+            TEN,
+            "enforce");
+
+    assertThat(
+            problems(
+                properties(
+                    null,
+                    paypal,
+                    stripe(account(S1)),
+                    List.of(
+                        stripeAccount(S1, "EUR", "company-a"),
+                        stripeAccount(S1, "HUF", "company-a"),
+                        stripeAccount(S1, "TWD", "company-a"),
+                        stripeAccount(S1, "ISK", "company-a"),
+                        stripeAccount(S1, "JPY", "company-a"),
+                        stripeAccount(S1, "LYD", "company-a"),
+                        stripeAccount(S1, "UGX", "company-a"),
+                        stripeAccount(S1, "KWD", "company-a"),
+                        stripeAccount(S1, "QQQ", "company-a"),
+                        new Account(null, M1, "LYD", "company-a"),
+                        new Account(null, M1, "EUR", "company-a")))))
+        .containsExactly(
+            "bankbote.accounts[5].currency names a currency whose minor unit Bankbote does not"
+                + " know for Stripe: LYD",
+            "bankbote.accounts[6].currency names a currency whose minor unit Bankbote does not"
+                + " know for Stripe: UGX",
+            "bankbote.accounts[7].currency names a currency whose minor unit Bankbote does not"
+                + " know for Stripe: KWD",
+            "bankbote.accounts[8].currency is not an ISO 4217 currency code with a fixed number of"
+                + " decimals: QQQ");
+  }
 }

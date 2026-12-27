@@ -5,7 +5,10 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.time.Instant;
 import java.util.function.Consumer;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.MethodSource;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.databind.node.ObjectNode;
@@ -102,6 +105,56 @@ class StripeValuesTest {
     assertThat(yen.fee()).isEqualByComparingTo("-379");
     assertThat(yen.fees()).isEmpty();
     assertThat(StripeValues.amount(500, "ISK")).isEqualByComparingTo("5.00");
+  }
+
+  @Test
+  void aCurrencyWhoseMinorUnitIsNotKnownIsRefusedAndOnlyItsCodeIsNamed() {
+    assertRefused(
+        row -> row.put("currency", "qqq"), "the minor unit of the currency QQQ is not known");
+    assertRefused(
+        row -> row.put("currency", "lyd"), "the minor unit of the currency LYD is not known");
+    assertRefused(
+        row -> row.put("currency", "clf"), "the minor unit of the currency CLF is not known");
+    assertRefused(
+        row -> row.put("currency", "xau"), "the minor unit of the currency XAU is not known");
+    assertThatThrownBy(() -> StripeValues.amount(500, "QQQ"))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage("the minor unit of the currency QQQ is not known");
+  }
+
+  @Test
+  void hufTwdAndIskAreReadWithTwoDecimals() {
+    for (String currency : new String[] {"huf", "twd", "isk"}) {
+      StripeEntry entry =
+          StripeValues.entry(
+              row(row -> {
+                row.put("currency", currency);
+                row.remove("fee_details");
+              }));
+
+      assertThat(entry.amount()).isEqualByComparingTo("119.00");
+      assertThat(entry.amount().scale()).isEqualTo(2);
+      assertThat(entry.fee()).isEqualByComparingTo("-3.79");
+    }
+  }
+
+  static Stream<String> zeroDecimalCurrencies() {
+    return StripeValues.ZERO_DECIMAL.stream().sorted();
+  }
+
+  @ParameterizedTest
+  @MethodSource("zeroDecimalCurrencies")
+  void everyZeroDecimalCurrencyIsReadWithoutDecimals(String currency) {
+    StripeEntry entry =
+        StripeValues.entry(
+            row(row -> {
+              row.put("currency", currency.toLowerCase(java.util.Locale.ROOT));
+              row.remove("fee_details");
+            }));
+
+    assertThat(entry.amount()).isEqualByComparingTo("11900");
+    assertThat(entry.amount().scale()).isZero();
+    assertThat(entry.fee()).isEqualByComparingTo("-379");
   }
 
   @Test
