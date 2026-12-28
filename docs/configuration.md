@@ -46,13 +46,14 @@ The messages name keys, paths and masked IBANs, never the content of a file. Err
 |---|---|---|
 | `bankbote.lookback-days` | `14` | how many days a run looks back, 1 to 9996. A window longer than the longest pause of Hibiscus Server misses nothing |
 | `bankbote.backfill-from` | – | first booking date of every run after the start, until one of them has gone through completely (every source read, every target and every account without errors on the transactions; statements do not count), `YYYY-MM-DD`, not in the future. After that, `lookback-days` applies again. Remove it again after the backfill, otherwise every restart repeats it. See [Backfill](operation.md#backfill) |
+| `bankbote.earliest-date` | – | first booking date that is delivered at all, as an ISO date such as `2027-01-01`. A transaction booked before it is never delivered, from any source, whatever `lookback-days` and `backfill-from` say; the report counts it as `before earliest date`. The day may lie in the future: until then nothing is delivered. Without the key, every booking date is delivered. Statements are not affected. See [Operation](operation.md#earliest-date) |
 | `bankbote.time-zone` | `Europe/Berlin` | time zone that decides which day today is, for the window and the schedule |
 | `bankbote.schedule` | `0 0 * * * *` | schedule as a Spring cron expression (second, minute, hour, day, month, weekday), `-` for none |
 | `bankbote.notify-delay` | `60s` | wait after a notification from Hibiscus Server, and before the single repetition of a run that could not read a source; not negative |
 
 ## Hibiscus Server
 
-Without `bankbote.hibiscus`, Bankbote starts only if [PayPal](#paypal) is configured; then there are no accounts with an IBAN and no statements.
+Without `bankbote.hibiscus`, Bankbote starts only if [PayPal](#paypal), [Qonto](#qonto) or [Stripe](#stripe) is configured; then there are no statements, and every account with an IBAN names its organization with `qonto`.
 
 | Key | Default | Meaning and check |
 |---|---|---|
@@ -87,6 +88,29 @@ BANKBOTE_PAYPAL_MERCHANTS_0_CLIENT_ID_FILE=/run/secrets/paypal-a/client-id
 BANKBOTE_PAYPAL_MERCHANTS_0_CLIENT_SECRET_FILE=/run/secrets/paypal-a/client-secret
 ```
 
+## Stripe
+
+One entry (`accounts[n]`) per Stripe account; each is a source of its own. What Stripe delivers and how it arrives in ERPNext: [Stripe](stripe.md). **The source has read one real Stripe account and delivered it once, into an ERPNext set up only for that run**, see [Observed in a real account](stripe.md#observed-in-a-real-account).
+
+| Key | Default | Meaning and check |
+|---|---|---|
+| `bankbote.stripe.url` | `https://api.stripe.com` | address of Stripe. Only `https`, without user, path, query or fragment. Another address only with `certificate-authorities` |
+| `bankbote.stripe.certificate-authorities` | – | PEM file with certificate authorities instead of those of the system, for example for a proxy with its own authority. Not needed for Stripe itself |
+| `bankbote.stripe.accounts[n].account-id` | – | id of the Stripe account, `acct_` and 1 to 19 letters and digits, as Stripe shows it in the account settings; unique, also without regard to case (`bankbote.stripe.accounts: the account 1A…k6 is configured 2 times`). Every run checks that the key belongs to this account, see [Stripe](stripe.md#the-account-of-a-key) |
+| `bankbote.stripe.accounts[n].api-key-file` | – | file with the API key, one line; a restricted key that may read the balance and the account it belongs to ("Balance" and "Accounts" on Read), see [Keys and permissions](stripe.md#keys-and-permissions) |
+| `bankbote.stripe.accounts[n].test-mode` | `false` | `false` expects a key of live mode, `true` a key of test mode or of a sandbox. Every run reads `livemode` of `GET /v1/balance` and delivers nothing from a key of the other mode, see [Stripe](stripe.md#the-account-of-a-key) |
+| `bankbote.stripe.connect-timeout` | `10s` | timeout for establishing the connection, positive |
+| `bankbote.stripe.request-timeout` | `60s` | timeout for a response, positive |
+| `bankbote.stripe.rate-limit-wait` | `60s` | how long a call waits for Stripe in total on HTTP 429, not negative; after that, the fetch for the account ends for this run |
+| `bankbote.stripe.source-details` | `false` | `true` asks Stripe for the object behind every balance transaction and adds customer, e-mail address, ids and, for a payout, arrival and bank reference to the description of a row, see [Stripe](stripe.md#the-description-of-a-row). No further request, but the key needs more permissions ("Balance Transaction Sources" on Read and, as far as is known, the read permission of every kind of object that occurs), see [Keys and permissions](stripe.md#keys-and-permissions); a missing one fails the reading |
+
+There is no balance check for Stripe, see [Stripe](stripe.md#balance-check). A Stripe account without an account under `bankbote.accounts` prevents the start (`bankbote.stripe.accounts[0] (1A…k6) has no account in bankbote.accounts`). The accounts are a list like the targets and come wholly from one configuration source, for example as environment variables:
+
+```bash
+BANKBOTE_STRIPE_ACCOUNTS_0_ACCOUNT_ID=acct_1Ab2Cd3Ef4Gh5Jk6
+BANKBOTE_STRIPE_ACCOUNTS_0_API_KEY_FILE=/run/secrets/stripe-a/api-key
+```
+
 ## Targets
 
 A target is the ERPNext installation of a company, a tenant.
@@ -105,20 +129,46 @@ A target is the ERPNext installation of a company, a tenant.
 
 At least one target is required.
 
+## Qonto
+
+One organization (`organizations[n]`) per organization at Qonto; each is a source of its own, called `qonto-<name>`, whose bank accounts are the accounts under `bankbote.accounts` that name it with `qonto`. What Qonto delivers and how it arrives in ERPNext: [Qonto](qonto.md). The source has run against one real Qonto organization so far, see [Qonto](qonto.md#observed-in-a-real-organization).
+
+| Key | Default | Meaning and check |
+|---|---|---|
+| `bankbote.qonto.url` | `https://thirdparty.qonto.com` | address of Qonto's Business API. Only `https`, without user, path, query or fragment. Another address needs `certificate-authorities` (`bankbote.qonto.url must be https://thirdparty.qonto.com unless bankbote.qonto.certificate-authorities is set`); Qonto's sandbox is not supported |
+| `bankbote.qonto.certificate-authorities` | – | PEM file with certificate authorities instead of those of the system, for example for a proxy with its own authority. Not needed for Qonto itself |
+| `bankbote.qonto.organizations[n].name` | – | the name of the organization in log, report and health output, 1 to 63 lowercase letters, digits or dashes, each only once. It is yours to choose and need not be the name of a target |
+| `bankbote.qonto.organizations[n].login-file` | – | file with the login of the organization's API key, one line |
+| `bankbote.qonto.organizations[n].secret-key-file` | – | file with the secret key of the API key, one line |
+| `bankbote.qonto.connect-timeout` | `10s` | timeout for establishing the connection, positive |
+| `bankbote.qonto.request-timeout` | `60s` | timeout for a response, positive |
+| `bankbote.qonto.rate-limit-wait` | `60s` | how long a call waits for Qonto in total on HTTP 429 and on HTTP 503 with `Retry-After`, not negative; after that, the call fails for this run |
+| `bankbote.qonto.balance-check` | `enforce` | balance check, see [Qonto](qonto.md#balance-check): `enforce` (a break in the balances makes the run unsuccessful), `report` (only in the report) or `off`. Everything is delivered in every mode |
+
+`bankbote.qonto` without an organization prevents the start (`bankbote.qonto.organizations is empty`), and so does an organization that no account under `bankbote.accounts` names with `qonto` (`bankbote.qonto.organizations[1] (unternehmen-b) has no account in bankbote.accounts`). The organizations are a list like the targets and come as a whole either from the file or from environment variables:
+
+```bash
+BANKBOTE_QONTO_ORGANIZATIONS_0_NAME=unternehmen-a
+BANKBOTE_QONTO_ORGANIZATIONS_0_LOGIN_FILE=/run/secrets/qonto-a/login
+BANKBOTE_QONTO_ORGANIZATIONS_0_SECRET_KEY_FILE=/run/secrets/qonto-a/secret-key
+```
+
 ## Accounts
 
-An account is either an account with an IBAN at Hibiscus Server or one currency of a PayPal business account, never both.
+An account is an account with an IBAN at Hibiscus Server, an account with an IBAN at a Qonto organization, one currency of a PayPal business account or one currency of a Stripe account. Bankbote delivers an account only from the source it names, and a source that cannot be read holds back only its own accounts.
 
 | Key | Meaning and check |
 |---|---|
-| `bankbote.accounts[n].iban` | IBAN of the account, with or without spaces; must be valid. Requires `bankbote.hibiscus` |
+| `bankbote.accounts[n].iban` | IBAN of the account, with or without spaces; must be valid. Without `qonto`, the account is one of Hibiscus Server and requires `bankbote.hibiscus` (`… is an account with IBAN, which needs bankbote.hibiscus`; with Qonto configured `… is an account with IBAN and without qonto, which needs bankbote.hibiscus`) |
+| `bankbote.accounts[n].qonto` | only with `iban`: the name of the organization under `bankbote.qonto.organizations` that holds the account. An unknown name prevents the start (`… names an organization that bankbote.qonto.organizations does not configure`), and so does `qonto` on a PayPal or Stripe account (`bankbote.accounts[1].qonto belongs to an account with IBAN only`) |
 | `bankbote.accounts[n].paypal` | instead of `iban`: the merchant id of a business account configured under `bankbote.paypal.merchants` |
-| `bankbote.accounts[n].currency` | only with `paypal`: the currency, ISO 4217 in upper case with a fixed number of decimal places, such as `EUR` |
+| `bankbote.accounts[n].stripe` | instead of `iban`: the account id of a Stripe account configured under `bankbote.stripe.accounts` |
+| `bankbote.accounts[n].currency` | only with `paypal` or `stripe`: the currency, ISO 4217 in upper case with a fixed number of decimal places, such as `EUR`. With `stripe`, only a currency whose minor unit Bankbote knows for Stripe: one of Stripe's zero-decimal currencies, ISK, or one with two decimals in ISO 4217, see [Stripe](stripe.md#limits-and-errors-of-the-source); any other prevents the start (`bankbote.accounts[3].currency names a currency whose minor unit Bankbote does not know for Stripe: LYD`) |
 | `bankbote.accounts[n].target` | name of a configured target |
 
-Each IBAN and each pair of merchant and currency may appear only once, and not once per target either. At least one account is required. Accounts of Hibiscus Server and currencies of a merchant that are missing here are delivered nowhere by Bankbote; they appear as unmapped in the report. In ERPNext, a PayPal account needs a bank account of the company without an IBAN, with `PAYPAL:<MERCHANT-ID>:<CURRENCY>` in the *Bank Account No* field (`bank_account_no`), see [PayPal](paypal.md#setting-up-in-erpnext).
+Each IBAN, each pair of merchant and currency and each pair of Stripe account and currency may appear only once, and not once per target either. At least one account is required. Accounts of Hibiscus Server or of a Qonto organization and currencies of a merchant that are missing here are delivered nowhere by Bankbote; they appear as unmapped in the report. In ERPNext, a PayPal account needs a bank account of the company without an IBAN, with `PAYPAL:<MERCHANT-ID>:<CURRENCY>` in the *Bank Account No* field (`bank_account_no`), see [PayPal](paypal.md#setting-up-in-erpnext). A Stripe account needs the same with `STRIPE:<ACCOUNT-ID>:<CURRENCY>`, the account id without `acct_`, see [Stripe](stripe.md#setting-up-in-erpnext); a currency of a Stripe account that is missing here is not reported as unmapped but named in a note of the source.
 
-As environment variables, the whole list comes from them, accounts with an IBAN and PayPal accounts together:
+As environment variables, the whole list comes from them, accounts at Hibiscus Server, at Qonto, at PayPal and at Stripe together:
 
 ```bash
 BANKBOTE_ACCOUNTS_0_IBAN=DE17123456780000000001
@@ -126,6 +176,12 @@ BANKBOTE_ACCOUNTS_0_TARGET=unternehmen-a
 BANKBOTE_ACCOUNTS_1_PAYPAL=AB2CDEFGH3JMN
 BANKBOTE_ACCOUNTS_1_CURRENCY=EUR
 BANKBOTE_ACCOUNTS_1_TARGET=unternehmen-a
+BANKBOTE_ACCOUNTS_2_IBAN=DE87123456780000000002
+BANKBOTE_ACCOUNTS_2_QONTO=unternehmen-b
+BANKBOTE_ACCOUNTS_2_TARGET=unternehmen-b
+BANKBOTE_ACCOUNTS_3_STRIPE=acct_1Ab2Cd3Ef4Gh5Jk6
+BANKBOTE_ACCOUNTS_3_CURRENCY=EUR
+BANKBOTE_ACCOUNTS_3_TARGET=unternehmen-a
 ```
 
 ## Statements

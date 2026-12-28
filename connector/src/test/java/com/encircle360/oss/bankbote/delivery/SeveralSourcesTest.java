@@ -267,6 +267,79 @@ class SeveralSourcesTest {
   }
 
   @Test
+  void anAccountASourceListsButMayNotHoldIsNeverDeliveredFromItAndReportedAsUnmappedThere() {
+    FakeErpNext a = erp("a").bankAccount("Main - A", A1, true).bankAccount("Other - A", A2, true);
+    FakeSource first = new FakeSource().holdingOnly(Iban.parse(A1));
+    FakeSource second = new FakeSource().holdingOnly(Iban.parse(A2));
+    first
+        .account("1", A1)
+        .booked("1", "11", "2026-11-20", "-10.00")
+        .account("2", A2)
+        .booked("2", "12", "2026-11-20", "-12.00");
+    second.account("9", A1).booked("9", "91", "2026-11-20", "-91.00");
+
+    RunReport report =
+        new Delivery(
+                List.of(new Delivery.Source("first", first), new Delivery.Source("second", second)),
+                List.of(iban(A1, "a"), iban(A2, "a")),
+                List.of(client("a", a)),
+                CLOCK)
+            .run(FROM);
+
+    assertThat(purposes(a)).containsExactly("Invoice 11");
+    assertThat(account(report, "DE17…0001").delivered()).isEqualTo(1);
+    assertThat(account(report, "DE17…0001").error()).isNull();
+    assertThat(account(report, "DE87…0002"))
+        .isEqualTo(
+            new AccountReport(
+                "DE87…0002", 0, 0, 0, 0, 0, 0, "the source second has no account with this IBAN"));
+    assertThat(report.unmapped())
+        .containsExactly(
+            new UnmappedAccount("DE87…0002", AccountKey.Kind.IBAN, "first", "2", 1),
+            new UnmappedAccount("DE17…0001", AccountKey.Kind.IBAN, "second", "9", 1));
+  }
+
+  @Test
+  void aSourceThatCannotBeReadHoldsBackOnlyTheAccountsThatAreItsToHold() {
+    FakeErpNext a = erp("a").bankAccount("Main - A", A1, true).bankAccount("Other - A", A2, true);
+    FakeSource first = new FakeSource().holdingOnly(Iban.parse(A1));
+    FakeSource second =
+        new FakeSource().holdingOnly(Iban.parse(A2)).failingAccounts("cannot be reached");
+    first.account("1", A1).booked("1", "11", "2026-11-20", "-10.00");
+
+    RunReport report =
+        new Delivery(
+                List.of(new Delivery.Source("first", first), new Delivery.Source("second", second)),
+                List.of(iban(A1, "a"), iban(A2, "a")),
+                List.of(client("a", a)),
+                CLOCK)
+            .run(FROM);
+
+    assertThat(purposes(a)).containsExactly("Invoice 11");
+    assertThat(account(report, "DE17…0001").error()).isNull();
+    assertThat(account(report, "DE87…0002").error())
+        .isEqualTo("the source second could not be read in this run");
+  }
+
+  @Test
+  void anAccountThatSeveralSourcesMayHoldAndNoneListsNamesNoSource() {
+    FakeErpNext a = erp("a").bankAccount("Main - A", A1, true);
+
+    RunReport report =
+        new Delivery(
+                List.of(
+                    new Delivery.Source("first", new FakeSource()),
+                    new Delivery.Source("second", new FakeSource())),
+                List.of(iban(A1, "a")),
+                List.of(client("a", a)),
+                CLOCK)
+            .run(FROM);
+
+    assertThat(account(report, "DE17…0001").error())
+        .isEqualTo("no source has an account with this IBAN");
+  }
+
+  @Test
   void anAccountThatTwoSourcesHoldIsDeliveredByNeither() {
     FakeErpNext a = erp("a").bankAccount("Main - A", A1, true).bankAccount("Other - A", A2, true);
     FakeSource second = new FakeSource();
@@ -313,9 +386,9 @@ class SeveralSourcesTest {
     assertThat(account(report, "DE17…0001").error())
         .isEqualTo("the source hibiscus has 2 accounts with this IBAN");
     assertThat(account(report, "DE87…0002").error())
-        .isEqualTo("no source has an account with this IBAN");
+        .isEqualTo("the source hibiscus has no account with this IBAN");
     assertThat(account(report, "WALLET:AB…MN:USD").error())
-        .isEqualTo("no source has an account with this account number");
+        .isEqualTo("the source wallet has no account with this account number");
   }
 
   @Test

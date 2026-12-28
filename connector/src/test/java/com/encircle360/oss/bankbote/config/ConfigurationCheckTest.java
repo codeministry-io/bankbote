@@ -84,6 +84,65 @@ class ConfigurationCheckTest {
   }
 
   @Test
+  void accountsWithIbanStartAtAQontoOrganizationWithoutHibiscusServerAndWithNoSourceNot() {
+    List<Target> targets = List.of(target("company-a", "https://erp-a.example.com"));
+    List<Account> accounts = List.of(Account.atQonto(A1, "company-a", "company-a"));
+    BankboteProperties.Qonto qonto =
+        new BankboteProperties.Qonto(
+            URI.create("https://thirdparty.qonto.com"),
+            null,
+            List.of(new BankboteProperties.Organization("company-a", key, secret)),
+            TEN,
+            TEN,
+            Duration.ZERO,
+            "report");
+
+    assertThat(problems(withSources(null, qonto, targets, accounts))).isEmpty();
+    assertThat(problems(withSources(hibiscus(), qonto, targets, accounts))).isEmpty();
+    assertThat(problems(withSources(null, null, targets, List.of(new Account(A1, "company-a")))))
+        .containsExactly("bankbote.hibiscus is missing");
+    assertThat(problems(withSources(null, qonto, targets, List.of(new Account(A1, "company-a")))))
+        .containsExactly(
+            "bankbote.accounts[0] (DE17…0001) is an account with IBAN and without qonto, which"
+                + " needs bankbote.hibiscus",
+            "bankbote.qonto.organizations[0] (company-a) has no account in bankbote.accounts");
+    assertThat(
+            problems(
+                withSources(
+                    null,
+                    new BankboteProperties.Qonto(null, null, List.of(), null, null, null, "off"),
+                    targets,
+                    accounts)))
+        .containsExactly(
+            "bankbote.qonto.url is missing",
+            "bankbote.qonto.organizations is empty",
+            "bankbote.qonto.connect-timeout must be positive",
+            "bankbote.qonto.request-timeout must be positive",
+            "bankbote.qonto.rate-limit-wait must not be negative",
+            "bankbote.accounts[0] (DE17…0001) names an organization that"
+                + " bankbote.qonto.organizations does not configure");
+  }
+
+  private BankboteProperties withSources(
+      Hibiscus hibiscus,
+      BankboteProperties.Qonto qonto,
+      List<Target> targets,
+      List<Account> accounts) {
+    return new BankboteProperties(
+        14,
+        null,
+        "Europe/Berlin",
+        "0 0 * * * *",
+        Duration.ofSeconds(60),
+        hibiscus,
+        targets,
+        accounts,
+        null,
+        null,
+        qonto);
+  }
+
+  @Test
   void refusesTwoTargetsWithTheSameName() {
     assertThat(
             problems(

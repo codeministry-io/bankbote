@@ -5,14 +5,22 @@ import com.encircle360.oss.bankbote.account.Iban;
 import com.encircle360.oss.bankbote.config.BankboteProperties.Account;
 import com.encircle360.oss.bankbote.config.BankboteProperties.Hibiscus;
 import com.encircle360.oss.bankbote.config.BankboteProperties.Merchant;
+import com.encircle360.oss.bankbote.config.BankboteProperties.Organization;
 import com.encircle360.oss.bankbote.config.BankboteProperties.PayPal;
+import com.encircle360.oss.bankbote.config.BankboteProperties.Qonto;
 import com.encircle360.oss.bankbote.config.BankboteProperties.Statements;
+import com.encircle360.oss.bankbote.config.BankboteProperties.Stripe;
+import com.encircle360.oss.bankbote.config.BankboteProperties.StripeAccount;
 import com.encircle360.oss.bankbote.config.BankboteProperties.Target;
 import com.encircle360.oss.bankbote.delivery.StatementMode;
 import com.encircle360.oss.bankbote.paypal.PayPalClient;
 import com.encircle360.oss.bankbote.paypal.PayPalSource;
+import com.encircle360.oss.bankbote.qonto.QontoClient;
+import com.encircle360.oss.bankbote.qonto.QontoSource;
 import com.encircle360.oss.bankbote.secret.Secret;
 import com.encircle360.oss.bankbote.secret.SecretFileException;
+import com.encircle360.oss.bankbote.stripe.StripeClient;
+import com.encircle360.oss.bankbote.stripe.StripeSource;
 import com.encircle360.oss.bankbote.tls.TlsConfigurationException;
 import com.encircle360.oss.bankbote.tls.TlsContexts;
 import java.net.InetAddress;
@@ -28,6 +36,7 @@ import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Currency;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -70,6 +79,12 @@ public final class ConfigurationCheck {
     accounts(properties, targetNames, problems);
     if (properties.paypal() != null) {
       merchantsWithoutAccount(properties.paypal(), properties.accounts(), problems);
+    }
+    if (properties.qonto() != null) {
+      organizationsWithoutAccount(properties.qonto(), properties.accounts(), problems);
+    }
+    if (properties.stripe() != null) {
+      stripeAccountsWithoutAccount(properties.stripe(), properties.accounts(), problems);
     }
     if (properties.statements() != null) {
       if (properties.hibiscus() == null) {
@@ -154,8 +169,8 @@ public final class ConfigurationCheck {
   }
 
   /**
-   * Each configured source by its own rules, and at least one source. Hibiscus Server is the only
-   * source of the configuration so far, which is why its absence is named.
+   * Each configured source by its own rules, and at least one source. Hibiscus Server is the source
+   * Bankbote began with, which is why its absence is named.
    */
   private static void sources(BankboteProperties properties, List<String> problems) {
     int configured = 0;
@@ -167,8 +182,153 @@ public final class ConfigurationCheck {
       paypal(properties.paypal(), problems);
       configured++;
     }
+    if (properties.qonto() != null) {
+      qonto(properties.qonto(), problems);
+      configured++;
+    }
+    if (properties.stripe() != null) {
+      stripe(properties.stripe(), problems);
+      configured++;
+    }
     if (configured == 0) {
       problems.add("bankbote.hibiscus is missing");
+    }
+  }
+
+  private static final String STRIPE_ID =
+      " is not a Stripe account id: acct_ and 1 to 19 letters and digits";
+
+  private static void stripe(Stripe stripe, List<String> problems) {
+    String prefix = "bankbote.stripe";
+    URI url = stripe.url();
+    url(prefix + ".url", url, false, "must use https", problems);
+    if (url != null) {
+      String path = Objects.toString(url.getRawPath(), "");
+      if (!path.isEmpty() && !path.equals("/")) {
+        problems.add(prefix + ".url must not carry a path");
+      }
+      if (stripe.certificateAuthorities() == null && !StripeClient.isStripeHost(url)) {
+        problems.add(
+            prefix
+                + ".url must be "
+                + StripeClient.LIVE
+                + " unless "
+                + prefix
+                + ".certificate-authorities is set");
+      }
+    }
+    if (stripe.certificateAuthorities() != null) {
+      check(
+          prefix + ".certificate-authorities",
+          () -> TlsContexts.trustingAuthorities(stripe.certificateAuthorities()),
+          problems);
+    }
+    if (stripe.accounts().isEmpty()) {
+      problems.add(prefix + ".accounts is empty");
+    }
+    // Upper case, as in the account number, which does not tell ids apart by case.
+    Map<String, Integer> counts = new LinkedHashMap<>();
+    Map<String, String> firstSpelling = new HashMap<>();
+    for (int i = 0; i < stripe.accounts().size(); i++) {
+      StripeAccount account = stripe.accounts().get(i);
+      String key = prefix + ".accounts[" + i + "]";
+      if (StripeClient.validAccountId(account.accountId())) {
+        String id = account.accountId().toUpperCase(Locale.ROOT);
+        counts.merge(id, 1, Integer::sum);
+        firstSpelling.putIfAbsent(id, account.accountId());
+      } else {
+        problems.add(key + ".account-id" + STRIPE_ID);
+      }
+      secret(key + ".api-key-file", account.apiKeyFile(), problems);
+    }
+    counts.forEach((id, count) -> {
+      if (count > 1) {
+        problems.add(
+            prefix
+                + ".accounts: the account "
+                + StripeClient.mask(firstSpelling.get(id))
+                + " is configured "
+                + count
+                + " times");
+      }
+    });
+    positive(prefix + ".connect-timeout", stripe.connectTimeout(), problems);
+    positive(prefix + ".request-timeout", stripe.requestTimeout(), problems);
+    if (stripe.rateLimitWait() == null || stripe.rateLimitWait().isNegative()) {
+      problems.add(prefix + ".rate-limit-wait must not be negative");
+    }
+  }
+
+  private static void stripeAccountsWithoutAccount(
+      Stripe stripe, List<Account> accounts, List<String> problems) {
+    Set<String> routed = new HashSet<>();
+    accounts.forEach(account -> routed.add(account.stripe()));
+    for (int i = 0; i < stripe.accounts().size(); i++) {
+      String id = stripe.accounts().get(i).accountId();
+      if (StripeClient.validAccountId(id) && !routed.contains(id)) {
+        problems.add(
+            "bankbote.stripe.accounts["
+                + i
+                + "] ("
+                + StripeClient.mask(id)
+                + ") has no account in bankbote.accounts");
+      }
+    }
+  }
+
+  private static void qonto(Qonto qonto, List<String> problems) {
+    String prefix = "bankbote.qonto";
+    URI url = qonto.url();
+    url(prefix + ".url", url, false, "must use https", problems);
+    if (url != null) {
+      String path = Objects.toString(url.getRawPath(), "");
+      if (!path.isEmpty() && !path.equals("/")) {
+        problems.add(prefix + ".url must not carry a path");
+      }
+      if (qonto.certificateAuthorities() == null && !QontoClient.isQontoHost(url)) {
+        problems.add(
+            prefix
+                + ".url must be "
+                + QontoClient.PRODUCTION
+                + " unless "
+                + prefix
+                + ".certificate-authorities is set");
+      }
+    }
+    if (qonto.certificateAuthorities() != null) {
+      check(
+          prefix + ".certificate-authorities",
+          () -> TlsContexts.trustingAuthorities(qonto.certificateAuthorities()),
+          problems);
+    }
+    if (qonto.organizations().isEmpty()) {
+      problems.add(prefix + ".organizations is empty");
+    }
+    Map<String, Integer> counts = new LinkedHashMap<>();
+    for (int i = 0; i < qonto.organizations().size(); i++) {
+      Organization organization = qonto.organizations().get(i);
+      String key = prefix + ".organizations[" + i + "]";
+      if (organization.name() != null && TARGET_NAME.matcher(organization.name()).matches()) {
+        counts.merge(organization.name(), 1, Integer::sum);
+      } else {
+        problems.add(key + ".name must be 1 to 63 lowercase letters, digits or dashes");
+      }
+      secret(key + ".login-file", organization.loginFile(), problems);
+      secret(key + ".secret-key-file", organization.secretKeyFile(), problems);
+    }
+    counts.forEach((name, count) -> {
+      if (count > 1) {
+        problems.add(prefix + ".organizations: the name " + name + " is used " + count + " times");
+      }
+    });
+    positive(prefix + ".connect-timeout", qonto.connectTimeout(), problems);
+    positive(prefix + ".request-timeout", qonto.requestTimeout(), problems);
+    if (qonto.rateLimitWait() == null || qonto.rateLimitWait().isNegative()) {
+      problems.add(prefix + ".rate-limit-wait must not be negative");
+    }
+    if (QontoSource.BalanceCheck.parse(qonto.balanceCheck()).isEmpty()) {
+      problems.add(
+          prefix + ".balance-check is none of enforce, report and off: " + qonto.balanceCheck());
     }
   }
 
@@ -254,6 +414,23 @@ public final class ConfigurationCheck {
       return Currency.getInstance(code).getDefaultFractionDigits() >= 0;
     } catch (IllegalArgumentException e) {
       return false;
+    }
+  }
+
+  private static void organizationsWithoutAccount(
+      Qonto qonto, List<Account> accounts, List<String> problems) {
+    Set<String> routed = new HashSet<>();
+    accounts.forEach(account -> routed.add(account.qonto()));
+    for (int i = 0; i < qonto.organizations().size(); i++) {
+      String name = qonto.organizations().get(i).name();
+      if (name != null && TARGET_NAME.matcher(name).matches() && !routed.contains(name)) {
+        problems.add(
+            "bankbote.qonto.organizations["
+                + i
+                + "] ("
+                + name
+                + ") has no account in bankbote.accounts");
+      }
     }
   }
 
@@ -379,12 +556,53 @@ public final class ConfigurationCheck {
     if (properties.paypal() != null) {
       properties.paypal().merchants().forEach(merchant -> merchants.add(merchant.merchantId()));
     }
+    Set<String> organizations = new HashSet<>();
+    if (properties.qonto() != null) {
+      properties.qonto().organizations().forEach(o -> organizations.add(o.name()));
+    }
+    Set<String> stripeAccounts = new HashSet<>();
+    if (properties.stripe() != null) {
+      properties.stripe().accounts().forEach(account -> stripeAccounts.add(account.accountId()));
+    }
+    boolean otherSource = properties.paypal() != null || properties.stripe() != null;
     Map<AccountKey, Integer> counts = new LinkedHashMap<>();
     for (int i = 0; i < accounts.size(); i++) {
       Account account = accounts.get(i);
       String prefix = "bankbote.accounts[" + i + "]";
       AccountKey key;
-      if (account.paypal() == null) {
+      if (account.stripe() != null) {
+        if (account.iban() != null || account.paypal() != null) {
+          problems.add(
+              prefix + " has more than one of iban, paypal and stripe; an account has exactly one");
+          continue;
+        }
+        if (account.qonto() != null) {
+          problems.add(prefix + ".qonto belongs to an account with IBAN only");
+        }
+        if (!StripeClient.validAccountId(account.stripe())) {
+          problems.add(prefix + ".stripe" + STRIPE_ID);
+          continue;
+        }
+        if (missingCurrency(prefix, account.currency(), problems)) {
+          continue;
+        }
+        if (!StripeSource.knowsMinorUnit(account.currency())) {
+          problems.add(
+              prefix
+                  + ".currency names a currency whose minor unit Bankbote does not know for"
+                  + " Stripe: "
+                  + account.currency());
+          continue;
+        }
+        key = StripeSource.key(account.stripe(), account.currency());
+        if (!stripeAccounts.contains(account.stripe())) {
+          problems.add(
+              prefix
+                  + " ("
+                  + key.masked()
+                  + ") names an account that bankbote.stripe.accounts does not configure");
+        }
+      } else if (account.paypal() == null) {
         Iban iban;
         try {
           iban = Iban.parse(account.iban());
@@ -393,9 +611,24 @@ public final class ConfigurationCheck {
           continue;
         }
         if (account.currency() != null) {
-          problems.add(prefix + ".currency belongs to a PayPal account only");
+          problems.add(prefix + ".currency belongs to a PayPal or Stripe account only");
         }
-        if (properties.hibiscus() == null && properties.paypal() != null) {
+        if (account.qonto() != null) {
+          if (!organizations.contains(account.qonto())) {
+            problems.add(
+                prefix
+                    + " ("
+                    + iban.masked()
+                    + ") names an organization that bankbote.qonto.organizations does not"
+                    + " configure");
+          }
+        } else if (properties.hibiscus() == null && properties.qonto() != null) {
+          problems.add(
+              prefix
+                  + " ("
+                  + iban.masked()
+                  + ") is an account with IBAN and without qonto, which needs bankbote.hibiscus");
+        } else if (properties.hibiscus() == null && otherSource) {
           problems.add(
               prefix
                   + " ("
@@ -408,19 +641,14 @@ public final class ConfigurationCheck {
           problems.add(prefix + " has both iban and paypal; an account has exactly one");
           continue;
         }
+        if (account.qonto() != null) {
+          problems.add(prefix + ".qonto belongs to an account with IBAN only");
+        }
         if (!validMerchantId(account.paypal())) {
           problems.add(prefix + ".paypal" + MERCHANT_ID);
           continue;
         }
-        if (account.currency() == null) {
-          problems.add(prefix + ".currency is missing");
-          continue;
-        }
-        if (!validCurrency(account.currency())) {
-          problems.add(
-              prefix
-                  + ".currency is not an ISO 4217 currency code with a fixed number of decimals: "
-                  + account.currency());
+        if (missingCurrency(prefix, account.currency(), problems)) {
           continue;
         }
         key = PayPalSource.key(account.paypal(), account.currency());
@@ -446,6 +674,22 @@ public final class ConfigurationCheck {
             "bankbote.accounts: the account " + iban.masked() + " is mapped " + count + " times");
       }
     });
+  }
+
+  /** Names a currency that is missing or none, and says whether it did. */
+  private static boolean missingCurrency(String prefix, String currency, List<String> problems) {
+    if (currency == null) {
+      problems.add(prefix + ".currency is missing");
+      return true;
+    }
+    if (!validCurrency(currency)) {
+      problems.add(
+          prefix
+              + ".currency is not an ISO 4217 currency code with a fixed number of decimals: "
+              + currency);
+      return true;
+    }
+    return false;
   }
 
   private static void statements(Statements statements, List<String> problems) {

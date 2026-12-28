@@ -51,8 +51,10 @@ import org.slf4j.LoggerFactory;
  * account to its one target and leaves every other account alone.
  *
  * <p>Sources are independent: one that cannot be read fails only the routed accounts it may hold
- * ({@link TransactionSource#mayHold}), and the run delivers the others. An account that two sources
- * hold is delivered by neither. When no source can be read, no target is asked.
+ * ({@link TransactionSource#mayHold}), and the run delivers the others. An account that a source
+ * lists but may not hold is never delivered from that source and is reported as unmapped there. An
+ * account that two sources hold is delivered by neither. When no source can be read, no target is
+ * asked.
  *
  * <p>Targets run side by side, each in its own virtual thread with its own client, so a target that
  * is down, slow or refuses its key delays and fails only its own accounts. Within a target the
@@ -120,6 +122,7 @@ public final class Delivery {
   private final List<ErpNextClient> targets;
   private final Clock clock;
   private final Statements statements;
+  private final LocalDate earliestDate;
 
   /** A delivery from Hibiscus Server alone, without statements. */
   public Delivery(
@@ -157,6 +160,22 @@ public final class Delivery {
       List<ErpNextClient> targets,
       Clock clock,
       Statements statements) {
+    this(sources, routes, targets, clock, statements, null);
+  }
+
+  /**
+   * @param sources the sources in the order the reports give them, each with its own name
+   * @param statements where statements come from and go to, or null when they are not delivered
+   * @param earliestDate the first booking date that is delivered at all, whatever a run asks for
+   *     and whatever a source returns, or null when every booking date is delivered
+   */
+  public Delivery(
+      List<Source> sources,
+      List<Route> routes,
+      List<ErpNextClient> targets,
+      Clock clock,
+      Statements statements,
+      LocalDate earliestDate) {
     if (sources.isEmpty()) {
       throw new IllegalArgumentException("a delivery needs at least one source");
     }
@@ -171,9 +190,13 @@ public final class Delivery {
     this.targets = List.copyOf(targets);
     this.clock = clock;
     this.statements = statements;
+    this.earliestDate = earliestDate;
   }
 
-  /** Delivers what is missing of the transactions booked on {@code from} or later. */
+  /**
+   * Delivers what is missing of the transactions booked on {@code from} or later, and none booked
+   * before the earliest date of this delivery.
+   */
   public RunReport run(LocalDate from) {
     Instant startedAt = clock.instant();
     List<SourceReport> read = new ArrayList<>();
@@ -292,7 +315,8 @@ public final class Delivery {
     List<UnmappedAccount> unmapped = new ArrayList<>();
     for (Source source : read) {
       byKey.forEach((key, held) -> {
-        if (routes.stream().noneMatch(route -> route.account().equals(key))) {
+        boolean routed = routes.stream().anyMatch(route -> route.account().equals(key));
+        if (!routed || !source.source().mayHold(key)) {
           held.stream()
               .filter(entry -> entry.source().equals(source))
               .forEach(entry ->
@@ -611,7 +635,10 @@ public final class Delivery {
                 + names(missing)
                 + " could not be read in this run");
       }
-      List<Held> matches = sourceAccounts.getOrDefault(key, List.of());
+      List<Held> matches =
+          sourceAccounts.getOrDefault(key, List.of()).stream()
+              .filter(held -> held.source().source().mayHold(key))
+              .toList();
       List<String> holders = matches.stream().map(held -> held.source().name()).distinct().toList();
       if (holders.size() > 1) {
         return tally.error(
@@ -623,8 +650,18 @@ public final class Delivery {
       String noun = key.kind().noun();
       boolean single = sources.size() == 1;
       if (matches.isEmpty()) {
-        return tally.error(
-            (single ? "the source has no" : "no source has an") + " account with this " + noun);
+        List<String> able =
+            sources.stream()
+                .filter(source -> source.source().mayHold(key))
+                .map(Source::name)
+                .toList();
+        String who =
+            single
+                ? "the source has no"
+                : able.size() == 1
+                    ? "the source " + able.getFirst() + " has no"
+                    : "no source has an";
+        return tally.error(who + " account with this " + noun);
       }
       if (matches.size() > 1) {
         return tally.error(
@@ -656,12 +693,20 @@ public final class Delivery {
       if (!entries.unreadable().isEmpty()) {
         tally.error = entries.unreadable().size() + " transaction(s) cannot be read at the source";
       }
-      List<SourceTransaction> booked =
+      List<SourceTransaction> all =
           entries.transactions().stream()
               .filter(transaction -> !transaction.pending())
               .sorted(BOOKING_ORDER)
               .toList();
-      tally.pending = entries.transactions().size() - booked.size();
+      tally.pending = entries.transactions().size() - all.size();
+      // The one place every booked transaction of every source passes before it is identified and
+      // delivered: what was booked before the earliest date goes no further, only its count does.
+      List<SourceTransaction> booked =
+          all.stream()
+              .filter(transaction ->
+                  earliestDate == null || !transaction.bookingDate().isBefore(earliestDate))
+              .toList();
+      tally.beforeEarliestDate = all.size() - booked.size();
       if (!booked.isEmpty()) {
         TransactionIds.Assignment ids = TransactionIds.assign(key, booked);
         tally.withBankId = ids.withBankId();
@@ -880,6 +925,7 @@ public final class Delivery {
     private int withBankId;
     private String error;
     private SourceDetails details;
+    private int beforeEarliestDate;
 
     Tally(AccountKey key) {
       this.key = key;
@@ -902,7 +948,8 @@ public final class Delivery {
           withBankId,
           error,
           null,
-          details);
+          details,
+          beforeEarliestDate);
     }
   }
 }

@@ -14,6 +14,7 @@ import java.time.LocalDate;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 import java.util.regex.Pattern;
 import tools.jackson.databind.JsonNode;
 
@@ -45,10 +46,20 @@ public final class HibiscusSource implements TransactionSource {
 
   private final HibiscusClient client;
   private final Clock clock;
+  private final Set<AccountKey> elsewhere;
 
   public HibiscusSource(HibiscusClient client, Clock clock) {
+    this(client, clock, Set.of());
+  }
+
+  /**
+   * @param elsewhere the accounts the configuration gives to another source; Hibiscus Server never
+   *     delivers them, and a run that cannot read it does not hold them back
+   */
+  public HibiscusSource(HibiscusClient client, Clock clock, Set<AccountKey> elsewhere) {
     this.client = client;
     this.clock = clock;
+    this.elsewhere = Set.copyOf(elsewhere);
   }
 
   @Override
@@ -60,10 +71,13 @@ public final class HibiscusSource implements TransactionSource {
     return accounts;
   }
 
-  /** Hibiscus Server knows accounts by their IBAN; an account without one is never routed. */
+  /**
+   * Hibiscus Server knows accounts by their IBAN; an account without one is never routed, and one
+   * the configuration gives to another source is not its to deliver.
+   */
   @Override
   public boolean mayHold(AccountKey key) {
-    return key.kind() == AccountKey.Kind.IBAN;
+    return key.kind() == AccountKey.Kind.IBAN && !elsewhere.contains(key);
   }
 
   /**

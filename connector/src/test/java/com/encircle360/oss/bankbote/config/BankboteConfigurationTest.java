@@ -8,15 +8,22 @@ import com.encircle360.oss.bankbote.config.BankboteProperties.Hibiscus;
 import com.encircle360.oss.bankbote.config.BankboteProperties.Statements;
 import com.encircle360.oss.bankbote.config.BankboteProperties.Target;
 import com.encircle360.oss.bankbote.delivery.RunCoordinator;
+import com.encircle360.oss.bankbote.delivery.RunReport;
+import com.encircle360.oss.bankbote.testing.FakeErpNext;
+import com.encircle360.oss.bankbote.testing.FakeHibiscus;
 import com.encircle360.oss.bankbote.testing.TestCertificate;
 import java.net.URI;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.time.LocalDate;
+import java.time.ZoneId;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.springframework.boot.context.properties.bind.BindException;
 import org.springframework.boot.context.properties.bind.Binder;
 import org.springframework.boot.context.properties.source.ConfigurationPropertySources;
 import org.springframework.core.env.StandardEnvironment;
@@ -138,6 +145,86 @@ class BankboteConfigurationTest {
                 List.of("pdf")));
     assertThat(folderOnly.statements().directory()).isNull();
     assertThat(off.statements()).isNull();
+  }
+
+  @Test
+  void bindsTheEarliestDateAsAnIsoDateAndRefusesAnotherFormWithTheNameOfTheSetting() {
+    assertThat(bind(Map.of("BANKBOTE_EARLIEST_DATE", "2027-01-01")).earliestDate())
+        .isEqualTo(LocalDate.of(2027, 1, 1));
+    assertThat(bind(Map.of("BANKBOTE_LOOKBACK_DAYS", "7")).earliestDate()).isNull();
+    assertThatThrownBy(() -> bind(Map.of("BANKBOTE_EARLIEST_DATE", "01.01.2027")))
+        .isInstanceOf(BindException.class)
+        .hasMessageContaining("bankbote.earliest-date")
+        .rootCause()
+        .hasMessageContaining("01.01.2027");
+  }
+
+  @Test
+  void theEarliestDateOfTheConfigurationHoldsInTheRunsOfTheService() throws Exception {
+    String a1 = "DE17123456780000000001";
+    String password = "master-password-of-the-test";
+    LocalDate today = LocalDate.now(ZoneId.of("Europe/Berlin"));
+    Duration ten = Duration.ofSeconds(10);
+    try (FakeHibiscus hibiscus =
+            new FakeHibiscus(dir, password)
+                .account("1", a1)
+                .booked("1", "101", today.minusDays(2).toString(), "-10.00")
+                .booked("1", "102", today.minusDays(1).toString(), "20.00");
+        FakeErpNext erp = new FakeErpNext("key-a", "secret-a").bankAccount("Main - A", a1, true)) {
+      BankboteProperties properties =
+          new BankboteProperties(
+              14,
+              null,
+              "Europe/Berlin",
+              "-",
+              Duration.ofHours(1),
+              new Hibiscus(
+                  hibiscus.server().uri(),
+                  hibiscus.certificate(),
+                  "admin",
+                  Files.writeString(dir.resolve("master-password"), password),
+                  ten,
+                  ten),
+              List.of(
+                  new Target(
+                      "company-a",
+                      erp.server().uri(),
+                      Files.writeString(dir.resolve("a.key"), "key-a"),
+                      Files.writeString(dir.resolve("a.secret"), "secret-a"),
+                      null,
+                      true,
+                      ten,
+                      ten)),
+              List.of(new Account(a1, "company-a")),
+              null,
+              null,
+              null,
+              today.minusDays(1));
+
+      try (RunCoordinator coordinator = new BankboteConfiguration().runCoordinator(properties)) {
+        coordinator.requestRun();
+        RunReport report = awaitRun(coordinator);
+
+        assertThat(erp.transactions())
+            .extracting(doc -> doc.get("description").asString())
+            .containsExactly("SVWZ+Invoice 102");
+        assertThat(report.targets().getFirst().accounts().getFirst().beforeEarliestDate())
+            .isEqualTo(1);
+        assertThat(report.successful()).isTrue();
+      }
+    }
+  }
+
+  private static RunReport awaitRun(RunCoordinator coordinator) throws InterruptedException {
+    long deadline = System.nanoTime() + Duration.ofSeconds(20).toNanos();
+    while (System.nanoTime() < deadline) {
+      Optional<RunReport> report = coordinator.lastReport();
+      if (report.isPresent() && !coordinator.running()) {
+        return report.get();
+      }
+      Thread.sleep(20);
+    }
+    throw new AssertionError("no run ended");
   }
 
   @Test

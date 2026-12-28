@@ -18,6 +18,8 @@ import com.encircle360.oss.bankbote.source.SourceDetails;
  * @param error the last error, or null
  * @param statements what happened to the electronic statements, or null when they are not delivered
  * @param details what the source says about the account beyond its transactions, or null
+ * @param beforeEarliestDate the booked transactions found that were booked before the earliest date
+ *     of the configuration, never delivered
  */
 public record AccountReport(
     String account,
@@ -30,7 +32,36 @@ public record AccountReport(
     int withBankId,
     String error,
     StatementReport statements,
-    SourceDetails details) {
+    SourceDetails details,
+    int beforeEarliestDate) {
+
+  /** The report of an account of which no transaction was left out as too early. */
+  public AccountReport(
+      String account,
+      AccountKey.Kind kind,
+      int found,
+      int delivered,
+      int existing,
+      int pending,
+      int failed,
+      int withBankId,
+      String error,
+      StatementReport statements,
+      SourceDetails details) {
+    this(
+        account,
+        kind,
+        found,
+        delivered,
+        existing,
+        pending,
+        failed,
+        withBankId,
+        error,
+        statements,
+        details,
+        0);
+  }
 
   /** The report of an account without details of its source. */
   public AccountReport(
@@ -127,6 +158,7 @@ public record AccountReport(
         withBankId,
         error,
         report,
-        details);
+        details,
+        beforeEarliestDate);
   }
 }
