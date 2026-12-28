@@ -647,7 +647,7 @@ The image is now called `ghcr.io/encircle360-oss/bankbote-connector` instead of 
 
 ### Statements and the earliest date after an update
 
-Up to 0.16.0, `bankbote.earliest-date` did not limit statements. From the next version on, an installation that sets it together with `bankbote.statements.directory` no longer delivers the statements whose path names a year before the year of the earliest date, see [Statements and the earliest date](#statements-and-the-earliest-date). What was delivered before stays in ERPNext. If those older statements are wanted, remove the key or move it back to an earlier year; without the key, nothing changes.
+Up to 0.16.0, `bankbote.earliest-date` did not limit statements. From 0.17.0 on, an installation that sets it together with `bankbote.statements.directory` no longer delivers the statements whose path names a year before the year of the earliest date, see [Statements and the earliest date](#statements-and-the-earliest-date). What was delivered before stays in ERPNext. If those older statements are wanted, remove the key or move it back to an earlier year; without the key, nothing changes.
 
 ### Switching statements from attachments to documents
 
