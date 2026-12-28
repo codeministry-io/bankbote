@@ -141,6 +141,52 @@ class DeliveryHealthIndicatorTest {
   }
 
   @Test
+  void showsTheStatementsBeforeTheEarliestDateAndWithoutAYearOnlyWhenThereAreAny()
+      throws InterruptedException {
+    RunReport report =
+        new RunReport(
+            null,
+            null,
+            LocalDate.of(2027, 3, 13),
+            null,
+            List.of(
+                new TargetReport(
+                    "company-a",
+                    List.of(
+                        new AccountReport(
+                            "DE17…0001",
+                            0,
+                            0,
+                            0,
+                            0,
+                            0,
+                            0,
+                            null,
+                            new StatementReport(5, 2, 0, 0, 0, 2, 1, null)),
+                        new AccountReport(
+                            "DE87…0002",
+                            0,
+                            0,
+                            0,
+                            0,
+                            0,
+                            0,
+                            null,
+                            new StatementReport(1, 1, 0, 0, 0, 0, 0, null))),
+                    null)),
+            List.of(),
+            List.of());
+
+    String lastRun = healthAfter(report).getDetails().get("lastRun").toString();
+
+    assertThat(lastRun)
+        .contains(
+            "statements={found=5, delivered=2, existing=0, skipped=0, failed=0,"
+                + " beforeEarliestDate=2, withoutYear=1, error=null}",
+            "statements={found=1, delivered=1, existing=0, skipped=0, failed=0, error=null}");
+  }
+
+  @Test
   void showsAPendingBackfillUntilARunFromItSucceeds() throws InterruptedException {
     LocalDate backfill = LocalDate.of(2026, 1, 1);
 
