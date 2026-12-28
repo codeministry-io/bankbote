@@ -48,7 +48,7 @@ public final class RunReportLog {
       for (AccountReport account : target.accounts()) {
         String line =
             "target {} account {}: found {}, delivered {}, existing {}, pending {}, failed {},"
-                + " with bank id {}{}{}{}";
+                + " with bank id {}{}{}{}{}";
         Object[] values = {
           target.name(),
           account.account(),
@@ -58,6 +58,9 @@ public final class RunReportLog {
           account.pending(),
           account.failed(),
           account.withBankId(),
+          account.beforeEarliestDate() == 0
+              ? ""
+              : ", before earliest date " + account.beforeEarliestDate(),
           details(account.details()),
           account.error() == null ? "" : " (" + account.error() + ")",
           statements(account.statements(), target.statementMode())

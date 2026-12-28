@@ -52,14 +52,14 @@ services:
 
 A health check by docker or compose (`HEALTHCHECK`, `healthcheck:`) does not work: it runs as a command inside the container, and the image has neither a shell nor `curl`.
 
-Outbound, Bankbote needs HTTPS to each ERPNext site and, with PayPal, to `api-m.paypal.com`, and nothing else. A network policy can restrict outbound traffic to exactly these addresses.
+Outbound, Bankbote needs HTTPS to each ERPNext site and, with PayPal, to `api-m.paypal.com`, with Qonto, to `thirdparty.qonto.com`, and nothing else. A network policy can restrict outbound traffic to exactly these addresses.
 
 ## Files
 
 | Path in the container | Content |
 |---|---|
 | `/config/application.yaml` | the configuration, see [Configuration](configuration.md); optional if everything comes from environment variables or arguments |
-| freely chosen, for example `/run/secrets/…` | master password, certificate of the Hibiscus Server, API key and API secret per target, client ID and secret per PayPal merchant, one file each |
+| freely chosen, for example `/run/secrets/…` | master password, certificate of the Hibiscus Server, API key and API secret per target, client ID and secret per PayPal merchant, login and secret key per Qonto organization, one file each |
 | `/tmp` | writable, for example as a tmpfs: working directory of the embedded Tomcat |
 | freely chosen, for example `/statements` | only with [statements](#electronic-statements): the folder `hibiscus/kontoauszuege` from `/data` of the Hibiscus Server, read-only, for example `-v ./hibiscus-data/hibiscus/kontoauszuege:/statements:ro` if `/data` is a directory `./hibiscus-data` of the host. Both images run as user 65532, so Bankbote can read what Hibiscus stores |
 
@@ -295,6 +295,48 @@ In the health endpoint, a PayPal account has `"account": "PAYPAL:AB…MN:EUR"` i
 
 If PayPal fails or the credentials do not match the merchant id, only this merchant gets nothing, see [A source fails](#a-source-fails); the message names the merchant masked, the HTTP status and the name of the error at PayPal.
 
+
+## Qonto
+
+> **The Qonto source has run against one real Qonto organization so far**, see [Qonto](qonto.md#observed-in-a-real-organization). Before the first run with an organization of your own, go through the [checklist](qonto.md#checklist-before-the-first-real-run) on a copy of the ERPNext site.
+
+1. At Qonto, in the settings of the organization under *Integrations and Partnerships*, *API key*, read the login and the secret key and write each into a file, see [Qonto](qonto.md#configuration). The key is not limited to reading; keep the files like the master password.
+2. Enter the organization under `bankbote.qonto.organizations[n]` with a name of your choice, and each of its accounts under `bankbote.accounts` with `iban`, `qonto` (that name) and `target`, see [Configuration](configuration.md#qonto).
+3. In ERPNext, the company needs a bank account with the IBAN of the Qonto account, marked as a company account, as for every account with an IBAN.
+4. **Network:** outbound, Bankbote needs HTTPS to `thirdparty.qonto.com` (port 443) and nothing else from Qonto; Qonto never calls Bankbote.
+5. An account belongs to one source. If it is also set up in Hibiscus Server, only the source the configuration names delivers it, and the other one reports it as unmapped; do not move an account between the two without looking at the window, see [Qonto](qonto.md#limits-and-errors-of-the-source).
+
+The Qonto transactions come with every run: after startup, by schedule and after every notification from the Hibiscus Server; there is no schedule of its own for Qonto. Without a Hibiscus Server, the schedule and `POST /run` start the runs.
+
+```text
+source qonto-unternehmen-b: 1 account(s)
+target unternehmen-b account DE87…0002: found 6, delivered 5, existing 0, pending 1, failed 0, with bank id 0; denied 0, holds 0, releases 0, unresolved releases 0, outside window 0, balance matches
+```
+
+`pending` counts the transactions Qonto has not completed, `denied` the declined ones, `outside window` what Qonto listed for the range asked for but settled outside it; `releases` counts the transactions Qonto reversed, which are never delivered; holds belong to PayPal and stay zero. `balance` is the result of the [balance check](qonto.md#balance-check) along the completed transactions of the window: `matches`, `differs` or `not checked`; `differs` makes the run unsuccessful unless `bankbote.qonto.balance-check` is `report`. A transaction that Qonto reverses after Bankbote delivered it shows only there, see [Qonto](qonto.md#what-is-delivered-and-what-is-not).
+
+If Qonto fails or refuses the key of an organization, only the accounts of this organization get nothing in that run, see [A source fails](#a-source-fails); the message names the organization by its configured name, the HTTP status and Qonto's error code. An account that the organization does not list fails with `the source qonto-unternehmen-b has no account with this IBAN`.
+
+## Stripe
+
+> **The Stripe source has read one real Stripe account and delivered it once, into an ERPNext set up only for that run**, see [Observed in a real account](stripe.md#observed-in-a-real-account). Before the first run with an account of your own, go through the [checklist](stripe.md#checklist-before-the-first-real-run) on a copy of the site, first with the key of a sandbox and `bankbote.stripe.accounts[n].test-mode: true`.
+
+1. At Stripe, create a restricted API key just for Bankbote that may read the balance and the account it belongs to and nothing else ("Balance" and "Accounts" on Read), and write it into a file, see [Keys and permissions](stripe.md#keys-and-permissions).
+2. Enter the account id (`acct_…`) from Stripe's account settings under `bankbote.stripe.accounts[n].account-id`, and per currency an account under `bankbote.accounts` with `stripe`, `currency` and `target`, see [Configuration](configuration.md#stripe).
+3. In ERPNext, create the bank "Stripe", per currency a ledger account in this currency, and a bank account of the company without an IBAN with `STRIPE:<ACCOUNT-ID>:<CURRENCY>` in *Bank Account No*, the account id without `acct_`, see [Setting up in ERPNext](stripe.md#setting-up-in-erpnext).
+4. **Network:** outbound, Bankbote needs HTTPS to `api.stripe.com` (port 443) and nothing else from Stripe; Stripe never calls Bankbote.
+
+The Stripe transactions come with every run, like those of PayPal. The log has one line per source and per account per run, for example:
+
+```text
+source stripe-1A…k6: 2 account(s); records in GBP have no account in bankbote.accounts and are not delivered
+target unternehmen-a account STRIPE:1A…K6:EUR: found 6, delivered 6, existing 0, pending 0, failed 0, with bank id 0; denied 0, holds 0, releases 0, unresolved releases 0, outside window 0, balance not checked
+```
+
+Of the counters after the semicolon, a Stripe account uses only `outside window`, for balance transactions that Stripe returned although they were created outside the window; `pending`, `denied`, `holds` and the releases stay 0, because every balance transaction is delivered whether its funds are available yet or not, see [Stripe](stripe.md#fields-in-erpnext). `balance` is always `not checked`: Stripe has no balance at an earlier time, see [Balance check](stripe.md#balance-check). The notes of the source name the currencies that have balance transactions but no account under `bankbote.accounts`, and how many balance transactions of another balance than the payments balance it left out.
+
+If Stripe fails, the key belongs to another account, the key is of another mode than `test-mode` names (`answered in test mode, while the configuration expects live mode`) or Stripe does not tell the key which account or mode it belongs to, only this account gets nothing, see [A source fails](#a-source-fails); the message names the account masked, the HTTP status, the type and code of the error at Stripe, the path and Stripe's id of the request.
+
 ## Backfill
 
 Each run, Bankbote looks back `lookback-days` days. For older transactions, for example at first setup, set `bankbote.backfill-from` and restart Bankbote:
@@ -312,6 +354,31 @@ Next to a Hibiscus Server that is still starting, the first run often fails beca
 What is already in ERPNext is skipped, so the backfill can be repeated safely. A lasting error, for example a transaction that cannot be read or a target that fails permanently, therefore makes every run read the whole period from `backfill-from` again. This does no harm but takes time; then fix the cause or remove `backfill-from`.
 
 When the backfill is done, remove the key from the configuration. Otherwise every restart backfills the whole period again, harmless but slow. The Hibiscus Server returns at most 9999 days, PayPal three years; the PayPal source cuts off an earlier start there and says so in the report. A balance check with `differs` does not keep the backfill open.
+
+## Earliest date
+
+An installation that goes productive on a fixed day and must not receive older transactions sets that day:
+
+```yaml
+bankbote:
+  earliest-date: 2027-01-01
+```
+
+A transaction booked before this day is never delivered: not by a regular run whose window of `lookback-days` reaches back across the day, not by a [backfill](#backfill) from an earlier day, and from no source. The booking date is the one that would stand in `date` of the Bank Transaction, in `bankbote.time-zone`. Without the key, nothing changes.
+
+The bound holds on each transaction, after the source has answered, and does not change what a run asks the sources for: a run still reads its whole window, so the `run from` of the log, the counters of the source and the balance checks of [PayPal](#paypal) and [Qonto](#qonto) are the same with and without it. What was left out appears as a count per account, in the log and, as `beforeEarliestDate`, in the health output, and only when there is something to count:
+
+```text
+target unternehmen-a account DE17…0001: found 9, delivered 3, existing 0, pending 1, failed 0, with bank id 2, before earliest date 5
+```
+
+`found` still counts everything the source holds in the window; `before earliest date` is the part of it that was booked too early. Such transactions make no run unsuccessful and keep no backfill open. A transaction the source cannot read has no date Bankbote could compare: it still counts as `failed`, makes the run unsuccessful and keeps a backfill open, whatever its real booking date. No date, amount or text of a single transaction is logged.
+
+- **Pending transactions** have no booking date yet; they are counted as `pending` as always and are delivered once they are booked, if that day is not before the earliest date.
+- **A day in the future** is allowed: until then, every booked transaction is counted as too early and nothing is delivered.
+- **Changing the day later.** Moving it back delivers the older transactions with the next run whose window reaches them; use `backfill-from` to reach further. Moving it forward removes nothing from ERPNext: Bankbote never changes or cancels what it delivered.
+- **Electronic statements** are documents, not transactions, and are delivered as before.
+- **One day for all accounts.** There is no earliest date per account or per target.
 
 ## Health and log
 
@@ -346,7 +413,7 @@ When the backfill is done, remove the key from the configuration. Otherwise ever
 }
 ```
 
-`delivery` is `DOWN` if the last run had an error, otherwise `UP`; the overall status follows it. `sources` names each source of the run with the number of its accounts and, if it could not be read, the error; `sourceError` sums it up: with one source as its message, as before, with several sources each with its name in front. `note` appears for a target only if it does not store all [structured bank data](#structured-bank-data); it does not make the target `DOWN`. An account with an IBAN appears with `iban`, an account with an account number instead of an IBAN with `account`, for example `"account": "WALLET:AB…MN:EUR"`, both masked, see [Architecture](architecture.md#account-keys); an unmapped account also names its source (`source`). As long as a [backfill](#backfill) is pending, `"backfillFrom": "2026-01-01"` with the day from `bankbote.backfill-from` appears next to `running`; without a backfill, and as soon as it is done, the entry is absent. This endpoint with all details can only be reached on `127.0.0.1:8089`, that is from within the namespace, in Kubernetes for example with `kubectl port-forward`.
+`delivery` is `DOWN` if the last run had an error, otherwise `UP`; the overall status follows it. `sources` names each source of the run with the number of its accounts and, if it could not be read, the error; `sourceError` sums it up: with one source as its message, as before, with several sources each with its name in front. `note` appears for a target only if it does not store all [structured bank data](#structured-bank-data); it does not make the target `DOWN`. An account with an IBAN appears with `iban`, an account with an account number instead of an IBAN with `account`, for example `"account": "WALLET:AB…MN:EUR"`, both masked, see [Architecture](architecture.md#account-keys); an unmapped account also names its source (`source`). An account of which transactions were left out because of the [earliest date](#earliest-date) carries their number as `beforeEarliestDate`. As long as a [backfill](#backfill) is pending, `"backfillFrom": "2026-01-01"` with the day from `bankbote.backfill-from` appears next to `running`; without a backfill, and as soon as it is done, the entry is absent. This endpoint with all details can only be reached on `127.0.0.1:8089`, that is from within the namespace, in Kubernetes for example with `kubectl port-forward`.
 
 ### Probes
 
@@ -368,7 +435,7 @@ The probe port is a second listener of the same server. It compares method and p
 
 ### A source fails
 
-With several sources, the failure of one source affects only the mapped accounts it can hold; the Hibiscus Server holds the accounts with an IBAN and those with `account-number`, a PayPal merchant its own. These accounts appear in the report with `the source <name> could not be read in this run`; the accounts of the other sources go through in the same run. The run is not successful (health `DOWN`), is repeated once after `bankbote.notify-delay` and keeps a [backfill](#backfill) open. If no source can be read, the run asks no target, as with a single source. If more than one source offers the same account, it gets nothing (`the sources … each have an account with this IBAN`); this is a setup error that a person must fix.
+With several sources, the failure of one source affects only the mapped accounts it can hold; the Hibiscus Server holds the accounts with an IBAN that name no Qonto organization and those with `account-number`, a Qonto organization the accounts that name it, a PayPal merchant its own currencies. These accounts appear in the report with `the source <name> could not be read in this run`; the accounts of the other sources go through in the same run. The run is not successful (health `DOWN`), is repeated once after `bankbote.notify-delay` and keeps a [backfill](#backfill) open. If no source can be read, the run asks no target, as with a single source. If more than one source offers the same account, it gets nothing (`the sources … each have an account with this IBAN`); this is a setup error that a person must fix.
 
 Per run, the log has one line per account and target, one per unmapped account and a final line; with several sources, first one per source, `source hibiscus: 5 account(s)` or `source <name> cannot be read: …`, and for an unmapped account the name of the source (`id 5 at the source hibiscus`):
 
@@ -559,7 +626,7 @@ spec:
 - **Lists from one source:** Spring binds a list such as `bankbote.accounts` or `bankbote.targets` entirely from one source, the one with the highest rank, and does not merge it. If the accounts are in the environment variables, they do not also belong in the file; splitting the IBAN and the target of one account between file and environment results in an account without an IBAN or without a target, and Bankbote does not start.
 - **`/tmp`:** the `emptyDir` is the writable directory that Tomcat needs at startup.
 - **Probes:** only through the probe port, see [Probes](#probes). `kubectl port-forward deploy/hibiscus 8089:8089` and then `curl -s http://127.0.0.1:8089/actuator/health` show the last run; the port forward arrives in the pod over loopback. Triggering a run works the same way with `curl -X POST http://127.0.0.1:8089/run`.
-- **Network:** outbound, the pod needs only HTTPS to the ERPNext sites and, with PayPal, to `api-m.paypal.com`; inbound for Bankbote, only the probe port from the kubelet. A NetworkPolicy for egress knows no host names; restricting egress needs an egress proxy or a cluster rule with names, and with a proxy with its own certificate authority, `bankbote.paypal.certificate-authorities`.
+- **Network:** outbound, the pod needs only HTTPS to the ERPNext sites and, with PayPal, to `api-m.paypal.com`, with Qonto, to `thirdparty.qonto.com`; inbound for Bankbote, only the probe port from the kubelet. A NetworkPolicy for egress knows no host names; restricting egress needs an egress proxy or a cluster rule with names, and with a proxy with its own certificate authority, `bankbote.paypal.certificate-authorities`.
 - **PayPal accounts from environment variables:** if the accounts are in the environment as `BANKBOTE_ACCOUNTS_<n>_…`, the PayPal accounts are there too, as `BANKBOTE_ACCOUNTS_<n>_PAYPAL`, `BANKBOTE_ACCOUNTS_<n>_CURRENCY` and `BANKBOTE_ACCOUNTS_<n>_TARGET`, see [Configuration](configuration.md#accounts).
 - **Statements:** without [statements](#electronic-statements), the init container, the variable `BANKBOTE_STATEMENTS_DIRECTORY` and the volume `hibiscus-data` on bankbote are dropped. With them, bankbote mounts **only** the folder `hibiscus/kontoauszuege` of the volume, as a `subPath` and read-only. The whole `/data` would also hold the configuration and the key store of the server, see [Security](security.md#statements).
 - **`subPath` trap:** if the folder of a `subPath` is missing in the volume, the kubelet creates it when the container starts, as root and with the mode of the root of the volume (`pkg/kubelet/kubelet_pods.go`, `makeMounts`, and `pkg/volume/util/subpath/subpath_linux.go`, `doSafeMakeDir`, without `chown`; read in Kubernetes v1.37.3). On a new volume, `hibiscus/kontoauszuege` only exists once Hibiscus stores the first statement; if bankbote starts before that, the folder belongs to root, and Hibiscus, which runs as user 65532, can no longer store statements there ("Erstellen des Ordners fehlgeschlagen" (creating the folder failed) or "Kein Schreibzugriff" (no write access)). The init container above therefore creates the folder beforehand as 65532; the kubelet creates a `subPath` only when each individual container starts and leaves an existing one as it is. If it has already happened, give the folder to the server's user once with `chown 65532:65532`. This is inferred from the kubelet source code and **not checked in a cluster**.

@@ -4,13 +4,13 @@ import org.springframework.boot.gradle.plugin.SpringBootPlugin
 plugins {
     java
     jacoco
-    id("org.springframework.boot") version "4.2.0"
+    id("org.springframework.boot") version "4.2.1"
     id("org.graalvm.buildtools.native") version "1.1.20"
     id("com.diffplug.spotless") version "8.12.0"
 }
 
 group = "com.encircle360.oss"
-version = "0.14.2-SNAPSHOT"
+version = "0.16.0"
 
 java {
     toolchain {

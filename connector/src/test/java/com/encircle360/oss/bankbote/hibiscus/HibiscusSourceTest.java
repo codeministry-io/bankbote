@@ -526,7 +526,29 @@ class HibiscusSourceTest {
   }
 
   @Test
-  void holdsOnlyAccountsKnownByTheirIban() {
+  void holdsNoAccountTheConfigurationGivesToAnotherSource() {
+    HibiscusSource beside =
+        new HibiscusSource(
+            new HibiscusClient(
+                server.uri(),
+                "admin",
+                Secret.fromFile(dir.resolve("master-password")),
+                TlsContexts.pinned(certificate.pem()),
+                Duration.ofSeconds(5),
+                Duration.ofSeconds(5)),
+            CLOCK,
+            java.util.Set.of(
+                Iban.parse("DE87123456780000000002"), AccountNumber.parse("9999123456780002")));
+
+    assertThat(beside.mayHold(Iban.parse("DE17123456780000000001"))).isTrue();
+    assertThat(beside.mayHold(Iban.parse("DE87123456780000000002"))).isFalse();
+    assertThat(beside.mayHold(AccountNumber.parse("9999123456780001"))).isTrue();
+    assertThat(beside.mayHold(AccountNumber.parse("9999123456780002"))).isFalse();
+    assertThat(beside.mayHold(AccountNumber.parse("WALLET:ABCDEFGHJKLMN:EUR"))).isFalse();
+  }
+
+  @Test
+  void holdsAccountsKnownByTheirIbanAndNoneOfAWallet() {
     assertThat(source.mayHold(Iban.parse("DE17123456780000000001"))).isTrue();
     assertThat(source.mayHold(AccountNumber.parse("WALLET:ABCDEFGHJKLMN:EUR"))).isFalse();
   }

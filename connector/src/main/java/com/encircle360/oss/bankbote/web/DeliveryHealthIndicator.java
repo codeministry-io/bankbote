@@ -116,6 +116,9 @@ public class DeliveryHealthIndicator implements HealthIndicator {
     details.put("pending", account.pending());
     details.put("failed", account.failed());
     details.put("withBankId", account.withBankId());
+    if (account.beforeEarliestDate() > 0) {
+      details.put("beforeEarliestDate", account.beforeEarliestDate());
+    }
     details.put("error", account.error());
     SourceDetails source = account.details();
     if (source != null) {
