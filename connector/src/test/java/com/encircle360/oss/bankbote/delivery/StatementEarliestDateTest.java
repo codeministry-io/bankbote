@@ -97,7 +97,8 @@ class StatementEarliestDateTest {
       RunReport report = run(erp, LocalDate.of(2027, 3, 1));
 
       assertThat(attached(erp))
-          .containsExactly(A1 + "_2027-001.pdf", A1 + "_2027-002.pdf", A1 + "_statement.pdf");
+          .containsExactly(
+              A1 + "_2027/2027-001.pdf", A1 + "_2027/2027-002.pdf", A1 + "_export/statement.pdf");
       assertThat(statements(report)).isEqualTo(new StatementReport(5, 3, 0, 0, 0, 2, 1, null));
       assertThat(report.successful()).isTrue();
       assertThat(output.getAll())
@@ -117,7 +118,7 @@ class StatementEarliestDateTest {
     try (FakeErpNext erp = erp()) {
       RunReport report = run(erp, LocalDate.of(2027, 12, 31));
 
-      assertThat(attached(erp)).contains(A1 + "_2027-001.pdf", A1 + "_2027-002.pdf");
+      assertThat(attached(erp)).contains(A1 + "_2027/2027-001.pdf", A1 + "_2027/2027-002.pdf");
       assertThat(statements(report).beforeEarliestDate()).isEqualTo(2);
     }
   }
@@ -139,7 +140,7 @@ class StatementEarliestDateTest {
       CapturedOutput output) throws Exception {
     try (FakeErpNext erp = erp()) {
       run(erp, LocalDate.of(2028, 1, 1));
-      assertThat(attached(erp)).containsExactly(A1 + "_statement.pdf");
+      assertThat(attached(erp)).containsExactly(A1 + "_export/statement.pdf");
 
       RunReport unbounded = run(erp, null);
 
