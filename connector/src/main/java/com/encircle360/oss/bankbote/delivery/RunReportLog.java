@@ -139,6 +139,10 @@ public final class RunReportLog {
         + statements.skipped()
         + ", failed "
         + statements.failed()
+        + (statements.beforeEarliestDate() == 0
+            ? ""
+            : ", before earliest date " + statements.beforeEarliestDate())
+        + (statements.withoutYear() == 0 ? "" : ", without a year " + statements.withoutYear())
         + (statements.error() == null ? "" : " (" + statements.error() + ")");
   }
 }
