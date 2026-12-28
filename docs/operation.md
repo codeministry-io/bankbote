@@ -366,7 +366,7 @@ target unternehmen-a account DE17…0001: found 9, delivered 3, existing 0, pend
 
 ### Statements and the earliest date
 
-A statement is a file, and Bankbote knows no period, statement date or creation date of it: the payment server has no interface for statements, and Bankbote does not read their content. The only date it has is the **year in the path**, which Hibiscus writes in its default layout `<year>/<year>-<number>.<extension>` below the folder of the account, read as described in [Hibiscus Server](hibiscus.md#electronic-statements). Hibiscus takes that year from the bank; when the bank gives none, from the start, the end or the creation of the statement, and as a last resort the current year. So with `earliest-date` set:
+A statement is a file, and Bankbote knows no period, statement date or creation date of it: Hibiscus Server has no interface for statements, and Bankbote does not read their content. The only date it has is the **year in the path**, which Hibiscus writes in its default layout `<year>/<year>-<number>.<extension>` below the folder of the account, read as described in [Hibiscus Server](hibiscus.md#electronic-statements). Hibiscus takes that year from the bank; when the bank gives none, from the start, the end or the creation of the statement, and as a last resort the current year. So with `earliest-date` set:
 
 - A statement whose path names a year **before the year** of `earliest-date` is not delivered and counted as `before earliest date`.
 - A statement of the **same or a later year** is delivered. The bound works on whole years: with `earliest-date: 2027-03-01`, the statements of January and February 2027 still come, and so does a statement of 2026 that Hibiscus filed under 2027.
