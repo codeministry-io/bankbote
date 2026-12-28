@@ -94,7 +94,7 @@ def _masters():
 		"Price List", "Bankbote Selling", price_list_name="Bankbote Selling", currency=CURRENCY, selling=1
 	)
 	_ensure("Price List", "Bankbote Buying", price_list_name="Bankbote Buying", currency=CURRENCY, buying=1)
-	year = date.today().year
+	year = getdate().year
 	for number in (year - 1, year, year + 1):
 		_ensure(
 			"Fiscal Year",
@@ -695,7 +695,7 @@ def record_golden(section: str, values: dict):
 		"upstream_commit": GOLDEN_COMMIT,
 		"versions": site_versions(),
 		"day": GOLDEN_DAY,
-		"recorded": str(date.today()),
+		"recorded": str(getdate()),
 	}
 	fixture.setdefault(section, {}).update(values)
 	GOLDEN.write_text(json.dumps(fixture, ensure_ascii=False, indent="\t") + "\n", encoding="utf-8")
