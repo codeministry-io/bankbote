@@ -296,4 +296,30 @@ class DeliveryHealthIndicatorTest {
             "withBankId=0, error=null, denied=2, holds=3, releases=4, unresolvedReleases=5,"
                 + " outsideWindow=1, balance=differs}");
   }
+
+  @Test
+  void anAccountShowsHowManyTransactionsWereBookedBeforeTheEarliestDateOnlyWhenThereAreSome()
+      throws InterruptedException {
+    AccountReport some =
+        new AccountReport("DE17…0001", AccountKey.Kind.IBAN, 3, 1, 0, 0, 0, 0, null, null, null, 2);
+    AccountReport none = new AccountReport("DE87…0002", 1, 1, 0, 0, 0, 0, null);
+    RunReport report =
+        new RunReport(
+            null,
+            null,
+            LocalDate.of(2026, 11, 13),
+            null,
+            List.of(new TargetReport("company-a", List.of(some, none), null)),
+            List.of());
+
+    String lastRun = healthAfter(report).getDetails().get("lastRun").toString();
+
+    assertThat(lastRun)
+        .contains(
+            "iban=DE17…0001, found=3, delivered=1, existing=0, pending=0, failed=0,"
+                + " withBankId=0, beforeEarliestDate=2, error=null")
+        .contains(
+            "iban=DE87…0002, found=1, delivered=1, existing=0, pending=0, failed=0,"
+                + " withBankId=0, error=null");
+  }
 }
