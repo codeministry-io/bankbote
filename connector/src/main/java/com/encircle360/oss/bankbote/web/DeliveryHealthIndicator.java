@@ -137,6 +137,12 @@ public class DeliveryHealthIndicator implements HealthIndicator {
       counts.put("existing", statements.existing());
       counts.put("skipped", statements.skipped());
       counts.put("failed", statements.failed());
+      if (statements.beforeEarliestDate() > 0) {
+        counts.put("beforeEarliestDate", statements.beforeEarliestDate());
+      }
+      if (statements.withoutYear() > 0) {
+        counts.put("withoutYear", statements.withoutYear());
+      }
       counts.put("error", statements.error());
       details.put("statements", counts);
     }

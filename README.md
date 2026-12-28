@@ -225,7 +225,7 @@ Bankbote is set up through Spring configuration under `bankbote.*`, from `/confi
 | `bankbote.accounts[n].iban`, `target` | – | IBAN of an account and name of its target |
 | `bankbote.lookback-days` | `14` | how many days a run looks back |
 | `bankbote.backfill-from` | – | first booking date of the runs after the start, until one of them has gone through completely, for a backfill; remove it afterwards |
-| `bankbote.earliest-date` | – | first booking date that is delivered at all, such as `2027-01-01`; older transactions are never delivered, from any source, and only counted |
+| `bankbote.earliest-date` | – | first booking date that is delivered at all, such as `2027-01-01`; older transactions are never delivered, from any source, and only counted; statements of an earlier year are not delivered either |
 | `bankbote.schedule` | `0 0 * * * *` | schedule as a cron expression, `-` for none |
 | `bankbote.notify-delay` | `60s` | waiting time after a notification |
 | `bankbote.probes.port` | – | probe port for liveness and readiness from outside the namespace, for example for the kubelet |
