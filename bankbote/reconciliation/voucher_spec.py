@@ -27,7 +27,7 @@ KEYS = {
 	PAYMENT_ENTRY: COMMON_KEYS
 	| {"payment_type", "party_type", "party", "amount", "references", "unallocated"},
 }
-LINE_KEYS = frozenset({"account", "debit", "credit", "party_type", "party"})
+LINE_KEYS = frozenset({"account", "debit", "credit", "party_type", "party", "settles"})
 REFERENCE_KEYS = frozenset({"doctype", "name", "amount"})
 PAYMENT_TYPES = {IN: "Receive"}
 INVOICES_OF = {"Customer": SALES_INVOICE, "Supplier": PURCHASE_INVOICE}
@@ -49,6 +49,10 @@ class Line:
 	credit: Decimal
 	party_type: str = ""
 	party: str = ""
+	settles: bool = False
+	"""The line settles a tax or liability account: the caller declares a payment to or from the authority or payee
+	of that account, which lets it book on a tax account of a tax template and with a party on an account that is
+	no receivable or payable (reading.counter_line)."""
 
 
 @dataclass(frozen=True)
@@ -118,10 +122,13 @@ def _line(value: object) -> Line:
 		raise Refused("line_invalid", "lines")
 	if "party" in value and not (_text(party_type) and _text(party)):
 		raise Refused("line_invalid", "lines")
+	settles = value.get("settles", False)
+	if not isinstance(settles, bool):
+		raise Refused("line_invalid", "lines")
 	debit, credit = _amount(value["debit"], "lines"), _amount(value["credit"], "lines")
 	if debit < 0 or credit < 0 or (debit > 0) == (credit > 0):
 		raise Refused("line_invalid", "lines")
-	return Line(account, debit, credit, _text(party_type), _text(party))
+	return Line(account, debit, credit, _text(party_type), _text(party), settles)
 
 
 def _journal(values: Mapping, row: BankRow, bank_ledger: str) -> dict:
@@ -131,7 +138,7 @@ def _journal(values: Mapping, row: BankRow, bank_ledger: str) -> dict:
 	lines = tuple(_line(item) for item in found)
 	bank = [line for line in lines if line.account == bank_ledger]
 	side = (row.unallocated, money.ZERO) if row.direction == IN else (money.ZERO, row.unallocated)
-	if len(bank) != 1 or bank[0].party or (bank[0].debit, bank[0].credit) != side:
+	if len(bank) != 1 or bank[0].party or bank[0].settles or (bank[0].debit, bank[0].credit) != side:
 		raise Refused("bank_line_invalid", "lines")
 	if money.total(line.debit for line in lines) != money.total(line.credit for line in lines):
 		raise Refused("lines_unbalanced", "lines")
@@ -186,7 +193,7 @@ def read(spec: object, row: BankRow, bank_ledger: str) -> Spec:
 	"""The spec as the workbench books it for the row, whose bank account books on ``bank_ledger``; raises Refused.
 
 	A Journal Entry has at least two lines, each on an account with either a debit or a credit and, for a party
-	line, both the party type and the party; exactly one line is on the bank, without a party, with the unallocated
+	line, both the party type and the party; a line may declare that it ``settles`` a tax or liability account; exactly one line is on the bank, without a party, with the unallocated
 	amount of the row on the side of its direction, and the lines balance. A Payment Entry receives a deposit and
 	pays a withdrawal of the whole unallocated amount, to a customer against its Sales Invoices or to a supplier
 	against its Purchase Invoices, each once and together at most the amount; ``unallocated``, when given, is the

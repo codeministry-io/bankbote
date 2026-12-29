@@ -8,6 +8,7 @@ refuses when its digest differs, books, reads the voucher and the row back and c
 rolls everything back to a savepoint when anything differs. Every refusal is a normal answer with a stable code
 and a translated sentence; a permission ERPNext or Frappe refuses stays an exception."""
 
+import dataclasses
 import json
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -299,6 +300,23 @@ def _party_account(spec: vs.Spec, company: str) -> str:
 	return spec.party_account or get_party_account(spec.party_type, spec.party, company)
 
 
+INVOICE_DEFAULTS = ("cost_center", "mode_of_payment")
+"""The fields of the paid invoices a Payment Entry takes over when all its invoices agree on them, as ERPNext's own
+payment of an invoice does."""
+
+
+def _invoice_defaults(references) -> dict:
+	found: dict[str, set] = {field: set() for field in INVOICE_DEFAULTS}
+	for doctype in sorted({item.doctype for item in references}):
+		meta = frappe.get_meta(doctype)
+		fields = [field for field in INVOICE_DEFAULTS if meta.has_field(field)]
+		names = [item.name for item in references if item.doctype == doctype]
+		for values in frappe.get_all(doctype, filters={"name": ["in", names]}, fields=["name", *fields]):
+			for field in INVOICE_DEFAULTS:
+				found[field].add(values.get(field) or "")
+	return {field: values.pop() for field, values in found.items() if len(values) == 1 and "" not in values}
+
+
 def _payment_entry(spec: vs.Spec, row: BankRow, company: str, schedule: dict):
 	pay = spec.payment_type == "Pay"
 	party_account = _party_account(spec, company)
@@ -322,6 +340,7 @@ def _payment_entry(spec: vs.Spec, row: BankRow, company: str, schedule: dict):
 			"custom_remarks": 1,
 			"remarks": spec.remark,
 		}
+		| _invoice_defaults(spec.references)
 	)
 	# An invoice is settled by the payment and its discount together; the deductions cover the discount.
 	for doctype, invoice, term, amount in term_parts(spec, schedule):
@@ -370,6 +389,8 @@ def _journal_entry(spec: vs.Spec, row: BankRow, company: str):
 		}
 		if line.party:
 			values |= {"party_type": line.party_type, "party": line.party}
+		if line.account == spec.bank_ledger:
+			values["bank_account"] = row.bank_account
 		if frappe.get_cached_value("Account", line.account, "report_type") == "Profit and Loss":
 			values["cost_center"] = cost_center
 		entry.append("accounts", values)
@@ -459,7 +480,7 @@ def _expected_lines(spec: vs.Spec, doc) -> tuple:
 	return ((*bank, "", ""), (*party, spec.party_type, spec.party))
 
 
-def check_voucher(spec: vs.Spec, row: BankRow, doctype: str, name: str, schedule: dict | None) -> None:
+def read_back_spec(spec: vs.Spec, row: BankRow, doctype: str, name: str, schedule: dict | None) -> None:
 	"""Compare what ERPNext booked with the spec, exactly; raise Mismatch on any difference."""
 	doc = frappe.get_doc(doctype, name)
 	expected = {
@@ -543,7 +564,7 @@ def read_back(
 	if plan.kind == "assign_voucher":
 		allocated = money.to_decimal(plan.preview["allocations"][0]["allocated"])
 	else:
-		check_voucher(voucher_spec(plan), plan.row, doctype, name, schedule)
+		read_back_spec(voucher_spec(plan), plan.row, doctype, name, schedule)
 		allocated = unallocated_before
 	_check_row(plan.row, doctype, name, unallocated_before, allocated)
 
@@ -604,12 +625,10 @@ def book(values: dict, plan: Plan, kind: str, choice: object, proposals: Proposa
 	return {"doctype": doctype, "name": voucher_name}
 
 
-def _book_spec(spec: object) -> dict:
-	"""A voucher another app describes, booked for its row with the workbench's own builder and read-back: the row
-	locked and read as the person may read it, the spec checked against it, each line of a Journal Entry and each
-	invoice of a Payment Entry checked as the workbench checks its own, and the checks of a preview repeated."""
-	name = spec.get("bank_transaction") if isinstance(spec, dict) else None
-	values = lock(str(name or ""))
+def _prepare(spec: object, values: dict) -> tuple[BankRow, str, vs.Spec]:
+	"""The checks of a voucher another app describes, against its row as read: the spec checked against the row,
+	each line of a Journal Entry and each invoice of a Payment Entry checked as the workbench checks its own, the
+	party account taken from the invoices, and the checks of a preview repeated. Raises Refused; writes nothing."""
 	row = reading.bank_row(values)
 	company = values.company
 	try:
@@ -627,8 +646,9 @@ def _book_spec(spec: object) -> dict:
 		raise refuse(refused.code, SPEC_REFUSED, refused.field, refused.code) from None
 	currency = frappe.get_cached_value("Company", company, "default_currency") or ""
 	for line in checked.counter_lines:
-		reading.counter_line(company, currency, line, account)
-	reading.open_references(company, checked)
+		reading.counter_line(company, currency, line, account, row.direction)
+	if checked.doctype == PAYMENT_ENTRY:
+		checked = dataclasses.replace(checked, party_account=reading.open_references(company, checked))
 	found = reading.states(company, [values], reading.NO_PROPOSALS)
 	shown = {"kind": "book_voucher", "doctype": checked.doctype}
 	failed = [
@@ -639,6 +659,18 @@ def _book_spec(spec: object) -> dict:
 	if failed:
 		sentence = failed[0]["sentence"]
 		raise reading.refuse_sentence(sentence["code"], sentence["template"], sentence["params"])
+	return row, company, checked
+
+
+def _row_of(spec: object) -> str:
+	name = spec.get("bank_transaction") if isinstance(spec, dict) else None
+	return str(name or "")
+
+
+def _book_spec(spec: object) -> dict:
+	"""A voucher another app describes, booked for its row with the workbench's own builder and read-back, the row
+	locked and read again as the person may read it."""
+	row, company, checked = _prepare(spec, lock(_row_of(spec)))
 	schedule = schedules(checked.references) if checked.doctype == PAYMENT_ENTRY else None
 	doc = build(checked, row, company, schedule)
 	doc.insert()
@@ -649,7 +681,7 @@ def _book_spec(spec: object) -> dict:
 		is_new_voucher=True,
 	)
 	try:
-		check_voucher(checked, row, doc.doctype, doc.name, schedule)
+		read_back_spec(checked, row, doc.doctype, doc.name, schedule)
 		_check_row(row, doc.doctype, doc.name, row.unallocated, row.unallocated)
 	except Mismatch:
 		raise refuse("readback_mismatch", READBACK_MISMATCH) from None
@@ -661,6 +693,17 @@ def book_voucher(spec: object, *, savepoint_name: str = "bankbote_book_voucher")
 	with a stable code; nothing is recorded with a provider of rule proposals, since the caller records its own
 	decision. Everything is rolled back to the savepoint when it refuses."""
 	return _guarded(savepoint_name, lambda: {"ok": True, "voucher": _book_spec(spec)})
+
+
+def check_voucher(spec: object, *, savepoint_name: str = "bankbote_check_voucher") -> dict:
+	"""The checks book_voucher makes before it books, without booking or locking anything: {"ok": True} when the
+	voucher would be booked as far as the site shows now, otherwise the refusal book_voucher would give."""
+
+	def step() -> dict:
+		_prepare(spec, reading.find_row(_row_of(spec)))
+		return {"ok": True}
+
+	return _guarded(savepoint_name, step)
 
 
 def _touches_transit(company: str, doctype: str, name: str) -> bool:

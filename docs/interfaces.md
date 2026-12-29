@@ -15,7 +15,7 @@ No arguments, never refuses.
 | `app` | str | always `"bankbote"` |
 | `version` | str | the version of the installed app |
 | `interface` | int | the version of this interface: `1` |
-| `functions` | list of str | the functions offered, sorted: `bank_settings`, `book_voucher`, `describe` |
+| `functions` | list of str | the functions offered, sorted: `bank_settings`, `book_voucher`, `check_voucher`, `describe` |
 
 Within interface 1 a result may gain keys and a refusal may come with a code this page does not name yet; a caller ignores keys it does not know and shows the `message` of a code it does not know. Anything else needs interface 2.
 
@@ -35,7 +35,7 @@ The [Reconciliation Settings](reconciliation.md#settings) of a company, or `None
 | `cash_accounting` | bool | the company is taxed on payments received; no early payment discount is booked |
 | `discount_accounts` | list of dict | the rows of the table of discount accounts, in their order, each with `side`, `match_by`, `tax_account`, `item_account`, `discount_account` (str each) and `use_item_account` (bool) |
 
-The rules each value obeys are those the form checks on saving ([Settings](reconciliation.md#settings)). How Bankbote itself reads a pattern, and what a sister app does with it, may differ: Bankbote looks for a number that matches the pattern completely, standing on its own in the text.
+The rules each value obeys are those the form checks on saving ([Settings](reconciliation.md#settings)); a pattern is always in the family's safe subset (`reconciliation/safe_pattern.py`), so Automatisierungsbote's rules read it as the workbench does. How Bankbote itself reads a pattern, and what a sister app does with it, may differ: Bankbote looks for a number that matches the pattern completely, standing on its own in the text.
 
 ## book_voucher(spec)
 
@@ -48,7 +48,7 @@ Books the voucher a spec describes for one bank row and reconciles it with the r
 | `doctype` | `"Journal Entry"` | `"Payment Entry"` | the kind of voucher |
 | `bank_transaction` | yes | yes | the name of the Bank Transaction |
 | `remark` | yes | yes | the remark of the voucher, 1 to 1,000 characters; the user remark of a Journal Entry, the remarks of a Payment Entry |
-| `lines` | yes | | at least two lines, each with `account`, `debit`, `credit` and, for a line with a party, `party_type` and `party` |
+| `lines` | yes | | at least two lines, each with `account`, `debit`, `credit` and, for a line with a party, `party_type` and `party`; a line may carry `settles` (bool): it settles a tax or liability account, such as a payment to the tax office or a refund from it |
 | `payment_type` | | yes | `"Receive"` for a deposit, `"Pay"` for a withdrawal |
 | `party_type`, `party` | | yes | a `"Customer"` or a `"Supplier"` |
 | `amount` | | yes | the unallocated amount of the row |
@@ -59,11 +59,11 @@ Books the voucher a spec describes for one bank row and reconciles it with the r
 
 1. The row exists, is submitted and the person may read it (it is locked with `SELECT … FOR UPDATE` for the rest of the request), its company has Reconciliation Settings that are enabled, its bank account has a ledger account, and something of it is still unallocated.
 2. The spec has the form above. Exactly one line of a Journal Entry is on the ledger account of the row's bank account, without a party, with the whole unallocated amount on the side of the row (debit for a deposit); every line has either a debit or a credit; the lines balance. A Payment Entry pays the whole unallocated amount; the references name each invoice once and together at most the amount.
-3. Each other line of a Journal Entry is a line the workbench books: without a party, a counter account of the company in its currency that takes entries and is no receivable, payable, bank, cash or stock account and no tax account of a tax template; with a party, a receivable or payable account of the company in its currency, and a party the person may read.
-4. Each invoice of a Payment Entry is an open invoice of the company and of the party, with at least its amount outstanding.
+3. Each other line of a Journal Entry is a line the workbench books: without a party, a counter account of the company in its currency that takes entries and is no receivable, payable, bank, cash or stock account and no tax account of a tax template; with a party, a receivable or payable account of the company in its currency, and a party the person may read. A line that `settles` may also book on a tax account of root type Liability that a tax template uses, on the side that settles it (the debit of a withdrawal, the credit of a deposit), and may carry a party on any account ERPNext takes a party on other than a bank, cash or stock account.
+4. Each invoice of a Payment Entry is an open invoice of the company and of the party, with at least its amount outstanding, and all its invoices are booked on one party account, which the Payment Entry books on; a payment without invoices books on the party's default account of the company.
 5. The checks of every preview of the workbench: the period is open for the voucher on the bank date, the row is not a possible duplicate, on hold or reserved by a draft, and it is in the company currency.
 
-**What is booked.** A Journal Entry of the type Bank Entry on the bank date with the row's name as its reference number and the lines of the spec, where a line on an income or expense account gets the company's cost center; or a Payment Entry on the bank date with the row as its reference, bank against the party's account, each invoice its amount spread over the terms of its payment schedule in due order as ERPNext's own payment by terms does. The voucher is submitted and reconciled with the row by ERPNext's own `reconcile_vouchers`, then read back: its fields, its General Ledger lines, its references, its unallocated amount, the payment schedules and the row must be exactly what the spec says.
+**What is booked.** A Journal Entry of the type Bank Entry on the bank date with the row's name as its reference number and the lines of the spec, where a line on an income or expense account gets the company's cost center; or a Payment Entry on the bank date with the row as its reference, bank against the party's account, each invoice its amount spread over the terms of its payment schedule in due order as ERPNext's own payment by terms does, with the cost center and the mode of payment of its invoices where they all agree on one. The bank line of a Journal Entry names the row's bank account. The remark is the caller's, as it is: the rule that booked says so in its own words. The voucher is submitted and reconciled with the row by ERPNext's own `reconcile_vouchers`, then read back: its fields, its General Ledger lines, its references, its unallocated amount, the payment schedules and the row must be exactly what the spec says.
 
 **Result.** `{"ok": True, "voucher": {"doctype": <str>, "name": <str>}}`, or a refusal `{"ok": False, "reason": <code>, "message": <sentence>}` in the language of the person. A refusal has changed nothing: everything is rolled back to Bankbote's own savepoint. The function commits nothing; the caller's request commits or rolls back. A permission that ERPNext or Frappe refuses stays an exception.
 
@@ -74,10 +74,14 @@ Books the voucher a spec describes for one bank row and reconciles it with the r
 | `row_reconciled` | nothing of the row is unallocated |
 | `account_not_found`, `account_not_postable`, `account_not_a_counter_account`, `account_in_another_currency`, `tax_account_of_a_template` | a line names an account the workbench does not book on, as for a bank entry on the page |
 | `party_line_account`, `party_not_found` | a line with a party is not on a receivable or payable account, or its party does not exist |
-| `invoice_not_open`, `invoice_of_another_party`, `more_than_outstanding` | an invoice of a Payment Entry cannot take its amount |
+| `invoice_not_open`, `invoice_of_another_party`, `more_than_outstanding`, `several_party_accounts` | an invoice of a Payment Entry cannot take its amount, or the invoices are booked on different party accounts |
 | `accounts_frozen`, `books_closed`, `accounting_period_closed`, `row_duplicate`, `row_held`, `row_reserved`, `foreign_currency` | a check of every preview fails, as on the page ([preview](reconciliation.md#get-apimethodbankbotereconciliationapipreview)) |
 | `erpnext_refused` | ERPNext refused the voucher; the message ends with its reason |
 | `readback_mismatch` | ERPNext booked something other than the spec |
+
+## check_voucher(spec)
+
+The checks of `book_voucher` up to the booking, as the session user, without booking, locking or writing anything: `{"ok": True}` when the voucher would be booked as the site stands now, otherwise the refusal `book_voucher` would give, with the same codes. A rule asks it when it decides, so that a decision it calls certain is one Bankbote books.
 
 ## Chart of accounts
 
@@ -91,3 +95,4 @@ The only knowledge of a chart of accounts in Bankbote is what its own settings n
 | The settings of a company and of none | `test_interface.py` in a site |
 | A fee, a transfer leg, a payment of an invoice and an overpayment of an invoice in two terms, booked by hand and described here for the same row, are the same voucher | `test_interface.py` |
 | A line with a party on a payable account; nothing recorded with a provider; each refusal leaves nothing behind | `test_interface.py` |
+| A payment on the party account of its invoices, also a non-default one; two party accounts refused; a settlement on a tax account of a template and a party on a liability account, only when declared and on the settling side; `check_voucher` writes nothing; cost center of the invoice and bank account of the bank line | `test_interface.py` |
