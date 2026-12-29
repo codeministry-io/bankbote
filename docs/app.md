@@ -199,6 +199,10 @@ Next to the API for the connector, the app has a second, optional interface: ano
 
 Interface 1 is defined in [Interface for the Bankbote reconciliation workbench](https://github.com/encircle360-oss/automatisierungsbote/blob/main/docs/en/bankbote-interface.md) in the Automatisierungsbote repository. What Bankbote calls when and what it does in each case are in [Rule proposals](reconciliation.md#rule-proposals). The connector's API (`bankbote.api`, `api` 1) does not change.
 
+## Interfaces for the sister apps
+
+Bankbote is the single source of the bank-side settings of the app family, and the Reconciliation Workbench builds every voucher for a bank row, also those a sister app books by rule. `bankbote.interface` offers `describe`, `bank_settings(company)` and `book_voucher(spec)` as Python calls looked up at call time; Bankbote imports nothing of the caller. The contract is [Interfaces for the sister apps](interfaces.md).
+
 ## Removal
 
 ```bash
@@ -268,5 +272,6 @@ The [Reconciliation Workbench](reconciliation.md) reads and posts through ERPNex
 | Removal | the job `frappe` in `.github/workflows/app.yml` |
 | Reconciliation Workbench: settings, page, methods, bundle | see [Reconciliation Workbench](reconciliation.md#what-is-tested) |
 | Interface for a provider of rule proposals | see [Reconciliation Workbench](reconciliation.md#what-is-tested) |
+| Interfaces for the sister apps | see [Interfaces for the sister apps](interfaces.md#what-is-tested) |
 
 Against the connector, document mode is checked in the CI by `ErpNextStatementDocumentsIT` on a site with the app. The first production use of the app is still ahead, see the [status](../README.md#bankbote).

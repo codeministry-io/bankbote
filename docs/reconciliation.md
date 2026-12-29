@@ -120,6 +120,8 @@ A form can open the page on one bank transaction with the route option `bank_tra
 
 ## Settings
 
+These settings are the bank-side settings of the whole app family: a sister app that books bank rows by rule reads them through `bankbote.interface.bank_settings` and keeps no copy ([Interfaces for the sister apps](interfaces.md)).
+
 Each company that is reconciled on the page needs one document **Reconciliation Settings** (*Abgleich-Einstellungen*), named after the company. It is in the sidebar and on the workspace as **Reconciliation Setup** (*Abgleich einrichten*). Every field explains itself in the form; this is what they mean:
 
 | Field | Type | Required | What for |
