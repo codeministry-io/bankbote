@@ -7,7 +7,7 @@ from unittest import mock
 import frappe
 
 from bankbote import interface
-from bankbote.reconciliation import facts, providers
+from bankbote.reconciliation import api, facts, providers
 from bankbote.tests import reconciliation_data as data
 from bankbote.tests import reconciliation_site as s
 from bankbote.tests.reconciliation_site import COMPANY
@@ -87,7 +87,7 @@ class DescribeTest(InterfaceCase):
 				"app": "bankbote",
 				"version": frappe.get_attr("bankbote.__version__"),
 				"interface": 1,
-				"functions": ["bank_settings", "book_voucher", "describe"],
+				"functions": ["bank_settings", "book_voucher", "check_voucher", "describe"],
 			},
 		)
 
@@ -366,3 +366,193 @@ class BookingTest(InterfaceCase):
 				self.assert_refused(self.book(spec), reason)
 		self.assertEqual(self.counts(), before)
 		self.assertEqual(self.unallocated(fee), 7.5)
+
+
+def journal_spec(row: str, counter: list[dict], bank: dict, remark: str = "Settlement") -> dict:
+	return {"doctype": "Journal Entry", "bank_transaction": row, "remark": remark, "lines": [*counter, bank]}
+
+
+class PartyAccountTest(InterfaceCase):
+	"""A payment books on the party account its invoices are booked on, as the workbench does."""
+
+	def receivable_account(self) -> str:
+		parent = frappe.db.get_value("Account", self.site.receivable, "parent_account")
+		return s._account("Forderungen Sonder", parent.removesuffix(f" - {s.ABBR}"), "Asset", "Receivable")
+
+	def test_an_invoice_on_a_receivable_account_other_than_the_default(self):
+		special = self.receivable_account()
+		invoice = s.sales_invoice(500.0, debit_to=special)
+		name = s.bank_row(self.site.giro, 500.0, iban=data.CUSTOMER_IBAN)
+		hand = self.by_hand(
+			name, "pay_invoices", {"invoices": [{"doctype": "Sales Invoice", "name": invoice}]}
+		)
+		voucher = self.assert_posted(
+			self.book(
+				{
+					"doctype": "Payment Entry",
+					"bank_transaction": name,
+					"remark": "Invoice paid",
+					"payment_type": "Receive",
+					"party_type": "Customer",
+					"party": s.CUSTOMER,
+					"amount": "500",
+					"references": [{"doctype": "Sales Invoice", "name": invoice, "amount": "500"}],
+				}
+			)
+		)
+		self.assertEqual(frappe.db.get_value("Payment Entry", voucher["name"], "paid_from"), special)
+		self.assertEqual(self.shape("Payment Entry", voucher["name"]), hand)
+
+	def test_invoices_on_two_party_accounts_are_paid_separately(self):
+		special = self.receivable_account()
+		first = s.sales_invoice(100.0, debit_to=special)
+		second = s.sales_invoice(100.0)
+		name = s.bank_row(self.site.giro, 200.0, iban=data.CUSTOMER_IBAN)
+		answer = self.book(
+			{
+				"doctype": "Payment Entry",
+				"bank_transaction": name,
+				"remark": "Two invoices",
+				"payment_type": "Receive",
+				"party_type": "Customer",
+				"party": s.CUSTOMER,
+				"amount": "200",
+				"references": [
+					{"doctype": "Sales Invoice", "name": first, "amount": "100"},
+					{"doctype": "Sales Invoice", "name": second, "amount": "100"},
+				],
+			}
+		)
+		self.assert_refused(answer, "several_party_accounts")
+
+
+class SettlementTest(InterfaceCase):
+	"""A line that declares it settles a tax or liability account may book where a bank entry of the page may not."""
+
+	def bank(self, amount: str, out: bool = True) -> dict:
+		return {
+			"account": self.site.giro_ledger,
+			"debit": "0" if out else amount,
+			"credit": amount if out else "0",
+		}
+
+	def test_a_payment_to_the_tax_office_on_a_tax_account_a_template_uses(self):
+		tax = s.tax_template_account(self.site)
+		name = s.bank_row(self.site.giro, -190.0)
+		line = {"account": tax, "debit": "190", "credit": "0"}
+		self.assert_refused(
+			self.book(journal_spec(name, [line], self.bank("190"))), "tax_account_of_a_template"
+		)
+		voucher = self.assert_posted(
+			self.book(journal_spec(name, [line | {"settles": True}], self.bank("190")))
+		)
+		self.assertIn((tax, 190.0, 0.0), [entry[:3] for entry in self.gl("Journal Entry", voucher["name"])])
+
+	def test_a_settlement_only_on_the_side_that_settles(self):
+		tax = s.tax_template_account(self.site)
+		name = s.bank_row(self.site.giro, 50.0)
+		line = {"account": tax, "debit": "50", "credit": "0", "settles": True}
+		other = {"account": self.site.rent, "debit": "0", "credit": "100"}
+		bank = self.bank("50", out=False)
+		self.assert_refused(self.book(journal_spec(name, [line, other], bank)), "tax_account_of_a_template")
+		refund = {"account": tax, "debit": "0", "credit": "50", "settles": True}
+		self.assert_posted(self.book(journal_spec(name, [refund], bank)))
+
+	def test_a_party_on_a_liability_account_that_is_no_payable(self):
+		wage_tax = s._account("Lohnsteuer Test", "Duties and Taxes", "Liability")
+		name = s.bank_row(self.site.giro, -120.0)
+		line = {
+			"account": wage_tax,
+			"debit": "120",
+			"credit": "0",
+			"party_type": "Supplier",
+			"party": s.SUPPLIER,
+		}
+		self.assert_refused(self.book(journal_spec(name, [line], self.bank("120"))), "party_line_account")
+		voucher = self.assert_posted(
+			self.book(journal_spec(name, [line | {"settles": True}], self.bank("120")))
+		)
+		self.assertIn(
+			(wage_tax, 120.0, 0.0, s.SUPPLIER),
+			[entry[:4] for entry in self.gl("Journal Entry", voucher["name"])],
+		)
+
+	def test_never_a_party_on_a_bank_account(self):
+		name = s.bank_row(self.site.giro, -10.0)
+		line = {
+			"account": self.site.savings_ledger,
+			"debit": "10",
+			"credit": "0",
+			"party_type": "Supplier",
+			"party": s.SUPPLIER,
+			"settles": True,
+		}
+		self.assert_refused(
+			self.book(journal_spec(name, [line], self.bank("10"))), "account_not_a_counter_account"
+		)
+
+
+class CheckVoucherTest(InterfaceCase):
+	"""check_voucher answers what book_voucher would, and writes nothing."""
+
+	def fee(self, name: str) -> dict:
+		return journal_spec(
+			name,
+			[{"account": self.site.fee, "debit": "7.50", "credit": "0"}],
+			{"account": self.site.giro_ledger, "debit": "0", "credit": "7.50"},
+			remark="Fee",
+		)
+
+	def test_a_voucher_that_would_be_booked_and_one_that_would_not(self):
+		free = s.bank_row(self.site.giro, -7.5)
+		held = s.bank_row(self.site.giro, -7.5)
+		self.assertTrue(self.as_user(s.ACCOUNTANT, api.hold, held, "Wait")["ok"])
+		before = self.counts()
+		self.assertEqual(self.as_user(s.ACCOUNTANT, interface.check_voucher, self.fee(free)), {"ok": True})
+		self.assert_refused(self.as_user(s.ACCOUNTANT, interface.check_voucher, self.fee(held)), "row_held")
+		self.assertEqual(self.counts(), before)
+		self.assertEqual(self.unallocated(free), 7.5)
+		self.assert_posted(self.book(self.fee(free)))
+
+
+class VoucherFieldsTest(InterfaceCase):
+	"""What ERPNext's own payment of an invoice sets is set here too, and the bank line names its bank account."""
+
+	def test_the_cost_center_of_the_invoice_and_the_bank_account_of_the_bank_line(self):
+		invoice = s.sales_invoice(300.0, cost_center=self.site.cost_center)
+		name = s.bank_row(self.site.giro, 300.0, iban=data.CUSTOMER_IBAN)
+		voucher = self.assert_posted(
+			self.book(
+				{
+					"doctype": "Payment Entry",
+					"bank_transaction": name,
+					"remark": "Invoice paid",
+					"payment_type": "Receive",
+					"party_type": "Customer",
+					"party": s.CUSTOMER,
+					"amount": "300",
+					"references": [{"doctype": "Sales Invoice", "name": invoice, "amount": "300"}],
+				}
+			)
+		)
+		self.assertEqual(
+			frappe.db.get_value("Payment Entry", voucher["name"], "cost_center"), self.site.cost_center
+		)
+		fee = s.bank_row(self.site.giro, -2.0)
+		journal = self.assert_posted(
+			self.book(
+				journal_spec(
+					fee,
+					[{"account": self.site.fee, "debit": "2", "credit": "0"}],
+					{"account": self.site.giro_ledger, "debit": "0", "credit": "2"},
+				)
+			)
+		)
+		self.assertEqual(
+			frappe.db.get_value(
+				"Journal Entry Account",
+				{"parent": journal["name"], "account": self.site.giro_ledger},
+				"bank_account",
+			),
+			self.site.giro,
+		)

@@ -97,6 +97,20 @@ class SpecTest(TestCase):
 		)
 		self.assertEqual(spec.counter_lines, spec.lines[1:])
 
+	def test_a_line_may_declare_that_it_settles_a_tax_or_liability_account(self):
+		lines = [
+			{"account": BANK, "debit": "0", "credit": "300.00"},
+			{"account": PAYABLE, "debit": "300.00", "credit": "0", "settles": True},
+		]
+		spec = vs.read(journal(lines=lines), row("-300.00"), BANK)
+		self.assertEqual(spec.lines[1], vs.Line(PAYABLE, Decimal("300.00"), Decimal(0), settles=True))
+		self.assertFalse(spec.lines[0].settles)
+		lines[1]["settles"] = "yes"
+		self.assertEqual(self.refused(journal(lines=lines), row("-300.00")), ("line_invalid", "lines"))
+		lines[1]["settles"] = False
+		lines[0]["settles"] = True
+		self.assertEqual(self.refused(journal(lines=lines), row("-300.00")), ("bank_line_invalid", "lines"))
+
 	def test_a_deposit_is_debited_to_the_bank(self):
 		lines = [
 			{"account": BANK, "debit": "12.00", "credit": "0"},
