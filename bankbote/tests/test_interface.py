@@ -7,7 +7,7 @@ from unittest import mock
 import frappe
 
 from bankbote import interface
-from bankbote.reconciliation import providers
+from bankbote.reconciliation import facts, providers
 from bankbote.tests import reconciliation_data as data
 from bankbote.tests import reconciliation_site as s
 from bankbote.tests.reconciliation_site import COMPANY
@@ -121,8 +121,8 @@ class BankSettingsTest(InterfaceCase):
 				"cash_accounting": False,
 				"discount_accounts": [
 					{
-						"side": "Received",
-						"match_by": "Tax account",
+						"side": facts.RECEIVED,
+						"match_by": facts.BY_TAX_ACCOUNT,
 						"tax_account": self.site.tax,
 						"item_account": "",
 						"discount_account": "",
@@ -250,9 +250,9 @@ class BookingTest(InterfaceCase):
 				}
 			)
 		)
-		self.assertIn(
-			(self.site.payable, 300.0, 0.0, s.SUPPLIER, str(s.day(0))),
-			self.gl("Journal Entry", voucher["name"]),
+		self.assertEqual(
+			[line[:4] for line in self.gl("Journal Entry", voucher["name"])],
+			sorted([(self.site.payable, 300.0, 0.0, s.SUPPLIER), (self.site.giro_ledger, 0.0, 300.0, "")]),
 		)
 
 	def test_nothing_is_recorded_with_a_provider_of_rule_proposals(self):
