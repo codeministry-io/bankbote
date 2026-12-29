@@ -383,3 +383,43 @@ class LogoSettingsTest(IntegrationTestCase):
 		again.logo_provider = ""
 		again.save()
 		self.assertIsNone(self.settings().get_password("logo_provider_key", raise_exception=False))
+
+
+class DeriveInvoicePatternTest(IntegrationTestCase):
+	"""Derive from My Invoices: a pattern from the suppliers' numbers of the company's purchase invoices and the names
+	of its sales invoices, with the share it matches; nothing is saved, and only for a person who may write the
+	settings."""
+
+	@classmethod
+	def setUpClass(cls):
+		super().setUpClass()
+		from bankbote.tests import reconciliation_site
+
+		reconciliation_site.make_site()
+
+	def tearDown(self):
+		frappe.set_user("Administrator")
+		frappe.db.rollback()
+		super().tearDown()
+
+	def test_a_pattern_from_the_numbers_of_the_invoices(self):
+		from bankbote.bankbote_reconciliation.doctype.reconciliation_settings import reconciliation_settings
+		from bankbote.tests import reconciliation_site as s
+
+		for index in range(5):
+			s.purchase_invoice(10.0, bill_no=f"EXQ-2026-{index:04d}")
+		s.sales_invoice(10.0)
+		purchase = reconciliation_settings.derive_invoice_pattern(s.COMPANY, "purchase")
+		self.assertEqual(purchase["pattern"], r"EXQ-\d{4}-\d{4}")
+		self.assertEqual((purchase["matched"], purchase["total"], purchase["share"]), (5, 5, 100))
+		sales = reconciliation_settings.derive_invoice_pattern(s.COMPANY, "sales")
+		self.assertTrue(sales["pattern"])
+		self.assertTrue(sales["examples"])
+		self.assertEqual(
+			frappe.db.get_value("Reconciliation Settings", s.COMPANY, "purchase_invoice_pattern"), None
+		)
+		with self.assertRaises(frappe.ValidationError):
+			reconciliation_settings.derive_invoice_pattern(s.COMPANY, "other")
+		frappe.set_user(s.ACCOUNTANT)
+		with self.assertRaises(frappe.PermissionError):
+			reconciliation_settings.derive_invoice_pattern(s.COMPANY, "sales")

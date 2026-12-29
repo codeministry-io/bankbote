@@ -16,6 +16,7 @@ PURE = (
 	"discount",
 	"views",
 	"settings",
+	"number_patterns",
 	"header",
 	"icons",
 	"logos",
