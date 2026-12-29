@@ -1,6 +1,8 @@
 // The account fields offer only what the server accepts (bankbote/reconciliation/settings.py).
 const PROPOSE =
 	"bankbote.bankbote_reconciliation.doctype.reconciliation_settings.reconciliation_settings.propose_discount_accounts";
+const DERIVE =
+	"bankbote.bankbote_reconciliation.doctype.reconciliation_settings.reconciliation_settings.derive_invoice_pattern";
 const LOGO_STATUS =
 	"bankbote.bankbote_reconciliation.doctype.reconciliation_settings.reconciliation_settings.logo_status";
 const TAX_ACCOUNT = "Tax Account";
@@ -88,6 +90,7 @@ frappe.ui.form.on("Reconciliation Settings", {
 		button?.attr("aria-label", __("Propose discount accounts"));
 		describe_filters(frm);
 		show_logo_status(frm);
+		offer_derived_patterns(frm);
 	},
 
 	logo_provider(frm) {
@@ -334,4 +337,69 @@ function table(headings, rows) {
 		.map((cells) => `<tr>${cells.map((cell) => `<td>${cell}</td>`).join("")}</tr>`)
 		.join("");
 	return `<table class="table table-bordered table-sm"><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table>`;
+}
+
+// Derive from My Invoices, below each pattern of invoice numbers: the server proposes a pattern from the numbers of
+// the company's invoices and says which share of them it matches; the person takes it into the field or not.
+const PATTERNS = { sales_invoice_pattern: "sales", purchase_invoice_pattern: "purchase" };
+
+function offer_derived_patterns(frm) {
+	for (const [fieldname, kind] of Object.entries(PATTERNS)) {
+		const field = frm.fields_dict[fieldname];
+		if (!field || !field.$wrapper) {
+			continue;
+		}
+		field.$wrapper.find(".bankbote-derive").remove();
+		if (frm.is_new() || !frm.doc.company || !frm.has_perm("write")) {
+			continue;
+		}
+		const button = $('<button type="button" class="btn btn-xs btn-default"></button>').text(
+			__("Derive from My Invoices")
+		);
+		$('<div class="bankbote-derive" style="margin-bottom: var(--margin-sm);"></div>')
+			.append(button)
+			.on("click", "button", () => derive_pattern(frm, fieldname, kind))
+			.appendTo(field.$wrapper);
+	}
+}
+
+function derive_pattern(frm, fieldname, kind) {
+	const { company } = frm.doc;
+	frappe
+		.call({ method: DERIVE, type: "GET", args: { company, kind }, freeze: true })
+		.then(({ message }) => {
+			if (!message.pattern) {
+				frappe.msgprint(__("There are no invoices of this kind to derive a pattern from."));
+				return;
+			}
+			const lines = [
+				__("This pattern matches {0} of your {1} invoice numbers ({2} %).", [
+					message.matched,
+					message.total,
+					message.share,
+				]),
+				__("Numbers like these: {0}", [message.examples.join(", ")]),
+			];
+			if (message.matched < message.total) {
+				lines.push(
+					__("An invoice whose number the pattern does not match is not looked for by its number in the text of a bank transaction.")
+				);
+			}
+			const dialog = new frappe.ui.Dialog({
+				title: __("Pattern from Your Invoices"),
+				fields: [
+					{
+						fieldtype: "HTML",
+						options: lines.map((line) => `<p>${frappe.utils.escape_html(line)}</p>`).join(""),
+					},
+					{ fieldtype: "Data", fieldname: "pattern", label: __("Pattern"), default: message.pattern, read_only: 1 },
+				],
+				primary_action_label: __("Use This Pattern"),
+				primary_action() {
+					frm.set_value(fieldname, message.pattern);
+					dialog.hide();
+				},
+			});
+			dialog.show();
+		});
 }

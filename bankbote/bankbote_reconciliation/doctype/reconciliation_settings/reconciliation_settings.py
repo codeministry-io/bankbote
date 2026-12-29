@@ -6,7 +6,7 @@ from frappe import _
 from frappe.model.document import Document
 from frappe.utils.password import remove_encrypted_password
 
-from bankbote.reconciliation import facts, logo_job, settings
+from bankbote.reconciliation import facts, logo_job, number_patterns, settings
 
 DOCTYPE = "Reconciliation Settings"
 ACCOUNT_VALUES = (
@@ -145,6 +145,40 @@ def logo_status(company: str) -> dict:
 	the job last ran; for the note on the settings form."""
 	frappe.has_permission(DOCTYPE, "read", doc=company, throw=True)
 	return logo_job.status(company)
+
+
+INVOICE_NUMBERS = {"sales": ("Sales Invoice", "name"), "purchase": ("Purchase Invoice", "bill_no")}
+"""Where the numbers of each kind of invoice stand: the name of a sales invoice, the supplier's number of a purchase
+invoice."""
+DERIVE_LIMIT = 2000
+KIND_UNKNOWN = "Choose whether the pattern is for sales or for purchase invoices."
+
+
+@frappe.whitelist(methods=["GET"])
+def derive_invoice_pattern(company: str, kind: str) -> dict:
+	"""Derive from My Invoices: a pattern proposed from the numbers of the company's submitted invoices of a kind
+	that the person may read, the latest first and at most DERIVE_LIMIT, with how many of them it matches completely
+	and an example of each shape it takes. Nothing is saved; the person takes the pattern into the field or not."""
+	frappe.has_permission(DOCTYPE, "write", throw=True)
+	frappe.has_permission("Company", "read", doc=company, throw=True)
+	if kind not in INVOICE_NUMBERS:
+		frappe.throw(_(KIND_UNKNOWN))
+	doctype, field = INVOICE_NUMBERS[kind]
+	numbers = frappe.get_list(
+		doctype,
+		filters={"company": company, "docstatus": 1},
+		pluck=field,
+		order_by="posting_date desc, creation desc",
+		limit_page_length=DERIVE_LIMIT,
+	)
+	derived = number_patterns.derive_pattern(numbers)
+	return {
+		"pattern": derived.pattern,
+		"matched": derived.matched,
+		"total": derived.total,
+		"share": derived.share,
+		"examples": list(derived.examples),
+	}
 
 
 def _whole_number(value: object) -> object:

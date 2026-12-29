@@ -870,3 +870,12 @@ The early payment discount of invoice {invoice} ran until {date}; it is taken be
 Taken after its period,Nach Fristablauf abgezogen
 Do not take it,Nicht abziehen
 The other party accepts it: take the discount,Die andere Seite erkennt es an: Skonto abziehen
+Choose whether the pattern is for sales or for purchase invoices.,"Wählen Sie, ob das Muster für Ausgangs- oder für Eingangsrechnungen ist."
+Derive from My Invoices,Aus meinen Rechnungen ableiten
+There are no invoices of this kind to derive a pattern from.,"Es gibt keine Rechnungen dieser Art, aus denen sich ein Muster ableiten ließe."
+This pattern matches {0} of your {1} invoice numbers ({2} %).,Dieses Muster passt auf {0} Ihrer {1} Rechnungsnummern ({2} %).
+Numbers like these: {0},Nummern wie diese: {0}
+An invoice whose number the pattern does not match is not looked for by its number in the text of a bank transaction.,"Eine Rechnung, auf deren Nummer das Muster nicht passt, wird nicht anhand ihrer Nummer im Text einer Banktransaktion gesucht."
+Pattern from Your Invoices,Muster aus Ihren Rechnungen
+Pattern,Muster
+Use This Pattern,Dieses Muster übernehmen
