@@ -1097,13 +1097,13 @@ class PostingDateTest(CaptureCase):
 	def e_invoice(self, issue: date, number: str = "R-2027-0042"):
 		frappe.db.set_value("Supplier", s.SUPPLIER, "tax_id", SELLER_VAT)
 		row = self.supplier_row()
-		issued = (date.today() - issue).days
+		issued = (s.day(0) - issue).days
 		self.add_file(row, "invoice.xml", xml_on(issue_days_ago=issued, due_in=10 - issued, number=number))
 		(document,) = self.options(row)["documents"]
 		return row, document
 
 	def test_a_document_dated_after_the_payment_in_the_next_fiscal_year_is_never_posted_there_silently(self):
-		issue = date(date.today().year + 1, 1, 10)
+		issue = date(s.day(0).year + 1, 1, 10)
 		row, document = self.e_invoice(issue)
 		form = document["form"]
 		self.assertEqual(form["fields"]["bill_date"]["value"], issue.isoformat())
