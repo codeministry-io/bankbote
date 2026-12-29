@@ -879,3 +879,8 @@ An invoice whose number the pattern does not match is not looked for by its numb
 Pattern from Your Invoices,Muster aus Ihren Rechnungen
 Pattern,Muster
 Use This Pattern,Dieses Muster übernehmen
+Bankbote does not book this voucher: the part {0} of its description is not valid ({1}).,Bankbote bucht diesen Beleg nicht: der Teil {0} seiner Beschreibung ist nicht gültig ({1}).
+The account {0} of a line with a party is no receivable or payable account. A party is booked only on such an account.,Das Konto {0} einer Zeile mit Partei ist kein Forderungs- oder Verbindlichkeitenkonto. Eine Partei wird nur auf einem solchen Konto gebucht.
+"{0} {1} does not exist, or you may not read it.","{0} {1} existiert nicht, oder Sie dürfen es nicht lesen."
+{0} {1} is an invoice of another party than {2}.,{0} {1} ist eine Rechnung einer anderen Partei als {2}.
+"{0} {1} has {2} outstanding, less than the {3} the voucher gives it.","{0} {1} ist mit {2} offen, weniger als die {3}, die der Beleg ihr zuordnet."

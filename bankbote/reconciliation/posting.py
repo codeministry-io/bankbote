@@ -23,8 +23,9 @@ from frappe.utils import getdate, strip_html
 
 from bankbote.reconciliation import capture_reading, discount, money, providers, reading, views
 from bankbote.reconciliation import provider_contract as contract
+from bankbote.reconciliation import voucher_spec as vs
 from bankbote.reconciliation.allocation import Allocation, by_terms
-from bankbote.reconciliation.facts import BANK_TRANSACTION, JOURNAL_ENTRY, OUT, PAYMENT_ENTRY
+from bankbote.reconciliation.facts import BANK_TRANSACTION, JOURNAL_ENTRY, OUT, PAYMENT_ENTRY, BankRow
 from bankbote.reconciliation.reading import Plan, Proposals, Refused, refuse
 
 MAX_ITEMS = 100
@@ -75,6 +76,7 @@ WILL_KEEP = (
 	"because of the other."
 )
 SETTLED_AS_NOT_A_DUPLICATE = "Settled in the Reconciliation Workbench as not a duplicate of {0}."
+SPEC_REFUSED = "Bankbote does not book this voucher: the part {0} of its description is not valid ({1})."
 
 
 class Mismatch(Exception):
@@ -200,11 +202,13 @@ def deductions(allocation: Allocation, direction: str, company: str) -> list[dic
 	]
 
 
-def schedules(allocation: Allocation) -> dict[tuple[str, str], list[dict]]:
-	"""The rows of the payment schedules of the invoices of the allocation in due order, by invoice. The invoices
-	were read with the person's rights; their schedule is a table of theirs."""
-	wanted = {(share.invoice.doctype, share.invoice.name) for share in allocation.shares}
+def schedules(invoices) -> dict[tuple[str, str], list[dict]]:
+	"""The rows of the payment schedules of the invoices (each with ``doctype`` and ``name``) in due order, by
+	invoice. The invoices were read with the person's rights; their schedule is a table of theirs."""
+	wanted = {(invoice.doctype, invoice.name) for invoice in invoices}
 	found: dict[tuple[str, str], list[dict]] = {key: [] for key in wanted}
+	if not wanted:
+		return found
 	for row in frappe.get_all(
 		"Payment Schedule",
 		filters={
@@ -225,51 +229,102 @@ def _nameable(terms: list[dict]) -> bool:
 	return bool(names) and all(names) and len(set(names)) == len(names)
 
 
-def term_parts(allocation: Allocation, schedule: dict) -> list[tuple[str, str, str, Decimal]]:
+def term_parts(spec: vs.Spec, schedule: dict) -> list[tuple[str, str, str, Decimal]]:
 	"""(doctype, invoice, payment term, amount) of the references of the payment: what each invoice receives,
 	its discount included, to the terms of its schedule in due order, as ERPNext's own payment by terms; one
 	reference without a term for an invoice whose schedule names no terms."""
 	parts = []
-	for share in allocation.shares:
-		key = (share.invoice.doctype, share.invoice.name)
+	for reference in spec.references:
+		key = (reference.doctype, reference.name)
 		terms = schedule.get(key, [])
 		if _nameable(terms):
-			split = by_terms(share.settled, [(term.payment_term, term.outstanding) for term in terms])
+			split = by_terms(reference.amount, [(term.payment_term, term.outstanding) for term in terms])
 		else:
-			split = (("", share.settled),)
+			split = (("", reference.amount),)
 		parts += [(*key, term, amount) for term, amount in split]
 	return parts
 
 
-def payment_entry(plan: Plan, schedule: dict | None = None):
-	"""A Payment Entry of the allocation on the bank date with the row as its reference: bank against the
-	party's account, each invoice its share by the terms of its payment schedule, the rest unallocated."""
-	row, allocation = plan.row, plan.allocation
-	schedule = schedules(allocation) if schedule is None else schedule
-	pay = row.direction == OUT
+def voucher_spec(plan: Plan) -> vs.Spec:
+	"""The voucher of a plan as the builder takes it: the lines the person was shown and, for a payment, the
+	invoices with their discounts and the deductions that cover them."""
+	row, preview = plan.row, plan.preview
+	lines = tuple(
+		vs.Line(
+			line["account"],
+			money.to_decimal(line["debit"]),
+			money.to_decimal(line["credit"]),
+			line.get("party_type") or "",
+			line.get("party") or "",
+		)
+		for line in preview["lines"]
+	)
+	if plan.kind != "pay_invoices":
+		return vs.Spec(
+			doctype=JOURNAL_ENTRY,
+			bank_transaction=row.name,
+			bank_ledger=plan.account.gl_account,
+			remark=remark(row.name, plan.user_remark),
+			lines=lines,
+		)
+	allocation = plan.allocation
+	return vs.Spec(
+		doctype=PAYMENT_ENTRY,
+		bank_transaction=row.name,
+		bank_ledger=plan.account.gl_account,
+		remark=remark(row.name),
+		lines=lines,
+		payment_type="Pay" if row.direction == OUT else "Receive",
+		party_type=allocation.party_type,
+		party=allocation.party,
+		party_account=allocation.party_account,
+		amount=allocation.amount,
+		references=tuple(
+			vs.Reference(share.invoice.doctype, share.invoice.name, share.settled)
+			for share in allocation.shares
+		),
+		deductions=tuple(
+			vs.Deduction(
+				item["account"], money.to_decimal(item["amount"]), item["cost_center"], item["description"]
+			)
+			for item in deductions(allocation, row.direction, plan.company)
+		),
+		unallocated=money.to_decimal(preview["unallocated"]),
+	)
+
+
+def _party_account(spec: vs.Spec, company: str) -> str:
+	from erpnext.accounts.party import get_party_account
+
+	return spec.party_account or get_party_account(spec.party_type, spec.party, company)
+
+
+def _payment_entry(spec: vs.Spec, row: BankRow, company: str, schedule: dict):
+	pay = spec.payment_type == "Pay"
+	party_account = _party_account(spec, company)
 	entry = frappe.new_doc(PAYMENT_ENTRY)
 	entry.update(
 		{
-			"payment_type": "Pay" if pay else "Receive",
-			"company": plan.company,
+			"payment_type": spec.payment_type,
+			"company": company,
 			"posting_date": row.date,
-			"party_type": allocation.party_type,
-			"party": allocation.party,
-			"paid_from": plan.account.gl_account if pay else allocation.party_account,
-			"paid_to": allocation.party_account if pay else plan.account.gl_account,
-			"paid_amount": _float(allocation.amount),
-			"received_amount": _float(allocation.amount),
+			"party_type": spec.party_type,
+			"party": spec.party,
+			"paid_from": spec.bank_ledger if pay else party_account,
+			"paid_to": party_account if pay else spec.bank_ledger,
+			"paid_amount": _float(spec.amount),
+			"received_amount": _float(spec.amount),
 			"source_exchange_rate": 1,
 			"target_exchange_rate": 1,
 			"reference_no": row.name,
 			"reference_date": row.date,
 			"bank_account": row.bank_account,
 			"custom_remarks": 1,
-			"remarks": remark(row.name),
+			"remarks": spec.remark,
 		}
 	)
 	# An invoice is settled by the payment and its discount together; the deductions cover the discount.
-	for doctype, invoice, term, amount in term_parts(allocation, schedule):
+	for doctype, invoice, term, amount in term_parts(spec, schedule):
 		entry.append(
 			"references",
 			{
@@ -279,40 +334,69 @@ def payment_entry(plan: Plan, schedule: dict | None = None):
 				"allocated_amount": _float(amount),
 			},
 		)
-	for deduction in deductions(allocation, row.direction, plan.company):
-		entry.append("deductions", deduction)
+	for deduction in spec.deductions:
+		entry.append(
+			"deductions",
+			{
+				"account": deduction.account,
+				"amount": _float(deduction.amount),
+				"cost_center": deduction.cost_center,
+				"description": deduction.description,
+			},
+		)
 	return entry
 
 
-def journal_entry(plan: Plan):
-	"""A Journal Entry of the type Bank Entry with the lines of the preview, on the bank date with the row as its
-	reference; a line on an income or expense account gets the company's cost center."""
-	row = plan.row
-	text = remark(row.name, plan.user_remark)
+def _journal_entry(spec: vs.Spec, row: BankRow, company: str):
 	entry = frappe.new_doc(JOURNAL_ENTRY)
 	entry.update(
 		{
 			"voucher_type": "Bank Entry",
-			"company": plan.company,
+			"company": company,
 			"posting_date": row.date,
 			"cheque_no": row.name,
 			"cheque_date": row.date,
-			"user_remark": text,
+			"user_remark": spec.remark,
 			"custom_remark": 1,
-			"remark": text,
+			"remark": spec.remark,
 		}
 	)
-	cost_center = frappe.get_cached_value("Company", plan.company, "cost_center")
-	for line in plan.preview["lines"]:
+	cost_center = frappe.get_cached_value("Company", company, "cost_center")
+	for line in spec.lines:
 		values = {
-			"account": line["account"],
-			"debit_in_account_currency": _float(line["debit"]),
-			"credit_in_account_currency": _float(line["credit"]),
+			"account": line.account,
+			"debit_in_account_currency": _float(line.debit),
+			"credit_in_account_currency": _float(line.credit),
 		}
-		if frappe.get_cached_value("Account", line["account"], "report_type") == "Profit and Loss":
+		if line.party:
+			values |= {"party_type": line.party_type, "party": line.party}
+		if frappe.get_cached_value("Account", line.account, "report_type") == "Profit and Loss":
 			values["cost_center"] = cost_center
 		entry.append("accounts", values)
 	return entry
+
+
+def build(spec: vs.Spec, row: BankRow, company: str, schedule: dict | None = None):
+	"""The voucher of a spec for the row, not yet saved: a Payment Entry on the bank date with the row as its
+	reference, bank against the party's account, each invoice its amount by the terms of its payment schedule and
+	the deductions of the spec; or a Journal Entry of the type Bank Entry with the lines of the spec, where a line
+	on an income or expense account gets the company's cost center. The workbench and the apps that book through
+	its interface build every voucher here."""
+	if spec.doctype == PAYMENT_ENTRY:
+		return _payment_entry(
+			spec, row, company, schedules(spec.references) if schedule is None else schedule
+		)
+	return _journal_entry(spec, row, company)
+
+
+def payment_entry(plan: Plan, schedule: dict | None = None):
+	"""The Payment Entry of a plan that pays invoices."""
+	return build(voucher_spec(plan), plan.row, plan.company, schedule)
+
+
+def journal_entry(plan: Plan):
+	"""The Bank Entry of a plan, with the lines of its preview."""
+	return build(voucher_spec(plan), plan.row, plan.company)
 
 
 def voucher(plan: Plan):
@@ -334,16 +418,13 @@ def _lines(lines) -> dict[tuple[str, str, str], tuple[Decimal, Decimal]]:
 	return found
 
 
-def _check_schedules(plan: Plan, before: dict) -> None:
+def _check_schedules(spec: vs.Spec, before: dict) -> None:
 	"""Each named term of a paid invoice has its part less outstanding and as much more paid and discounted
 	together; every other term is as it was. How ERPNext splits a part between paid and discounted is its own:
 	it counts as discounted only deductions on the invoice's tax accounts, its round-off account and the
 	company's default discount account."""
-	parts = {
-		(doctype, invoice, term): amount
-		for doctype, invoice, term, amount in term_parts(plan.allocation, before)
-	}
-	after = schedules(plan.allocation)
+	parts = {(doctype, invoice, term): amount for doctype, invoice, term, amount in term_parts(spec, before)}
+	after = schedules(spec.references)
 	for key, terms in before.items():
 		now = {term.payment_term: term for term in after[key]}
 		if len(now) != len(terms):
@@ -362,84 +443,86 @@ def _check_schedules(plan: Plan, before: dict) -> None:
 				raise Mismatch("payment schedule")
 
 
-def read_back(
-	plan: Plan, doctype: str, name: str, unallocated_before: Decimal, schedule: dict | None = None
+def _expected_lines(spec: vs.Spec, doc) -> tuple:
+	"""The General Ledger lines the voucher must make: those of the spec, or for a payment without them, the bank
+	against the party's account of the voucher, which must be the party account the spec names."""
+	if spec.lines:
+		return tuple(
+			(line.account, line.debit, line.credit, line.party_type, line.party) for line in spec.lines
+		)
+	pay = spec.payment_type == "Pay"
+	party_account = doc.paid_to if pay else doc.paid_from
+	if spec.party_account and party_account != spec.party_account:
+		raise Mismatch("party account")
+	bank = (spec.bank_ledger, money.ZERO, spec.amount) if pay else (spec.bank_ledger, spec.amount, money.ZERO)
+	party = (party_account, spec.amount, money.ZERO) if pay else (party_account, money.ZERO, spec.amount)
+	return ((*bank, "", ""), (*party, spec.party_type, spec.party))
+
+
+def check_voucher(spec: vs.Spec, row: BankRow, doctype: str, name: str, schedule: dict | None) -> None:
+	"""Compare what ERPNext booked with the spec, exactly; raise Mismatch on any difference."""
+	doc = frappe.get_doc(doctype, name)
+	expected = {
+		"docstatus": 1,
+		"posting_date": row.date,
+		REFERENCE_FIELD[doctype]: row.name,
+		"reference_date" if doctype == PAYMENT_ENTRY else "cheque_date": row.date,
+	}
+	for field, value in expected.items():
+		found = getdate(doc.get(field)) if isinstance(value, date) else doc.get(field)
+		if found != value:
+			raise Mismatch(field)
+	if (doc.get(REMARK_FIELD[doctype]) or "") != spec.remark:
+		raise Mismatch("remark")
+	if doc.get("created_from_bank_transaction"):
+		raise Mismatch("created_from_bank_transaction")
+	entries = frappe.get_all(
+		"GL Entry",
+		filters={"voucher_type": doctype, "voucher_no": name, "is_cancelled": 0},
+		fields=["account", "debit_in_account_currency", "credit_in_account_currency", "party_type", "party"],
+	)
+	booked = _lines(
+		(
+			entry.account,
+			entry.debit_in_account_currency,
+			entry.credit_in_account_currency,
+			entry.party_type,
+			entry.party,
+		)
+		for entry in entries
+	)
+	if booked != _lines(_expected_lines(spec, doc)):
+		raise Mismatch("lines")
+	if doctype != PAYMENT_ENTRY:
+		return
+	if (doc.party_type, doc.party) != (spec.party_type, spec.party) or money.to_decimal(
+		doc.paid_amount
+	) != spec.amount:
+		raise Mismatch("party")
+	references: dict[tuple[str, str], Decimal] = {}
+	for reference in doc.references:
+		key = (reference.reference_doctype, reference.reference_name)
+		references[key] = references.get(key, money.ZERO) + money.to_decimal(reference.allocated_amount)
+	wanted = {(item.doctype, item.name): item.amount for item in spec.references}
+	unallocated = (
+		spec.unallocated
+		if spec.unallocated is not None
+		else spec.amount - money.total(item.amount for item in spec.references)
+	)
+	if references != wanted or money.to_decimal(doc.unallocated_amount or 0) != unallocated:
+		raise Mismatch("references")
+	booked_deductions = sorted(
+		(item.account, money.to_decimal(item.amount)) for item in doc.get("deductions") or []
+	)
+	shown_deductions = sorted((item.account, item.amount) for item in spec.deductions)
+	if doc.get("taxes") or booked_deductions != shown_deductions:
+		raise Mismatch("deductions")
+	_check_schedules(spec, schedule if schedule is not None else {})
+
+
+def _check_row(
+	row: BankRow, doctype: str, name: str, unallocated_before: Decimal, allocated: Decimal
 ) -> None:
-	"""Compare what ERPNext booked with the preview, exactly; raise Mismatch on any difference."""
-	preview = plan.preview
-	row = plan.row
-	if plan.kind != "assign_voucher":
-		doc = frappe.get_doc(doctype, name)
-		expected = {
-			"docstatus": 1,
-			"posting_date": row.date,
-			REFERENCE_FIELD[doctype]: row.name,
-			"reference_date" if doctype == PAYMENT_ENTRY else "cheque_date": row.date,
-		}
-		for field, value in expected.items():
-			found = getdate(doc.get(field)) if isinstance(value, date) else doc.get(field)
-			if found != value:
-				raise Mismatch(field)
-		if (doc.get(REMARK_FIELD[doctype]) or "") != remark(row.name, plan.user_remark):
-			raise Mismatch("remark")
-		if doc.get("created_from_bank_transaction"):
-			raise Mismatch("created_from_bank_transaction")
-		entries = frappe.get_all(
-			"GL Entry",
-			filters={"voucher_type": doctype, "voucher_no": name, "is_cancelled": 0},
-			fields=[
-				"account",
-				"debit_in_account_currency",
-				"credit_in_account_currency",
-				"party_type",
-				"party",
-			],
-		)
-		booked = _lines(
-			(
-				entry.account,
-				entry.debit_in_account_currency,
-				entry.credit_in_account_currency,
-				entry.party_type,
-				entry.party,
-			)
-			for entry in entries
-		)
-		shown = _lines(
-			(line["account"], line["debit"], line["credit"], line["party_type"], line["party"])
-			for line in preview["lines"]
-		)
-		if booked != shown:
-			raise Mismatch("lines")
-		if doctype == PAYMENT_ENTRY:
-			references = {}
-			for reference in doc.references:
-				key = (reference.reference_doctype, reference.reference_name)
-				references[key] = references.get(key, money.ZERO) + money.to_decimal(
-					reference.allocated_amount
-				)
-			wanted = {
-				(item["doctype"], item["invoice"]): money.to_decimal(item["outstanding"])
-				- money.to_decimal(item["remainder"])
-				for item in preview["allocations"]
-			}
-			if references != wanted or money.to_decimal(doc.unallocated_amount or 0) != money.to_decimal(
-				preview["unallocated"]
-			):
-				raise Mismatch("references")
-			booked_deductions = sorted(
-				(item.account, money.to_decimal(item.amount)) for item in doc.get("deductions") or []
-			)
-			shown_deductions = sorted(
-				(item["account"], money.to_decimal(item["amount"]))
-				for item in deductions(plan.allocation, row.direction, plan.company)
-			)
-			if doc.get("taxes") or booked_deductions != shown_deductions:
-				raise Mismatch("deductions")
-			_check_schedules(plan, schedule if schedule is not None else {})
-		allocated = unallocated_before
-	else:
-		allocated = money.to_decimal(preview["allocations"][0]["allocated"])
 	after = frappe.get_doc(BANK_TRANSACTION, row.name)
 	linked = sum(
 		(
@@ -451,6 +534,18 @@ def read_back(
 	)
 	if linked != allocated or money.to_decimal(after.unallocated_amount) != unallocated_before - allocated:
 		raise Mismatch("bank transaction")
+
+
+def read_back(
+	plan: Plan, doctype: str, name: str, unallocated_before: Decimal, schedule: dict | None = None
+) -> None:
+	"""Compare what ERPNext booked with the preview, exactly; raise Mismatch on any difference."""
+	if plan.kind == "assign_voucher":
+		allocated = money.to_decimal(plan.preview["allocations"][0]["allocated"])
+	else:
+		check_voucher(voucher_spec(plan), plan.row, doctype, name, schedule)
+		allocated = unallocated_before
+	_check_row(plan.row, doctype, name, unallocated_before, allocated)
 
 
 # ---------------------------------------------------------------------------------------------------------------
@@ -477,7 +572,7 @@ def book(values: dict, plan: Plan, kind: str, choice: object, proposals: Proposa
 		sentence = failed[0]["sentence"]
 		raise reading.refuse_sentence(sentence["code"], sentence["template"], sentence["params"])
 	unallocated = plan.row.unallocated
-	schedule = schedules(plan.allocation) if kind == "pay_invoices" else None
+	schedule = schedules(voucher_spec(plan).references) if kind == "pay_invoices" else None
 	shown = {
 		"candidates": reading.detail_of(values)["candidates"] if proposals.available else [],
 		"chosen": contract.chosen_references(kind, reading._choice(choice)),
@@ -507,6 +602,65 @@ def book(values: dict, plan: Plan, kind: str, choice: object, proposals: Proposa
 	except Exception as error:
 		raise refuse("after_post_failed", AFTER_POST_FAILED, _message(error)) from None
 	return {"doctype": doctype, "name": voucher_name}
+
+
+def _book_spec(spec: object) -> dict:
+	"""A voucher another app describes, booked for its row with the workbench's own builder and read-back: the row
+	locked and read as the person may read it, the spec checked against it, each line of a Journal Entry and each
+	invoice of a Payment Entry checked as the workbench checks its own, and the checks of a preview repeated."""
+	name = spec.get("bank_transaction") if isinstance(spec, dict) else None
+	values = lock(str(name or ""))
+	row = reading.bank_row(values)
+	company = values.company
+	try:
+		reading.require_settings(company)
+	except frappe.ValidationError:
+		raise refuse("not_set_up", reading.NOT_SET_UP, company) from None
+	account = next((item for item in reading.own_accounts(company) if item.name == row.bank_account), None)
+	if account is None or not account.gl_account:
+		frappe.throw(_(reading.NOT_FOUND).format(row.name), frappe.DoesNotExistError)
+	if row.unallocated <= 0:
+		raise refuse("row_reconciled", views.TEMPLATES[views.ROW_RECONCILED])
+	try:
+		checked = vs.read(spec, row, account.gl_account)
+	except vs.Refused as refused:
+		raise refuse(refused.code, SPEC_REFUSED, refused.field, refused.code) from None
+	currency = frappe.get_cached_value("Company", company, "default_currency") or ""
+	for line in checked.counter_lines:
+		reading.counter_line(company, currency, line, account)
+	reading.open_references(company, checked)
+	found = reading.states(company, [values], reading.NO_PROPOSALS)
+	shown = {"kind": "book_voucher", "doctype": checked.doctype}
+	failed = [
+		check
+		for check in reading.checks(reading.with_state(row, found), found, company, currency, shown)
+		if not check["passed"]
+	]
+	if failed:
+		sentence = failed[0]["sentence"]
+		raise reading.refuse_sentence(sentence["code"], sentence["template"], sentence["params"])
+	schedule = schedules(checked.references) if checked.doctype == PAYMENT_ENTRY else None
+	doc = build(checked, row, company, schedule)
+	doc.insert()
+	doc.submit()
+	reconcile_vouchers(
+		row.name,
+		json.dumps([{"payment_doctype": doc.doctype, "payment_name": doc.name}]),
+		is_new_voucher=True,
+	)
+	try:
+		check_voucher(checked, row, doc.doctype, doc.name, schedule)
+		_check_row(row, doc.doctype, doc.name, row.unallocated, row.unallocated)
+	except Mismatch:
+		raise refuse("readback_mismatch", READBACK_MISMATCH) from None
+	return {"doctype": doc.doctype, "name": doc.name}
+
+
+def book_voucher(spec: object, *, savepoint_name: str = "bankbote_book_voucher") -> dict:
+	"""Book the voucher a spec describes for its row (voucher_spec.read) and reconcile it with the row, or refuse
+	with a stable code; nothing is recorded with a provider of rule proposals, since the caller records its own
+	decision. Everything is rolled back to the savepoint when it refuses."""
+	return _guarded(savepoint_name, lambda: {"ok": True, "voucher": _book_spec(spec)})
 
 
 def _touches_transit(company: str, doctype: str, name: str) -> bool:

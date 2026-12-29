@@ -129,6 +129,14 @@ ACCOUNT_NOT_A_COUNTER_ACCOUNT = (
 	"invoice, book a transfer leg, or enter an expense with input tax as a paid purchase invoice."
 )
 ACCOUNT_IN_ANOTHER_CURRENCY = "The account {0} is kept in {1}. Choose an account in {2}."
+PARTY_LINE_ACCOUNT = (
+	"The account {0} of a line with a party is no receivable or payable account. A party is booked only on such "
+	"an account."
+)
+PARTY_NOT_FOUND = "{0} {1} does not exist, or you may not read it."
+INVOICE_OF_ANOTHER_PARTY = "{0} {1} is an invoice of another party than {2}."
+MORE_THAN_OUTSTANDING = "{0} {1} has {2} outstanding, less than the {3} the voucher gives it."
+PARTY_LINE_TYPES = frozenset({"Receivable", "Payable"})
 TAX_ACCOUNT_OF_A_TEMPLATE = (
 	"The account {0} is a tax account of the tax template {1}. The workbench books no tax of its own: enter the "
 	"expense or income with its tax as an invoice. A tax account no tax template uses, such as the account of a "
@@ -1698,6 +1706,65 @@ def _counter_account(company: str, currency: str, name: str, account: OwnBankAcc
 			currency,
 		)
 	return name
+
+
+def counter_line(company: str, currency: str, line, account: OwnBankAccount) -> None:
+	"""A line of a voucher another app describes (voucher_spec.Line), other than the bank line: without a party,
+	the account must be one the workbench takes as a counter account; with a party, a receivable or payable account
+	of the company in its currency, and a party the person may read."""
+	if not line.party:
+		_counter_account(company, currency, line.account, account)
+		return
+	found = frappe.get_list(
+		"Account",
+		filters={"name": line.account, "company": company},
+		fields=["name", "is_group", "disabled", "account_type", "account_currency"],
+		limit=1,
+	)
+	if not found:
+		raise refuse("account_not_found", ACCOUNT_NOT_FOUND, line.account, company)
+	(values,) = found
+	if values.is_group or values.disabled:
+		raise refuse("account_not_postable", ACCOUNT_NOT_POSTABLE, line.account)
+	if values.account_type not in PARTY_LINE_TYPES:
+		raise refuse("party_line_account", PARTY_LINE_ACCOUNT, line.account)
+	if values.account_currency and values.account_currency != currency:
+		raise refuse(
+			"account_in_another_currency",
+			ACCOUNT_IN_ANOTHER_CURRENCY,
+			line.account,
+			values.account_currency,
+			currency,
+		)
+	if not frappe.db.exists("Party Type", line.party_type) or not frappe.get_list(
+		line.party_type, filters={"name": line.party}, limit=1
+	):
+		raise refuse("party_not_found", PARTY_NOT_FOUND, _(line.party_type), line.party)
+
+
+def open_references(company: str, spec) -> None:
+	"""Each invoice a payment another app describes (voucher_spec.Spec) gives an amount is an open invoice of the
+	company and of the payment's party, with at least that amount outstanding."""
+	for doctype in sorted({item.doctype for item in spec.references}):
+		wanted = [item for item in spec.references if item.doctype == doctype]
+		found = {item.name: item for item in invoices(company, doctype, [item.name for item in wanted])[0]}
+		for item in wanted:
+			invoice = found.get(item.name)
+			if invoice is None:
+				raise refuse("invoice_not_open", INVOICE_NOT_OPEN, _(doctype), item.name, company)
+			if (invoice.party_type, invoice.party) != (spec.party_type, spec.party):
+				raise refuse(
+					"invoice_of_another_party", INVOICE_OF_ANOTHER_PARTY, _(doctype), item.name, spec.party
+				)
+			if invoice.outstanding < item.amount:
+				raise refuse(
+					"more_than_outstanding",
+					MORE_THAN_OUTSTANDING,
+					_(doctype),
+					item.name,
+					money.text(invoice.outstanding),
+					money.text(item.amount),
+				)
 
 
 def tax_template_of(company: str, account: str) -> str | None:
