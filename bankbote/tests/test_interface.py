@@ -100,8 +100,8 @@ class BankSettingsTest(InterfaceCase):
 		settings.append(
 			"discount_accounts",
 			{
-				"side": "Received",
-				"match_by": "Tax account",
+				"side": facts.RECEIVED,
+				"match_by": facts.BY_TAX_ACCOUNT,
 				"tax_account": self.site.tax,
 				"use_item_account": 1,
 			},
