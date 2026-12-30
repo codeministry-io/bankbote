@@ -293,8 +293,8 @@ def _settings(
 	)
 
 
-def _discount_taxation(company: str, values: dict) -> facts.Taxation:
-	return tax_regime.taxation(company, bool(values.get("cash_accounting")))
+def _taxation(company: str, values: dict, start: date, end: date) -> facts.Taxation:
+	return tax_regime.taxation(company, min(start, end), max(start, end), bool(values.get("cash_accounting")))
 
 
 def own_accounts(company: str) -> list[OwnBankAccount]:
@@ -980,8 +980,9 @@ def read_site(company: str, start: date, end: date, *, with_candidates: bool = T
 	vouchers around the range and the bank accounts of the rows' parties."""
 	values = require_settings(company)
 	accounts = own_accounts(company)
-	settings = _settings(values, _service_ibans(company, accounts, end), _discount_taxation(company, values))
+	settings = _settings(values, _service_ibans(company, accounts, end))
 	window = timedelta(days=settings.transfer_window_days)
+	settings = replace(settings, taxation=_taxation(company, values, start - window, end + window))
 	meta = frappe.get_meta(BANK_TRANSACTION)
 	found = _open_rows(company, [account.name for account in accounts], start - window, end + window)
 	site = Site(
@@ -1463,7 +1464,7 @@ def plan(values: dict, kind: str, choice: object, proposals: Proposals = NO_PROP
 	row = bank_row(values)
 	company = values.company
 	settings_values = require_settings(company)
-	settings = _settings(settings_values, tax=_discount_taxation(company, settings_values))
+	settings = _settings(settings_values, tax=_taxation(company, settings_values, row.date, row.date))
 	account = next(
 		(item for item in own_accounts(company) if item.name == row.bank_account),
 		None,

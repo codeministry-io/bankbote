@@ -120,7 +120,9 @@ def tax_regime_note(company: str, marked: bool, today) -> dict:
 	or the missing record of a ticked box for ``today``, or None."""
 	if not company or not tax_regime.app_installed():
 		return {"recorded": False, "where": None, "note": None}
-	note = settings.mark_note(marked, tax_regime.taxation(company).on(today)) if marked else None
+	note = (
+		settings.mark_note(marked, tax_regime.taxation(company, today, today).on(today)) if marked else None
+	)
 	return {
 		"recorded": True,
 		"where": _(settings.TAX_REGIME_IN_ERP_GERMANY),

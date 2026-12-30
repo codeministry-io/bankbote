@@ -8,7 +8,7 @@ fact the site has without a value is the empty text "". The two are never the sa
 "Not known", and no reason is ever built on either. Amounts may be given as the floats Frappe delivers; they are
 kept as exact decimals (money.py)."""
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import date
 from decimal import Decimal
@@ -375,54 +375,32 @@ _VAT_TAXATION = {
 }
 
 
-@dataclass(frozen=True)
-class TaxPeriod:
-	"""One row of the tax regime: from ``start`` to ``end``, both days included, an empty end holding on."""
-
-	start: date
-	end: date | None
-	taxation: str
-
-	def __post_init__(self):
-		if self.taxation not in (AGREED_CONSIDERATION, RECEIVED_CONSIDERATION, TAXATION_UNKNOWN):
-			raise ValueError("a period is taxed on agreed or received consideration, or unknown")
-
-	def covers(self, day: date) -> bool:
-		return self.start <= day and (self.end is None or day <= self.end)
+def taxation_of(row: Mapping | None) -> str:
+	"""The taxation of a row of ERP-Germany's tax regime; no row, or one without its kind of VAT taxation, is
+	unknown."""
+	return _VAT_TAXATION.get((row or {}).get("vat_taxation") or "", TAXATION_UNKNOWN)
 
 
 @dataclass(frozen=True)
 class Taxation:
 	"""How the company is taxed for VAT on a day, from exactly one source. ``recorded`` says that an app on the site
-	records the tax regime (ERP-Germany); ``periods`` are its rows, the first that covers a day answers it, and a day
-	none covers is unknown. Without the app, ``cash_accounting``, the box of the settings, answers every day."""
+	records the tax regime (ERP-Germany); ``rows`` are the rows it gives for the range a request looks at, and
+	``regime_on``, its own rule for a day (erp_germany.identity_rules.regime_on), picks the row of a day or None for
+	unknown. Without the app, ``cash_accounting``, the box of the settings, answers every day."""
 
-	periods: tuple[TaxPeriod, ...] = ()
+	rows: tuple[Mapping, ...] = ()
+	regime_on: Callable[[Sequence[Mapping], date], Mapping | None] | None = None
 	recorded: bool = False
 	cash_accounting: bool = False
+
+	def __post_init__(self):
+		if self.recorded and self.regime_on is None:
+			raise ValueError("the tax regime of an app is read with the app's rule for a day")
 
 	def on(self, day: date) -> str:
 		if not self.recorded:
 			return MARKED_CASH_ACCOUNTING if self.cash_accounting else NO_TAX_REGIME_APP
-		return next((period.taxation for period in self.periods if period.covers(day)), TAXATION_UNKNOWN)
-
-
-def taxation_from(rows: Iterable[Mapping]) -> Taxation:
-	"""The taxation from the rows of the tax regime ERP-Germany keeps on the company (Company.tax_regimes), each with
-	``from_date``, ``to_date`` (dates or None) and ``vat_taxation``, in their order. A row without a first day holds
-	on no day; a row without its kind of VAT taxation leaves its days unknown."""
-	return Taxation(
-		periods=tuple(
-			TaxPeriod(
-				row["from_date"],
-				row.get("to_date"),
-				_VAT_TAXATION.get(row.get("vat_taxation") or "", TAXATION_UNKNOWN),
-			)
-			for row in rows
-			if row.get("from_date")
-		),
-		recorded=True,
-	)
+		return taxation_of(self.regime_on(self.rows, day))
 
 
 @dataclass(frozen=True)

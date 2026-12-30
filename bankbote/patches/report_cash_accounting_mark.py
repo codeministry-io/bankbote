@@ -29,7 +29,7 @@ def report(company: str, today: date) -> str:
 		"ERP-Germany installed, the box is not read: the tax regime of the company in ERP-Germany decides for each "
 		"bank date. The box has no period and is not copied."
 	)
-	taxation = tax_regime.taxation(company).on(today)
+	taxation = tax_regime.taxation(company, today, today).on(today)
 	if taxation == facts.RECEIVED_CONSIDERATION:
 		return f"{marked} ERP-Germany records taxation on payments received for {today}; confirmed, nothing to do."
 	if taxation == facts.AGREED_CONSIDERATION:
