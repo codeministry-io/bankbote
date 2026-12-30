@@ -637,3 +637,23 @@ class ProposalTest(TestCase):
 				with self.subTest(number=default.discount):
 					self.assertEqual(bool(default.name), bool(default.discount))
 					self.assertLessEqual(len(f"{default.discount} - {default.name} - ABCDEFGHIJ"), 140)
+
+
+class RegimeNoteTest(TestCase):
+	"""The note of the settings form on a site where ERP-Germany records the tax regime, for today."""
+
+	def test_says_what_keeps_a_discount_from_being_booked_today_ticked_or_not(self):
+		cases = (
+			(False, facts.TAXATION_UNKNOWN, settings.NOT_RECORDED),
+			(True, facts.TAXATION_UNKNOWN, settings.MARK_NOT_RECORDED),
+			(True, facts.AGREED_CONSIDERATION, settings.MARK_CONFLICT),
+			(False, facts.AGREED_CONSIDERATION, None),
+			(True, facts.RECEIVED_CONSIDERATION, None),
+			(False, facts.RECEIVED_CONSIDERATION, None),
+			(False, facts.TAX_REGIME_APP_TOO_OLD, settings.TAX_REGIME_APP_TOO_OLD),
+			(True, facts.TAX_REGIME_APP_TOO_OLD, settings.TAX_REGIME_APP_TOO_OLD),
+			(False, facts.TAX_REGIME_APP_FAILED, settings.TAX_REGIME_APP_FAILED),
+		)
+		for marked, today, expected in cases:
+			with self.subTest(marked=marked, today=today):
+				self.assertEqual(settings.regime_note(marked, today), expected)

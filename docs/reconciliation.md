@@ -136,7 +136,7 @@ Each company that is reconciled on the page needs one document **Reconciliation 
 | `logo_provider` Logo Provider (*Logo-Anbieter*) | Select, empty | no | the outside service that supplies logos, [off by default](#logos-from-an-outside-service); with the empty choice the app makes no request to anybody |
 | `logo_provider_key` Logo Provider Key (*Schlüssel des Logo-Anbieters*) | Password | with a provider | the provider's secret key, stored encrypted, read only by the background job |
 | `discount_accounts` Discount accounts | Table of Reconciliation Discount Account (*Skonto-Konto*) | no | in the section "Early payment discount", with the button "Propose discount accounts": the account of the net part of a discount per side and tax account, see [Early payment discount](#setting-up-the-discount-accounts) |
-| `cash_accounting` Taxed on payments received (cash accounting) | Check | | no discount is offered for the company |
+| `cash_accounting` Taxed on payments received (cash accounting) | Check | | only on a site without ERP-Germany: no discount is offered for the company; with ERP-Germany the box is neither shown nor read ([Taxed on payments received](#taxed-on-payments-received)) |
 
 Below each pattern, **Derive from My Invoices** (*Aus meinen Rechnungen ableiten*) proposes one from the numbers the company has: the names of its submitted sales invoices, or the suppliers' numbers of its submitted purchase invoices, the latest 2,000 at most that the person may read. Each number is read as its shape: a run of letters is kept, a run of digits becomes `\d{n}` or `\d{n,m}` with the lengths seen, other characters are kept, escaped where a regular expression needs it. The most common shapes are joined with `|` until 95 % of the numbers match completely or the pattern would grow beyond 200 characters. The dialog shows the pattern, how many of the numbers it matches and an example of each shape; **Use This Pattern** writes it into the field, and saving checks it as always. Such a pattern uses only what Automatisierungsbote's safe subset of patterns reads, so the accounting pack of Automatisierungsbote, which reads these settings, takes it too. The logic is `reconciliation/number_patterns.py`; the method `derive_invoice_pattern(company, kind)` of the settings answers only a person who may write them.
 
@@ -175,7 +175,8 @@ A discount is offered for an invoice only in the plain case, and only when **the
 - The **bank date** is on or before the last day of the discount (`discount_date` of the term, which ERPNext computes from the invoice date and the validity of the payment term). The bank date is the date the money left or reached the company's account.
 - Nothing of the invoice is paid, credited or settled yet: its outstanding amount is its total and the outstanding amount of the term.
 - The invoice is in the company currency, its total is not rounded, it carries no cash or non-trade discount and no tax withheld, and each of its tax rows is calculated on the net total and does not count towards the valuation.
-- The settings have a discount account for every tax account (or account without tax) of the invoice, and the company is not marked as taxed on payments received.
+- The settings have a discount account for every tax account (or account without tax) of the invoice.
+- The company is not taxed on payments received on the bank date: with ERP-Germany its tax regime records agreed consideration for that day, without it the box "Taxed on payments received" of the settings is clear ([Taxed on payments received](#taxed-on-payments-received)).
 
 A shortfall that is no agreed discount is never booked as a discount: the payment is a partial payment, the rest stays open on the invoice, and the person decides what to do with it, as with any other payment of less than the invoice.
 
@@ -199,7 +200,11 @@ The preview names the invoice and says why; each sentence ends with what to do, 
 
 | Code | When |
 |---|---|
-| `discount_cash_accounting` | the company is marked as taxed on payments received (cash accounting) |
+| `discount_cash_accounting` | on a site without ERP-Germany, the box "Taxed on payments received (cash accounting)" of the settings is ticked |
+| `discount_received_consideration` | with ERP-Germany, its tax regime of the company records taxation on payments received for the bank date |
+| `discount_taxation_unknown` | ERP-Germany is installed and no period of the tax regime of the company covers the bank date |
+| `discount_tax_regime_app_too_old` | the installed ERP-Germany is older than the first release that contains the company's tax regime |
+| `discount_tax_regime_app_failed` | ERP-Germany raised an error when asked for the tax regime of the company |
 | `discount_foreign_currency` | the invoice is in another currency than the company |
 | `discount_several_terms` | the payment schedule has more than one term with a discount, such as a staggered discount |
 | `discount_already_taken` | a discount was already taken on the term |
@@ -221,7 +226,7 @@ The preview names the invoice and says why; each sentence ends with what to do, 
 | `discount_partial_payment` | the amount is less than the outstanding amounts less the discounts |
 | `discount_amount_mismatch` | the amount is more than that but less than the outstanding amounts, or more than them |
 
-Not settled, and therefore refused or not offered: a discount after the period unless the person takes it, on a partial payment, after a credit note, and under cash accounting. Whether a payment order on the last day keeps the period when the money arrives a day later is not settled either; the workbench compares the bank date with the last day, without a tolerance. A payment by a third party (a central settlement office) is not handled yet.
+Not settled, and therefore refused or not offered: a discount after the period unless the person takes it, on a partial payment, after a credit note, under cash accounting, and on a bank date whose tax regime is unknown. Whether a payment order on the last day keeps the period when the money arrives a day later is not settled either; the workbench compares the bank date with the last day, without a tolerance. A payment by a third party (a central settlement office) is not handled yet.
 
 ### Setting up the discount accounts
 
@@ -269,7 +274,33 @@ The server checks the table when the settings are saved and says what is wrong a
 
 A discount account whose number stands for no single tax rate (8730, 4730, 8745, 4745, 3744, 3745, 3151, 3154, 5951, 5954) is saved with a warning: a VAT return that assigns accounts by number may hold the return until the amount is on an account for one rate.
 
-**Taxed on payments received (cash accounting):** tick it for a company that pays VAT on the payments it receives. The workbench then offers no discount, since its treatment under cash accounting is not settled.
+### Taxed on payments received
+
+Whether a company pays VAT on the payments it receives (cash accounting, section 20 UStG) rather than on its invoices is part of its tax identity, which [ERP-Germany](https://github.com/encircle360-oss/erp-germany) keeps in one place: the table Tax Regime (`tax_regimes`, DocType Company Tax Regime) on the tab Legal and Tax of the company, one row per period with `vat_taxation` (Agreed Consideration or Received Consideration), `from_date` and `to_date` (empty: open-ended), both days included. Each site has exactly one source for it:
+
+- **With ERP-Germany**, its tax regime decides. For each request the workbench asks ERP-Germany once for the rows that cover the range of its bank dates and takes the row of each bank date by ERP-Germany's own rule ([Interfaces](interfaces.md#what-bankbote-reads-from-erp-germany)). The box of the settings is neither shown nor read; the form says where the tax regime is recorded.
+- **Without ERP-Germany**, the box **Taxed on payments received (cash accounting)** of the settings decides: tick it for a company that pays VAT on the payments it receives.
+
+| Source | On the bank date | Early payment discount |
+|---|---|---|
+| ERP-Germany | Agreed Consideration | offered as described here |
+| ERP-Germany | Received Consideration | not booked (`discount_received_consideration`, with the date), since its treatment under cash accounting is not settled; book it with a manual voucher |
+| ERP-Germany | no row covers the day | not booked (`discount_taxation_unknown`): the regime of that day is unknown, not "agreed"; record the period in ERP-Germany, or book the discount with a manual voucher |
+| ERP-Germany, too old or failing | unknown | not booked (`discount_tax_regime_app_too_old`, or `discount_tax_regime_app_failed` with the date); nothing in Bankbote raises because of it |
+| the box | ticked | not booked (`discount_cash_accounting`) on any day |
+| the box | clear | offered as described here |
+
+**Which ERP-Germany.** Bankbote needs the first release of ERP-Germany that contains the company's tax regime, with the functions `erp_germany.identity.tax_regimes` and `erp_germany.identity_rules.regime_on`. They are on ERP-Germany's main and in no release yet. An installed ERP-Germany without them is treated as too old, one whose function raises as failed: the day is unknown, no discount is booked, and the refusal, the settings form and the patch say which of the two it is.
+
+**The settings form on a site with ERP-Germany** shows a note whenever a discount cannot be booked today: when ERP-Germany records no tax regime for today (with where to record it), whether the box is ticked or not; when the installed ERP-Germany is too old or failed; and when the box is still ticked, for instance because ERP-Germany was installed later, but ERP-Germany records agreed consideration for today (a conflict). The box itself is not read. For a ticked box the note carries the button **Remove the mark**; it stays until ERP-Germany records taxation on payments received for today or the mark is removed. Meanwhile a day ERP-Germany does not know gets no discount, so nothing is booked on a guess.
+
+**On migrate**, the patch `bankbote.patches.report_cash_accounting_mark` says for each company with a ticked box what ERP-Germany records for that day (confirmed, conflict, nothing recorded, too old or failed) in the output of migrate, and every case but "confirmed" also in the Error Log. It copies nothing: the box has no period, and a row of the tax regime would also state whether the company is a small business and has a permanent extension, which the box never said. On a site without ERP-Germany it reports nothing.
+
+**In the list**, a candidate whose amount is the outstanding amount less a discount that the taxation of the bank date refuses keeps the reason, as `discount_not_booked_cash_accounting`, `discount_not_booked_taxation_unknown` or `discount_not_booked_tax_regime_app`, which says why no discount is booked. The reason counts as no evidence for the candidate, since choosing it books a partial payment.
+
+The refusal applies to both sides, as before: to a discount the company grants on a sales invoice and to one it takes on a purchase invoice.
+
+The bank date of the payment decides, so a company that changes from one regime to the other gets the discount on the payments before the change and none after it, or the other way round. This also holds for an invoice issued under one regime and paid under the other, and for one payment that covers invoices of both periods: the whole payment follows the regime of its bank date. Whether that is the right treatment for such a case is a question for the company's tax adviser; Bankbote does not decide it.
 
 ### Worked examples
 
@@ -355,8 +386,9 @@ A company is read only when its settings are enabled; otherwise the methods refu
 | on hold | an open ToDo (Frappe's own assignment) on the row; its description is the note |
 | possible duplicate | another submitted row of the same bank account with the same transaction id, except rows a person has settled as "not a duplicate" (tag `Not a duplicate`) |
 | proposal | rows for which the optional provider of rule proposals has an open proposal; without a provider, none and no group |
-| discount accounts | the table of the settings and the mark for cash accounting; a row that no longer fits its rules, or a second row for the same side and account, is left out |
-| early payment discount of an invoice | only for the invoices that need it: for the list and the detail, the invoices with one discount term whose outstanding amount less that discount is exactly the unallocated amount of a row in the range (at most 100 per request, note `too_many_discounts`); for the preview of `pay_invoices`, every chosen invoice with a discount term. Nothing is read when the settings have no discount account or the company is marked for cash accounting, except for a preview, which says why it books no discount. Read: the discount terms of the payment schedule with the grand total and the currency of the invoice; the tax rows (account, rate, whether the row deducts, charge type, category, withholding); the item-wise tax details (rate and amount per line and tax row); the lines with their income or expense account and its account number; the base rounding adjustment, a cash or non-trade discount, tax withheld, the cost centre; the credit notes against the invoice. The payment schedule, the tables and the credit notes of an invoice the person has read are read with the invoice's rights |
+| discount accounts | the table of the settings; a row that no longer fits its rules, or a second row for the same side and account, is left out |
+| tax regime | with ERP-Germany, the rows of the table Tax Regime of the company that cover the range, from `erp_germany.identity.tax_regimes` once per request, whatever the number of rows and days; without ERP-Germany, the box "Taxed on payments received" of the settings ([Taxed on payments received](#taxed-on-payments-received)) |
+| early payment discount of an invoice | only for the invoices that need it: for the list and the detail, the invoices with one discount term whose outstanding amount less that discount is exactly the unallocated amount of a row in the range (at most 100 per request, note `too_many_discounts`); for the preview of `pay_invoices`, every chosen invoice with a discount term. Nothing is read when the settings have no discount account, except for a preview, which says why it books no discount. Read: the discount terms of the payment schedule with the grand total and the currency of the invoice; the tax rows (account, rate, whether the row deducts, charge type, category, withholding); the item-wise tax details (rate and amount per line and tax row); the lines with their income or expense account and its account number; the base rounding adjustment, a cash or non-trade discount, tax withheld, the cost centre; the credit notes against the invoice. The payment schedule, the tables and the credit notes of an invoice the person has read are read with the invoice's rights |
 
 ### `GET /api/method/bankbote.reconciliation.api.rows`
 
@@ -407,7 +439,7 @@ Each method costs a fixed number of database queries, whatever the number of row
 | `preview` | 12 to 13; for `pay_invoices`, one more per kind of invoice chosen, and five more per kind with a chosen invoice with a discount term; for a bank entry on a tax account, up to three more (the tax templates that name it) |
 | `transit` | 5 |
 
-The table of discount accounts costs one query in every method (the settings are read with it). The details of any number of invoices cost the same five queries per kind of invoice (`test_reconciliation_discount_site.py` checks that the list costs the same for 2 and for 12 rows paying an invoice less its discount).
+The table of discount accounts costs one query in every method (the settings are read with it). The details of any number of invoices cost the same five queries per kind of invoice (`test_reconciliation_discount_site.py` checks that the list costs the same for 2 and for 12 rows paying an invoice less its discount). With ERP-Germany, the tax regime of the company costs one call to ERP-Germany for the range, whatever the number of bank dates (`test_reconciliation_tax_regime_site.py` checks it for 2 and for 12 days).
 
 The candidates are compared in memory, each row only with the invoices the index gives it. On a test site with 1,500 open rows and 1,500 open invoices, the list took about 0.15 s for two months (226 rows) and 0.36 s for 400 days (1,500 rows), and a detail about 0.05 s; before the index, the same list for 400 days took about 4.2 s.
 
@@ -1115,6 +1147,7 @@ The module adds no field to an ERPNext document, no hook on ERPNext documents, n
 | Rule proposals: which provider is used, the notices, every shape of interface 1, the limits of `shown`, calls of 200 names | `test_reconciliation_provider_contract.py` without a bench (`provider_contract.py`, covered to 100%) |
 | Rule proposals in a site: no provider, interface 1, an older and a newer interface, two providers, `describe` failing, a call failing or answering without its shape, refusals passed on, a failed write rolled back, `record_manual` rolling the booking back, `record_undo` with the reason, only when the provider offers it and rolling the undo back, several invoices paid sent as the list of their indexes, calls of 200 names, the service user refused | `test_reconciliation_providers.py` with a fake provider (`reconciliation_fake_provider.py`) registered under the hook through `patch_hooks` |
 | The early payment discount in a site: the six worked examples read, shown, booked and read back with their General Ledger lines, invoices fully paid; the payment schedule settled by terms; after the period; after a credit note; a discount on the whole invoice; the same voucher whatever "Book tax loss on early payment discount" says; a discount account changed after the preview; undo restoring invoice and schedule; a discount as an amount on a line without tax; cash accounting; reverse charge on an ordinary expense account; the reason of a candidate; the cost of the details | `test_reconciliation_discount_site.py` |
+| The one source of the taxation per site: without ERP-Germany the box refuses the discount or not, the form shows it and the patch reports nothing; with ERP-Germany a discount on a bank date taxed on agreed consideration, none on one taxed on payments received or on one no period covers, the box not read, the note of the form for a conflict or a missing record and its end once ERP-Germany confirms the box, the periods read for a list at a fixed cost, and the report of the patch | `test_reconciliation_tax_regime_site.py`, on the site without ERP-Germany and, in the CI, again after installing ERP-Germany at one commit of its main |
 | Every kind of voucher with date, reference, remark (also in German), lines and allocations; capping and unallocated credit; partial payment; an invoice with a discount term but no discount account paid without a discount; transfer legs on their own dates; a partly reconciled row; every refusal; two people on one row; ERPNext's own guard; a voucher other than the preview rolled back; the hook after posting; the rights of the voucher's DocType; `post_many`; undo by cancelling and unlinking, with an immutable ledger, in a closed period, with a link stored as "Matched"; the vouchers of a row; drafts, holds and duplicates | `test_reconciliation_posting.py` in a site |
 | Capture: the pre-fill of the form from the row, from an invented e-invoice in both syntaxes and from the last invoice, with the origin of every value; tax plans for one and several templates; the difference and its acceptance; the digest; the pairing of files in every bundle form | `test_reconciliation_capture.py` and `test_reconciliation_capture_bundle.py` without a bench (covered to 100 %) |
 | Capture on a chart that keeps its rates in Item Tax Templates, next to the ordinary one: one rate, two rates in one invoice, tax in and not in the amount, an e-invoice with two rates, a zero rate on purpose, no rate chosen | `test_reconciliation_capture_site.py` (`ItemRateTest`, also on the protected site); the rules without a bench in `test_reconciliation_capture.py` |

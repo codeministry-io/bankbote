@@ -91,6 +91,7 @@ frappe.ui.form.on("Reconciliation Settings", {
 		describe_filters(frm);
 		show_logo_status(frm);
 		offer_derived_patterns(frm);
+		show_tax_regime(frm);
 	},
 
 	logo_provider(frm) {
@@ -165,6 +166,28 @@ async function show_logo_status(frm) {
 		);
 	} catch (error) {
 		// Nothing to show: the note is a convenience.
+	}
+}
+
+// With ERP-Germany its Tax Regime of the company decides and the box is neither shown nor read. What keeps a
+// discount from being booked today (no regime recorded, an ERP-Germany that does not give it, a ticked box that
+// ERP-Germany contradicts) stays visible as a note until it is resolved.
+function show_tax_regime(frm) {
+	const regime = frm.doc.__onload?.tax_regime;
+	const recorded = Boolean(regime?.recorded);
+	frm.toggle_display("cash_accounting", !recorded);
+	frm.set_intro("");
+	if (!recorded) return;
+	if (regime.note) {
+		frm.set_intro(frappe.utils.escape_html(regime.note), "orange");
+		if (regime.removable && frm.has_perm("write")) {
+			frm.add_custom_button(__("Remove the mark"), () => {
+				frm.set_value("cash_accounting", 0);
+				frm.save();
+			});
+		}
+	} else {
+		frm.set_intro(frappe.utils.escape_html(regime.where), "blue");
 	}
 }
 

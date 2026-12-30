@@ -1,6 +1,7 @@
 """The facts the reconciliation works on, without a bench: frozen, exact amounts, unknown apart from empty."""
 
 import dataclasses
+from datetime import date
 from decimal import Decimal
 from unittest import TestCase
 
@@ -147,9 +148,12 @@ class SettingsTest(TestCase):
 		with self.assertRaises(ValueError):
 			Settings(transfer_window_days=-1)
 
-	def test_has_no_discount_accounts_and_no_cash_accounting_unless_given(self):
+	def test_has_no_discount_accounts_and_no_tax_regime_app_unless_given(self):
 		settings = Settings()
-		self.assertEqual((settings.discount_accounts, settings.cash_accounting), ((), False))
+		self.assertEqual(
+			(settings.discount_accounts, settings.taxation.on(date(2027, 3, 1))),
+			((), facts.NO_TAX_REGIME_APP),
+		)
 		self.assertIsNone(settings.discount_account(facts.GRANTED, "1776 - USt 19 % - EX"))
 
 	def test_finds_the_discount_account_of_a_side_and_a_key(self):
@@ -260,3 +264,99 @@ class InvoiceDetailsTest(TestCase):
 		self.assertEqual(data.sales_invoice().discount_side, facts.GRANTED)
 		self.assertEqual(data.purchase_invoice().discount_side, facts.RECEIVED)
 		self.assertIsNone(data.sales_invoice().details)
+
+
+def first_covering(rows, day):
+	"""A stand-in for ERP-Germany's identity_rules.regime_on in the tests without a bench: the first row whose period
+	covers the day, None for none."""
+	return next(
+		(
+			row
+			for row in rows
+			if row["from_date"] <= day and (row["to_date"] is None or day <= row["to_date"])
+		),
+		None,
+	)
+
+
+class TaxationTest(TestCase):
+	"""How the company is taxed for VAT on a day: from the rows ERP-Germany gives for a range and its rule for a day,
+	or from the box of the settings."""
+
+	def taxation(self, **values) -> facts.Taxation:
+		rows = (
+			{
+				"from_date": date(2027, 1, 1),
+				"to_date": date(2027, 3, 1),
+				"vat_taxation": "Received Consideration",
+			},
+			{"from_date": date(2027, 3, 2), "to_date": None, "vat_taxation": "Agreed Consideration"},
+			{"from_date": date(2028, 1, 1), "to_date": None, "vat_taxation": ""},
+		)
+		return facts.Taxation(rows=rows, regime_on=first_covering, recorded=True, **values)
+
+	def test_the_row_erp_germany_gives_for_a_day_answers_it(self):
+		cases = (
+			(date(2026, 12, 31), facts.TAXATION_UNKNOWN),
+			(date(2027, 1, 1), facts.RECEIVED_CONSIDERATION),
+			(date(2027, 3, 1), facts.RECEIVED_CONSIDERATION),
+			(date(2027, 3, 2), facts.AGREED_CONSIDERATION),
+		)
+		for day, expected in cases:
+			with self.subTest(day=day):
+				self.assertEqual(self.taxation().on(day), expected)
+
+	def test_a_row_without_its_kind_of_vat_taxation_leaves_its_day_unknown(self):
+		taxation = facts.Taxation(
+			rows=({"from_date": date(2028, 1, 1), "to_date": None, "vat_taxation": ""},),
+			regime_on=first_covering,
+			recorded=True,
+		)
+		self.assertEqual(taxation.on(date(2028, 2, 1)), facts.TAXATION_UNKNOWN)
+
+	def test_without_rows_every_day_is_unknown(self):
+		self.assertEqual(
+			facts.Taxation(regime_on=first_covering, recorded=True).on(date(2027, 3, 1)),
+			facts.TAXATION_UNKNOWN,
+		)
+
+	def test_without_the_app_the_box_of_the_settings_answers_every_day(self):
+		self.assertEqual(facts.Taxation().on(date(2027, 3, 1)), facts.NO_TAX_REGIME_APP)
+		self.assertEqual(
+			facts.Taxation(cash_accounting=True).on(date(2027, 3, 1)), facts.MARKED_CASH_ACCOUNTING
+		)
+
+	def test_with_the_app_the_box_is_not_read(self):
+		taxation = self.taxation(cash_accounting=True)
+		self.assertEqual(taxation.on(date(2027, 3, 2)), facts.AGREED_CONSIDERATION)
+		self.assertEqual(taxation.on(date(2026, 12, 31)), facts.TAXATION_UNKNOWN)
+
+	def test_the_app_without_its_rule_for_a_day_is_refused(self):
+		with self.assertRaises(ValueError):
+			facts.Taxation(recorded=True)
+		with self.assertRaises(ValueError):
+			facts.Taxation(recorded=True, unavailable="old")
+
+	def test_an_app_too_old_or_failed_answers_every_day_so(self):
+		for answer in (facts.TAX_REGIME_APP_TOO_OLD, facts.TAX_REGIME_APP_FAILED):
+			with self.subTest(answer=answer):
+				taxation = facts.Taxation(recorded=True, unavailable=answer, cash_accounting=True)
+				self.assertEqual(taxation.on(date(2027, 3, 1)), answer)
+
+	def test_a_rule_for_a_day_that_raises_is_a_failed_app(self):
+		def raising(rows, day):
+			raise RuntimeError("broken")
+
+		taxation = facts.Taxation(regime_on=raising, recorded=True)
+		self.assertEqual(taxation.on(date(2027, 3, 1)), facts.TAX_REGIME_APP_FAILED)
+
+	def test_maps_the_vat_taxation_of_a_row(self):
+		cases = (
+			(None, facts.TAXATION_UNKNOWN),
+			({"vat_taxation": "Agreed Consideration"}, facts.AGREED_CONSIDERATION),
+			({"vat_taxation": "Received Consideration"}, facts.RECEIVED_CONSIDERATION),
+			({"vat_taxation": None}, facts.TAXATION_UNKNOWN),
+		)
+		for row, expected in cases:
+			with self.subTest(row=row):
+				self.assertEqual(facts.taxation_of(row), expected)

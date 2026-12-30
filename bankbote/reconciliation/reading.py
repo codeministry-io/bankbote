@@ -30,6 +30,7 @@ from bankbote.reconciliation import (
 	icon_reading,
 	money,
 	ranking,
+	tax_regime,
 	transfers,
 	views,
 )
@@ -277,7 +278,9 @@ def _discount_accounts(rows: Iterable[dict]) -> tuple[DiscountAccount, ...]:
 	return tuple(found.values())
 
 
-def _settings(values: dict, service_ibans: frozenset[str] = frozenset()) -> Settings:
+def _settings(
+	values: dict, service_ibans: frozenset[str] = frozenset(), tax: facts.Taxation | None = None
+) -> Settings:
 	return Settings(
 		transfer_window_days=values.transfer_window_days or 0,
 		transit_account=values.transit_account or "",
@@ -286,8 +289,12 @@ def _settings(values: dict, service_ibans: frozenset[str] = frozenset()) -> Sett
 		purchase_invoice_pattern=values.purchase_invoice_pattern or "",
 		payment_service_ibans=service_ibans,
 		discount_accounts=_discount_accounts(values.get("discount_accounts") or ()),
-		cash_accounting=bool(values.get("cash_accounting")),
+		taxation=tax or facts.Taxation(),
 	)
+
+
+def _taxation(company: str, values: dict, start: date, end: date) -> facts.Taxation:
+	return tax_regime.taxation(company, min(start, end), max(start, end), bool(values.get("cash_accounting")))
 
 
 def own_accounts(company: str) -> list[OwnBankAccount]:
@@ -975,6 +982,7 @@ def read_site(company: str, start: date, end: date, *, with_candidates: bool = T
 	accounts = own_accounts(company)
 	settings = _settings(values, _service_ibans(company, accounts, end))
 	window = timedelta(days=settings.transfer_window_days)
+	settings = replace(settings, taxation=_taxation(company, values, start - window, end + window))
 	meta = frappe.get_meta(BANK_TRANSACTION)
 	found = _open_rows(company, [account.name for account in accounts], start - window, end + window)
 	site = Site(
@@ -996,7 +1004,7 @@ def read_site(company: str, start: date, end: date, *, with_candidates: bool = T
 		too_many = too_many or more
 	if too_many:
 		site.notes.append(views.note(views.TOO_MANY_INVOICES, limit=str(MAX_INVOICES)))
-	if settings.discount_accounts and not settings.cash_accounting:
+	if settings.discount_accounts:
 		site.invoices, more = with_discount_details(
 			company, site.company_currency, site.invoices, _discount_matches(site.rows)
 		)
@@ -1456,7 +1464,7 @@ def plan(values: dict, kind: str, choice: object, proposals: Proposals = NO_PROP
 	row = bank_row(values)
 	company = values.company
 	settings_values = require_settings(company)
-	settings = _settings(settings_values)
+	settings = _settings(settings_values, tax=_taxation(company, settings_values, row.date, row.date))
 	account = next(
 		(item for item in own_accounts(company) if item.name == row.bank_account),
 		None,
