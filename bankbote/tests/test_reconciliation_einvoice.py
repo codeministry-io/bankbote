@@ -1,11 +1,46 @@
 """Reading an e-invoice of EN 16931 without a bench: the business terms in both syntaxes, an invoice, a credit
 note and a direct debit, XML embedded in a PDF, and every input that is no e-invoice or is dangerous."""
 
-from unittest import TestCase, mock
+import json
+import tomllib
+import zlib
+from importlib import metadata
+from pathlib import Path
+from unittest import TestCase
 
 from bankbote.reconciliation import document_data, einvoice
 from bankbote.tests import einvoice_samples as samples
 from bankbote.tests.einvoice_samples import x
+
+
+def deflated_pdf(*embedded: tuple[str, bytes]) -> bytes:
+	"""A PDF that carries the files deflated, so that it weighs far less than they inflate to."""
+	objects = {
+		1: b"<< /Type /Catalog /Pages 2 0 R /Names 3 0 R >>",
+		2: b"<< /Type /Pages /Kids [] /Count 0 >>",
+	}
+	entries = []
+	for index, (name, content) in enumerate(embedded):
+		number = 10 + 2 * index
+		body = zlib.compress(content, 9)
+		objects[number] = (
+			b"<< /Type /EmbeddedFile /Filter /FlateDecode /Length %d >>\nstream\n%s\nendstream"
+			% (len(body), body)
+		)
+		objects[number + 1] = f"<< /Type /Filespec /F ({name}) /EF << /F {number} 0 R >> >>".encode()
+		entries.append(f"({name}) {number + 1} 0 R")
+	objects[3] = ("<< /EmbeddedFiles << /Names [" + " ".join(entries) + "] >> >>").encode()
+	out = bytearray(b"%PDF-1.7\n")
+	offsets = {}
+	for number in sorted(objects):
+		offsets[number] = len(out)
+		out += b"%d 0 obj\n%s\nendobj\n" % (number, objects[number])
+	start, size = len(out), max(objects) + 1
+	out += b"xref\n0 %d\n0000000000 65535 f \n" % size
+	for number in range(1, size):
+		out += (b"%010d 00000 n \n" % offsets[number]) if number in offsets else b"0000000000 65535 f \n"
+	out += b"trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n" % (size, start)
+	return bytes(out)
 
 
 def read(content: bytes) -> dict:
@@ -631,11 +666,12 @@ class PdfTest(TestCase):
 
 	def test_an_embedded_xml_beyond_the_limit_is_not_parsed(self):
 		"""What a PDF inflates to counts, not what it weighs: the embedded file is checked on its own."""
-		oversized = iter([b" " * (einvoice.MAX_BYTES + 1), samples.cii("AFTER-1")])
-		with mock.patch.object(einvoice, "_embedded", return_value=oversized):
-			self.assertEqual(read(b"%PDF-1.7")["number"], "AFTER-1")
-		with mock.patch.object(einvoice, "_embedded", return_value=iter([b" " * (einvoice.MAX_BYTES + 1)])):
-			self.assertEqual(einvoice.read(b"%PDF-1.7"), (None, einvoice.TOO_LARGE))
+		oversized = b"<a>" + b" " * einvoice.MAX_BYTES + b"</a>"
+		self.assertEqual(
+			read(deflated_pdf(("factur-x.xml", oversized), ("z.xml", samples.cii("AFTER-1"))))["number"],
+			"AFTER-1",
+		)
+		self.assertEqual(einvoice.read(deflated_pdf(("factur-x.xml", oversized))), (None, einvoice.TOO_LARGE))
 
 	def test_only_the_first_embedded_files_are_looked_at(self):
 		files = [(f"f{index:02d}.xml", b"<other/>") for index in range(einvoice.MAX_EMBEDDED)]
@@ -738,3 +774,28 @@ class SafetyTest(TestCase):
 	def test_deeply_nested_elements_do_not_break_the_reader(self):
 		deep = b"<a>" * 5000 + b"</a>" * 5000
 		self.assertEqual(einvoice.read(deep)[0], None)
+
+
+class DeclarationTest(TestCase):
+	"""The reader is declared at one commit, equal in pyproject.toml and requirements-dev.txt, and the tests run
+	against that commit."""
+
+	def test_the_reader_is_declared_at_the_commit_the_tests_use(self):
+		root = Path(__file__).resolve().parents[2]
+		declared = [
+			line
+			for line in tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))["project"][
+				"dependencies"
+			]
+			if line.startswith("einvoice-parser")
+		]
+		pinned = [
+			line.strip()
+			for line in (root / "requirements-dev.txt").read_text(encoding="utf-8").splitlines()
+			if line.startswith("einvoice-parser")
+		]
+		self.assertEqual(len(declared), 1)
+		self.assertEqual(pinned, declared)
+		url, commit = declared[0].removeprefix("einvoice-parser @ git+").rsplit("@", 1)
+		installed = json.loads(metadata.distribution("einvoice-parser").read_text("direct_url.json"))
+		self.assertEqual((installed["url"], installed["vcs_info"]["commit_id"]), (url, commit))
