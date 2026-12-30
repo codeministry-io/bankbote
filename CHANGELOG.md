@@ -10,6 +10,7 @@ All notable changes to Bankbote are documented in this file. The format follows 
 
 ### Changed
 
+- **An invoice number is read as a text is searched:** runs of whitespace are one blank when the workbench checks a stored number against the pattern of the settings, so an invoice whose number was written with two blanks is looked for by the pattern Derive from My Invoices proposes for it.
 - **The matcher alone decides what a pattern of invoice numbers may be.** The Reconciliation Settings no longer compile a pattern with Python's regular expressions first: that step refused patterns the matcher reads, such as `[\d-z]`, and was the one source of an English reason in a German message, such as for `RE-(\d`, which the matcher refuses as a group. The two messages of an invalid regular expression are gone.
 - **The list marks a row whose text was not searched** with the pattern of the settings ("Text not searched"), not only its detail.
 - **Derive from My Invoices reads a number as the search reads a text:** runs of whitespace are one blank, so a number written with two blanks gives a pattern the search can find.
