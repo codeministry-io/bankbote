@@ -491,10 +491,10 @@ class SettlementTest(InterfaceCase):
 
 	def group(self, root_type: str) -> str:
 		"""A group account of the company with the root type, to put a test account under."""
+		filters = {"company": COMPANY, "root_type": root_type, "is_group": 1}
 		name = frappe.db.get_value(
-			"Account",
-			{"company": COMPANY, "root_type": root_type, "is_group": 1, "parent_account": ["is", "set"]},
-		)
+			"Account", {**filters, "parent_account": ["is", "set"]}
+		) or frappe.db.get_value("Account", filters)
 		return name.removesuffix(f" - {s.ABBR}")
 
 	def test_a_settlement_with_a_party_only_on_a_liability_account_and_on_its_side(self):
