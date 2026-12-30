@@ -175,7 +175,7 @@ A discount is offered for an invoice only in the plain case, and only when **the
 - Nothing of the invoice is paid, credited or settled yet: its outstanding amount is its total and the outstanding amount of the term.
 - The invoice is in the company currency, its total is not rounded, it carries no cash or non-trade discount and no tax withheld, and each of its tax rows is calculated on the net total and does not count towards the valuation.
 - The settings have a discount account for every tax account (or account without tax) of the invoice.
-- The company is taxed on agreed consideration on the bank date, as the tax regime of the company in ERP-Germany says ([Taxed on payments received](#taxed-on-payments-received)).
+- On the bank date the company is taxed on agreed consideration, as the tax regime of the company in ERP-Germany says, or ERP-Germany is not installed ([Taxed on payments received](#taxed-on-payments-received)).
 
 A shortfall that is no agreed discount is never booked as a discount: the payment is a partial payment, the rest stays open on the invoice, and the person decides what to do with it, as with any other payment of less than the invoice.
 
