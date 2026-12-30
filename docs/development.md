@@ -103,7 +103,7 @@ python3.14 -m venv .venv && .venv/bin/pip install -r requirements-dev.txt
 .venv/bin/pytest --cov     # with coverage of the modules without Frappe; fails below 100 %
 ```
 
-`requirements-dev.txt` also pins `pypdf`, the PDF library of Frappe 16, for the tests that build PDFs with an embedded e-invoice. The rules of the page that decide between the data and the image of a document (`data_view.js`) are tested by running the file with Node, which GitHub's runners have; without Node on your machine those tests are skipped.
+`requirements-dev.txt` also names einvoice-parser, the e-invoice reader of the app family, at the same commit as `pyproject.toml` (a test checks that both name it alike and that the installed one is that commit; pip fetches it from GitHub with git, and Dependabot does not update a dependency pinned to a commit, so a newer commit is an update by hand in both files; pip keeps an installed einvoice-parser of the same version number, so an existing environment takes a newer commit only with `pip install --force-reinstall --no-deps` and the line of `requirements-dev.txt`), and pins what it needs, `pypdf` and `cryptography`, within the ranges it asks for; `pypdf` is also what the tests build PDFs with an embedded e-invoice with. The rules of the page that decide between the data and the image of a document (`data_view.js`) are tested by running the file with Node, which GitHub's runners have; without Node on your machine those tests are skipped.
 
 With a bench:
 

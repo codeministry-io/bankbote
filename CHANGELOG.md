@@ -2,6 +2,19 @@
 
 All notable changes to Bankbote are documented in this file. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/). Each release gets a section `## [X.Y.Z] - YYYY-MM-DD`; the Release workflow copies it into the release notes.
 
+## [Unreleased]
+
+### Changed
+
+- **E-invoices are read by einvoice-parser**, the e-invoice library of the app family, which the app now declares as its dependency (at one commit until the library has a release; `bench get-app` and `bench setup requirements` install it with git from GitHub). The workbench shows the same data as before; what reads differently ([E-invoices](docs/reconciliation.md#e-invoices)):
+  - A PDF that only restricts printing or copying is read; before, it was refused as `encrypted_pdf`. A PDF that needs a password stays refused.
+  - Bytes that are no XML, XML nested deeper than 256 elements and XML in a declared encoding the parser cannot read are `not_xml`; before, deep nesting was `not_an_einvoice` and such an encoding raised an error.
+  - Of several e-invoices in one PDF, the first that reads completely, or with shortcomings in details only, gives the data; one whose amounts cannot be read or whose number and amount are missing gives way to a later complete one, as before. When none of the files is an e-invoice, the reason is that of the first file (the one the hybrid format declares), not of the last, so a DOCTYPE in it is named.
+  - An embedded file is decoded only with Flate, RunLength, ASCIIHex, ASCII85 or an identity Crypt filter, or with LZW when the file declares its size; any other filter, and LZW without a declared size, is `unreadable_pdf`. Before, the PDF library also decoded LZW without a declared size and the image filters (DCT, JPX, CCITTFax, JBIG2); no decoder now runs that could start a program or write a file. An embedded file named `.xml` only by its key or its `/F` is found, as before.
+  - The structured early payment discount lines (`#SKONTO#`) are split in time linear in the text.
+  - A VAT row of another tax type than VAT is left out, of two VAT totals the one in the currency of the document counts, the creditor identifier of a UBL invoice is the first `SEPA` identifier of the payee, else of the seller, and an amount must be written as an XML Schema decimal (no exponent, no digit separator) or the document is `unreadable_amount`.
+  - A failure of the reader that it does not foresee shows as the reason `internal_error`.
+
 ## [0.17.0] - 2026-12-28
 
 ### Changed

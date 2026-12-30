@@ -67,7 +67,7 @@ class RequestTest(TestCase):
 			"https://examplemarkt.example",
 			"examplemarkt.example/x",
 			"Max Mustermann",
-			"DE02120300000000202051",
+			"DE04123456780000000041",
 			"examplemarkt.example&token=x",
 			"a b.example",
 			"127.0.0.1",
