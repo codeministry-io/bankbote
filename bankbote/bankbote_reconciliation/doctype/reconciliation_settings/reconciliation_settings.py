@@ -33,7 +33,6 @@ class ReconciliationSettings(Document):
 			ReconciliationDiscountAccount,
 		)
 
-		cash_accounting: DF.Check
 		company: DF.Link
 		discount_accounts: DF.Table[ReconciliationDiscountAccount]
 		enabled: DF.Check

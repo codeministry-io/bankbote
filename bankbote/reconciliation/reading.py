@@ -242,7 +242,6 @@ def require_settings(company: str) -> dict:
 			"transfer_window_days",
 			"sales_invoice_pattern",
 			"purchase_invoice_pattern",
-			"cash_accounting",
 		],
 		as_dict=True,
 	)
@@ -277,7 +276,29 @@ def _discount_accounts(rows: Iterable[dict]) -> tuple[DiscountAccount, ...]:
 	return tuple(found.values())
 
 
-def _settings(values: dict, service_ibans: frozenset[str] = frozenset()) -> Settings:
+TAX_REGIME_APP = "erp_germany"
+
+
+def taxation(company: str) -> facts.Taxation:
+	"""How the company is taxed for VAT, by period: the rows of the tax regime ERP-Germany keeps on the company,
+	read through the DocType Company as ERP-Germany's interface allows; without ERP-Germany no app records it. One
+	read of the company, whatever the number of days."""
+	if TAX_REGIME_APP not in frappe.get_installed_apps():
+		return facts.Taxation()
+	rows = frappe.get_doc("Company", company).get("tax_regimes") or []
+	return facts.taxation_from(
+		{
+			"from_date": getdate(row.from_date) if row.from_date else None,
+			"to_date": getdate(row.to_date) if row.to_date else None,
+			"vat_taxation": row.vat_taxation,
+		}
+		for row in rows
+	)
+
+
+def _settings(
+	values: dict, service_ibans: frozenset[str] = frozenset(), tax: facts.Taxation | None = None
+) -> Settings:
 	return Settings(
 		transfer_window_days=values.transfer_window_days or 0,
 		transit_account=values.transit_account or "",
@@ -286,8 +307,13 @@ def _settings(values: dict, service_ibans: frozenset[str] = frozenset()) -> Sett
 		purchase_invoice_pattern=values.purchase_invoice_pattern or "",
 		payment_service_ibans=service_ibans,
 		discount_accounts=_discount_accounts(values.get("discount_accounts") or ()),
-		cash_accounting=bool(values.get("cash_accounting")),
+		taxation=tax or facts.Taxation(),
 	)
+
+
+def _discount_taxation(company: str, values: dict) -> facts.Taxation | None:
+	"""The taxation only where an early payment discount can be booked at all, that is with discount accounts."""
+	return taxation(company) if values.get("discount_accounts") else None
 
 
 def own_accounts(company: str) -> list[OwnBankAccount]:
@@ -973,7 +999,7 @@ def read_site(company: str, start: date, end: date, *, with_candidates: bool = T
 	vouchers around the range and the bank accounts of the rows' parties."""
 	values = require_settings(company)
 	accounts = own_accounts(company)
-	settings = _settings(values, _service_ibans(company, accounts, end))
+	settings = _settings(values, _service_ibans(company, accounts, end), _discount_taxation(company, values))
 	window = timedelta(days=settings.transfer_window_days)
 	meta = frappe.get_meta(BANK_TRANSACTION)
 	found = _open_rows(company, [account.name for account in accounts], start - window, end + window)
@@ -996,7 +1022,7 @@ def read_site(company: str, start: date, end: date, *, with_candidates: bool = T
 		too_many = too_many or more
 	if too_many:
 		site.notes.append(views.note(views.TOO_MANY_INVOICES, limit=str(MAX_INVOICES)))
-	if settings.discount_accounts and not settings.cash_accounting:
+	if settings.discount_accounts:
 		site.invoices, more = with_discount_details(
 			company, site.company_currency, site.invoices, _discount_matches(site.rows)
 		)
@@ -1456,7 +1482,7 @@ def plan(values: dict, kind: str, choice: object, proposals: Proposals = NO_PROP
 	row = bank_row(values)
 	company = values.company
 	settings_values = require_settings(company)
-	settings = _settings(settings_values)
+	settings = _settings(settings_values, tax=_discount_taxation(company, settings_values))
 	account = next(
 		(item for item in own_accounts(company) if item.name == row.bank_account),
 		None,

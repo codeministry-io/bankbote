@@ -32,7 +32,6 @@ The [Reconciliation Settings](reconciliation.md#settings) of a company, or `None
 | `transfer_window_days` | int | how many days apart the two legs of a transfer may be, 1 to 31 |
 | `sales_invoice_pattern` | str | a regular expression (Python syntax) the number of a sales invoice matches |
 | `purchase_invoice_pattern` | str | the same for the supplier's number of a purchase invoice |
-| `cash_accounting` | bool | the company is taxed on payments received; no early payment discount is booked |
 | `discount_accounts` | list of dict | the rows of the table of discount accounts, in their order, each with `side`, `match_by`, `tax_account`, `item_account`, `discount_account` (str each) and `use_item_account` (bool) |
 
 The rules each value obeys are those the form checks on saving ([Settings](reconciliation.md#settings)); a pattern is always in the family's safe subset (`reconciliation/safe_pattern.py`), so Automatisierungsbote's rules read it as the workbench does. How Bankbote itself reads a pattern, and what a sister app does with it, may differ: Bankbote looks for a number that matches the pattern completely, standing on its own in the text.
@@ -83,6 +82,16 @@ Books the voucher a spec describes for one bank row and reconciles it with the r
 
 The checks of `book_voucher` up to the booking, as the session user, without booking, locking or writing anything: `{"ok": True}` when the voucher would be booked as the site stands now, otherwise the refusal `book_voucher` would give, with the same codes. A rule asks it when it decides, so that a decision it calls certain is one Bankbote books.
 
+## What Bankbote reads from ERP-Germany
+
+The legal and tax identity of a company belongs to [ERP-Germany](https://github.com/encircle360-oss/erp-germany) (its page `docs/schnittstellen.md`, section "Identität des Unternehmens"); Bankbote keeps no copy of any of it. It reads one thing, by its documented name and only when `"erp_germany"` is among `frappe.get_installed_apps()`; it never imports ERP-Germany:
+
+| What | Where in ERP-Germany | What Bankbote does with it |
+|---|---|---|
+| How the company is taxed for VAT, by period | the table `tax_regimes` (DocType Company Tax Regime) of the company, its fields `vat_taxation`, `from_date` and `to_date`, read through the DocType Company once per request (`reconciliation/reading.py`, `taxation`) | books no early payment discount for a bank date taxed on payments received, and none for a bank date no row covers ([Taxed on payments received](reconciliation.md#taxed-on-payments-received)) |
+
+The table is read rather than `erp_germany.identity.tax_regime(company, on)` asked once per day, because a list of the workbench covers many bank dates and costs a fixed number of queries; the rule for a day is the one that function applies: the first row whose period covers the day, both ends included, an empty end open; no row is unknown, never "agreed". Without ERP-Germany a discount is offered as for a company taxed on agreed consideration. Bankbote holds no other fact of the company's identity: it validates no tax number or VAT id of its own, and the VAT id of a seller on an e-invoice is only compared with the `tax_id` of the suppliers to find the supplier.
+
 ## Chart of accounts
 
 The only knowledge of a chart of accounts in Bankbote is what its own settings need: recognising SKR03 and SKR04 (by the chart the company was set up with, or by the tax account 1776 or 3806) and the preset rows of the table of discount accounts ([Setting up the discount accounts](reconciliation.md#setting-up-the-discount-accounts)). Steuerbote recognises the same two charts for its filings; the two do not share code, and a change to the markers belongs in both.
@@ -93,6 +102,7 @@ The only knowledge of a chart of accounts in Bankbote is what its own settings n
 |---|---|
 | The form of a spec and every refusal of its form | `test_reconciliation_voucher_spec.py` without a bench |
 | The settings of a company and of none | `test_interface.py` in a site |
+| The tax regime by period from ERP-Germany: the rule for a day, unknown days, and without the app | `test_reconciliation_facts.py` and `test_reconciliation_discount.py` without a bench; `test_reconciliation_tax_regime_site.py` in a site without ERP-Germany and, in the CI, again after installing ERP-Germany at one commit of its main |
 | A fee, a transfer leg, a payment of an invoice and an overpayment of an invoice in two terms, booked by hand and described here for the same row, are the same voucher | `test_interface.py` |
 | A line with a party on a payable account; nothing recorded with a provider; each refusal leaves nothing behind | `test_interface.py` |
 | A payment on the party account of its invoices, also a non-default one; two party accounts refused; a settlement on a tax account of a template and a party on a liability account, only when declared and on the settling side; `check_voucher` writes nothing; cost center of the invoice and bank account of the bank line | `test_interface.py` |

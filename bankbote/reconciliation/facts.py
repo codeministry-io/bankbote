@@ -8,6 +8,7 @@ fact the site has without a value is the empty text "". The two are never the sa
 "Not known", and no reason is ever built on either. Amounts may be given as the floats Frappe delivers; they are
 kept as exact decimals (money.py)."""
 
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import date
 from decimal import Decimal
@@ -360,13 +361,75 @@ class DiscountAccount:
 		return self.tax_account or self.item_account
 
 
+# How the company is taxed for VAT on a day, as ERP-Germany records it in the tax regime of the company: on agreed
+# consideration, on payments received (cash accounting, section 20 UStG), not recorded for that day, or no app on the
+# site records it.
+AGREED_CONSIDERATION = "agreed_consideration"
+RECEIVED_CONSIDERATION = "received_consideration"
+TAXATION_UNKNOWN = "taxation_unknown"
+NO_TAX_REGIME_APP = "no_tax_regime_app"
+_VAT_TAXATION = {
+	"Agreed Consideration": AGREED_CONSIDERATION,
+	"Received Consideration": RECEIVED_CONSIDERATION,
+}
+
+
+@dataclass(frozen=True)
+class TaxPeriod:
+	"""One row of the tax regime: from ``start`` to ``end``, both days included, an empty end holding on."""
+
+	start: date
+	end: date | None
+	taxation: str
+
+	def __post_init__(self):
+		if self.taxation not in (AGREED_CONSIDERATION, RECEIVED_CONSIDERATION, TAXATION_UNKNOWN):
+			raise ValueError("a period is taxed on agreed or received consideration, or unknown")
+
+	def covers(self, day: date) -> bool:
+		return self.start <= day and (self.end is None or day <= self.end)
+
+
+@dataclass(frozen=True)
+class Taxation:
+	"""How the company is taxed for VAT on a day. ``recorded`` says that an app on the site records the tax regime
+	(ERP-Germany); ``periods`` are its rows, and the first that covers a day answers it, a day none covers is
+	unknown. Without the app every day is NO_TAX_REGIME_APP."""
+
+	periods: tuple[TaxPeriod, ...] = ()
+	recorded: bool = False
+
+	def on(self, day: date) -> str:
+		if not self.recorded:
+			return NO_TAX_REGIME_APP
+		return next((period.taxation for period in self.periods if period.covers(day)), TAXATION_UNKNOWN)
+
+
+def taxation_from(rows: Iterable[Mapping]) -> Taxation:
+	"""The taxation from the rows of the tax regime ERP-Germany keeps on the company (Company.tax_regimes), each with
+	``from_date``, ``to_date`` (dates or None) and ``vat_taxation``, in their order. A row without a first day holds
+	on no day; a row without its kind of VAT taxation leaves its days unknown."""
+	return Taxation(
+		periods=tuple(
+			TaxPeriod(
+				row["from_date"],
+				row.get("to_date"),
+				_VAT_TAXATION.get(row.get("vat_taxation") or "", TAXATION_UNKNOWN),
+			)
+			for row in rows
+			if row.get("from_date")
+		),
+		recorded=True,
+	)
+
+
 @dataclass(frozen=True)
 class Settings:
 	"""The Reconciliation Settings of a company. A pattern, when set, is a pattern of the family's safe subset
 	(safe_pattern) an invoice number must match completely, ignoring case, before it is looked for in a text. ``payment_service_ibans`` are the IBANs a payment
 	service uses on the bank statement for transfers to and from its balance. ``discount_accounts`` are the rows of
-	the table of discount accounts; ``cash_accounting`` marks a company taxed on payments received, for which no
-	early payment discount is booked."""
+	the table of discount accounts; ``taxation`` says how the company is taxed for VAT on each bank day, which decides
+	whether an early payment discount is booked."""
 
 	transfer_window_days: int = 5
 	transit_account: str = ""
@@ -375,7 +438,7 @@ class Settings:
 	purchase_invoice_pattern: str = ""
 	payment_service_ibans: frozenset[str] = field(default_factory=frozenset)
 	discount_accounts: tuple[DiscountAccount, ...] = ()
-	cash_accounting: bool = False
+	taxation: Taxation = field(default_factory=Taxation)
 
 	def __post_init__(self):
 		if self.transfer_window_days < 0:

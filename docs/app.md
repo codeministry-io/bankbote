@@ -203,6 +203,8 @@ Interface 1 is defined in [Interface for the Bankbote reconciliation workbench](
 
 Bankbote is the single source of the bank-side settings of the app family, and the Reconciliation Workbench builds every voucher for a bank row, also those a sister app books by rule. `bankbote.interface` offers `describe`, `bank_settings(company)` and `book_voucher(spec)` as Python calls looked up at call time; Bankbote imports nothing of the caller. The contract is [Interfaces for the sister apps](interfaces.md).
 
+The other way round, Bankbote reads the tax regime of a company from [ERP-Germany](https://github.com/encircle360-oss/erp-germany), which keeps the legal and tax identity of a company, when it is installed: whether the company is taxed on payments received on a bank date decides whether the workbench books an early payment discount ([What Bankbote reads from ERP-Germany](interfaces.md#what-bankbote-reads-from-erp-germany)). Bankbote needs ERP-Germany for nothing else and works without it.
+
 ## Removal
 
 ```bash

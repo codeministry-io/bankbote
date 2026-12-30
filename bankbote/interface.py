@@ -19,7 +19,6 @@ SETTING_FIELDS = (
 	"transfer_window_days",
 	"sales_invoice_pattern",
 	"purchase_invoice_pattern",
-	"cash_accounting",
 )
 DISCOUNT_FIELDS = ("side", "match_by", "tax_account", "item_account", "discount_account", "use_item_account")
 
@@ -52,7 +51,6 @@ def bank_settings(company: str) -> dict | None:
 		"transfer_window_days": int(values.transfer_window_days or 0),
 		"sales_invoice_pattern": values.sales_invoice_pattern or "",
 		"purchase_invoice_pattern": values.purchase_invoice_pattern or "",
-		"cash_accounting": bool(values.cash_accounting),
 		"discount_accounts": [
 			{
 				"side": row.side or "",
