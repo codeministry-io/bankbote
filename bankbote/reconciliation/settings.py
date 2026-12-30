@@ -3,7 +3,6 @@ for the two legs of a transfer, the optional patterns for invoice numbers, and t
 the rows proposed from the company's chart of accounts. Each refusal carries an English message that the desk
 translates, with the values to put into it, and says what to do instead."""
 
-import re
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 
@@ -91,14 +90,6 @@ MARK_NOT_RECORDED = (
 	"the company for today, so no early payment discount is booked for such a day. Record the Tax Regime of the "
 	"company in ERP-Germany, then remove the mark."
 )
-SALES_PATTERN_INVALID = (
-	"The pattern for sales invoice numbers is not a valid regular expression ({0}). "
-	"Correct it or leave the field empty."
-)
-PURCHASE_PATTERN_INVALID = (
-	"The pattern for purchase invoice numbers is not a valid regular expression ({0}). "
-	"Correct it or leave the field empty."
-)
 DISCOUNT_ROW_SIDE = (
 	"Row {0} of the discount accounts: choose whether the discount is granted to customers or received from "
 	"suppliers."
@@ -167,8 +158,6 @@ MESSAGES = (
 	FEE_IS_A_TAX_ACCOUNT,
 	PATTERN_OUTSIDE_SUBSET,
 	WINDOW_INVALID,
-	SALES_PATTERN_INVALID,
-	PURCHASE_PATTERN_INVALID,
 	DISCOUNT_ROW_SIDE,
 	DISCOUNT_ROW_MATCH,
 	DISCOUNT_ROW_TAX_ACCOUNT,
@@ -281,17 +270,13 @@ def transfer_window_days(value: object) -> int:
 	return value
 
 
-def invoice_pattern(value: str | None, invalid: str) -> str | None:
-	"""A pattern in the syntax of Python's ``re`` that an invoice number must match completely, or None when none
-	is given; ``invalid`` is the message for the field it comes from. It must also be in the family's safe subset
-	(safe_pattern), which Automatisierungsbote's rules read."""
+def invoice_pattern(value: str | None) -> str | None:
+	"""A pattern of the family's safe subset (safe_pattern) that an invoice number must match completely, or None
+	when none is given. The family's matcher is the only reader of the pattern, in the workbench and in
+	Automatisierungsbote's rules, so it alone decides what a pattern may be."""
 	pattern = (value or "").strip()
 	if not pattern:
 		return None
-	try:
-		re.compile(pattern)
-	except re.error as error:
-		raise Refused(invalid, str(error)) from None
 	try:
 		safe_pattern.check(pattern)
 	except safe_pattern.PatternError as error:

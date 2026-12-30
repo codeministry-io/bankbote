@@ -39,7 +39,7 @@ from bankbote.reconciliation.facts import (
 	has_value,
 	is_known,
 )
-from bankbote.reconciliation.ranking import KINDS_OF_INVOICE, Ranked, Reason
+from bankbote.reconciliation.ranking import KINDS_OF_INVOICE, TEXT_NOT_SEARCHED, Ranked, Reason
 from bankbote.reconciliation.transfers import Leg
 
 OPEN = "open"
@@ -290,6 +290,7 @@ class RowView:
 	actions: list[str]
 	group: str | None
 	has_proposal: bool
+	text_not_searched: bool
 	icon: icons.IconView
 
 
@@ -660,6 +661,7 @@ def _row(
 	duplicate: bool,
 	has_candidates: bool = False,
 	lookups: icons.Lookups = icons.NO_LOOKUPS,
+	text_not_searched: bool = False,
 ) -> RowView:
 	state = row_state(row, proposal=proposal)
 	iban = row.counterparty_iban
@@ -702,6 +704,7 @@ def _row(
 		actions=actions(state, duplicate=duplicate),
 		group=row_group(state, has_candidates=has_candidates),
 		has_proposal=proposal,
+		text_not_searched=text_not_searched,
 		icon=icons.row_icon(row, account, lookups, service_fee=is_service_fee(row, account)),
 	)
 
@@ -714,11 +717,13 @@ def row_view(
 	duplicate: bool,
 	has_candidates: bool = False,
 	lookups: icons.Lookups = icons.NO_LOOKUPS,
+	text_not_searched: bool = False,
 ) -> dict:
 	"""A row as the list and the detail show it. ``suggested_party`` is the party ERPNext's own matching set; it is
 	shown, never a reason. ``group`` is the group of the list the row is in (by its state and whether it has a
 	strong candidate), ``has_proposal`` whether the provider has an open proposal for it, also when it is held or
-	reserved and so in another group. ``icon`` is the reference to what the page draws beside the counterparty
+	reserved and so in another group. ``text_not_searched`` says that a pattern of the settings could not search its
+	text (ranking.text_not_searched), which the list marks. ``icon`` is the reference to what the page draws beside the counterparty
 	(icons.py); ``lookups`` holds what its chain needs, read once for the whole page."""
 	return _plain(
 		_row(
@@ -728,6 +733,7 @@ def row_view(
 			duplicate=duplicate,
 			has_candidates=has_candidates,
 			lookups=lookups,
+			text_not_searched=text_not_searched,
 		)
 	)
 
@@ -984,8 +990,15 @@ def detail_view(
 	without a file, for the facts of their print; ``data`` the data of the documents (document_data) by the same
 	key; ``lookups`` what the icons of the row and of the parties of the candidates need."""
 	strong = [item for item in ranked if not item.weak]
+	notes = tuple(notes)
 	view = _row(
-		row, account, proposal=proposal, duplicate=duplicate, has_candidates=bool(strong), lookups=lookups
+		row,
+		account,
+		proposal=proposal,
+		duplicate=duplicate,
+		has_candidates=bool(strong),
+		lookups=lookups,
+		text_not_searched=any(note.code == TEXT_NOT_SEARCHED for note in notes),
 	)
 	ranked = [*strong, *(item for item in ranked if item.weak)]
 	shown = min(len(strong), SHOWN_CANDIDATES)

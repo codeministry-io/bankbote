@@ -1300,3 +1300,10 @@ class TextNotSearchedSiteTest(ReadingCase):
 		short_text = s.bank_row(self.site.giro, 121.0, description="RE-2027-0001")
 		self.assertIn("text_not_searched", [note["code"] for note in self.detail(long_text)["notes"]])
 		self.assertNotIn("text_not_searched", [note["code"] for note in self.detail(short_text)["notes"]])
+		listed = {
+			row["name"]: row["text_not_searched"]
+			for group in self.rows()["groups"]
+			if group["count"]
+			for row in self.rows(group=group["code"])["rows"]
+		}
+		self.assertEqual((listed[long_text], listed[short_text]), (True, False))

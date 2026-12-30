@@ -145,14 +145,12 @@ class PatternTest(TestCase):
 	def test_no_pattern_is_none(self):
 		for value in (None, "", "   "):
 			with self.subTest(value=value):
-				self.assertIsNone(settings.invoice_pattern(value, settings.SALES_PATTERN_INVALID))
+				self.assertIsNone(settings.invoice_pattern(value))
 
 	def test_a_valid_pattern_is_kept_without_surrounding_blanks(self):
+		self.assertEqual(settings.invoice_pattern(r" RE-\d{4}-\d{4} "), r"RE-\d{4}-\d{4}")
 		self.assertEqual(
-			settings.invoice_pattern(r" RE-\d{4}-\d{4} ", settings.SALES_PATTERN_INVALID), r"RE-\d{4}-\d{4}"
-		)
-		self.assertEqual(
-			settings.invoice_pattern(r"ER\s?\d+|RE-[0-9]{2,6}", settings.PURCHASE_PATTERN_INVALID),
+			settings.invoice_pattern(r"ER\s?\d+|RE-[0-9]{2,6}"),
 			r"ER\s?\d+|RE-[0-9]{2,6}",
 		)
 
@@ -164,14 +162,14 @@ class PatternTest(TestCase):
 			("RE\\d{60}", "a repetition is at most 50"),
 		):
 			with self.subTest(pattern=pattern), self.assertRaises(Refused) as refused:
-				settings.invoice_pattern(pattern, settings.SALES_PATTERN_INVALID)
+				settings.invoice_pattern(pattern)
 			self.assertEqual(refused.exception.message, settings.PATTERN_OUTSIDE_SUBSET)
 			self.assertEqual(refused.exception.arguments[0], pattern)
 			self.assertIn(reason, str(refused.exception.arguments[1]))
 
 	def test_the_reason_outside_the_subset_is_a_sentence_the_app_translates_on_its_own(self):
 		with self.assertRaises(Refused) as refused:
-			settings.invoice_pattern("RE\\d{60}", settings.SALES_PATTERN_INVALID)
+			settings.invoice_pattern("RE\\d{60}")
 		reason = refused.exception.arguments[1]
 		self.assertEqual(
 			reason,
@@ -179,32 +177,30 @@ class PatternTest(TestCase):
 		)
 		self.assertEqual(str(reason), "a repetition is at most 50")
 
-	def test_an_invalid_pattern_is_refused_with_the_reason(self):
-		for message in (settings.SALES_PATTERN_INVALID, settings.PURCHASE_PATTERN_INVALID):
-			with self.subTest(message=message), self.assertRaises(Refused) as refused:
-				settings.invoice_pattern(r"RE-(\d{4}", message)
-			self.assertEqual(refused.exception.message, message)
-			(reason,) = refused.exception.arguments
-			self.assertIn("missing ), unterminated subpattern", reason)
+	def test_the_matcher_alone_decides_what_a_pattern_may_be(self):
+		self.assertEqual(settings.invoice_pattern(r"[\d-z]"), r"[\d-z]")
+		with self.assertRaises(Refused) as refused:
+			settings.invoice_pattern(r"RE-(\d")
+		self.assertEqual(refused.exception.message, settings.PATTERN_OUTSIDE_SUBSET)
+		self.assertEqual(
+			refused.exception.arguments,
+			(r"RE-(\d", settings.Sentence(safe_pattern.MESSAGES[safe_pattern.GROUP])),
+		)
 
 	def test_a_pattern_that_also_matches_an_empty_text_is_taken(self):
 		"""An invoice number must match the pattern completely before it is looked for in a text (facts.Settings),
 		and no invoice number is empty, so such a pattern does no harm."""
 		for pattern in (r"\d*", r"RE-?\d*"):
 			with self.subTest(pattern=pattern):
-				self.assertEqual(
-					settings.invoice_pattern(pattern, settings.PURCHASE_PATTERN_INVALID), pattern
-				)
+				self.assertEqual(settings.invoice_pattern(pattern), pattern)
 
 	def test_the_settings_of_the_rules_are_those_of_the_candidate_search(self):
 		"""What the rules accept, the frozen settings of the candidate search accept too."""
 		self.assertEqual(
 			facts.Settings(
 				transfer_window_days=settings.transfer_window_days(31),
-				sales_invoice_pattern=settings.invoice_pattern(
-					r"RE-\d{4}-\d{4}", settings.SALES_PATTERN_INVALID
-				),
-				purchase_invoice_pattern=settings.invoice_pattern(r"\d*", settings.PURCHASE_PATTERN_INVALID),
+				sales_invoice_pattern=settings.invoice_pattern(r"RE-\d{4}-\d{4}"),
+				purchase_invoice_pattern=settings.invoice_pattern(r"\d*"),
 			).transfer_window_days,
 			31,
 		)

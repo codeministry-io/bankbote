@@ -33,6 +33,11 @@ class DerivePatternTest(TestCase):
 		self.assertEqual(derived.pattern, r"RE-\d{5}")
 		self.assertEqual((derived.matched, derived.total), (20, 21))
 
+	def test_runs_of_whitespace_are_one_blank_as_the_search_of_a_text_reads_them(self):
+		derived = derive_pattern(["RE  12", "RE 13", "RE\t\t14"])
+		self.assertEqual((derived.pattern, derived.matched, derived.total), (r"RE \d{2}", 3, 3))
+		self.assertEqual(ranking.numbers_of_pattern(["Zahlung RE  12 danke"], derived.pattern), ["RE 12"])
+
 	def test_a_pattern_the_matcher_does_not_read_is_no_proposal(self):
 		self.assertEqual(derive_pattern(["1" * 51]), Derived(None, 0, 1))
 

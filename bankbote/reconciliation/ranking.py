@@ -426,7 +426,7 @@ def notes(
 	"""A note when the counterparty IBAN of the row is recorded for several parties, one when its name fits several
 	parties equally well, and one when a pattern of the settings could not search its text."""
 	found = []
-	if settings is not None and _not_searched(row, settings):
+	if settings is not None and text_not_searched(row, settings):
 		found.append(reason(TEXT_NOT_SEARCHED, limit=str(safe_pattern.MAX_SEARCHED)))
 	accounts = _accounts_of_iban(row, parties)
 	if _several(accounts):
@@ -444,7 +444,7 @@ def notes(
 	return tuple(found)
 
 
-def _not_searched(row: BankRow, settings: Settings) -> bool:
+def text_not_searched(row: BankRow, settings: Settings) -> bool:
 	"""Whether a pattern of the settings could not search a text of the row (safe_pattern.find_numbers gives None):
 	the numbers of that form in it are unknown, so a number of another invoice there is not noticed."""
 	patterns = [

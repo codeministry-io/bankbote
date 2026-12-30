@@ -4,7 +4,7 @@ messages, the history of its changes, and who may read and change it."""
 import frappe
 from frappe.tests import IntegrationTestCase
 
-from bankbote.reconciliation import settings
+from bankbote.reconciliation import safe_pattern, settings
 from bankbote.tests import helpers
 from bankbote.tests.helpers import NORTH, SOUTH, request
 
@@ -116,18 +116,21 @@ class ReconciliationSettingsTest(IntegrationTestCase):
 				self.assert_refused(self.new(transfer_window_days=days), settings.WINDOW_INVALID)
 		self.assertEqual(self.new(transfer_window_days="7").insert().transfer_window_days, 7)
 
-	def test_a_pattern_must_be_a_valid_regular_expression_that_needs_a_character(self):
+	def test_a_pattern_is_what_the_matcher_reads(self):
 		self.assert_refused(
 			self.new(sales_invoice_pattern="RE-(\\d"),
-			settings.SALES_PATTERN_INVALID,
-			"missing ), unterminated subpattern at position 3",
+			settings.PATTERN_OUTSIDE_SUBSET,
+			"RE-(\\d",
+			safe_pattern.MESSAGES[safe_pattern.GROUP],
 		)
 		self.assert_refused(
 			self.new(purchase_invoice_pattern="[0-9"),
-			settings.PURCHASE_PATTERN_INVALID,
-			"unterminated character set at position 0",
+			settings.PATTERN_OUTSIDE_SUBSET,
+			"[0-9",
+			safe_pattern.MESSAGES[safe_pattern.ENDS_EARLY],
 		)
-		self.assertEqual(self.new(purchase_invoice_pattern="\\d*").insert().purchase_invoice_pattern, "\\d*")
+		doc = self.new(sales_invoice_pattern="[\\d-z]", purchase_invoice_pattern="\\d*").insert()
+		self.assertEqual((doc.sales_invoice_pattern, doc.purchase_invoice_pattern), ("[\\d-z]", "\\d*"))
 
 	def test_a_message_reaches_the_user_in_german(self):
 		frappe.local.lang = "de"

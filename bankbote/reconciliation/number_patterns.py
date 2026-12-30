@@ -1,7 +1,8 @@
 """A pattern of invoice numbers derived from the numbers a company already has, without Frappe, so that a bookkeeper
 does not have to write a regular expression (docs/reconciliation.md, "Settings").
 
-Each number is read as its shape: a run of letters is kept as it is and compared without regard to case, a run of
+Each number is read with its runs of whitespace reduced to one blank, as the search of a text reads it
+(safe_pattern.collapsed), and then as its shape: a run of letters is kept as it is and compared without regard to case, a run of
 digits becomes a run of digits, and any other character is kept, escaped where a regular expression needs it. Numbers of the same shape differ only in their
 digits; their runs of digits take the lengths seen, such as `\\d{4}` or `\\d{2,4}`. The most common shapes are joined
 with `|` until `COVERAGE` of the numbers match or the pattern would grow beyond `MAX_LENGTH`. The result says how many
@@ -70,7 +71,9 @@ def derive_pattern(numbers: Iterable[object]) -> Derived:
 	"""The pattern of the most common shapes of the numbers, how many of the distinct numbers it matches completely,
 	and an example of each shape it takes."""
 	distinct = list(
-		dict.fromkeys(number.strip() for number in numbers if isinstance(number, str) and number.strip())
+		dict.fromkeys(
+			safe_pattern.collapsed(number) for number in numbers if isinstance(number, str) and number.strip()
+		)
 	)
 	if not distinct:
 		return Derived(None, 0, 0)

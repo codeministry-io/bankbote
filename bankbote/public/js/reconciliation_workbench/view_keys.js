@@ -36,6 +36,7 @@ export const VIEW_KEYS = {
 		"actions",
 		"group",
 		"has_proposal",
+		"text_not_searched",
 		"icon",
 	],
 	icon: ["kind", "url", "name", "text", "color"],

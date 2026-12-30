@@ -74,12 +74,8 @@ class ReconciliationSettings(Document):
 				)
 			if self.fee_account:
 				settings.check_fee_account(_account(self.fee_account), self.company)
-			self.sales_invoice_pattern = settings.invoice_pattern(
-				self.sales_invoice_pattern, settings.SALES_PATTERN_INVALID
-			)
-			self.purchase_invoice_pattern = settings.invoice_pattern(
-				self.purchase_invoice_pattern, settings.PURCHASE_PATTERN_INVALID
-			)
+			self.sales_invoice_pattern = settings.invoice_pattern(self.sales_invoice_pattern)
+			self.purchase_invoice_pattern = settings.invoice_pattern(self.purchase_invoice_pattern)
 			rows = self._discount_rows()
 			currency = frappe.get_cached_value("Company", self.company, "default_currency")
 			settings.discount_accounts(rows, self.company, currency)
