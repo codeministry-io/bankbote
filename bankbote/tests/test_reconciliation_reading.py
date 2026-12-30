@@ -1291,3 +1291,12 @@ class WalkThroughTest(ReadingCase):
 			self.site.giro, 12.0, description="Payment", iban=data.OTHER_IBAN, name="Nobody Known"
 		)
 		self.assertIn("no_party", codes(self.detail(unknown)["notes"]))
+
+
+class TextNotSearchedSiteTest(ReadingCase):
+	def test_the_detail_says_that_a_text_too_long_was_not_searched_with_the_pattern(self):
+		frappe.db.set_value("Reconciliation Settings", COMPANY, "sales_invoice_pattern", r"RE-\d{4}-\d{4}")
+		long_text = s.bank_row(self.site.giro, 120.0, description="RE-2027-0001 " + "x" * 2_000)
+		short_text = s.bank_row(self.site.giro, 121.0, description="RE-2027-0001")
+		self.assertIn("text_not_searched", [note["code"] for note in self.detail(long_text)["notes"]])
+		self.assertNotIn("text_not_searched", [note["code"] for note in self.detail(short_text)["notes"]])

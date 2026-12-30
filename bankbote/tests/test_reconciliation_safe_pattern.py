@@ -31,6 +31,16 @@ class SharedCasesTest(TestCase):
 			with self.subTest(pattern=source), self.assertRaises(PatternError):
 				check(source)
 
+	def test_the_code_of_each_refusal(self):
+		self.assertEqual([source for source, _code in CASES["refusal_codes"]], CASES["refused"])
+		for source, code in CASES["refusal_codes"]:
+			with self.subTest(pattern=source), self.assertRaises(PatternError) as raised:
+				check(source)
+			self.assertEqual(raised.exception.code, code)
+		self.assertEqual(
+			sorted({code for _source, code in CASES["refusal_codes"]}), sorted(safe_pattern.MESSAGES)
+		)
+
 	def test_where_a_pattern_is_found_ignoring_case(self):
 		for source, text, expected in CASES["search"]:
 			with self.subTest(pattern=source, text=text):
@@ -56,6 +66,15 @@ class RefusalTest(TestCase):
 			with self.subTest(pattern=source), self.assertRaises(PatternError) as raised:
 				check(source)
 			self.assertIn(said, str(raised.exception))
+
+	def test_a_refusal_carries_its_parameters_for_the_words_of_an_app(self):
+		with self.assertRaises(PatternError) as raised:
+			check("a{3,2}")
+		self.assertEqual(
+			(raised.exception.code, raised.exception.params),
+			("pattern_repetition_backwards", {"minimum": "3", "maximum": "2"}),
+		)
+		self.assertEqual(str(raised.exception), "the repetition {3,2} runs backwards")
 
 
 class NumbersTest(TestCase):

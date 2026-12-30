@@ -8,7 +8,7 @@ from datetime import date, timedelta
 from decimal import Decimal
 from unittest import TestCase
 
-from bankbote.reconciliation import facts, ranking
+from bankbote.reconciliation import facts, ranking, safe_pattern
 from bankbote.reconciliation.facts import UNKNOWN, Settings
 from bankbote.reconciliation.ranking import Candidate, reason
 from bankbote.tests import discount_data as d
@@ -1024,3 +1024,28 @@ class OrdinaryNumbersTest(TestCase):
 						if match.group()
 					]
 					self.assertEqual(ranking.numbers_of_pattern([text], pattern), list(dict.fromkeys(before)))
+
+
+class TextNotSearchedTest(TestCase):
+	"""A text a pattern of the settings cannot search: the numbers of that form in it are unknown, which a note says."""
+
+	def test_a_text_too_long_for_the_pattern_gets_a_note(self):
+		row = data.row(description="RE-2027-0001 " + "x" * safe_pattern.MAX_SEARCHED)
+		for settings in (
+			Settings(sales_invoice_pattern=r"RE-\d{4}-\d{4}"),
+			Settings(purchase_invoice_pattern=r"\d{5,}"),
+		):
+			with self.subTest(settings=settings):
+				(note,) = ranking.notes(row, (), None, settings)
+				self.assertEqual(
+					(note.code, dict(note.params), note.tier),
+					("text_not_searched", {"limit": str(safe_pattern.MAX_SEARCHED)}, None),
+				)
+
+	def test_no_note_for_a_short_text_or_without_a_pattern(self):
+		long_row = data.row(description="x" * (safe_pattern.MAX_SEARCHED + 1))
+		self.assertEqual(ranking.notes(long_row, (), None, Settings()), ())
+		self.assertEqual(ranking.notes(long_row, ()), ())
+		self.assertEqual(
+			ranking.notes(data.row(), (), None, Settings(sales_invoice_pattern=r"RE-\d{4}-\d{4}")), ()
+		)
