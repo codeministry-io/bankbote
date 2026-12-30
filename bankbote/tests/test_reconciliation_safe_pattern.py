@@ -7,7 +7,13 @@ from pathlib import Path
 from unittest import TestCase
 
 from bankbote.reconciliation import safe_pattern
-from bankbote.reconciliation.safe_pattern import MAX_TEXT_LENGTH, PatternError, check, compile_pattern
+from bankbote.reconciliation.safe_pattern import (
+	MAX_SEARCHED,
+	MAX_TEXT_LENGTH,
+	PatternError,
+	check,
+	compile_pattern,
+)
 
 CASES = json.loads(Path(__file__).with_name("safe_pattern_cases.json").read_text(encoding="utf-8"))
 
@@ -29,6 +35,11 @@ class SharedCasesTest(TestCase):
 		for source, text, expected in CASES["search"]:
 			with self.subTest(pattern=source, text=text):
 				self.assertIs(compile_pattern(source).search(text), expected)
+
+	def test_the_numbers_a_pattern_finds_in_a_text(self):
+		for source, text, expected in CASES["numbers"]:
+			with self.subTest(pattern=source, text=text):
+				self.assertEqual(compile_pattern(source).numbers(text), expected)
 
 
 class RefusalTest(TestCase):
@@ -65,14 +76,15 @@ class NumbersTest(TestCase):
 	def test_anchors_and_texts_too_long(self):
 		self.assertEqual(compile_pattern(r"^RE-\d+").numbers("RE-1 RE-2"), ["RE-1"])
 		self.assertEqual(compile_pattern(r"RE-\d+$").numbers("RE-1 RE-2"), ["RE-2"])
-		self.assertEqual(compile_pattern("a").numbers("a" * (MAX_TEXT_LENGTH + 1)), [])
+		self.assertIsNone(compile_pattern("a").numbers("a " * MAX_SEARCHED))
+		self.assertEqual(compile_pattern("a").numbers("a" + " " * MAX_SEARCHED + "a"), ["a", "a"])
 		self.assertIsNone(compile_pattern("a").search("a" * (MAX_TEXT_LENGTH + 1)))
 
 	def test_a_number_is_matched_completely(self):
 		pattern = compile_pattern(r"ACC-SINV-\d{4}-\d{5}")
 		self.assertTrue(pattern.fullmatch("acc-sinv-2027-00001"))
 		self.assertFalse(pattern.fullmatch("ACC-SINV-2027-000012"))
-		self.assertFalse(pattern.fullmatch("X" * (MAX_TEXT_LENGTH + 1)))
+		self.assertFalse(pattern.fullmatch("X" * (safe_pattern.MAX_NUMBER + 1)))
 		self.assertTrue(compile_pattern("x*").fullmatch(""))
 		self.assertEqual(compile_pattern("x*").numbers("y"), [])
 
@@ -93,3 +105,13 @@ class TimeTest(TestCase):
 				pattern.search(text)
 				self.assertLess(time.monotonic() - started, 2.0)
 		self.assertEqual(safe_pattern.MAX_NUMBER, 100)
+
+	def test_a_pattern_written_to_the_limits_is_bounded(self):
+		"""Each place of the text keeps every way through the pattern alive: the steps run out and the text is not
+		searched, instead of the reader taking minutes."""
+		pattern = compile_pattern("[a ]{0,50}" * 7 + "[a ]{0,49}x")
+		for length in (1_000, MAX_SEARCHED, 10_000):
+			with self.subTest(length=length):
+				started = time.monotonic()
+				self.assertIsNone(pattern.numbers(("a " * length)[:length]))
+				self.assertLess(time.monotonic() - started, 10.0)

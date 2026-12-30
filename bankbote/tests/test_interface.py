@@ -550,6 +550,23 @@ class SettlementTest(InterfaceCase):
 		self.assert_refused(
 			self.book(journal_spec(name, lines, self.bank("119", out=False))), "settlement_with_other_lines"
 		)
+		sale = s.bank_row(self.site.giro, 119.0)
+		lines = [
+			{"account": self.site.rent, "debit": "0", "credit": "100"},
+			{"account": tax, "debit": "0", "credit": "19", "settles": True},
+		]
+		self.assert_refused(
+			self.book(journal_spec(sale, lines, self.bank("119", out=False))), "settlement_with_other_lines"
+		)
+		wage_tax = s._account("Lohnsteuer Test", "Duties and Taxes", "Liability")
+		wrong = s.bank_row(self.site.giro, -100.0)
+		lines = [
+			{"account": tax, "debit": "119", "credit": "0", "settles": True},
+			{"account": wage_tax, "debit": "0", "credit": "19", "settles": True},
+		]
+		self.assert_refused(
+			self.book(journal_spec(wrong, lines, self.bank("100"))), "settlement_with_other_lines"
+		)
 		charge = s.bank_row(self.site.giro, -205.0)
 		lines = [
 			{"account": tax, "debit": "190", "credit": "0", "settles": True},
