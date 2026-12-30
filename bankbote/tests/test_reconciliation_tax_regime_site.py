@@ -320,7 +320,7 @@ class OlderErpGermanyTest(WithErpGermanyCase):
 		real = frappe.get_attr
 
 		def get_attr(name, *args, **kwargs):
-			if name.startswith("erp_germany."):
+			if name in (tax_regime.TAX_REGIMES, tax_regime.REGIME_ON):
 				if failure == MODULE_MISSING:
 					raise ModuleNotFoundError("No module named 'erp_germany.identity'")
 				if failure == FUNCTION_MISSING and name == tax_regime.TAX_REGIMES:
