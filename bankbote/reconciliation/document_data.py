@@ -414,12 +414,6 @@ def _words(data: DocumentData) -> DocumentData:
 	)
 
 
-def country(text: str) -> str:
-	"""An ISO 3166 alpha-2 code in upper case, or "" for anything else."""
-	text = text.strip()
-	return text.upper() if _COUNTRY.fullmatch(text) else ""
-
-
 def country_codes(data: Mapping) -> set[str]:
 	"""The country codes the parties of a document name."""
 	return {

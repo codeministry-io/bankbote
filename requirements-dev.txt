@@ -4,5 +4,11 @@ pytest==9.2.0
 pytest-cov==7.1.0
 ruff==0.17.6
 zizmor==1.33.1
-# The PDF library of Frappe 16 (its pyproject.toml pins the same version); the tests build PDFs with embedded XML
+# The e-invoice reader of the app family, the same line as in pyproject.toml; Dependabot does not update a
+# dependency pinned to a commit, so a newer commit is an update by hand.
+einvoice-parser @ git+https://github.com/encircle360-oss/einvoice-parser@eab3d89ce99e2b42a5be8d3999436a74a1609a7f
+# What the e-invoice reader decrypts an AES-encrypted PDF with; it asks for >=50.0.0, Frappe 16 pins ~=50.0.0.
+cryptography==51.0.1
+# The PDF library of Frappe 16 (it pins 6.21.4) and of the e-invoice reader (>=6.21.4,<8); the capture reads the
+# text of a PDF with it, and the tests build PDFs with embedded XML
 pypdf==7.1.1
