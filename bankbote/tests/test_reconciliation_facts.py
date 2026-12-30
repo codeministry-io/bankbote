@@ -1,6 +1,7 @@
 """The facts the reconciliation works on, without a bench: frozen, exact amounts, unknown apart from empty."""
 
 import dataclasses
+from datetime import date
 from decimal import Decimal
 from unittest import TestCase
 
@@ -147,9 +148,12 @@ class SettingsTest(TestCase):
 		with self.assertRaises(ValueError):
 			Settings(transfer_window_days=-1)
 
-	def test_has_no_discount_accounts_and_no_cash_accounting_unless_given(self):
+	def test_has_no_discount_accounts_and_no_tax_regime_app_unless_given(self):
 		settings = Settings()
-		self.assertEqual((settings.discount_accounts, settings.cash_accounting), ((), False))
+		self.assertEqual(
+			(settings.discount_accounts, settings.taxation.on(date(2027, 3, 1))),
+			((), facts.NO_TAX_REGIME_APP),
+		)
 		self.assertIsNone(settings.discount_account(facts.GRANTED, "1776 - USt 19 % - EX"))
 
 	def test_finds_the_discount_account_of_a_side_and_a_key(self):
@@ -260,3 +264,61 @@ class InvoiceDetailsTest(TestCase):
 		self.assertEqual(data.sales_invoice().discount_side, facts.GRANTED)
 		self.assertEqual(data.purchase_invoice().discount_side, facts.RECEIVED)
 		self.assertIsNone(data.sales_invoice().details)
+
+
+class TaxationTest(TestCase):
+	"""How the company is taxed for VAT on a day, from the tax regime ERP-Germany keeps on the company."""
+
+	def rows(self) -> list[dict]:
+		return [
+			{
+				"from_date": date(2027, 1, 1),
+				"to_date": date(2027, 3, 1),
+				"vat_taxation": "Received Consideration",
+			},
+			{"from_date": date(2027, 3, 2), "to_date": None, "vat_taxation": "Agreed Consideration"},
+		]
+
+	def test_the_period_that_covers_a_day_answers_it_both_ends_included(self):
+		taxation = facts.taxation_from(self.rows())
+		cases = (
+			(date(2026, 12, 31), facts.TAXATION_UNKNOWN),
+			(date(2027, 1, 1), facts.RECEIVED_CONSIDERATION),
+			(date(2027, 3, 1), facts.RECEIVED_CONSIDERATION),
+			(date(2027, 3, 2), facts.AGREED_CONSIDERATION),
+			(date(2031, 6, 30), facts.AGREED_CONSIDERATION),
+		)
+		for day, expected in cases:
+			with self.subTest(day=day):
+				self.assertEqual(taxation.on(day), expected)
+
+	def test_a_company_without_rows_has_every_day_unknown(self):
+		self.assertEqual(facts.taxation_from([]).on(date(2027, 3, 1)), facts.TAXATION_UNKNOWN)
+
+	def test_without_the_app_every_day_says_so(self):
+		self.assertEqual(facts.Taxation().on(date(2027, 3, 1)), facts.NO_TAX_REGIME_APP)
+
+	def test_a_row_without_a_first_day_holds_on_no_day_and_one_without_its_kind_leaves_its_days_unknown(self):
+		taxation = facts.taxation_from(
+			[
+				{"from_date": None, "to_date": None, "vat_taxation": "Received Consideration"},
+				{"from_date": date(2027, 1, 1), "to_date": None, "vat_taxation": ""},
+			]
+		)
+		self.assertEqual(taxation.periods, (facts.TaxPeriod(date(2027, 1, 1), None, facts.TAXATION_UNKNOWN),))
+		self.assertEqual(taxation.on(date(2027, 2, 1)), facts.TAXATION_UNKNOWN)
+
+	def test_of_two_rows_that_cover_a_day_the_first_answers_it(self):
+		taxation = facts.taxation_from(
+			[
+				{"from_date": date(2027, 1, 1), "vat_taxation": "Agreed Consideration"},
+				{"from_date": date(2027, 1, 1), "vat_taxation": "Received Consideration"},
+			]
+		)
+		self.assertEqual(taxation.on(date(2027, 1, 1)), facts.AGREED_CONSIDERATION)
+
+	def test_refuses_a_period_with_an_answer_it_does_not_know(self):
+		with self.assertRaises(ValueError):
+			facts.TaxPeriod(date(2027, 1, 1), None, "Received Consideration")
+		with self.assertRaises(ValueError):
+			facts.TaxPeriod(date(2027, 1, 1), None, facts.NO_TAX_REGIME_APP)

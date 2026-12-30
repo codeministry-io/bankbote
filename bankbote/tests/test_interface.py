@@ -118,7 +118,6 @@ class BankSettingsTest(InterfaceCase):
 				"transfer_window_days": 7,
 				"sales_invoice_pattern": r"ACC-SINV-\d{4}-\d{5}",
 				"purchase_invoice_pattern": "",
-				"cash_accounting": False,
 				"discount_accounts": [
 					{
 						"side": facts.RECEIVED,

@@ -27,7 +27,6 @@ FIELDS = {
 	"purchase_invoice_pattern": ("Data", None),
 	"propose_discount_accounts": ("Button", None),
 	"discount_accounts": ("Table", "Reconciliation Discount Account"),
-	"cash_accounting": ("Check", None),
 	"logo_provider": ("Select", "\nLogo.dev"),
 	"logo_provider_key": ("Password", None),
 }
@@ -381,17 +380,11 @@ class DiscountSectionTest(TestCase):
 		)
 		self.source = (SETTINGS / "reconciliation_settings.py").read_text(encoding="utf-8")
 
-	def test_the_section_holds_the_button_the_table_and_cash_accounting_before_the_advanced_one(self):
+	def test_the_section_holds_the_button_and_the_table_before_the_advanced_one(self):
 		start = self.order.index("section_discount")
 		self.assertEqual(
-			self.order[start : start + 5],
-			[
-				"section_discount",
-				"propose_discount_accounts",
-				"discount_accounts",
-				"cash_accounting",
-				"section_advanced",
-			],
+			self.order[start : start + 4],
+			["section_discount", "propose_discount_accounts", "discount_accounts", "section_advanced"],
 		)
 
 	def test_the_account_fields_of_the_table_offer_only_what_the_rules_accept(self):

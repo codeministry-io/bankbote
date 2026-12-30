@@ -1,5 +1,6 @@
 """Steps of the CI job around the Frappe tests: a role made by hand before the app is installed, the rights before
-and after a migrate, the workbench and its built bundle, and the site after the app is removed.
+and after a migrate, the workbench and its built bundle, whether ERP-Germany is on the site, and the site after the app
+is removed.
 
 bench execute runs only methods of installed apps, so the steps run from the directory sites of the bench as
 `../env/bin/python -m bankbote.tests.ci <site> <step> [argument]`. A step fails with an AssertionError."""
@@ -155,6 +156,12 @@ def check_the_site_without_the_app():
 	assert ("Sidebar", "Bankbote") not in [(item.get("link_type"), item.get("link_to")) for item in rail]
 
 
+def check_erp_germany(expected: str):
+	"""Whether ERP-Germany, which records the tax regime of the company, is on the site: "installed" or "absent"."""
+	assert expected in ("installed", "absent"), expected
+	assert ("erp_germany" in frappe.get_installed_apps()) == (expected == "installed"), expected
+
+
 def main(site: str, step: str, *arguments: str):
 	frappe.init(site)
 	frappe.connect()
@@ -164,6 +171,7 @@ def main(site: str, step: str, *arguments: str):
 			"write_rights": write_rights,
 			"check_the_workbench": check_the_workbench,
 			"check_the_site_without_the_app": check_the_site_without_the_app,
+			"check_erp_germany": check_erp_germany,
 		}[step](*arguments)
 	finally:
 		frappe.destroy()

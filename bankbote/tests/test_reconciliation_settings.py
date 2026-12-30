@@ -240,7 +240,6 @@ class ReconciliationDiscountAccountsTest(IntegrationTestCase):
 				"discount_account": self.accounts.granted_19,
 				"use_item_account": 1,
 			},
-			cash_accounting=1,
 		).insert()
 		self.assertEqual(
 			[
@@ -253,7 +252,6 @@ class ReconciliationDiscountAccountsTest(IntegrationTestCase):
 				("Received from suppliers", self.accounts.reverse_charge, None, None, 1),
 			],
 		)
-		self.assertEqual(doc.cash_accounting, 1)
 
 	def test_the_rules_of_the_table_with_their_messages(self):
 		cases = (
