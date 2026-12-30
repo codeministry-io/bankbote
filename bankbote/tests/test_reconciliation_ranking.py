@@ -10,6 +10,7 @@ from unittest import TestCase
 
 from bankbote.reconciliation import facts, ranking, safe_pattern
 from bankbote.reconciliation.facts import UNKNOWN, Settings
+from bankbote.reconciliation.number_patterns import derive_pattern
 from bankbote.reconciliation.ranking import Candidate, reason
 from bankbote.tests import discount_data as d
 from bankbote.tests import reconciliation_data as data
@@ -57,6 +58,28 @@ class InvoiceNumberTest(TestCase):
 		self.assertIsNone(ranking.invoice_number(data.sales_invoice(name="RE-2027-0003-1"), settings))
 		self.assertEqual(ranking.invoice_number(data.purchase_invoice(), settings), "4711")
 		self.assertIsNone(ranking.invoice_number(data.purchase_invoice(bill_no="12"), settings))
+
+	def test_a_number_is_read_with_runs_of_whitespace_as_one_blank_as_a_text_is_searched(self):
+		invoice = data.purchase_invoice(bill_no="RE  12")
+		derived = derive_pattern([invoice.bill_no])
+		self.assertEqual((derived.pattern, derived.matched), (r"RE \d{2}", 1))
+		settings = Settings(purchase_invoice_pattern=derived.pattern)
+		self.assertEqual(ranking.invoice_number(invoice, settings), "RE 12")
+		self.assertEqual(ranking.invoice_number(invoice, Settings()), "RE 12")
+		self.assertEqual(
+			ranking.invoice_number(
+				data.sales_invoice(name="RE\t\t2027"), Settings(sales_invoice_pattern=r"RE \d{4}")
+			),
+			"RE 2027",
+		)
+
+	def test_an_invoice_whose_number_has_two_blanks_is_found_by_its_number_in_the_text(self):
+		invoice = data.purchase_invoice(bill_no="RE  12", outstanding=50.0)
+		row = data.row(description="Zahlung RE 12", deposit=0.0, withdrawal=77.0, unallocated=77.0)
+		(found,) = ranking.invoice_candidates(
+			row, [invoice], (), Settings(purchase_invoice_pattern=r"RE \d{2}")
+		)
+		self.assertIn("invoice_number_in_text", [item.code for item in found.reasons])
 
 
 class ReasonTest(TestCase):
