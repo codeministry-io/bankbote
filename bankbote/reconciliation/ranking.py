@@ -272,14 +272,15 @@ def contains(texts: Iterable[str], needle: str) -> bool:
 
 
 def invoice_number(invoice: OpenInvoice, settings: Settings) -> str | None:
-	"""The number a payer writes: the name of a Sales Invoice, the supplier's bill_no of a Purchase Invoice. With a
-	pattern in the settings, only a number that matches it completely."""
+	"""The number a payer writes: the name of a Sales Invoice, the supplier's bill_no of a Purchase Invoice, with its
+	runs of whitespace read as one blank, as the search of a text and Derive from My Invoices read them
+	(safe_pattern.collapsed). With a pattern in the settings, only a number that matches it completely."""
 	if invoice.doctype == SALES_INVOICE:
-		number, pattern = invoice.name, settings.sales_invoice_pattern
+		number, pattern = safe_pattern.collapsed(invoice.name), settings.sales_invoice_pattern
 	else:
 		if not has_value(invoice.bill_no):
 			return None
-		number, pattern = invoice.bill_no.strip(), settings.purchase_invoice_pattern
+		number, pattern = safe_pattern.collapsed(invoice.bill_no), settings.purchase_invoice_pattern
 	if pattern and not safe_pattern.compile_pattern(pattern).fullmatch(number):
 		return None
 	return number
