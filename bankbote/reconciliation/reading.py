@@ -1715,10 +1715,11 @@ def _counter_account(company: str, currency: str, name: str, account: OwnBankAcc
 
 def counter_line(
 	company: str, currency: str, line, account: OwnBankAccount, direction: str
-) -> tuple[str, bool]:
+) -> tuple[str, bool, bool]:
 	"""A line of a voucher another app describes (voucher_spec.Line), other than the bank line, checked as the
-	workbench checks its own counter account; returns the root type of its account and whether it settles a tax
-	account of a tax template.
+	workbench checks its own counter account; returns the root type of its account, whether it settles a tax account
+	of a tax template, and whether it really settles a liability: declared, on an account of root type Liability, on
+	the side that settles it.
 
 	A line that declares it ``settles`` a liability, on the side that settles it (the debit of a withdrawal, the
 	credit of a deposit), may book on a tax account of root type Liability that a tax template uses, and may carry a
@@ -1755,27 +1756,34 @@ def counter_line(
 		):
 			raise refuse("party_not_found", PARTY_NOT_FOUND, _(line.party_type), line.party)
 		if values.account_type in PARTY_LINE_TYPES:
-			return values.root_type, False
+			return values.root_type, False, settling
 		if not settling or values.account_type in SETTLEMENT_NEVER:
 			raise refuse("party_line_account", PARTY_LINE_ACCOUNT, line.account)
-		return values.root_type, values.account_type == TAX and bool(tax_template_of(company, line.account))
+		return (
+			values.root_type,
+			values.account_type == TAX and bool(tax_template_of(company, line.account)),
+			True,
+		)
 	if settling and values.account_type == TAX:
-		return values.root_type, bool(tax_template_of(company, line.account))
+		return values.root_type, bool(tax_template_of(company, line.account)), True
 	_counter_account(company, currency, line.account, account)
-	return values.root_type, False
+	return values.root_type, False, settling
 
 
-def settlement_mix(lines, found: Sequence[tuple[str, bool]]) -> None:
-	"""A tax account of a tax template is settled only in a voucher whose other counter lines settle balance sheet
-	accounts or are expenses, such as a charge for late payment: never with an income, which would book tax on a
-	payment that no invoice carries."""
-	if not any(template for _root, template in found):
+def settlement_mix(lines, found: Sequence[tuple[str, bool, bool]], direction: str) -> None:
+	"""A tax account of a tax template is settled only in a voucher whose other counter lines really settle a
+	liability (counter_line) or, on a withdrawal, debit an expense: never with an income, never with an expense on the
+	other side, which would book tax on a payment that no invoice carries. A withdrawal that debits an expense next to
+	a tax settlement has the shape of a payment to the tax office with a charge for late payment and is trusted to the
+	caller."""
+	if not any(template for _root, template, _settles in found):
 		return
-	for line, (root, template) in zip(lines, found, strict=True):
+	for line, (root, template, settles) in zip(lines, found, strict=True):
 		if template:
 			continue
-		if not (root == "Expense" or (line.settles and root in ("Asset", "Liability"))):
-			raise refuse("settlement_with_other_lines", SETTLEMENT_WITH_OTHER_LINES, line.account)
+		if settles or (root == "Expense" and direction == OUT and line.debit > 0):
+			continue
+		raise refuse("settlement_with_other_lines", SETTLEMENT_WITH_OTHER_LINES, line.account)
 
 
 def open_references(company: str, spec) -> str:

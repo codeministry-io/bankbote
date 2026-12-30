@@ -337,12 +337,13 @@ def number_shape_token(token: str) -> tuple[tuple[str, int | str], ...]:
 
 
 def numbers_of_pattern(texts: Iterable[str], pattern: str) -> list[str]:
-	"""The numbers of the texts that match a pattern of the settings completely, standing on their own, ignoring
-	case, with the family's linear matcher (safe_pattern), so that no pattern can stop the page."""
+	"""The numbers of the texts that match a pattern of the settings completely, found as Automatisierungsbote's
+	rules find them (safe_pattern.find_numbers): ignoring case, standing on their own, never inside an amount. A text
+	too long to search names no number."""
 	compiled = safe_pattern.compile_pattern(pattern)
 	found: dict[str, None] = {}
 	for text in texts:
-		for number in compiled.numbers(text):
+		for number in compiled.numbers(text) or ():
 			found.setdefault(number, None)
 	return list(found)
 

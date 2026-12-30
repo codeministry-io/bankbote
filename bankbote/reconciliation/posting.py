@@ -649,7 +649,7 @@ def _prepare(spec: object, values: dict) -> tuple[BankRow, str, vs.Spec]:
 		reading.counter_line(company, currency, line, account, row.direction)
 		for line in checked.counter_lines
 	]
-	reading.settlement_mix(checked.counter_lines, found)
+	reading.settlement_mix(checked.counter_lines, found, row.direction)
 	if checked.doctype == PAYMENT_ENTRY:
 		checked = dataclasses.replace(checked, party_account=reading.open_references(company, checked))
 	found = reading.states(company, [values], reading.NO_PROPOSALS)
