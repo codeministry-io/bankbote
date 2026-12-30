@@ -242,6 +242,7 @@ def require_settings(company: str) -> dict:
 			"transfer_window_days",
 			"sales_invoice_pattern",
 			"purchase_invoice_pattern",
+			"cash_accounting",
 		],
 		as_dict=True,
 	)
@@ -279,21 +280,29 @@ def _discount_accounts(rows: Iterable[dict]) -> tuple[DiscountAccount, ...]:
 TAX_REGIME_APP = "erp_germany"
 
 
-def taxation(company: str) -> facts.Taxation:
-	"""How the company is taxed for VAT, by period: the rows of the tax regime ERP-Germany keeps on the company,
-	read through the DocType Company as ERP-Germany's interface allows; without ERP-Germany no app records it. One
-	read of the company, whatever the number of days."""
-	if TAX_REGIME_APP not in frappe.get_installed_apps():
-		return facts.Taxation()
-	rows = frappe.get_doc("Company", company).get("tax_regimes") or []
-	return facts.taxation_from(
+def tax_regime_app_installed() -> bool:
+	return TAX_REGIME_APP in frappe.get_installed_apps()
+
+
+def taxation(company: str, cash_accounting: bool = False) -> facts.Taxation:
+	"""How the company is taxed for VAT, from exactly one source: with ERP-Germany, the periods of its tax regime of
+	the company, and the box of the settings is not read; without it, ``cash_accounting``, the box."""
+	if not tax_regime_app_installed():
+		return facts.Taxation(cash_accounting=cash_accounting)
+	return facts.taxation_from(_tax_regime_rows(company))
+
+
+def _tax_regime_rows(company: str) -> list[dict]:
+	"""The rows of the tax regime ERP-Germany keeps on the company, read through the DocType Company as its interface
+	allows: one read of the company, whatever the number of days. The one place that reads them from ERP-Germany."""
+	return [
 		{
 			"from_date": getdate(row.from_date) if row.from_date else None,
 			"to_date": getdate(row.to_date) if row.to_date else None,
 			"vat_taxation": row.vat_taxation,
 		}
-		for row in rows
-	)
+		for row in frappe.get_doc("Company", company).get("tax_regimes") or []
+	]
 
 
 def _settings(
@@ -311,9 +320,8 @@ def _settings(
 	)
 
 
-def _discount_taxation(company: str, values: dict) -> facts.Taxation | None:
-	"""The taxation only where an early payment discount can be booked at all, that is with discount accounts."""
-	return taxation(company) if values.get("discount_accounts") else None
+def _discount_taxation(company: str, values: dict) -> facts.Taxation:
+	return taxation(company, bool(values.get("cash_accounting")))
 
 
 def own_accounts(company: str) -> list[OwnBankAccount]:

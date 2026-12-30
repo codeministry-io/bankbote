@@ -65,6 +65,20 @@ PATTERN_OUTSIDE_SUBSET = (
 	"case, and a number is found only where it stands on its own."
 )
 WINDOW_INVALID = "The transfer window must be a whole number of days from 1 to 31."
+TAX_REGIME_IN_ERP_GERMANY = (
+	"Whether the company is taxed on payments received, for which no early payment discount is booked, is read for "
+	"each bank date from the Tax Regime of the company in ERP-Germany (tab Legal and Tax of the company)."
+)
+MARK_CONFLICT = (
+	'These settings carry the earlier mark "Taxed on payments received", but ERP-Germany records taxation on '
+	"agreed consideration for today, and the workbench follows ERP-Germany. Check the Tax Regime of the company in "
+	"ERP-Germany; when it is right, remove the mark."
+)
+MARK_NOT_RECORDED = (
+	'These settings carry the earlier mark "Taxed on payments received", and ERP-Germany records no tax regime of '
+	"the company for today, so no early payment discount is booked for such a day. Record the Tax Regime of the "
+	"company in ERP-Germany, then remove the mark."
+)
 SALES_PATTERN_INVALID = (
 	"The pattern for sales invoice numbers is not a valid regular expression ({0}). "
 	"Correct it or leave the field empty."
@@ -158,6 +172,9 @@ MESSAGES = (
 	DISCOUNT_ACCOUNT_WITHOUT_NUMBER,
 	DISCOUNT_ACCOUNT_CURRENCY,
 	DISCOUNT_ACCOUNT_WITHOUT_RATE,
+	TAX_REGIME_IN_ERP_GERMANY,
+	MARK_CONFLICT,
+	MARK_NOT_RECORDED,
 )
 
 # A tax row books on a balance sheet account; ERPNext's German charts give some of them no account type Tax.
@@ -590,3 +607,16 @@ def propose(
 				MissingAccount(default.side, default.discount, default.name, key.name, parent, disabled)
 			)
 	return Proposal(chart, tuple(rows), tuple(missing))
+
+
+def mark_note(marked: bool, today: str) -> str | None:
+	"""The note of the settings form on a site with ERP-Germany about the box "Taxed on payments received", which is
+	not read there: a conflict or a missing record while the box is ticked, ``today`` being the taxation ERP-Germany
+	records for today; None when the box is clear or ERP-Germany confirms it."""
+	if not marked:
+		return None
+	if today == facts.AGREED_CONSIDERATION:
+		return MARK_CONFLICT
+	if today == facts.TAXATION_UNKNOWN:
+		return MARK_NOT_RECORDED
+	return None

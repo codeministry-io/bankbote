@@ -361,12 +361,13 @@ class DiscountAccount:
 		return self.tax_account or self.item_account
 
 
-# How the company is taxed for VAT on a day, as ERP-Germany records it in the tax regime of the company: on agreed
-# consideration, on payments received (cash accounting, section 20 UStG), not recorded for that day, or no app on the
-# site records it.
+# How the company is taxed for VAT on a day. With ERP-Germany, as its tax regime of the company records it: on agreed
+# consideration, on payments received (cash accounting, section 20 UStG), or not recorded for that day. Without it,
+# as the box of the Reconciliation Settings says: marked as taxed on payments received, or not marked.
 AGREED_CONSIDERATION = "agreed_consideration"
 RECEIVED_CONSIDERATION = "received_consideration"
 TAXATION_UNKNOWN = "taxation_unknown"
+MARKED_CASH_ACCOUNTING = "marked_cash_accounting"
 NO_TAX_REGIME_APP = "no_tax_regime_app"
 _VAT_TAXATION = {
 	"Agreed Consideration": AGREED_CONSIDERATION,
@@ -392,16 +393,17 @@ class TaxPeriod:
 
 @dataclass(frozen=True)
 class Taxation:
-	"""How the company is taxed for VAT on a day. ``recorded`` says that an app on the site records the tax regime
-	(ERP-Germany); ``periods`` are its rows, and the first that covers a day answers it, a day none covers is
-	unknown. Without the app every day is NO_TAX_REGIME_APP."""
+	"""How the company is taxed for VAT on a day, from exactly one source. ``recorded`` says that an app on the site
+	records the tax regime (ERP-Germany); ``periods`` are its rows, the first that covers a day answers it, and a day
+	none covers is unknown. Without the app, ``cash_accounting``, the box of the settings, answers every day."""
 
 	periods: tuple[TaxPeriod, ...] = ()
 	recorded: bool = False
+	cash_accounting: bool = False
 
 	def on(self, day: date) -> str:
 		if not self.recorded:
-			return NO_TAX_REGIME_APP
+			return MARKED_CASH_ACCOUNTING if self.cash_accounting else NO_TAX_REGIME_APP
 		return next((period.taxation for period in self.periods if period.covers(day)), TAXATION_UNKNOWN)
 
 

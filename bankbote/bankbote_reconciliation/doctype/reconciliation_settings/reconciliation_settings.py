@@ -4,9 +4,10 @@ import json
 import frappe
 from frappe import _
 from frappe.model.document import Document
+from frappe.utils import getdate
 from frappe.utils.password import remove_encrypted_password
 
-from bankbote.reconciliation import facts, logo_job, number_patterns, settings
+from bankbote.reconciliation import facts, logo_job, number_patterns, reading, settings
 
 DOCTYPE = "Reconciliation Settings"
 ACCOUNT_VALUES = (
@@ -33,6 +34,7 @@ class ReconciliationSettings(Document):
 			ReconciliationDiscountAccount,
 		)
 
+		cash_accounting: DF.Check
 		company: DF.Link
 		discount_accounts: DF.Table[ReconciliationDiscountAccount]
 		enabled: DF.Check
@@ -44,6 +46,11 @@ class ReconciliationSettings(Document):
 		transfer_window_days: DF.Int
 		transit_account: DF.Link | None
 	# end: auto-generated types
+
+	def onload(self):
+		"""For the form: whether ERP-Germany records the tax regime, which then hides the box, and the note about a
+		box still ticked that ERP-Germany contradicts or does not record for today."""
+		self.set_onload("tax_regime", tax_regime_note(self.company, bool(self.cash_accounting), getdate()))
 
 	def on_update(self):
 		"""Without a provider no key is kept: clearing the provider clears the key."""
@@ -106,6 +113,19 @@ class ReconciliationSettings(Document):
 				)
 			)
 		return rows
+
+
+def tax_regime_note(company: str, marked: bool, today) -> dict:
+	"""``recorded``: ERP-Germany records the tax regime on this site; ``where`` says where, ``note`` is the conflict
+	or the missing record of a ticked box for ``today``, or None."""
+	if not company or not reading.tax_regime_app_installed():
+		return {"recorded": False, "where": None, "note": None}
+	note = settings.mark_note(marked, reading.taxation(company).on(today)) if marked else None
+	return {
+		"recorded": True,
+		"where": _(settings.TAX_REGIME_IN_ERP_GERMANY),
+		"note": _(note) if note else None,
+	}
 
 
 @frappe.whitelist(methods=["POST"])

@@ -39,6 +39,7 @@ NET = "early_payment_discount"
 TAX = "early_payment_discount_tax"
 
 CASH_ACCOUNTING = "discount_cash_accounting"
+RECEIVED_CONSIDERATION = "discount_received_consideration"
 TAXATION_UNKNOWN = "discount_taxation_unknown"
 FOREIGN_CURRENCY = "discount_foreign_currency"
 SEVERAL_TERMS = "discount_several_terms"
@@ -63,8 +64,10 @@ AMOUNT_MISMATCH = "discount_amount_mismatch"
 
 _MANUAL = "If a discount applies, book it with a manual voucher."
 TEMPLATES = {
-	CASH_ACCOUNTING: "On {date} the company is taxed on payments received (cash accounting), as its tax regime in "
-	"ERP-Germany says; no early payment discount is booked. " + _MANUAL,
+	CASH_ACCOUNTING: "No early payment discount is booked for a company taxed on payments received (cash "
+	"accounting). " + _MANUAL,
+	RECEIVED_CONSIDERATION: "On {date} the company is taxed on payments received (cash accounting), as its tax "
+	"regime in ERP-Germany says; no early payment discount is booked. " + _MANUAL,
 	TAXATION_UNKNOWN: "ERP-Germany records no tax regime of the company for {date}, so no early payment discount is "
 	"booked. Add the period to the Tax Regime of the company (tab Legal and Tax), or book the discount with a "
 	"manual voucher.",
@@ -354,8 +357,10 @@ def offer(
 	if not terms:
 		return None
 	taxation = settings.taxation.on(bank_date)
+	if taxation == facts.MARKED_CASH_ACCOUNTING:
+		return _refusal(invoice, CASH_ACCOUNTING)
 	if taxation == facts.RECEIVED_CONSIDERATION:
-		return _refusal(invoice, CASH_ACCOUNTING, date=bank_date.isoformat())
+		return _refusal(invoice, RECEIVED_CONSIDERATION, date=bank_date.isoformat())
 	if taxation == facts.TAXATION_UNKNOWN:
 		return _refusal(invoice, TAXATION_UNKNOWN, date=bank_date.isoformat())
 	if invoice.currency != details.company_currency or details.invoice_currency not in (

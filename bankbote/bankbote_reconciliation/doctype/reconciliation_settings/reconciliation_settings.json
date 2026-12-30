@@ -22,6 +22,7 @@
   "section_discount",
   "propose_discount_accounts",
   "discount_accounts",
+  "cash_accounting",
   "section_advanced",
   "sales_invoice_pattern",
   "column_break_patterns",
@@ -112,7 +113,7 @@
    "fieldname": "section_discount",
    "fieldtype": "Section Break",
    "label": "Early payment discount",
-   "description": "When a customer or the company pays an invoice early and deducts the discount of its payment terms, the workbench books the discount: the net part on the discount account of the tax rate, the tax on the tax account of the invoice. It needs one row per tax account the company's invoices use. Without a row for an invoice's tax account, the workbench offers no discount for that invoice and says why. Whether the company is taxed on payments received, for which no discount is booked, the workbench reads for each bank date from the Tax Regime of the company in ERP-Germany; without ERP-Germany it books the discount as for a company taxed on agreed consideration, and a company taxed on payments received leaves this table empty."
+   "description": "When a customer or the company pays an invoice early and deducts the discount of its payment terms, the workbench books the discount: the net part on the discount account of the tax rate, the tax on the tax account of the invoice. It needs one row per tax account the company's invoices use. Without a row for an invoice's tax account, the workbench offers no discount for that invoice and says why. Whether the company is taxed on payments received, for which no discount is booked, the workbench reads for each bank date from the Tax Regime of the company in ERP-Germany; on a site without ERP-Germany the box below says it."
   },
   {
    "fieldname": "propose_discount_accounts",
@@ -126,6 +127,12 @@
    "options": "Reconciliation Discount Account",
    "label": "Discount accounts",
    "description": "For each side and each tax account of the invoices, the account the net part of the discount is booked on. Lines without tax are keyed by their income or expense account."
+  },
+  {
+   "fieldname": "cash_accounting",
+   "fieldtype": "Check",
+   "label": "Taxed on payments received (cash accounting)",
+   "description": "Only on a site without ERP-Germany: tick this when the company pays VAT on the payments it receives rather than on its invoices. The workbench then books no early payment discount, since the treatment of the discount under cash accounting is not settled; book it with a manual voucher. With ERP-Germany, the Tax Regime of the company there decides for each bank date, and this box is neither shown nor read."
   },
   {
    "fieldname": "section_advanced",
@@ -153,7 +160,7 @@
  ],
  "index_web_pages_for_search": 0,
  "links": [],
- "modified": "2026-12-30 12:00:00.000000",
+ "modified": "2026-12-30 18:00:00.000000",
  "modified_by": "Administrator",
  "module": "Bankbote Reconciliation",
  "name": "Reconciliation Settings",
