@@ -7,7 +7,7 @@ from frappe.model.document import Document
 from frappe.utils import getdate
 from frappe.utils.password import remove_encrypted_password
 
-from bankbote.reconciliation import facts, logo_job, number_patterns, reading, settings
+from bankbote.reconciliation import facts, logo_job, number_patterns, settings, tax_regime
 
 DOCTYPE = "Reconciliation Settings"
 ACCOUNT_VALUES = (
@@ -118,9 +118,9 @@ class ReconciliationSettings(Document):
 def tax_regime_note(company: str, marked: bool, today) -> dict:
 	"""``recorded``: ERP-Germany records the tax regime on this site; ``where`` says where, ``note`` is the conflict
 	or the missing record of a ticked box for ``today``, or None."""
-	if not company or not reading.tax_regime_app_installed():
+	if not company or not tax_regime.app_installed():
 		return {"recorded": False, "where": None, "note": None}
-	note = settings.mark_note(marked, reading.taxation(company).on(today)) if marked else None
+	note = settings.mark_note(marked, tax_regime.taxation(company).on(today)) if marked else None
 	return {
 		"recorded": True,
 		"where": _(settings.TAX_REGIME_IN_ERP_GERMANY),
