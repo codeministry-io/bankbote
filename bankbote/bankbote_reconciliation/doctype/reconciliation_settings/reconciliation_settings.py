@@ -116,17 +116,16 @@ class ReconciliationSettings(Document):
 
 
 def tax_regime_note(company: str, marked: bool, today) -> dict:
-	"""``recorded``: ERP-Germany records the tax regime on this site; ``where`` says where, ``note`` is the conflict
-	or the missing record of a ticked box for ``today``, or None."""
+	"""``recorded``: ERP-Germany records the tax regime on this site; ``where`` says where, ``note`` what is wrong
+	for ``today`` (settings.regime_note) or None, ``removable`` whether the note asks to remove the ticked box."""
 	if not company or not tax_regime.app_installed():
-		return {"recorded": False, "where": None, "note": None}
-	note = (
-		settings.mark_note(marked, tax_regime.taxation(company, today, today).on(today)) if marked else None
-	)
+		return {"recorded": False, "where": None, "note": None, "removable": False}
+	note = settings.regime_note(marked, tax_regime.taxation(company, today, today).on(today))
 	return {
 		"recorded": True,
 		"where": _(settings.TAX_REGIME_IN_ERP_GERMANY),
 		"note": _(note) if note else None,
+		"removable": marked and note in (settings.MARK_CONFLICT, settings.MARK_NOT_RECORDED),
 	}
 
 

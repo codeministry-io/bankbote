@@ -74,6 +74,18 @@ MARK_CONFLICT = (
 	"agreed consideration for today, and the workbench follows ERP-Germany. Check the Tax Regime of the company in "
 	"ERP-Germany; when it is right, remove the mark."
 )
+NOT_RECORDED = (
+	"ERP-Germany records no tax regime of the company for today, so no early payment discount is booked for such a "
+	"day. Record it in the Tax Regime of the company in ERP-Germany (tab Legal and Tax of the company)."
+)
+TAX_REGIME_APP_TOO_OLD = (
+	"The installed ERP-Germany does not give the tax regime of the company: it is older than the first release that "
+	"contains it. No early payment discount is booked until ERP-Germany is updated."
+)
+TAX_REGIME_APP_FAILED = (
+	"ERP-Germany could not give the tax regime of the company for today, so no early payment discount is booked "
+	"for such a day. Check the Tax Regime of the company in ERP-Germany and its installation."
+)
 MARK_NOT_RECORDED = (
 	'These settings carry the earlier mark "Taxed on payments received", and ERP-Germany records no tax regime of '
 	"the company for today, so no early payment discount is booked for such a day. Record the Tax Regime of the "
@@ -175,6 +187,9 @@ MESSAGES = (
 	TAX_REGIME_IN_ERP_GERMANY,
 	MARK_CONFLICT,
 	MARK_NOT_RECORDED,
+	NOT_RECORDED,
+	TAX_REGIME_APP_TOO_OLD,
+	TAX_REGIME_APP_FAILED,
 )
 
 # A tax row books on a balance sheet account; ERPNext's German charts give some of them no account type Tax.
@@ -609,14 +624,17 @@ def propose(
 	return Proposal(chart, tuple(rows), tuple(missing))
 
 
-def mark_note(marked: bool, today: str) -> str | None:
-	"""The note of the settings form on a site with ERP-Germany about the box "Taxed on payments received", which is
-	not read there: a conflict or a missing record while the box is ticked, ``today`` being the taxation ERP-Germany
-	records for today; None when the box is clear or ERP-Germany confirms it."""
-	if not marked:
-		return None
-	if today == facts.AGREED_CONSIDERATION:
-		return MARK_CONFLICT
+def regime_note(marked: bool, today: str) -> str | None:
+	"""The note of the settings form on a site with ERP-Germany, ``today`` being the taxation ERP-Germany gives for
+	today and ``marked`` the box "Taxed on payments received", which is not read there: an ERP-Germany that does not
+	give the tax regime, no tax regime recorded for today (with the mark, a request to remove it once recorded), or
+	a mark that ERP-Germany contradicts; None when there is nothing to say."""
+	if today == facts.TAX_REGIME_APP_TOO_OLD:
+		return TAX_REGIME_APP_TOO_OLD
+	if today == facts.TAX_REGIME_APP_FAILED:
+		return TAX_REGIME_APP_FAILED
 	if today == facts.TAXATION_UNKNOWN:
-		return MARK_NOT_RECORDED
+		return MARK_NOT_RECORDED if marked else NOT_RECORDED
+	if today == facts.AGREED_CONSIDERATION and marked:
+		return MARK_CONFLICT
 	return None

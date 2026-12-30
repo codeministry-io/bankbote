@@ -22,8 +22,20 @@ def app_installed() -> bool:
 
 def taxation(company: str, start: date, end: date, cash_accounting: bool = False) -> facts.Taxation:
 	"""For the days from ``start`` to ``end``: with ERP-Germany, the rows of its tax regime of the company for that
-	range, one call whatever the number of days, and the box is not read; without it, ``cash_accounting``, the box."""
+	range, one call whatever the number of days, and the box is not read; without it, ``cash_accounting``, the box.
+	An ERP-Germany without the two functions is too old, one that raises has failed: every day is then unknown, said
+	as such, and nothing raises here."""
 	if not app_installed():
 		return facts.Taxation(cash_accounting=cash_accounting)
-	rows = frappe.get_attr(TAX_REGIMES)(company, start, end)
-	return facts.Taxation(rows=tuple(rows), regime_on=frappe.get_attr(REGIME_ON), recorded=True)
+	try:
+		tax_regimes = frappe.get_attr(TAX_REGIMES)
+		regime_on = frappe.get_attr(REGIME_ON)
+	except ImportError, AttributeError:
+		return facts.Taxation(recorded=True, unavailable=facts.TAX_REGIME_APP_TOO_OLD)
+	try:
+		rows = tuple(tax_regimes(company, start, end))
+	except Exception:
+		# A frappe.throw of the app queues its message for the person; the refusal says it instead.
+		frappe.clear_last_message()
+		return facts.Taxation(recorded=True, unavailable=facts.TAX_REGIME_APP_FAILED)
+	return facts.Taxation(rows=rows, regime_on=regime_on, recorded=True)

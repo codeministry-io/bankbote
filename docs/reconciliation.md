@@ -203,6 +203,8 @@ The preview names the invoice and says why; each sentence ends with what to do, 
 | `discount_cash_accounting` | on a site without ERP-Germany, the box "Taxed on payments received (cash accounting)" of the settings is ticked |
 | `discount_received_consideration` | with ERP-Germany, its tax regime of the company records taxation on payments received for the bank date |
 | `discount_taxation_unknown` | ERP-Germany is installed and no period of the tax regime of the company covers the bank date |
+| `discount_tax_regime_app_too_old` | the installed ERP-Germany is older than the first release that contains the company's tax regime |
+| `discount_tax_regime_app_failed` | ERP-Germany raised an error when asked for the tax regime of the company |
 | `discount_foreign_currency` | the invoice is in another currency than the company |
 | `discount_several_terms` | the payment schedule has more than one term with a discount, such as a staggered discount |
 | `discount_already_taken` | a discount was already taken on the term |
@@ -284,12 +286,21 @@ Whether a company pays VAT on the payments it receives (cash accounting, section
 | ERP-Germany | Agreed Consideration | offered as described here |
 | ERP-Germany | Received Consideration | not booked (`discount_received_consideration`, with the date), since its treatment under cash accounting is not settled; book it with a manual voucher |
 | ERP-Germany | no row covers the day | not booked (`discount_taxation_unknown`): the regime of that day is unknown, not "agreed"; record the period in ERP-Germany, or book the discount with a manual voucher |
+| ERP-Germany, too old or failing | unknown | not booked (`discount_tax_regime_app_too_old`, or `discount_tax_regime_app_failed` with the date); nothing in Bankbote raises because of it |
 | the box | ticked | not booked (`discount_cash_accounting`) on any day |
 | the box | clear | offered as described here |
 
-**A box still ticked on a site with ERP-Germany**, for instance because ERP-Germany was installed later, is not read. When ERP-Germany records agreed consideration for today (a conflict) or nothing for today, the settings form shows that as a note, with the button **Remove the mark**, until ERP-Germany records taxation on payments received for today or the mark is removed; meanwhile a day ERP-Germany does not know gets no discount, so nothing is booked on a guess. On migrate, the patch `bankbote.patches.report_cash_accounting_mark` says the same for each company in the output and in the Error Log (confirmed, conflict, or nothing recorded) and copies nothing: the box has no period, and a row of the tax regime would also state whether the company is a small business and has a permanent extension, which the box never said.
+**Which ERP-Germany.** Bankbote needs the first release of ERP-Germany that contains the company's tax regime, with the functions `erp_germany.identity.tax_regimes` and `erp_germany.identity_rules.regime_on`. They are on ERP-Germany's main and in no release yet. An installed ERP-Germany without them is treated as too old, one whose function raises as failed: the day is unknown, no discount is booked, and the refusal, the settings form and the patch say which of the two it is.
 
-The bank date decides, so a company that changes from one regime to the other gets the discount on the payments before the change and none after it, or the other way round.
+**The settings form on a site with ERP-Germany** shows a note whenever a discount cannot be booked today: when ERP-Germany records no tax regime for today (with where to record it), whether the box is ticked or not; when the installed ERP-Germany is too old or failed; and when the box is still ticked, for instance because ERP-Germany was installed later, but ERP-Germany records agreed consideration for today (a conflict). The box itself is not read. For a ticked box the note carries the button **Remove the mark**; it stays until ERP-Germany records taxation on payments received for today or the mark is removed. Meanwhile a day ERP-Germany does not know gets no discount, so nothing is booked on a guess.
+
+**On migrate**, the patch `bankbote.patches.report_cash_accounting_mark` says for each company with a ticked box what ERP-Germany records for that day (confirmed, conflict, nothing recorded, too old or failed) in the output of migrate, and every case but "confirmed" also in the Error Log. It copies nothing: the box has no period, and a row of the tax regime would also state whether the company is a small business and has a permanent extension, which the box never said. On a site without ERP-Germany it reports nothing.
+
+**In the list**, a candidate whose amount is the outstanding amount less a discount that the taxation of the bank date refuses keeps the reason, as `discount_not_booked_cash_accounting`, `discount_not_booked_taxation_unknown` or `discount_not_booked_tax_regime_app`, which says why no discount is booked. The reason counts as no evidence for the candidate, since choosing it books a partial payment.
+
+The refusal applies to both sides, as before: to a discount the company grants on a sales invoice and to one it takes on a purchase invoice.
+
+The bank date of the payment decides, so a company that changes from one regime to the other gets the discount on the payments before the change and none after it, or the other way round. This also holds for an invoice issued under one regime and paid under the other, and for one payment that covers invoices of both periods: the whole payment follows the regime of its bank date. Whether that is the right treatment for such a case is a question for the company's tax adviser; Bankbote does not decide it.
 
 ### Worked examples
 

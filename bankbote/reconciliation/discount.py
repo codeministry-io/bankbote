@@ -41,6 +41,8 @@ TAX = "early_payment_discount_tax"
 CASH_ACCOUNTING = "discount_cash_accounting"
 RECEIVED_CONSIDERATION = "discount_received_consideration"
 TAXATION_UNKNOWN = "discount_taxation_unknown"
+TAX_REGIME_APP_TOO_OLD = "discount_tax_regime_app_too_old"
+TAX_REGIME_APP_FAILED = "discount_tax_regime_app_failed"
 FOREIGN_CURRENCY = "discount_foreign_currency"
 SEVERAL_TERMS = "discount_several_terms"
 ALREADY_DISCOUNTED = "discount_already_taken"
@@ -71,6 +73,11 @@ TEMPLATES = {
 	TAXATION_UNKNOWN: "ERP-Germany records no tax regime of the company for {date}, so no early payment discount is "
 	"booked. Add the period to the Tax Regime of the company (tab Legal and Tax), or book the discount with a "
 	"manual voucher.",
+	TAX_REGIME_APP_TOO_OLD: "The installed ERP-Germany does not give the tax regime of the company: it is older than "
+	"the first release that contains it, so no early payment discount is booked. Update ERP-Germany, or book the "
+	"discount with a manual voucher.",
+	TAX_REGIME_APP_FAILED: "ERP-Germany could not give the tax regime of the company for {date}, so no early "
+	"payment discount is booked. " + _MANUAL,
 	FOREIGN_CURRENCY: "Invoice {invoice} is in another currency than the company; an early payment discount is "
 	"booked only in the company currency. " + _MANUAL,
 	SEVERAL_TERMS: "Invoice {invoice} has more than one early payment discount in its payment schedule. "
@@ -363,6 +370,10 @@ def offer(
 		return _refusal(invoice, RECEIVED_CONSIDERATION, date=bank_date.isoformat())
 	if taxation == facts.TAXATION_UNKNOWN:
 		return _refusal(invoice, TAXATION_UNKNOWN, date=bank_date.isoformat())
+	if taxation == facts.TAX_REGIME_APP_TOO_OLD:
+		return _refusal(invoice, TAX_REGIME_APP_TOO_OLD)
+	if taxation == facts.TAX_REGIME_APP_FAILED:
+		return _refusal(invoice, TAX_REGIME_APP_FAILED, date=bank_date.isoformat())
 	if invoice.currency != details.company_currency or details.invoice_currency not in (
 		"",
 		details.company_currency,

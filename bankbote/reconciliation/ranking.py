@@ -26,6 +26,7 @@ from bankbote.reconciliation.facts import (
 	PartyNames,
 	PostedVoucher,
 	Settings,
+	Taxation,
 	group_iban,
 	has_value,
 	normalise_iban,
@@ -40,6 +41,9 @@ AMOUNT_EQUALS_OUTSTANDING = "amount_equals_outstanding"
 AMOUNT_EQUALS_DOCUMENT = "amount_equals_document"
 AMOUNT_EQUALS_DISCOUNTED = "amount_equals_discounted"
 AMOUNT_EQUALS_DISCOUNTED_AFTER_PERIOD = "amount_equals_discounted_after_period"
+DISCOUNT_NOT_BOOKED_CASH_ACCOUNTING = "discount_not_booked_cash_accounting"
+DISCOUNT_NOT_BOOKED_TAXATION_UNKNOWN = "discount_not_booked_taxation_unknown"
+DISCOUNT_NOT_BOOKED_TAX_REGIME_APP = "discount_not_booked_tax_regime_app"
 PARTY_IBAN = "party_iban"
 WITHIN_PAYMENT_TERMS = "within_payment_terms"
 WITHIN_TRANSFER_WINDOW = "within_transfer_window"
@@ -76,6 +80,9 @@ TEMPLATES = {
 	AMOUNT_EQUALS_DOCUMENT: "The amount equals the amount of {document}.",
 	AMOUNT_EQUALS_DISCOUNTED: "The amount equals the outstanding amount less the early payment discount until {date}.",
 	AMOUNT_EQUALS_DISCOUNTED_AFTER_PERIOD: "The amount equals the outstanding amount less the early payment discount that ran until {date}; whether it is still granted is for you to decide.",
+	DISCOUNT_NOT_BOOKED_CASH_ACCOUNTING: "The amount equals the outstanding amount less the early payment discount until {date}, but no discount is booked: the company is taxed on payments received on the bank date.",
+	DISCOUNT_NOT_BOOKED_TAXATION_UNKNOWN: "The amount equals the outstanding amount less the early payment discount until {date}, but no discount is booked: ERP-Germany records no tax regime of the company for the bank date.",
+	DISCOUNT_NOT_BOOKED_TAX_REGIME_APP: "The amount equals the outstanding amount less the early payment discount until {date}, but no discount is booked: the installed ERP-Germany does not give the tax regime of the company.",
 	PARTY_IBAN: "The IBAN is a bank account of {party}.",
 	WITHIN_PAYMENT_TERMS: "The bank date is on or before the due date {due_date}.",
 	WITHIN_TRANSFER_WINDOW: "The two dates are {days} days apart, within the window of {window} days.",
@@ -551,10 +558,27 @@ def _against(
 	return found
 
 
+# A discount refused for how the company is taxed on the bank date: the amount still matches it, which the list says
+# without counting it as evidence (these reasons have no tier).
+_NOT_BOOKED = {
+	discount.CASH_ACCOUNTING: DISCOUNT_NOT_BOOKED_CASH_ACCOUNTING,
+	discount.RECEIVED_CONSIDERATION: DISCOUNT_NOT_BOOKED_CASH_ACCOUNTING,
+	discount.TAXATION_UNKNOWN: DISCOUNT_NOT_BOOKED_TAXATION_UNKNOWN,
+	discount.TAX_REGIME_APP_TOO_OLD: DISCOUNT_NOT_BOOKED_TAX_REGIME_APP,
+	discount.TAX_REGIME_APP_FAILED: DISCOUNT_NOT_BOOKED_TAX_REGIME_APP,
+}
+
+
 def _discount_reasons(row: BankRow, invoice: OpenInvoice, settings: Settings) -> list[Reason]:
 	"""Whether the amount is the outstanding amount less the discount of the invoice: within its period, or after
-	it, which leaves to the person whether it is still granted."""
+	it, which leaves to the person whether it is still granted; or within its period while the taxation of the bank
+	date allows no discount, which the reason then says."""
 	offer = discount.offer(invoice, row.date, settings)
+	if isinstance(offer, discount.Refusal) and offer.code in _NOT_BOOKED:
+		allowed = discount.offer(invoice, row.date, replace(settings, taxation=Taxation()))
+		if isinstance(allowed, discount.Offer) and invoice.outstanding - allowed.amount == row.unallocated:
+			return [reason(_NOT_BOOKED[offer.code], date=allowed.until.isoformat())]
+		return []
 	code = AMOUNT_EQUALS_DISCOUNTED
 	if isinstance(offer, discount.Refusal) and offer.code == discount.PERIOD_ENDED:
 		offer = discount.offer(invoice, row.date, settings, late=True)

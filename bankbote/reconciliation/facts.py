@@ -369,6 +369,10 @@ RECEIVED_CONSIDERATION = "received_consideration"
 TAXATION_UNKNOWN = "taxation_unknown"
 MARKED_CASH_ACCOUNTING = "marked_cash_accounting"
 NO_TAX_REGIME_APP = "no_tax_regime_app"
+# ERP-Germany is installed but does not give the tax regime: a release older than the first one that contains it, or
+# it failed. Either way the day is unknown.
+TAX_REGIME_APP_TOO_OLD = "tax_regime_app_too_old"
+TAX_REGIME_APP_FAILED = "tax_regime_app_failed"
 _VAT_TAXATION = {
 	"Agreed Consideration": AGREED_CONSIDERATION,
 	"Received Consideration": RECEIVED_CONSIDERATION,
@@ -386,21 +390,32 @@ class Taxation:
 	"""How the company is taxed for VAT on a day, from exactly one source. ``recorded`` says that an app on the site
 	records the tax regime (ERP-Germany); ``rows`` are the rows it gives for the range a request looks at, and
 	``regime_on``, its own rule for a day (erp_germany.identity_rules.regime_on), picks the row of a day or None for
-	unknown. Without the app, ``cash_accounting``, the box of the settings, answers every day."""
+	unknown. ``unavailable`` says that the installed app does not give it (TAX_REGIME_APP_TOO_OLD or
+	TAX_REGIME_APP_FAILED); every day is then that answer, as is a day whose rule raises. Without the app,
+	``cash_accounting``, the box of the settings, answers every day."""
 
 	rows: tuple[Mapping, ...] = ()
 	regime_on: Callable[[Sequence[Mapping], date], Mapping | None] | None = None
 	recorded: bool = False
 	cash_accounting: bool = False
+	unavailable: str = ""
 
 	def __post_init__(self):
-		if self.recorded and self.regime_on is None:
+		if self.unavailable not in ("", TAX_REGIME_APP_TOO_OLD, TAX_REGIME_APP_FAILED):
+			raise ValueError("the app is too old or failed")
+		if self.recorded and self.regime_on is None and not self.unavailable:
 			raise ValueError("the tax regime of an app is read with the app's rule for a day")
 
 	def on(self, day: date) -> str:
 		if not self.recorded:
 			return MARKED_CASH_ACCOUNTING if self.cash_accounting else NO_TAX_REGIME_APP
-		return taxation_of(self.regime_on(self.rows, day))
+		if self.unavailable:
+			return self.unavailable
+		try:
+			row = self.regime_on(self.rows, day)
+		except Exception:
+			return TAX_REGIME_APP_FAILED
+		return taxation_of(row)
 
 
 @dataclass(frozen=True)
