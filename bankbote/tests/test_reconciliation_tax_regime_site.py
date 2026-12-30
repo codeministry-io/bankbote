@@ -39,8 +39,10 @@ class WithoutErpGermanyTest(DiscountCase):
 		return preview
 
 	def test_the_box_of_the_settings_answers_every_day(self):
-		self.assertEqual(tax_regime.taxation(COMPANY), facts.Taxation())
-		self.assertEqual(tax_regime.taxation(COMPANY, True).on(s.day(3)), facts.MARKED_CASH_ACCOUNTING)
+		self.assertEqual(tax_regime.taxation(COMPANY, s.day(10), s.day(0)), facts.Taxation())
+		self.assertEqual(
+			tax_regime.taxation(COMPANY, s.day(10), s.day(0), True).on(s.day(3)), facts.MARKED_CASH_ACCOUNTING
+		)
 
 	def test_without_the_box_the_discount_is_booked(self):
 		self.assertEqual(self.paid_sale()["discounts"][0]["amount"], "23.80")
@@ -106,21 +108,25 @@ class WithErpGermanyCase(DiscountCase):
 
 
 class WithErpGermanyTest(WithErpGermanyCase):
-	def test_reads_the_periods_of_the_tax_regime_from_erp_germany(self):
+	def test_reads_the_rows_of_a_range_from_erp_germany_and_answers_each_day_by_its_rule(self):
 		self.regime("Received Consideration", 30, 6)
 		self.regime("Agreed Consideration", 5)
-		taxation = tax_regime.taxation(COMPANY)
+		self.regime("Agreed Consideration", 60, 50)
+		taxation = tax_regime.taxation(COMPANY, s.day(40), s.day(0))
 		self.assertEqual(
-			taxation,
-			facts.Taxation(
-				periods=(
-					facts.TaxPeriod(s.day(30), s.day(6), facts.RECEIVED_CONSIDERATION),
-					facts.TaxPeriod(s.day(5), None, facts.AGREED_CONSIDERATION),
-				),
-				recorded=True,
-			),
+			[(row["from_date"], row["vat_taxation"]) for row in taxation.rows],
+			[(s.day(30), "Received Consideration"), (s.day(5), "Agreed Consideration")],
 		)
-		self.assertEqual(taxation.on(s.day(40)), facts.TAXATION_UNKNOWN)
+		self.assertEqual(
+			[taxation.on(s.day(days)) for days in (40, 10, 6, 5, 0)],
+			[
+				facts.TAXATION_UNKNOWN,
+				facts.RECEIVED_CONSIDERATION,
+				facts.RECEIVED_CONSIDERATION,
+				facts.AGREED_CONSIDERATION,
+				facts.AGREED_CONSIDERATION,
+			],
+		)
 
 	def test_taxation_on_payments_received_on_the_bank_date_books_no_discount_and_says_why(self):
 		self.regime("Received Consideration", 30)
@@ -189,7 +195,9 @@ class BoxWithErpGermanyTest(WithErpGermanyCase):
 
 	def test_the_box_is_not_read_where_erp_germany_records_the_tax_regime(self):
 		self.regime("Agreed Consideration", 30)
-		self.assertEqual(tax_regime.taxation(COMPANY, True).on(s.day(3)), facts.AGREED_CONSIDERATION)
+		self.assertEqual(
+			tax_regime.taxation(COMPANY, s.day(3), s.day(3), True).on(s.day(3)), facts.AGREED_CONSIDERATION
+		)
 		preview, _row, _choice = self.paid_sale()
 		self.assertEqual(preview["discounts"][0]["amount"], "23.80")
 

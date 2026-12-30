@@ -19,10 +19,10 @@ from bankbote.reconciliation.facts import (
 	InvoiceTax,
 	Settings,
 	Taxation,
-	TaxPeriod,
 )
 from bankbote.tests import discount_data as d
 from bankbote.tests import reconciliation_data as data
+from bankbote.tests.test_reconciliation_facts import first_covering
 
 COST_CENTER = "Main - EX"
 
@@ -334,6 +334,17 @@ class TestCaseListTest(TestCase):
 		)
 
 
+VAT_TAXATION = {
+	AGREED_CONSIDERATION: "Agreed Consideration",
+	RECEIVED_CONSIDERATION: "Received Consideration",
+}
+
+
+def row(start, end, answer: str) -> dict:
+	"""A row of ERP-Germany's tax regime from ``start`` to ``end`` taxed as ``answer``."""
+	return {"from_date": start, "to_date": end, "vat_taxation": VAT_TAXATION[answer]}
+
+
 def refused(invoice) -> tuple[str, dict]:
 	"""Why the invoice allows no discount on the last day of its period."""
 	result = discount.offer(invoice, d.UNTIL, d.SKR03)
@@ -344,7 +355,7 @@ def refused(invoice) -> tuple[str, dict]:
 class RefusalTest(TestCase):
 	def taxed(self, answer: str, day=d.UNTIL) -> Settings:
 		return dataclasses.replace(
-			d.SKR03, taxation=Taxation(periods=(TaxPeriod(day, day, answer),), recorded=True)
+			d.SKR03, taxation=Taxation(rows=(row(day, day, answer),), regime_on=first_covering, recorded=True)
 		)
 
 	def test_a_company_marked_as_taxed_on_payments_received_on_a_site_without_erp_germany_gets_no_discount(
@@ -380,12 +391,11 @@ class RefusalTest(TestCase):
 		settings = dataclasses.replace(
 			d.SKR03,
 			taxation=Taxation(
-				periods=(
-					TaxPeriod(
-						d.UNTIL - timedelta(days=30), d.UNTIL - timedelta(days=1), RECEIVED_CONSIDERATION
-					),
-					TaxPeriod(d.UNTIL, None, AGREED_CONSIDERATION),
+				rows=(
+					row(d.UNTIL - timedelta(days=30), d.UNTIL - timedelta(days=1), RECEIVED_CONSIDERATION),
+					row(d.UNTIL, None, AGREED_CONSIDERATION),
 				),
+				regime_on=first_covering,
 				recorded=True,
 			),
 		)

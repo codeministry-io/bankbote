@@ -199,7 +199,7 @@ jobs:
         working-directory: /home/runner/frappe-bench
         env:
           ERP_GERMANY_BRANCH: main
-          ERP_GERMANY_COMMIT: ebcb2c20931b092206468c973dc4a9cf67ffc26a
+          ERP_GERMANY_COMMIT: 0a7237057d519a80a8a95cf2ccaf32653eb5b1b4
         run: |
           if ! git clone --quiet --depth 1 --branch "$ERP_GERMANY_BRANCH" https://github.com/encircle360-oss/erp-germany "$RUNNER_TEMP/erp-germany" \
             || ! git -C "$RUNNER_TEMP/erp-germany" fetch --quiet --depth 1 origin "$ERP_GERMANY_COMMIT" \
