@@ -283,6 +283,41 @@ class DiscountReasonTest(TestCase):
 	def find(self, row, invoice=None, settings=d.SKR03):
 		return ranking.invoice_candidates(row, [invoice or d.sale_19()], data.PARTIES, settings)
 
+	def test_a_discount_the_taxation_of_the_bank_date_refuses_is_said_without_counting_as_evidence(self):
+		def regime(answer):
+			return lambda rows, day: {"vat_taxation": answer}
+
+		cases = (
+			(facts.Taxation(cash_accounting=True), "discount_not_booked_cash_accounting"),
+			(
+				facts.Taxation(regime_on=regime("Received Consideration"), recorded=True),
+				"discount_not_booked_cash_accounting",
+			),
+			(facts.Taxation(regime_on=regime(""), recorded=True), "discount_not_booked_taxation_unknown"),
+			(
+				facts.Taxation(recorded=True, unavailable=facts.TAX_REGIME_APP_TOO_OLD),
+				"discount_not_booked_tax_regime_app",
+			),
+			(
+				facts.Taxation(recorded=True, unavailable=facts.TAX_REGIME_APP_FAILED),
+				"discount_not_booked_tax_regime_app",
+			),
+		)
+		for taxation, expected in cases:
+			with self.subTest(expected=expected, taxation=taxation):
+				settings = replace(d.SKR03, taxation=taxation)
+				(candidate,) = self.find(d.deposit(1166.20), settings=settings)
+				self.assertNotIn("amount_equals_discounted", codes(candidate))
+				found = next(item for item in candidate.reasons if item.code == expected)
+				self.assertEqual((found.tier, found.as_dict()["params"]), (None, {"date": "2027-01-12"}))
+
+	def test_no_such_reason_for_another_amount_or_after_the_period(self):
+		settings = replace(d.SKR03, taxation=facts.Taxation(cash_accounting=True))
+		for row in (d.deposit(1166.21), d.deposit(1166.20, date=d.UNTIL + timedelta(days=5))):
+			with self.subTest(amount=row.unallocated, date=row.date):
+				(candidate,) = self.find(row, settings=settings)
+				self.assertNotIn("discount_not_booked_cash_accounting", codes(candidate))
+
 	def test_the_amount_less_the_discount_within_its_period_is_a_reason_of_the_amount_tier(self):
 		(candidate,) = self.find(d.deposit(1166.20))
 		self.assertEqual(

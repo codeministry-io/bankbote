@@ -12,7 +12,7 @@ import frappe
 
 from bankbote.bankbote_reconciliation.doctype.reconciliation_settings import reconciliation_settings as form
 from bankbote.patches import report_cash_accounting_mark as patch
-from bankbote.reconciliation import discount, facts, reading, settings, tax_regime
+from bankbote.reconciliation import discount, facts, ranking, reading, settings, tax_regime
 from bankbote.tests import reconciliation_data as data
 from bankbote.tests import reconciliation_site as s
 from bankbote.tests.reconciliation_site import COMPANY
@@ -55,7 +55,8 @@ class WithoutErpGermanyTest(DiscountCase):
 
 	def test_the_form_shows_the_box_and_no_note(self):
 		self.assertEqual(
-			form.tax_regime_note(COMPANY, True, s.day(0)), {"recorded": False, "where": None, "note": None}
+			form.tax_regime_note(COMPANY, True, s.day(0)),
+			{"recorded": False, "where": None, "note": None, "removable": False},
 		)
 
 	def test_the_patch_reports_nothing(self):
@@ -205,17 +206,18 @@ class BoxWithErpGermanyTest(WithErpGermanyCase):
 		where = settings.TAX_REGIME_IN_ERP_GERMANY
 		self.assertEqual(
 			form.tax_regime_note(COMPANY, True, s.day(0)),
-			{"recorded": True, "where": where, "note": settings.MARK_NOT_RECORDED},
+			{"recorded": True, "where": where, "note": settings.MARK_NOT_RECORDED, "removable": True},
 		)
 		self.regime("Agreed Consideration", 30)
 		self.assertEqual(form.tax_regime_note(COMPANY, True, s.day(0))["note"], settings.MARK_CONFLICT)
 		self.assertIsNone(form.tax_regime_note(COMPANY, False, s.day(0))["note"])
+		self.assertFalse(form.tax_regime_note(COMPANY, False, s.day(0))["removable"])
 
 	def test_the_note_goes_once_erp_germany_confirms_the_box(self):
 		self.regime("Received Consideration", 30)
 		self.assertEqual(
 			form.tax_regime_note(COMPANY, True, s.day(0)),
-			{"recorded": True, "where": settings.TAX_REGIME_IN_ERP_GERMANY, "note": None},
+			{"recorded": True, "where": settings.TAX_REGIME_IN_ERP_GERMANY, "note": None, "removable": False},
 		)
 
 	def test_the_settings_document_carries_the_note_for_the_form(self):
@@ -235,11 +237,11 @@ class BoxWithErpGermanyTest(WithErpGermanyCase):
 class PatchWithErpGermanyTest(WithErpGermanyCase):
 	def test_a_mark_that_erp_germany_confirms_needs_nothing(self):
 		self.regime("Received Consideration", 30)
-		self.assertIn("confirmed, nothing to do", patch.report(COMPANY, s.day(0)))
+		self.assertIn("confirmed, nothing to do", patch.report(COMPANY, s.day(0))[0])
 
 	def test_a_mark_that_erp_germany_contradicts_is_reported_and_nothing_is_changed(self):
 		self.regime("Agreed Consideration", 30)
-		message = patch.report(COMPANY, s.day(0))
+		message = patch.report(COMPANY, s.day(0))[0]
 		self.assertIn("conflict", message)
 		self.assertEqual(
 			frappe.get_all("Company Tax Regime", filters={"parent": COMPANY}, pluck="vat_taxation"),
@@ -247,7 +249,7 @@ class PatchWithErpGermanyTest(WithErpGermanyCase):
 		)
 
 	def test_a_mark_without_a_period_in_erp_germany_is_reported_and_not_copied(self):
-		message = patch.report(COMPANY, s.day(0))
+		message = patch.report(COMPANY, s.day(0))[0]
 		self.assertIn("records no tax regime", message)
 		self.assertEqual(frappe.get_all("Company Tax Regime", filters={"parent": COMPANY}), [])
 
@@ -256,3 +258,118 @@ class PatchWithErpGermanyTest(WithErpGermanyCase):
 		self.assertNotIn(COMPANY, patch.marked_companies())
 		frappe.db.set_value("Reconciliation Settings", COMPANY, "cash_accounting", 1)
 		self.assertIn(COMPANY, patch.marked_companies())
+
+
+class FormWithErpGermanyTest(WithErpGermanyCase):
+	def test_a_day_without_a_recorded_regime_is_noted_also_with_the_box_clear(self):
+		self.assertEqual(
+			form.tax_regime_note(COMPANY, False, s.day(0)),
+			{
+				"recorded": True,
+				"where": settings.TAX_REGIME_IN_ERP_GERMANY,
+				"note": settings.NOT_RECORDED,
+				"removable": False,
+			},
+		)
+
+	def test_the_list_says_why_a_payment_less_the_discount_gets_no_discount(self):
+		self.regime("Received Consideration", 60)
+		invoice = self.sale()
+		row = s.bank_row(self.site.giro, 1166.20, iban=data.CUSTOMER_IBAN, description=invoice)
+		(candidate,) = [item for item in self.detail(row)["candidates"] if item["name"] == invoice]
+		codes = [found["code"] for found in candidate["reasons"]]
+		self.assertIn(ranking.DISCOUNT_NOT_BOOKED_CASH_ACCOUNTING, codes)
+		self.assertNotIn(ranking.AMOUNT_EQUALS_DISCOUNTED, codes)
+
+	def test_a_box_that_erp_germany_confirms_is_printed_by_the_patch_but_logged_as_no_error(self):
+		frappe.db.set_value("Reconciliation Settings", COMPANY, "cash_accounting", 1)
+		self.regime("Received Consideration", 30)
+		with mock.patch.object(frappe, "log_error") as log_error:
+			patch.execute()
+		log_error.assert_not_called()
+
+
+MODULE_MISSING, FUNCTION_MISSING, OWNER_RAISES = "module missing", "function missing", "owner raises"
+
+
+OLDER = {
+	MODULE_MISSING: (
+		facts.TAX_REGIME_APP_TOO_OLD,
+		discount.TAX_REGIME_APP_TOO_OLD,
+		settings.TAX_REGIME_APP_TOO_OLD,
+	),
+	FUNCTION_MISSING: (
+		facts.TAX_REGIME_APP_TOO_OLD,
+		discount.TAX_REGIME_APP_TOO_OLD,
+		settings.TAX_REGIME_APP_TOO_OLD,
+	),
+	OWNER_RAISES: (
+		facts.TAX_REGIME_APP_FAILED,
+		discount.TAX_REGIME_APP_FAILED,
+		settings.TAX_REGIME_APP_FAILED,
+	),
+}
+
+
+class OlderErpGermanyTest(WithErpGermanyCase):
+	"""An installed ERP-Germany that does not give the tax regime: a release before the first one with it (no module
+	erp_germany.identity, or no function tax_regimes), or one whose function raises. Nothing raises in Bankbote; the
+	day is unknown and every place says why."""
+
+	def older(self, failure: str):
+		real = frappe.get_attr
+
+		def get_attr(name, *args, **kwargs):
+			if name.startswith("erp_germany."):
+				if failure == MODULE_MISSING:
+					raise ModuleNotFoundError("No module named 'erp_germany.identity'")
+				if failure == FUNCTION_MISSING and name == tax_regime.TAX_REGIMES:
+					raise AttributeError("module 'erp_germany.identity' has no attribute 'tax_regimes'")
+				if failure == OWNER_RAISES and name == tax_regime.TAX_REGIMES:
+
+					def broken(*arguments):
+						frappe.throw("The tax regime cannot be read.")
+
+					return broken
+			return real(name, *args, **kwargs)
+
+		return mock.patch.object(frappe, "get_attr", side_effect=get_attr)
+
+	def test_the_day_is_unknown_and_said_as_such(self):
+		for failure, (answer, _code, _note) in OLDER.items():
+			with self.subTest(failure=failure), self.older(failure):
+				self.assertEqual(tax_regime.taxation(COMPANY, s.day(3), s.day(3)).on(s.day(3)), answer)
+
+	def test_the_preview_refuses_the_discount_with_its_own_reason(self):
+		self.regime("Agreed Consideration", 60)
+		for failure, (_answer, code, _note) in OLDER.items():
+			with self.subTest(failure=failure), self.older(failure):
+				preview, _row, _choice = self.paid_sale()
+				self.assertEqual(preview["discounts"], [])
+				self.assertIn(code, [found for found, _params in self.notes(preview)])
+
+	def test_the_list_opens(self):
+		s.bank_row(self.site.giro, 1166.20, iban=data.CUSTOMER_IBAN)
+		for failure in OLDER:
+			with self.subTest(failure=failure), self.older(failure):
+				self.assertTrue(self.rows()["groups"])
+
+	def test_the_form_opens_and_shows_the_message(self):
+		for failure, (_answer, _code, note) in OLDER.items():
+			with self.subTest(failure=failure), self.older(failure):
+				doc = frappe.get_doc("Reconciliation Settings", COMPANY)
+				doc.run_method("onload")
+				self.assertEqual(doc.get_onload().tax_regime["note"], note)
+
+	def test_the_patch_reports_it_and_migrate_goes_on(self):
+		frappe.db.set_value("Reconciliation Settings", COMPANY, "cash_accounting", 1)
+		for failure in OLDER:
+			with (
+				self.subTest(failure=failure),
+				self.older(failure),
+				mock.patch.object(frappe, "log_error") as log,
+			):
+				patch.execute()
+				(call,) = [item for item in log.call_args_list if COMPANY in item.kwargs["message"]]
+				expected = "older than the first release" if failure != OWNER_RAISES else "could not give"
+				self.assertIn(expected, call.kwargs["message"])

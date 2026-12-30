@@ -334,6 +334,21 @@ class TaxationTest(TestCase):
 	def test_the_app_without_its_rule_for_a_day_is_refused(self):
 		with self.assertRaises(ValueError):
 			facts.Taxation(recorded=True)
+		with self.assertRaises(ValueError):
+			facts.Taxation(recorded=True, unavailable="old")
+
+	def test_an_app_too_old_or_failed_answers_every_day_so(self):
+		for answer in (facts.TAX_REGIME_APP_TOO_OLD, facts.TAX_REGIME_APP_FAILED):
+			with self.subTest(answer=answer):
+				taxation = facts.Taxation(recorded=True, unavailable=answer, cash_accounting=True)
+				self.assertEqual(taxation.on(date(2027, 3, 1)), answer)
+
+	def test_a_rule_for_a_day_that_raises_is_a_failed_app(self):
+		def raising(rows, day):
+			raise RuntimeError("broken")
+
+		taxation = facts.Taxation(regime_on=raising, recorded=True)
+		self.assertEqual(taxation.on(date(2027, 3, 1)), facts.TAX_REGIME_APP_FAILED)
 
 	def test_maps_the_vat_taxation_of_a_row(self):
 		cases = (

@@ -6,7 +6,7 @@ from datetime import timedelta
 from decimal import Decimal
 from unittest import TestCase
 
-from bankbote.reconciliation import allocation, discount, money
+from bankbote.reconciliation import allocation, discount, facts, money
 from bankbote.reconciliation.allocation import Adjustment
 from bankbote.reconciliation.facts import (
 	AGREED_CONSIDERATION,
@@ -373,6 +373,20 @@ class RefusalTest(TestCase):
 			(result.code, dict(result.params)),
 			("discount_received_consideration", {"invoice": "RE-2027-0003", "date": d.UNTIL.isoformat()}),
 		)
+
+	def test_an_erp_germany_too_old_or_failed_gets_no_discount_and_says_which(self):
+		cases = (
+			(facts.TAX_REGIME_APP_TOO_OLD, ("discount_tax_regime_app_too_old", {"invoice": "RE-2027-0003"})),
+			(
+				facts.TAX_REGIME_APP_FAILED,
+				("discount_tax_regime_app_failed", {"invoice": "RE-2027-0003", "date": d.UNTIL.isoformat()}),
+			),
+		)
+		for answer, expected in cases:
+			with self.subTest(answer=answer):
+				settings = dataclasses.replace(d.SKR03, taxation=Taxation(recorded=True, unavailable=answer))
+				result = discount.offer(d.sale_19(), d.UNTIL, settings)
+				self.assertEqual((result.code, dict(result.params)), expected)
 
 	def test_a_bank_date_without_a_known_tax_regime_gets_no_discount(self):
 		settings = self.taxed(AGREED_CONSIDERATION, day=d.UNTIL - timedelta(days=1))
