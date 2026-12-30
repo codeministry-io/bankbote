@@ -280,6 +280,13 @@ class SelectionAndDatesTest(TestCase):
 				self.assertIn(key, declared("VIEW_KEYS")["row"])
 		self.assertIn("row.has_proposal", (BUNDLE / "components" / "RowList.vue").read_text(encoding="utf-8"))
 
+	def test_the_list_marks_a_row_whose_text_was_not_searched(self):
+		self.assertIn("text_not_searched", declared("VIEW_KEYS")["row"])
+		self.assertIn(
+			'v-if="row.text_not_searched"',
+			(BUNDLE / "components" / "RowList.vue").read_text(encoding="utf-8"),
+		)
+
 	def test_every_date_of_a_candidate_is_labelled(self):
 		self.assertEqual(
 			{"posting_date", "invoice_date", "due_date", "opening"} - set(declared("VIEW_KEYS")["candidate"]),

@@ -339,6 +339,12 @@ class DetailTest(TestCase):
 			duplicate=duplicate,
 		)
 
+	def test_the_row_of_the_detail_is_marked_when_a_note_says_its_text_was_not_searched(self):
+		note = ranking.reason(ranking.TEXT_NOT_SEARCHED, limit="2000")
+		self.assertTrue(self.detail(data.row(), notes=(note,))["row"]["text_not_searched"])
+		self.assertEqual(self.detail(data.row(), notes=(note,))["notes"][0]["code"], "text_not_searched")
+		self.assertFalse(self.detail(data.row())["row"]["text_not_searched"])
+
 	def test_a_candidate_carries_its_party_with_its_id_behind_its_name(self):
 		row = data.row()
 		for party_name, label in (("Example Customer", "Example Customer (10001)"), ("10001", "10001")):
@@ -1568,6 +1574,18 @@ class WalkThroughViewTest(TestCase):
 		)
 		self.assertEqual([item["name"] for item in value["candidates"]], ["RE-2027-0009", "RE-2027-0003"])
 		self.assertEqual(value["shown_count"], 1)
+
+	def test_a_row_says_whether_its_text_was_not_searched_with_the_pattern(self):
+		self.assertFalse(
+			views.row_view(data.row(), account=data.GIRO, proposal=False, duplicate=False)[
+				"text_not_searched"
+			]
+		)
+		self.assertTrue(
+			views.row_view(
+				data.row(), account=data.GIRO, proposal=False, duplicate=False, text_not_searched=True
+			)["text_not_searched"]
+		)
 
 	def test_a_row_says_its_group_and_whether_a_proposal_waits(self):
 		value = views.row_view(

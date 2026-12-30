@@ -1,4 +1,4 @@
-"""A second company of the site without Reconciliation Settings (docs/reconciliation.md, "A company without
+"""A second company of the site without Reconciliation Settings, with a bank account and a bank transaction (docs/reconciliation.md, "A company without
 settings"): the page does not offer it, every method of the workbench refuses it with the sentence that it is not set
 up, the interface gives no settings, the scheduled job leaves it alone, and the company with settings works as
 before."""
@@ -15,6 +15,7 @@ from bankbote.tests.reconciliation_site import COMPANY
 from bankbote.tests.test_reconciliation_reading import ReadingCase
 
 WITHOUT = "Bankbote Ohne Abgleich GmbH"
+WITHOUT_IBAN = "DE02123456780000000077"
 
 
 class CompanyWithoutSettingsTest(ReadingCase):
@@ -22,6 +23,7 @@ class CompanyWithoutSettingsTest(ReadingCase):
 	def setUpClass(cls):
 		super().setUpClass()
 		helpers.make_company(WITHOUT, "BOA")
+		cls.account = helpers.make_bank_account("Giro Ohne Abgleich", WITHOUT, WITHOUT_IBAN)
 		frappe.db.delete("Reconciliation Settings", {"company": WITHOUT})
 		frappe.db.commit()  # nosemgrep: frappe-manual-commit -- the company outlives the rollback of each test
 
@@ -37,6 +39,16 @@ class CompanyWithoutSettingsTest(ReadingCase):
 		for method, args in (
 			(api.rows, {"company": WITHOUT, "from_date": str(s.day(40)), "to_date": str(s.day(0))}),
 			(api.transit, {"company": WITHOUT}),
+		):
+			with self.subTest(method=method.__name__), self.assertRaises(frappe.ValidationError) as refused:
+				self.admin(method, **args)
+			self.assertIn(reading.NOT_SET_UP.format(WITHOUT), str(refused.exception))
+
+	def test_the_detail_and_the_preview_of_its_bank_transaction_say_it_is_not_set_up(self):
+		row = s.bank_row(self.account, -12.50, company=WITHOUT, description="Kontoführung")
+		for method, args in (
+			(api.row, {"bank_transaction": row}),
+			(api.preview, {"bank_transaction": row, "kind": "bank_fee", "choice": "{}"}),
 		):
 			with self.subTest(method=method.__name__), self.assertRaises(frappe.ValidationError) as refused:
 				self.admin(method, **args)
