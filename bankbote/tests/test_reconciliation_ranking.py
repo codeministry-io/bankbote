@@ -1,6 +1,8 @@
 """Candidates, their reasons and their fixed ranking, without a bench."""
 
+import re
 import string
+import time
 from dataclasses import replace
 from datetime import date, timedelta
 from decimal import Decimal
@@ -918,3 +920,72 @@ class NothingFoundTest(TestCase):
 
 	def test_nothing_to_say_about_the_party_when_an_invoice_has_the_amount(self):
 		self.assertEqual(self.explain(data.row(), [data.sales_invoice()]), [])
+
+
+class PatternMatcherTest(TestCase):
+	"""The workbench reads a pattern of the settings with the family's linear matcher, ignoring case, as the rules
+	of Automatisierungsbote read it."""
+
+	def test_a_number_is_found_whatever_its_case_and_never_by_backtracking(self):
+		self.assertEqual(
+			ranking.numbers_of_pattern(["Zahlung re-2027-0001 und RE-2027-0002"], r"RE-\d{4}-\d{4}"),
+			["re-2027-0001", "RE-2027-0002"],
+		)
+		started = time.monotonic()
+		self.assertEqual(ranking.numbers_of_pattern(["1" * 140], r"\d*\d*\d*\d*\d*\d*x"), [])
+		self.assertLess(time.monotonic() - started, 2.0)
+
+
+ORDINARY_PATTERNS = (
+	r"RE-\d{4}-\d{4}",
+	r"ACC-SINV-\d{4}-\d{5}",
+	r"\d{5,}",
+	r"\d{6}",
+	r"RE\d+",
+	r"RE ?\d+",
+	r"INV/\d{4}/\d{2}",
+	r"[A-Z]{2}-\d{4}",
+	r"\d{4}-\d{3}",
+	r"R\d{3,6}",
+	r"AR-\d+|RE-\d+",
+	r"K\d{4}[A-Z]",
+	r"\d{3}/\d{3}",
+)
+ORDINARY_TEXTS = (
+	"Zahlung RE-2027-0042 vielen Dank",
+	"SVWZ+ACC-SINV-2027-00017 EREF+NOTPROVIDED",
+	"Kundennr 123456 Rechnung 654321",
+	"RE4711 und RE 4712",
+	"Ref INV/2027/01 Zahlung",
+	"Beleg AB-1234, AB-5678",
+	"Auftrag 2027-001 Teil 2",
+	"Rechnung R12345 Mahnung R99",
+	"AR-17 und RE-18",
+	"Kunde K1234X Vertrag 77",
+	"Akte 123/456 Abschlag",
+	"Gutschrift zu RE-2027-0042 und RE-2027-0043",
+	"Mueller GmbH Rechnung 2027-104",
+	"Miete Januar 2027 Objekt 12",
+	"Lastschrift Mandat M-0042 Rechnung 00042",
+	"Abschlag 3 von 12 Vertrag 556677",
+	"Re-Nr. RE-2026-1001 Kd-Nr. 4711",
+	"Bestellung 445566 Lieferung 2",
+	"Vielen Dank fuer Ihren Einkauf",
+	"Beitrag Q1 2027 Mitglied 1200345",
+)
+
+
+class OrdinaryNumbersTest(TestCase):
+	"""For ordinary patterns and texts the workbench finds the numbers it found with Python's regular expressions
+	before, ignoring case: the change of the matcher changes no ordinary result."""
+
+	def test_the_numbers_of_ordinary_texts_are_those_found_before(self):
+		for pattern in ORDINARY_PATTERNS:
+			for text in ORDINARY_TEXTS:
+				with self.subTest(pattern=pattern, text=text):
+					before = [
+						match.group()
+						for match in re.finditer(rf"(?<![^\W_])(?:{pattern})(?![^\W_])", text, re.IGNORECASE)
+						if match.group()
+					]
+					self.assertEqual(ranking.numbers_of_pattern([text], pattern), list(dict.fromkeys(before)))

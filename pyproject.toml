@@ -97,6 +97,8 @@ testpaths = [
     "bankbote/tests/test_whitelisted_verbs.py",
     "bankbote/tests/test_reconciliation_capture.py",
     "bankbote/tests/test_reconciliation_capture_bundle.py",
+    "bankbote/tests/test_reconciliation_voucher_spec.py",
+    "bankbote/tests/test_reconciliation_safe_pattern.py",
     "bankbote/tests/test_reconciliation_capture_form.py",
     "bankbote/tests/test_reconciliation_layout.py",
     "bankbote/tests/test_workbench_harness.py",
@@ -129,6 +131,8 @@ source = [
     "bankbote.reconciliation.capture",
     "bankbote.reconciliation.capture_names",
     "bankbote.reconciliation.capture_bundle",
+    "bankbote.reconciliation.voucher_spec",
+    "bankbote.reconciliation.safe_pattern",
 ]
 branch = true
 

@@ -120,6 +120,8 @@ A form can open the page on one bank transaction with the route option `bank_tra
 
 ## Settings
 
+These settings are the bank-side settings of the whole app family: a sister app that books bank rows by rule reads them through `bankbote.interface.bank_settings` and keeps no copy ([Interfaces for the sister apps](interfaces.md)).
+
 Each company that is reconciled on the page needs one document **Reconciliation Settings** (*Abgleich-Einstellungen*), named after the company. It is in the sidebar and on the workspace as **Reconciliation Setup** (*Abgleich einrichten*). Every field explains itself in the form; this is what they mean:
 
 | Field | Type | Required | What for |
@@ -148,8 +150,10 @@ The server checks every rule when the settings are saved, also when they come th
 | The transit account is not of the account type Bank or Cash | ERPNext counts every line on such an account into the clearance of a voucher, so a transfer leg booked against it would look like a bank movement of its own |
 | The transit account is an asset account of no special kind: not a receivable, payable, tax, stock, fixed-asset, depreciation, valuation, opening (Temporary), equity, round-off or chargeable account | money in transit is an asset of the company; these kinds belong to other bookings, as for the counter account of a bank entry. ERPNext gives accounts for prepayments or deferred tax no kind, so the rule cannot keep them out. Settings saved with such an account before this rule keep it: saving them again shows a warning instead of refusing, until another account is chosen |
 | The fee account is an expense account (root type Expense) | fees are an expense |
+| The fee account is no tax account | bank fees carry no tax |
 | The transfer window is a whole number from 1 to 31 | |
 | A pattern, if given, is a valid regular expression | the candidate search compiles it |
+| A pattern, if given, is in the safe subset of the app family: characters, the dot, `\d \w \s \D \W \S`, classes, the repetitions `* + ? {n} {n,} {n,m}` up to 50, `^` at the start and `$` at the end of an alternative, `\|` between alternatives; no groups, no flags, at most 200 characters (`safe_pattern.py`) | Automatisierungsbote's rules read the same pattern with an engine that understands only this subset; the message says what is allowed |
 
 The form offers in its account fields only accounts that pass these rules: accounts of the company that are no groups and not disabled; for the transit account only asset accounts of no special kind (`NOT_A_TRANSIT_ACCOUNT` in `settings.py`), for the fee account only expense accounts. Changing the company of new settings empties both account fields. Every change is kept in the history of the document (`track_changes`).
 

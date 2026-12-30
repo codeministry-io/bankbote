@@ -7,7 +7,7 @@ import re
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 
-from bankbote.reconciliation import facts
+from bankbote.reconciliation import facts, safe_pattern
 
 WINDOW_DAYS = range(1, 32)
 DEFAULT_WINDOW_DAYS = 5
@@ -55,6 +55,15 @@ TRANSIT_NOT_AN_ASSET = (
 	"The transit account {0} is not an asset account. Choose an asset account for money in transit."
 )
 FEE_NOT_AN_EXPENSE = "The fee account {0} is not an expense account. Choose an expense account for bank fees."
+FEE_IS_A_TAX_ACCOUNT = (
+	"The fee account {0} is a tax account. Bank fees carry no tax: choose an expense account of no tax kind."
+)
+PATTERN_OUTSIDE_SUBSET = (
+	"The pattern {0} uses something the matcher of the app family does not read: {1}. Allowed are characters, the "
+	"dot, \\d \\w \\s and \\D \\W \\S, classes such as [A-Z0-9], the repetitions * + ? {{n}} {{n,}} {{n,m}} up to 50, ^ at "
+	"the start and $ at the end of an alternative, and | between alternatives. Letters match without regard to "
+	"case, and a number is found only where it stands on its own."
+)
 WINDOW_INVALID = "The transfer window must be a whole number of days from 1 to 31."
 SALES_PATTERN_INVALID = (
 	"The pattern for sales invoice numbers is not a valid regular expression ({0}). "
@@ -129,6 +138,8 @@ MESSAGES = (
 	TRANSIT_OF_ANOTHER_KIND,
 	TRANSIT_NOT_AN_ASSET,
 	FEE_NOT_AN_EXPENSE,
+	FEE_IS_A_TAX_ACCOUNT,
+	PATTERN_OUTSIDE_SUBSET,
 	WINDOW_INVALID,
 	SALES_PATTERN_INVALID,
 	PURCHASE_PATTERN_INVALID,
@@ -215,6 +226,8 @@ def check_fee_account(account: Account, company: str) -> None:
 	_check_account(account, company)
 	if account.root_type != "Expense":
 		raise Refused(FEE_NOT_AN_EXPENSE, account.name)
+	if account.account_type == "Tax":
+		raise Refused(FEE_IS_A_TAX_ACCOUNT, account.name)
 
 
 def transfer_window_days(value: object) -> int:
@@ -225,7 +238,8 @@ def transfer_window_days(value: object) -> int:
 
 def invoice_pattern(value: str | None, invalid: str) -> str | None:
 	"""A pattern in the syntax of Python's ``re`` that an invoice number must match completely, or None when none
-	is given; ``invalid`` is the message for the field it comes from."""
+	is given; ``invalid`` is the message for the field it comes from. It must also be in the family's safe subset
+	(safe_pattern), which Automatisierungsbote's rules read."""
 	pattern = (value or "").strip()
 	if not pattern:
 		return None
@@ -233,6 +247,10 @@ def invoice_pattern(value: str | None, invalid: str) -> str | None:
 		re.compile(pattern)
 	except re.error as error:
 		raise Refused(invalid, str(error)) from None
+	try:
+		safe_pattern.check(pattern)
+	except safe_pattern.PatternError as error:
+		raise Refused(PATTERN_OUTSIDE_SUBSET, pattern, str(error)) from None
 	return pattern
 
 

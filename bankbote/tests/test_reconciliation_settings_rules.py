@@ -78,6 +78,10 @@ class AccountTest(TestCase):
 	def test_an_expense_account_of_the_company_is_taken_as_fee_account(self):
 		settings.check_fee_account(account(name="4970 Bankgebühren - BBN", root_type="Expense"), COMPANY)
 
+	def test_a_tax_account_is_no_fee_account(self):
+		chosen = account(root_type="Expense", account_type="Tax")
+		self.assert_refused(settings.check_fee_account, chosen, settings.FEE_IS_A_TAX_ACCOUNT, chosen.name)
+
 	def test_a_fee_account_that_is_no_expense_account_is_refused(self):
 		for root_type in ("Asset", "Liability", "Income", "Equity", None):
 			with self.subTest(root_type=root_type):
@@ -148,8 +152,22 @@ class PatternTest(TestCase):
 			settings.invoice_pattern(r" RE-\d{4}-\d{4} ", settings.SALES_PATTERN_INVALID), r"RE-\d{4}-\d{4}"
 		)
 		self.assertEqual(
-			settings.invoice_pattern(r"(?i)ER\s?\d+", settings.PURCHASE_PATTERN_INVALID), r"(?i)ER\s?\d+"
+			settings.invoice_pattern(r"ER\s?\d+|RE-[0-9]{2,6}", settings.PURCHASE_PATTERN_INVALID),
+			r"ER\s?\d+|RE-[0-9]{2,6}",
 		)
+
+	def test_a_pattern_outside_the_safe_subset_of_the_family_is_refused_with_what_is_allowed(self):
+		for pattern, reason in (
+			(r"(?i)ER\s?\d+", "the match ignores case"),
+			(r"RE-(\d{4})", r"RE-\d+|AR-\d+"),
+			(r"\bRE\d+", "stands on its own"),
+			("RE\\d{60}", "a repetition is at most 50"),
+		):
+			with self.subTest(pattern=pattern), self.assertRaises(Refused) as refused:
+				settings.invoice_pattern(pattern, settings.SALES_PATTERN_INVALID)
+			self.assertEqual(refused.exception.message, settings.PATTERN_OUTSIDE_SUBSET)
+			self.assertEqual(refused.exception.arguments[0], pattern)
+			self.assertIn(reason, refused.exception.arguments[1])
 
 	def test_an_invalid_pattern_is_refused_with_the_reason(self):
 		for message in (settings.SALES_PATTERN_INVALID, settings.PURCHASE_PATTERN_INVALID):

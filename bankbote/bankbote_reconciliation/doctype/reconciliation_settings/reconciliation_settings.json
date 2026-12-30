@@ -145,7 +145,7 @@
    "fieldname": "sales_invoice_pattern",
    "fieldtype": "Data",
    "label": "Pattern for sales invoice numbers",
-   "description": "A regular expression that the number of a sales invoice must match completely before the workbench looks for it in a text. Example: RE-\\d{4}-\\d{4} matches RE-2027-0003. Leave it empty to look for the number of every open sales invoice."
+   "description": "A pattern that the number of a sales invoice must match completely before the workbench looks for it in a text, letters without regard to case. Example: RE-\\d{4}-\\d{4} matches RE-2027-0003 and re-2027-0003. Groups, flags and look-arounds are not part of the patterns the app family reads: write alternatives as RE-\\d+|AR-\\d+. Leave it empty to look for the number of every open sales invoice."
   },
   {
    "fieldname": "column_break_patterns",
@@ -155,7 +155,7 @@
    "fieldname": "purchase_invoice_pattern",
    "fieldtype": "Data",
    "label": "Pattern for purchase invoice numbers",
-   "description": "A regular expression that the invoice number of a supplier must match completely before the workbench looks for it in a text. Example: \\d{5,} matches numbers of five digits or more. Leave it empty to look for the supplier invoice number of every open purchase invoice."
+   "description": "A pattern that the invoice number of a supplier must match completely before the workbench looks for it in a text, letters without regard to case. Example: \\d{5,} matches numbers of five digits or more. Leave it empty to look for the supplier invoice number of every open purchase invoice."
   }
  ],
  "index_web_pages_for_search": 0,
