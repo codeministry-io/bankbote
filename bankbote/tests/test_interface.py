@@ -487,9 +487,75 @@ class SettlementTest(InterfaceCase):
 			"party": s.SUPPLIER,
 			"settles": True,
 		}
-		self.assert_refused(
-			self.book(journal_spec(name, [line], self.bank("10"))), "account_not_a_counter_account"
+		self.assert_refused(self.book(journal_spec(name, [line], self.bank("10"))), "party_line_account")
+
+	def group(self, root_type: str) -> str:
+		"""A group account of the company with the root type, to put a test account under."""
+		name = frappe.db.get_value(
+			"Account",
+			{"company": COMPANY, "root_type": root_type, "is_group": 1, "parent_account": ["is", "set"]},
 		)
+		return name.removesuffix(f" - {s.ABBR}")
+
+	def test_a_settlement_with_a_party_only_on_a_liability_account_and_on_its_side(self):
+		input_tax = s._account("Vorsteuer Test", self.group("Asset"), "Asset", "Tax")
+		frappe.get_doc(
+			{
+				"doctype": "Purchase Taxes and Charges Template",
+				"title": "Vorsteuer Test",
+				"company": COMPANY,
+				"taxes": [
+					{
+						"charge_type": "On Net Total",
+						"category": "Total",
+						"add_deduct_tax": "Add",
+						"account_head": input_tax,
+						"description": "Vorsteuer Test",
+						"rate": 19,
+					}
+				],
+			}
+		).insert(ignore_permissions=True)
+		income = s._account("Erloese Test", self.group("Income"), "Income")
+		equity = s._account("Kapital Test", self.group("Equity"), "Equity")
+		wage_tax = s._account("Lohnsteuer Test", "Duties and Taxes", "Liability")
+		party = {"party_type": "Supplier", "party": s.SUPPLIER, "settles": True}
+		name = s.bank_row(self.site.giro, -40.0)
+		for account in (input_tax, income, equity):
+			with self.subTest(account=account):
+				line = {"account": account, "debit": "40", "credit": "0", **party}
+				self.assert_refused(
+					self.book(journal_spec(name, [line], self.bank("40"))), "party_line_account"
+				)
+		settled = {"account": input_tax, "debit": "40", "credit": "0", "settles": True}
+		self.assert_refused(
+			self.book(journal_spec(name, [settled], self.bank("40"))), "tax_account_of_a_template"
+		)
+		deposit = s.bank_row(self.site.giro, 40.0)
+		wrong_side = {"account": wage_tax, "debit": "40", "credit": "0", **party}
+		other = {"account": self.site.rent, "debit": "0", "credit": "80"}
+		self.assert_refused(
+			self.book(journal_spec(deposit, [wrong_side, other], self.bank("40", out=False))),
+			"party_line_account",
+		)
+
+	def test_a_settlement_of_a_template_tax_account_never_with_an_income(self):
+		tax = s.tax_template_account(self.site)
+		income = s._account("Erloese Test", self.group("Income"), "Income")
+		name = s.bank_row(self.site.giro, 119.0)
+		lines = [
+			{"account": income, "debit": "0", "credit": "100"},
+			{"account": tax, "debit": "0", "credit": "19", "settles": True},
+		]
+		self.assert_refused(
+			self.book(journal_spec(name, lines, self.bank("119", out=False))), "settlement_with_other_lines"
+		)
+		charge = s.bank_row(self.site.giro, -205.0)
+		lines = [
+			{"account": tax, "debit": "190", "credit": "0", "settles": True},
+			{"account": self.site.rent, "debit": "15", "credit": "0", "settles": True},
+		]
+		self.assert_posted(self.book(journal_spec(charge, lines, self.bank("205"))))
 
 
 class CheckVoucherTest(InterfaceCase):

@@ -1,94 +1,95 @@
-"""The safe subset of patterns the family takes for invoice numbers: what is allowed, what is refused and why."""
+"""The safe subset of patterns the family takes for invoice numbers and its matcher: the shared cases of the subset,
+what a refusal says to write instead, the numbers found in a text, ignoring case, and that no pattern takes long."""
 
-import re
+import json
+import time
+from pathlib import Path
 from unittest import TestCase
 
-from bankbote.reconciliation.safe_pattern import MAX_LENGTH, PatternError, check
+from bankbote.reconciliation import safe_pattern
+from bankbote.reconciliation.safe_pattern import MAX_TEXT_LENGTH, PatternError, check, compile_pattern
 
-ALLOWED = (
-	"a",
-	"ab*c",
-	"ab+c",
-	"ab?c",
-	"ab{2}c",
-	"ab{2,}c",
-	"ab{0,2}c",
-	"b*",
-	"x*$",
-	"^re-|^ar-",
-	r"ACC-SINV-\d{4}-\d{5}",
-	r"RE \d{2,4}/\d{1,4}",
-	r"[\d]",
-	"[-a]",
-	"[a-]",
-	r"[\]]",
-	"[^0-9]",
-	r"[A-Za-z0-9_\-]",
-	r"\D\w\W\s\S.",
-	r"\$\.\*\+\?\{\}\[\]\(\)\|\\\^\-\/",
-	"a" * MAX_LENGTH,
-	"a{50}",
-	"a{0,50}b{50}c{50}d{50}e{50}f{50}g{50}h{50}",
-)
-WRONG = (
-	"",
-	None,
-	1,
-	"a" * (MAX_LENGTH + 1),
-	"(ab)",
-	"a)",
-	"*a",
-	"a**",
-	"a+?",
-	"a{2}+",
-	"^*",
-	"a^",
-	"a$b",
-	"]",
-	"}",
-	"a|",
-	"|a",
-	"^",
-	"$",
-	"a{0}",
-	r"\b",
-	r"\1",
-	"a\\",
-	"[abc",
-	"[]",
-	"[^]",
-	"[a[]",
-	"[z-a]",
-	r"[a-\d]",
-	"a{",
-	"a{,3}",
-	"a{2",
-	"a{2x}",
-	"a{51}",
-	"a{1,51}",
-	"a{3,2}",
-	"[a-z]{50}" * 9,
-	"a{50}b{50}c{50}d{50}e{50}f{50}g{50}h{50}i{50}",
-	"a{50}b{50}c{50}d{50}e{50}|f{50}g{50}h{50}i{50}j{50}",
-)
+CASES = json.loads(Path(__file__).with_name("safe_pattern_cases.json").read_text(encoding="utf-8"))
 
 
-class SafePatternTest(TestCase):
-	def test_what_the_subset_allows_is_also_a_regular_expression(self):
-		for source in ALLOWED:
+class SharedCasesTest(TestCase):
+	"""The cases Automatisierungsbote runs too, so that the two readers of a pattern cannot drift apart."""
+
+	def test_what_the_subset_allows(self):
+		for source in CASES["allowed"]:
 			with self.subTest(pattern=source):
 				check(source)
-				re.compile(source)
 
-	def test_what_is_outside_the_subset_is_refused(self):
-		for source in WRONG:
+	def test_what_the_subset_refuses(self):
+		for source in CASES["refused"]:
 			with self.subTest(pattern=source), self.assertRaises(PatternError):
 				check(source)
 
-	def test_a_refusal_says_what_to_do(self):
-		with self.assertRaises(PatternError) as raised:
-			check("a(b|c)")
-		self.assertIn("groups are not supported", str(raised.exception))
-		with self.assertRaises(PatternError) as raised:
-			check("1$2")
-		self.assertIn("\\$", str(raised.exception))
+	def test_where_a_pattern_is_found_ignoring_case(self):
+		for source, text, expected in CASES["search"]:
+			with self.subTest(pattern=source, text=text):
+				self.assertIs(compile_pattern(source).search(text), expected)
+
+
+class RefusalTest(TestCase):
+	def test_a_refusal_says_what_to_write_instead(self):
+		for source, said in (
+			("(RE|AR)-\\d+", "RE-\\d+|AR-\\d+"),
+			("(?i)re-\\d+", "the match ignores case"),
+			("RE(?=-)", "look-arounds"),
+			("RE(?<!x)", "look-arounds"),
+			("\\bRE\\d+", "stands on its own"),
+			("1$2", "\\$"),
+			("a)", "\\)"),
+		):
+			with self.subTest(pattern=source), self.assertRaises(PatternError) as raised:
+				check(source)
+			self.assertIn(said, str(raised.exception))
+
+
+class NumbersTest(TestCase):
+	def test_numbers_standing_on_their_own_ignoring_case(self):
+		pattern = compile_pattern(r"RE-\d{4}")
+		self.assertEqual(
+			pattern.numbers("Zahlung re-2027 und RE-2028, nicht XRE-2029 oder RE-20301"),
+			["re-2027", "RE-2028"],
+		)
+		self.assertEqual(
+			compile_pattern(r"RE \d{2,4}/\d{1,4}").numbers("RE 12/7 RE 1234/26"), ["RE 12/7", "RE 1234/26"]
+		)
+
+	def test_the_longest_number_at_each_place(self):
+		self.assertEqual(compile_pattern(r"\d+").numbers("12 345-6"), ["12", "345", "6"])
+		self.assertEqual(compile_pattern(r"AB-\d+|AB").numbers("AB-12 AB"), ["AB-12", "AB"])
+
+	def test_anchors_and_texts_too_long(self):
+		self.assertEqual(compile_pattern(r"^RE-\d+").numbers("RE-1 RE-2"), ["RE-1"])
+		self.assertEqual(compile_pattern(r"RE-\d+$").numbers("RE-1 RE-2"), ["RE-2"])
+		self.assertEqual(compile_pattern("a").numbers("a" * (MAX_TEXT_LENGTH + 1)), [])
+		self.assertIsNone(compile_pattern("a").search("a" * (MAX_TEXT_LENGTH + 1)))
+
+	def test_a_number_is_matched_completely(self):
+		pattern = compile_pattern(r"ACC-SINV-\d{4}-\d{5}")
+		self.assertTrue(pattern.fullmatch("acc-sinv-2027-00001"))
+		self.assertFalse(pattern.fullmatch("ACC-SINV-2027-000012"))
+		self.assertFalse(pattern.fullmatch("X" * (MAX_TEXT_LENGTH + 1)))
+		self.assertTrue(compile_pattern("x*").fullmatch(""))
+		self.assertEqual(compile_pattern("x*").numbers("y"), [])
+
+
+class TimeTest(TestCase):
+	def test_no_pattern_backtracks(self):
+		"""Python's own engine takes longer than twenty seconds for the first of these; the matcher stays linear."""
+		for source, text in (
+			(r"\d*\d*\d*\d*\d*\d*x", "1" * 140),
+			(r"\d*\d*\d*\d*\d*\d*x", "1" * 140 + " " + "1" * 140),
+			("a*a*a*a*a*a*b", "a" * 5000),
+		):
+			with self.subTest(pattern=source):
+				pattern = compile_pattern(source)
+				started = time.monotonic()
+				pattern.numbers(text)
+				pattern.fullmatch(text)
+				pattern.search(text)
+				self.assertLess(time.monotonic() - started, 2.0)
+		self.assertEqual(safe_pattern.MAX_NUMBER, 100)

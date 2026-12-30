@@ -158,9 +158,9 @@ class PatternTest(TestCase):
 
 	def test_a_pattern_outside_the_safe_subset_of_the_family_is_refused_with_what_is_allowed(self):
 		for pattern, reason in (
-			(r"(?i)ER\s?\d+", "groups are not supported"),
-			(r"RE-(\d{4})", "groups are not supported"),
-			(r"\bRE\d+", "'\\b' is not supported"),
+			(r"(?i)ER\s?\d+", "the match ignores case"),
+			(r"RE-(\d{4})", r"RE-\d+|AR-\d+"),
+			(r"\bRE\d+", "stands on its own"),
 			("RE\\d{60}", "a repetition is at most 50"),
 		):
 			with self.subTest(pattern=pattern), self.assertRaises(Refused) as refused:

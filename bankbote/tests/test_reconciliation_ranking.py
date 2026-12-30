@@ -1,6 +1,7 @@
 """Candidates, their reasons and their fixed ranking, without a bench."""
 
 import string
+import time
 from dataclasses import replace
 from datetime import date, timedelta
 from decimal import Decimal
@@ -918,3 +919,17 @@ class NothingFoundTest(TestCase):
 
 	def test_nothing_to_say_about_the_party_when_an_invoice_has_the_amount(self):
 		self.assertEqual(self.explain(data.row(), [data.sales_invoice()]), [])
+
+
+class PatternMatcherTest(TestCase):
+	"""The workbench reads a pattern of the settings with the family's linear matcher, ignoring case, as the rules
+	of Automatisierungsbote read it."""
+
+	def test_a_number_is_found_whatever_its_case_and_never_by_backtracking(self):
+		self.assertEqual(
+			ranking.numbers_of_pattern(["Zahlung re-2027-0001 und RE-2027-0002"], r"RE-\d{4}-\d{4}"),
+			["re-2027-0001", "RE-2027-0002"],
+		)
+		started = time.monotonic()
+		self.assertEqual(ranking.numbers_of_pattern(["1" * 140], r"\d*\d*\d*\d*\d*\d*x"), [])
+		self.assertLess(time.monotonic() - started, 2.0)
