@@ -347,11 +347,20 @@ class RefusalTest(TestCase):
 			d.SKR03, taxation=Taxation(periods=(TaxPeriod(day, day, answer),), recorded=True)
 		)
 
+	def test_a_company_marked_as_taxed_on_payments_received_on_a_site_without_erp_germany_gets_no_discount(
+		self,
+	):
+		settings = dataclasses.replace(d.SKR03, taxation=Taxation(cash_accounting=True))
+		result = discount.offer(d.sale_19(), d.UNTIL, settings)
+		self.assertEqual(
+			(result.code, dict(result.params)), ("discount_cash_accounting", {"invoice": "RE-2027-0003"})
+		)
+
 	def test_a_company_taxed_on_payments_received_on_the_bank_date_gets_no_discount(self):
 		result = discount.offer(d.sale_19(), d.UNTIL, self.taxed(RECEIVED_CONSIDERATION))
 		self.assertEqual(
 			(result.code, dict(result.params)),
-			("discount_cash_accounting", {"invoice": "RE-2027-0003", "date": d.UNTIL.isoformat()}),
+			("discount_received_consideration", {"invoice": "RE-2027-0003", "date": d.UNTIL.isoformat()}),
 		)
 
 	def test_a_bank_date_without_a_known_tax_regime_gets_no_discount(self):
@@ -382,7 +391,7 @@ class RefusalTest(TestCase):
 		)
 		self.assertIsInstance(discount.offer(d.sale_19(), d.UNTIL, settings), discount.Offer)
 
-	def test_without_the_app_that_records_the_tax_regime_the_discount_is_offered_as_before(self):
+	def test_without_the_app_and_without_the_mark_the_discount_is_offered_as_before(self):
 		self.assertEqual(d.SKR03.taxation.on(d.UNTIL), NO_TAX_REGIME_APP)
 		self.assertIsInstance(discount.offer(d.sale_19(), d.UNTIL, d.SKR03), discount.Offer)
 

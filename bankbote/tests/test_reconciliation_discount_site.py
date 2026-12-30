@@ -634,6 +634,14 @@ class TestCasesInASiteTest(DiscountCase):
 			),
 		)
 
+	def test_cash_accounting_books_no_discount_and_says_why(self):
+		frappe.db.set_value("Reconciliation Settings", COMPANY, "cash_accounting", 1)
+		invoice = self.sale()
+		row = s.bank_row(self.site.giro, 1166.20, iban=data.CUSTOMER_IBAN)
+		preview, _version = self.shown(row, "pay_invoices", self.pay(row, ("Sales Invoice", invoice)))
+		self.assertEqual(preview["discounts"], [])
+		self.assertIn(discount.CASH_ACCOUNTING, [note["code"] for note in preview["notes"]])
+
 
 class AfterThePeriodSiteTest(DiscountCase):
 	"""After its period the discount is offered and taken only when the person accepts it in the choice."""

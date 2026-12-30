@@ -295,8 +295,16 @@ class TaxationTest(TestCase):
 	def test_a_company_without_rows_has_every_day_unknown(self):
 		self.assertEqual(facts.taxation_from([]).on(date(2027, 3, 1)), facts.TAXATION_UNKNOWN)
 
-	def test_without_the_app_every_day_says_so(self):
+	def test_without_the_app_the_box_of_the_settings_answers_every_day(self):
 		self.assertEqual(facts.Taxation().on(date(2027, 3, 1)), facts.NO_TAX_REGIME_APP)
+		self.assertEqual(
+			facts.Taxation(cash_accounting=True).on(date(2027, 3, 1)), facts.MARKED_CASH_ACCOUNTING
+		)
+
+	def test_with_the_app_the_box_is_not_read(self):
+		taxation = dataclasses.replace(facts.taxation_from(self.rows()), cash_accounting=True)
+		self.assertEqual(taxation.on(date(2027, 3, 2)), facts.AGREED_CONSIDERATION)
+		self.assertEqual(taxation.on(date(2026, 12, 31)), facts.TAXATION_UNKNOWN)
 
 	def test_a_row_without_a_first_day_holds_on_no_day_and_one_without_its_kind_leaves_its_days_unknown(self):
 		taxation = facts.taxation_from(

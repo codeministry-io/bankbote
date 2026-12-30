@@ -637,3 +637,19 @@ class ProposalTest(TestCase):
 				with self.subTest(number=default.discount):
 					self.assertEqual(bool(default.name), bool(default.discount))
 					self.assertLessEqual(len(f"{default.discount} - {default.name} - ABCDEFGHIJ"), 140)
+
+
+class MarkNoteTest(TestCase):
+	"""The note of the settings form about a ticked box on a site where ERP-Germany records the tax regime."""
+
+	def test_a_ticked_box_that_erp_germany_contradicts_or_does_not_record_for_today_gets_a_note(self):
+		cases = (
+			(True, facts.AGREED_CONSIDERATION, settings.MARK_CONFLICT),
+			(True, facts.TAXATION_UNKNOWN, settings.MARK_NOT_RECORDED),
+			(True, facts.RECEIVED_CONSIDERATION, None),
+			(False, facts.AGREED_CONSIDERATION, None),
+			(False, facts.TAXATION_UNKNOWN, None),
+		)
+		for marked, today, expected in cases:
+			with self.subTest(marked=marked, today=today):
+				self.assertEqual(settings.mark_note(marked, today), expected)

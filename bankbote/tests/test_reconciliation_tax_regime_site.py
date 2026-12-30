@@ -1,16 +1,18 @@
-"""Whether the company is taxed on payments received, read at call time from the tax regime ERP-Germany keeps on the
-company (Company.tax_regimes), for the bank date of each payment (docs/reconciliation.md, "Early payment discount"). The classes for a
-site with ERP-Germany run only where it is installed, the class for a site without it only where it is not; the CI
-runs this module on the site without ERP-Germany with every other test and once more after installing ERP-Germany
-(.github/workflows/app.yml)."""
+"""Whether the company is taxed on payments received, from exactly one source per site (docs/reconciliation.md,
+"Taxed on payments received"): with ERP-Germany, its tax regime of the company (Company.tax_regimes), read at call
+time for the bank date of each payment, and the box of the settings is not read; without it, the box. The classes
+for a site with ERP-Germany run only where it is installed, the class for a site without it only where it is not;
+the CI runs this module on the site without ERP-Germany with every other test and once more after installing
+ERP-Germany (.github/workflows/app.yml)."""
 
 import unittest
 from unittest import mock
 
 import frappe
 
+from bankbote.bankbote_reconciliation.doctype.reconciliation_settings import reconciliation_settings as form
 from bankbote.patches import report_cash_accounting_mark as patch
-from bankbote.reconciliation import discount, facts, reading
+from bankbote.reconciliation import discount, facts, reading, settings
 from bankbote.tests import reconciliation_data as data
 from bankbote.tests import reconciliation_site as s
 from bankbote.tests.reconciliation_site import COMPANY
@@ -30,21 +32,35 @@ class WithoutErpGermanyTest(DiscountCase):
 			raise unittest.SkipTest("ERP-Germany is installed; this class is for a site without it")
 		super().setUpClass()
 
-	def test_every_day_answers_that_no_app_records_the_tax_regime(self):
-		taxation = reading.taxation(COMPANY)
-		self.assertEqual(taxation, facts.Taxation())
-		self.assertEqual(taxation.on(s.day(3)), facts.NO_TAX_REGIME_APP)
-
-	def test_the_discount_is_booked_as_for_a_company_taxed_on_agreed_consideration(self):
+	def paid_sale(self) -> dict:
 		invoice = self.sale()
 		row = s.bank_row(self.site.giro, 1166.20, iban=data.CUSTOMER_IBAN)
 		preview, _version = self.shown(row, "pay_invoices", self.pay(row, ("Sales Invoice", invoice)))
-		self.assertEqual(preview["discounts"][0]["amount"], "23.80")
+		return preview
 
-	def test_the_patch_says_that_the_mark_needs_erp_germany(self):
-		message = patch.report(COMPANY, s.day(0))
-		self.assertIn(COMPANY, message)
-		self.assertIn("ERP-Germany is not installed", message)
+	def test_the_box_of_the_settings_answers_every_day(self):
+		self.assertEqual(reading.taxation(COMPANY), facts.Taxation())
+		self.assertEqual(reading.taxation(COMPANY, True).on(s.day(3)), facts.MARKED_CASH_ACCOUNTING)
+
+	def test_without_the_box_the_discount_is_booked(self):
+		self.assertEqual(self.paid_sale()["discounts"][0]["amount"], "23.80")
+
+	def test_with_the_box_the_discount_is_refused_as_on_main(self):
+		frappe.db.set_value("Reconciliation Settings", COMPANY, "cash_accounting", 1)
+		preview = self.paid_sale()
+		self.assertEqual(preview["discounts"], [])
+		self.assertIn(discount.CASH_ACCOUNTING, [note["code"] for note in preview["notes"]])
+
+	def test_the_form_shows_the_box_and_no_note(self):
+		self.assertEqual(
+			form.tax_regime_note(COMPANY, True, s.day(0)), {"recorded": False, "where": None, "note": None}
+		)
+
+	def test_the_patch_reports_nothing(self):
+		frappe.db.set_value("Reconciliation Settings", COMPANY, "cash_accounting", 1)
+		with mock.patch.object(frappe, "log_error") as log_error:
+			patch.execute()
+		log_error.assert_not_called()
 
 
 class WithErpGermanyCase(DiscountCase):
@@ -111,7 +127,10 @@ class WithErpGermanyTest(WithErpGermanyCase):
 		preview, _row, choice = self.paid_sale()
 		self.assertEqual(preview["discounts"], [])
 		self.assertIn(
-			(discount.CASH_ACCOUNTING, {"invoice": choice["invoices"][0]["name"], "date": str(s.day(3))}),
+			(
+				discount.RECEIVED_CONSIDERATION,
+				{"invoice": choice["invoices"][0]["name"], "date": str(s.day(3))},
+			),
 			self.notes(preview),
 		)
 
@@ -163,10 +182,52 @@ class WithErpGermanyTest(WithErpGermanyCase):
 		self.assertEqual(queries(), few)
 
 
+class BoxWithErpGermanyTest(WithErpGermanyCase):
+	def setUp(self):
+		super().setUp()
+		frappe.db.set_value("Reconciliation Settings", COMPANY, "cash_accounting", 1)
+
+	def test_the_box_is_not_read_where_erp_germany_records_the_tax_regime(self):
+		self.regime("Agreed Consideration", 30)
+		self.assertEqual(reading.taxation(COMPANY, True).on(s.day(3)), facts.AGREED_CONSIDERATION)
+		preview, _row, _choice = self.paid_sale()
+		self.assertEqual(preview["discounts"][0]["amount"], "23.80")
+
+	def test_the_form_hides_the_box_says_where_the_regime_is_and_notes_a_conflict_or_a_missing_record(self):
+		where = settings.TAX_REGIME_IN_ERP_GERMANY
+		self.assertEqual(
+			form.tax_regime_note(COMPANY, True, s.day(0)),
+			{"recorded": True, "where": where, "note": settings.MARK_NOT_RECORDED},
+		)
+		self.regime("Agreed Consideration", 30)
+		self.assertEqual(form.tax_regime_note(COMPANY, True, s.day(0))["note"], settings.MARK_CONFLICT)
+		self.assertIsNone(form.tax_regime_note(COMPANY, False, s.day(0))["note"])
+
+	def test_the_note_goes_once_erp_germany_confirms_the_box(self):
+		self.regime("Received Consideration", 30)
+		self.assertEqual(
+			form.tax_regime_note(COMPANY, True, s.day(0)),
+			{"recorded": True, "where": settings.TAX_REGIME_IN_ERP_GERMANY, "note": None},
+		)
+
+	def test_the_settings_document_carries_the_note_for_the_form(self):
+		doc = frappe.get_doc("Reconciliation Settings", COMPANY)
+		doc.run_method("onload")
+		self.assertEqual(doc.get_onload().tax_regime["note"], settings.MARK_NOT_RECORDED)
+
+	def test_the_patch_reports_each_ticked_box_in_the_error_log(self):
+		with mock.patch.object(frappe, "log_error") as log_error:
+			patch.execute()
+		messages = [call.kwargs["message"] for call in log_error.call_args_list]
+		self.assertTrue(
+			any(COMPANY in message and "records no tax regime" in message for message in messages)
+		)
+
+
 class PatchWithErpGermanyTest(WithErpGermanyCase):
 	def test_a_mark_that_erp_germany_confirms_needs_nothing(self):
 		self.regime("Received Consideration", 30)
-		self.assertIn("nothing to do", patch.report(COMPANY, s.day(0)))
+		self.assertIn("confirmed, nothing to do", patch.report(COMPANY, s.day(0)))
 
 	def test_a_mark_that_erp_germany_contradicts_is_reported_and_nothing_is_changed(self):
 		self.regime("Agreed Consideration", 30)
@@ -182,5 +243,8 @@ class PatchWithErpGermanyTest(WithErpGermanyCase):
 		self.assertIn("records no tax regime", message)
 		self.assertEqual(frappe.get_all("Company Tax Regime", filters={"parent": COMPANY}), [])
 
-	def test_a_site_whose_settings_never_had_the_mark_has_nothing_to_report(self):
-		self.assertEqual(patch.marked_companies(), [])
+	def test_only_a_ticked_box_is_reported(self):
+		frappe.db.set_value("Reconciliation Settings", COMPANY, "cash_accounting", 0)
+		self.assertNotIn(COMPANY, patch.marked_companies())
+		frappe.db.set_value("Reconciliation Settings", COMPANY, "cash_accounting", 1)
+		self.assertIn(COMPANY, patch.marked_companies())
