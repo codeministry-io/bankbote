@@ -59,9 +59,10 @@ FEE_IS_A_TAX_ACCOUNT = (
 	"The fee account {0} is a tax account. Bank fees carry no tax: choose an expense account of no tax kind."
 )
 PATTERN_OUTSIDE_SUBSET = (
-	"The pattern {0} uses something the rules of the app family cannot read: {1}. Allowed are characters, the dot, "
-	"\\d \\w \\s and \\D \\W \\S, classes such as [A-Z0-9], the repetitions * + ? {{n}} {{n,}} {{n,m}} up to 50, "
-	"^ at the start and $ at the end of an alternative, and | between alternatives; no groups and no flags."
+	"The pattern {0} uses something the matcher of the app family does not read: {1}. Allowed are characters, the "
+	"dot, \\d \\w \\s and \\D \\W \\S, classes such as [A-Z0-9], the repetitions * + ? {{n}} {{n,}} {{n,m}} up to 50, ^ at "
+	"the start and $ at the end of an alternative, and | between alternatives. Letters match without regard to "
+	"case, and a number is found only where it stands on its own."
 )
 WINDOW_INVALID = "The transfer window must be a whole number of days from 1 to 31."
 SALES_PATTERN_INVALID = (

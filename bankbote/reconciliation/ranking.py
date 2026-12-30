@@ -15,7 +15,7 @@ from datetime import date
 from decimal import Decimal
 from itertools import pairwise
 
-from bankbote.reconciliation import discount, money, party_names
+from bankbote.reconciliation import discount, money, party_names, safe_pattern
 from bankbote.reconciliation.facts import (
 	IN,
 	OUT,
@@ -271,7 +271,7 @@ def invoice_number(invoice: OpenInvoice, settings: Settings) -> str | None:
 		if not has_value(invoice.bill_no):
 			return None
 		number, pattern = invoice.bill_no.strip(), settings.purchase_invoice_pattern
-	if pattern and not re.fullmatch(pattern, number):
+	if pattern and not safe_pattern.compile_pattern(pattern).fullmatch(number):
 		return None
 	return number
 
@@ -337,12 +337,13 @@ def number_shape_token(token: str) -> tuple[tuple[str, int | str], ...]:
 
 
 def numbers_of_pattern(texts: Iterable[str], pattern: str) -> list[str]:
-	"""The numbers of the texts that match a pattern of the settings completely, standing on their own."""
+	"""The numbers of the texts that match a pattern of the settings completely, standing on their own, ignoring
+	case, with the family's linear matcher (safe_pattern), so that no pattern can stop the page."""
+	compiled = safe_pattern.compile_pattern(pattern)
 	found: dict[str, None] = {}
 	for text in texts:
-		for match in re.finditer(rf"(?<![^\W_])(?:{pattern})(?![^\W_])", text):
-			if match.group():
-				found.setdefault(match.group(), None)
+		for number in compiled.numbers(text):
+			found.setdefault(number, None)
 	return list(found)
 
 

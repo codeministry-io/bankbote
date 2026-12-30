@@ -1,26 +1,203 @@
-"""The safe subset of regular expressions the app family takes for patterns of invoice numbers, without Frappe.
+"""The safe subset of regular expressions the app family takes for patterns of invoice numbers, and its matcher,
+without Frappe.
 
-A pattern of the Reconciliation Settings is read by the workbench and by Automatisierungsbote's rules, whose engine
-runs every pattern in time linear in the length of the text and therefore understands only this subset. The settings
-refuse any other pattern when they are saved, so that a pattern never means something to one reader and nothing to
-the other. The subset:
+A pattern of the Reconciliation Settings is read by the workbench and by Automatisierungsbote's rules. Both run it in
+time linear in the length of the text and ignore case, so that no pattern can stop the page and the same pattern
+finds the same numbers in both apps; the settings refuse any other pattern when they are saved. Both apps keep the
+same list of cases of the subset (`tests/safe_pattern_cases.json`), which a test of each runs. The subset:
 
 - a literal character; the characters `. ^ $ * + ? { } [ ] ( ) | \\ - /` are escaped with `\\` to be literal;
 - `.`, `\\d \\D \\w \\W \\s \\S`, and a class such as `[a-z0-9_]` or `[^0-9]`;
 - `*`, `+`, `?`, `{n}`, `{n,}` and `{n,m}` after one of these, with n and m at most `MAX_REPEAT`;
 - `^` at the start and `$` at the end of an alternative, and `|` between alternatives.
 
-Groups, back references, look-arounds, lazy or possessive quantifiers and flags are refused."""
+Groups, back references, look-arounds, lazy or possessive quantifiers and flags are refused, and the refusal says how
+to write the pattern instead."""
+
+from collections.abc import Iterable
+from dataclasses import dataclass
 
 MAX_LENGTH = 200
 MAX_REPEAT = 50
 MAX_STEPS = 400
+# A text longer than this is not searched; the condition is then unknown, not false.
+MAX_TEXT_LENGTH = 10_000
+MAX_NUMBER = 100
+"""The longest part of a text that is taken as one invoice number."""
+
 ESCAPABLE = frozenset(".^$*+?{}[]()|\\-/")
 QUANTIFIERS = frozenset("*+?{")
 
 
 class PatternError(ValueError):
-	"""A pattern outside the safe subset, with an English sentence of what is wrong."""
+	"""A pattern outside the safe subset, or not well formed."""
+
+
+def _variants(char: str) -> tuple[str, ...]:
+	return (char, char.lower(), char.upper())
+
+
+@dataclass(frozen=True)
+class Literal:
+	char: str
+
+	def matches(self, char: str) -> bool:
+		return char.casefold() == self.char.casefold()
+
+
+@dataclass(frozen=True)
+class AnyChar:
+	def matches(self, char: str) -> bool:
+		return True
+
+
+@dataclass(frozen=True)
+class Named:
+	"""One of `\\d \\w \\s`, or its complement when negated."""
+
+	letter: str
+	negated: bool = False
+
+	def matches(self, char: str) -> bool:
+		if self.letter == "d":
+			inside = char.isdecimal()
+		elif self.letter == "w":
+			inside = char.isalnum() or char == "_"
+		else:
+			inside = char.isspace()
+		return inside != self.negated
+
+
+@dataclass(frozen=True)
+class CharClass:
+	"""A class `[...]`: ranges of characters and named classes, or their complement when negated."""
+
+	ranges: tuple[tuple[str, str], ...]
+	named: tuple[Named, ...]
+	negated: bool
+
+	def matches(self, char: str) -> bool:
+		inside = any(
+			any(low <= variant <= high for low, high in self.ranges)
+			or any(item.matches(variant) for item in self.named)
+			for variant in _variants(char)
+		)
+		return inside != self.negated
+
+
+type Atom = Literal | AnyChar | Named | CharClass
+
+
+@dataclass(frozen=True)
+class Step:
+	"""One position of the compiled pattern: an atom, whether it may be skipped and whether it may repeat."""
+
+	atom: Atom
+	optional: bool = False
+	repeats: bool = False
+
+
+@dataclass(frozen=True)
+class Alternative:
+	steps: tuple[Step, ...]
+	anchored_start: bool
+	anchored_end: bool
+
+	def _closure(self, states: Iterable[int]) -> frozenset[int]:
+		reached = set(states)
+		pending = list(reached)
+		while pending:
+			index = pending.pop()
+			if index < len(self.steps) and self.steps[index].optional and index + 1 not in reached:
+				reached.add(index + 1)
+				pending.append(index + 1)
+		return frozenset(reached)
+
+	def search(self, text: str) -> bool:
+		final = len(self.steps)
+		states = self._closure((0,))
+		for char in text:
+			if final in states and not self.anchored_end:
+				return True
+			following = {
+				index if self.steps[index].repeats else index + 1
+				for index in states
+				if index < final and self.steps[index].atom.matches(char)
+			}
+			if not self.anchored_start:
+				following.add(0)
+			states = self._closure(following)
+		return final in states
+
+
+def _ends(alternative: Alternative, text: str, start: int, limit: int) -> list[int]:
+	"""The positions after ``start`` up to ``start + limit`` at which the alternative, begun at ``start``, has
+	matched completely."""
+	final = len(alternative.steps)
+	states = alternative._closure((0,))
+	found = [start] if final in states else []
+	for position in range(start, min(len(text), start + limit)):
+		char = text[position]
+		states = alternative._closure(
+			{
+				index if alternative.steps[index].repeats else index + 1
+				for index in states
+				if index < final and alternative.steps[index].atom.matches(char)
+			}
+		)
+		if not states:
+			break
+		if final in states:
+			found.append(position + 1)
+	return found
+
+
+@dataclass(frozen=True)
+class Pattern:
+	"""A compiled pattern; `search(text)` says whether it matches anywhere in the text."""
+
+	source: str
+	alternatives: tuple[Alternative, ...]
+
+	def search(self, text: str) -> bool | None:
+		"""True or False, or None for a text longer than `MAX_TEXT_LENGTH`, which is not searched."""
+		if len(text) > MAX_TEXT_LENGTH:
+			return None
+		return any(alternative.search(text) for alternative in self.alternatives)
+
+	def fullmatch(self, text: str) -> bool:
+		"""Whether the whole text matches one alternative, ignoring case."""
+		return len(text) <= MAX_TEXT_LENGTH and any(
+			len(text) in _ends(alternative, text, 0, len(text)) for alternative in self.alternatives
+		)
+
+	def numbers(self, text: str) -> list[str]:
+		"""The parts of the text that match the pattern completely, standing on their own: no letter or digit right
+		before or after; from left to right, the longest at each place, each at most MAX_NUMBER characters."""
+		found: list[str] = []
+		if len(text) > MAX_TEXT_LENGTH:
+			return found
+		start = 0
+		while start < len(text):
+			if start and text[start - 1].isalnum():
+				start += 1
+				continue
+			ends = [
+				end
+				for alternative in self.alternatives
+				if start == 0 or not alternative.anchored_start
+				for end in _ends(alternative, text, start, MAX_NUMBER)
+				if end > start
+				and (end == len(text) or not text[end].isalnum())
+				and (end == len(text) or not alternative.anchored_end)
+			]
+			if ends:
+				end = max(ends)
+				found.append(text[start:end])
+				start = end
+			else:
+				start += 1
+		return found
 
 
 class _Reader:
@@ -39,25 +216,28 @@ class _Reader:
 		return char
 
 
-def check(source: object) -> None:
-	"""Raises PatternError unless the pattern is in the safe subset."""
+def compile_pattern(source: object) -> Pattern:
+	"""Compiles a pattern of the safe subset; anything outside it raises `PatternError`."""
 	if not isinstance(source, str) or not source:
-		raise PatternError("a pattern is a non-empty text")
+		raise PatternError("a pattern is a non-empty string")
 	if len(source) > MAX_LENGTH:
 		raise PatternError(f"a pattern has at most {MAX_LENGTH} characters")
 	reader = _Reader(source)
-	steps = _alternative(reader)
+	alternatives = [_alternative(reader)]
 	while reader.peek() == "|":
 		reader.take()
-		steps += _alternative(reader)
-	if steps > MAX_STEPS:
+		alternatives.append(_alternative(reader))
+	if sum(len(alternative.steps) for alternative in alternatives) > MAX_STEPS:
 		raise PatternError(f"the pattern repeats too much; it may have at most {MAX_STEPS} steps")
+	return Pattern(source, tuple(alternatives))
 
 
-def _alternative(reader: _Reader) -> int:
-	if reader.peek() == "^":
+def _alternative(reader: _Reader) -> Alternative:
+	anchored_start = reader.peek() == "^"
+	if anchored_start:
 		reader.take()
-	steps = 0
+	steps: list[Step] = []
+	anchored_end = False
 	while (char := reader.peek()) is not None and char != "|":
 		if char == "$":
 			reader.take()
@@ -65,64 +245,86 @@ def _alternative(reader: _Reader) -> int:
 				raise PatternError(
 					"'$' may only end an alternative; escape it as '\\$' to match a dollar sign"
 				)
+			anchored_end = True
 			break
-		_atom(reader)
+		atom = _atom(reader)
 		minimum, maximum = _quantifier(reader)
-		steps += minimum + (1 if maximum is None else maximum - minimum)
-		if steps > MAX_STEPS:
+		steps += [Step(atom)] * minimum
+		if maximum is None:
+			steps.append(Step(atom, optional=True, repeats=True))
+		else:
+			steps += [Step(atom, optional=True)] * (maximum - minimum)
+		if len(steps) > MAX_STEPS:
 			raise PatternError(f"the pattern repeats too much; it may have at most {MAX_STEPS} steps")
 	if not steps:
 		raise PatternError("an empty alternative would match every text")
-	return steps
+	return Alternative(tuple(steps), anchored_start, anchored_end)
 
 
-def _atom(reader: _Reader) -> None:
+def _atom(reader: _Reader) -> Atom:
 	char = reader.take()
+	if char == ".":
+		return AnyChar()
 	if char == "\\":
-		_escape(reader)
-	elif char == "[":
-		_class(reader)
-	elif char in "()":
-		raise PatternError("groups are not supported; use '|' between whole alternatives")
-	elif char in QUANTIFIERS:
+		return _escape(reader)
+	if char == "[":
+		return _class(reader)
+	if char == "(":
+		raise PatternError(_group_message(reader))
+	if char == ")":
+		raise PatternError("')' must be escaped as '\\)' to match it")
+	if char in QUANTIFIERS:
 		raise PatternError(f"{char!r} must follow something to repeat; escape it to match it")
-	elif char == "^":
+	if char == "^":
 		raise PatternError("'^' may only start an alternative; escape it as '\\^' to match it")
-	elif char in "]}":
+	if char in "]}":
 		raise PatternError(f"{char!r} must be escaped")
+	return Literal(char)
 
 
-def _escape(reader: _Reader) -> str | None:
-	"""The literal character of an escape, None for a named class such as \\d."""
+def _escape(reader: _Reader) -> Literal | Named:
 	char = reader.take()
-	if char in "dwsDWS":
-		return None
+	if char in "dws":
+		return Named(char)
+	if char in "DWS":
+		return Named(char.lower(), negated=True)
 	if char in ESCAPABLE:
-		return char
+		return Literal(char)
+	if char in "bB":
+		raise PatternError(
+			f"'\\{char}' is not needed: a number is found only where it stands on its own, not inside a longer word"
+		)
 	raise PatternError(f"'\\{char}' is not supported")
 
 
-def _class(reader: _Reader) -> None:
-	if reader.peek() == "^":
+def _class(reader: _Reader) -> CharClass:
+	negated = reader.peek() == "^"
+	if negated:
 		reader.take()
-	found = False
+	ranges: list[tuple[str, str]] = []
+	named: list[Named] = []
 	while (char := reader.take()) != "]":
-		found = True
 		if char == "[":
 			raise PatternError("'[' must be escaped inside a class")
-		low = _escape(reader) if char == "\\" else char
-		if low is None:
+		item = _escape(reader) if char == "\\" else Literal(char)
+		if isinstance(item, Named):
+			named.append(item)
 			continue
+		low = item.char
 		if reader.peek() == "-" and reader.source[reader.index + 1 : reader.index + 2] not in ("", "]"):
 			reader.take()
 			end = reader.take()
-			high = _escape(reader) if end == "\\" else end
-			if high is None:
+			high = _escape(reader) if end == "\\" else Literal(end)
+			if not isinstance(high, Literal):
 				raise PatternError("a range ends with a single character")
-			if high < low:
-				raise PatternError(f"the range {low}-{high} runs backwards")
-	if not found:
+			if high.char < low:
+				raise PatternError(f"the range {low}-{high.char} runs backwards")
+			ranges.append((low, high.char))
+		else:
+			ranges.append((low, low))
+	if not ranges and not named:
 		raise PatternError("an empty class matches nothing")
+	return CharClass(tuple(ranges), tuple(named), negated)
 
 
 def _number(reader: _Reader) -> int | None:
@@ -133,6 +335,7 @@ def _number(reader: _Reader) -> int | None:
 
 
 def _quantifier(reader: _Reader) -> tuple[int, int | None]:
+	"""The bounds of the quantifier after an atom: (1, 1) without one, None as the maximum for no bound."""
 	char = reader.peek()
 	if char is None or char not in QUANTIFIERS:
 		return 1, 1
@@ -166,3 +369,17 @@ def _braces(reader: _Reader) -> tuple[int, int | None]:
 	if maximum is not None and maximum < minimum:
 		raise PatternError(f"the repetition {{{minimum},{maximum}}} runs backwards")
 	return minimum, maximum
+
+
+def _group_message(reader: _Reader) -> str:
+	"""Why a group is refused, with the rewrite: a flag such as (?i) is not needed, a look-around is not supported,
+	and alternatives are written without a group."""
+	rest = reader.source[reader.index : reader.index + 2]
+	if rest[:1] == "?" and rest[1:2] in ("=", "!", "<"):
+		return "look-arounds such as (?=...) are not supported: write the number itself"
+	if rest[:1] == "?":
+		return "inline flags such as (?i) are not needed: the match ignores case"
+	return "groups are not supported: write whole alternatives without a group, such as RE-\\d+|AR-\\d+"
+
+
+check = compile_pattern

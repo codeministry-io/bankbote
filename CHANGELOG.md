@@ -4,6 +4,10 @@ All notable changes to Bankbote are documented in this file. The format follows 
 
 ## [Unreleased]
 
+### Added
+
+- **Interfaces for the sister apps** (`bankbote.interface`, interface 1): `bank_settings(company)` gives the Reconciliation Settings of a company; `book_voucher(spec)` books a Journal Entry or a Payment Entry another app describes for a bank row with the workbench's own builder, checks and read-back, on the party account of its invoices, with lines that may declare that they settle a tax or liability account; `check_voucher(spec)` answers the same checks without booking. Details: [Interfaces for the sister apps](docs/interfaces.md).
+
 ### Changed
 
 - **E-invoices are read by einvoice-parser**, the e-invoice library of the app family, which the app now declares as its dependency (at one commit until the library has a release; `bench get-app` and `bench setup requirements` install it with git from GitHub). The workbench shows the same data as before; what reads differently ([E-invoices](docs/reconciliation.md#e-invoices)):
@@ -14,6 +18,9 @@ All notable changes to Bankbote are documented in this file. The format follows 
   - The structured early payment discount lines (`#SKONTO#`) are split in time linear in the text.
   - A VAT row of another tax type than VAT is left out, of two VAT totals the one in the currency of the document counts, the creditor identifier of a UBL invoice is the first `SEPA` identifier of the payee, else of the seller, and an amount must be written as an XML Schema decimal (no exponent, no digit separator) or the document is `unreadable_amount`.
   - A failure of the reader that it does not foresee shows as the reason `internal_error`.
+
+- **Patterns of invoice numbers are read in the family's safe subset, ignoring case.** The workbench matches them with a matcher that runs in time linear in the text instead of Python's regular expressions, and letters match without regard to case, as Automatisierungsbote's rules read them; what an inline `(?i)` did before needs no flag now. The settings refuse a pattern outside the subset when they are saved and say what to write instead: groups, inline flags, look-arounds and `\b` were accepted before and are refused now. Write alternatives without a group (`RE-\d+|AR-\d+`); no flag and no boundary are needed, since a number is found only where it stands on its own. **Upgrade note:** settings with such a pattern refuse to be saved until the pattern is rewritten.
+- **The fee account is no tax account.**
 
 ## [0.17.0] - 2026-12-28
 

@@ -8,13 +8,12 @@ fact the site has without a value is the empty text "". The two are never the sa
 "Not known", and no reason is ever built on either. Amounts may be given as the floats Frappe delivers; they are
 kept as exact decimals (money.py)."""
 
-import re
 from dataclasses import dataclass, field
 from datetime import date
 from decimal import Decimal
 from enum import Enum
 
-from bankbote.reconciliation import money
+from bankbote.reconciliation import money, safe_pattern
 
 
 class Unknown(Enum):
@@ -363,8 +362,8 @@ class DiscountAccount:
 
 @dataclass(frozen=True)
 class Settings:
-	"""The Reconciliation Settings of a company. A pattern, when set, is a regular expression an invoice number
-	must match completely before it is looked for in a text. ``payment_service_ibans`` are the IBANs a payment
+	"""The Reconciliation Settings of a company. A pattern, when set, is a pattern of the family's safe subset
+	(safe_pattern) an invoice number must match completely, ignoring case, before it is looked for in a text. ``payment_service_ibans`` are the IBANs a payment
 	service uses on the bank statement for transfers to and from its balance. ``discount_accounts`` are the rows of
 	the table of discount accounts; ``cash_accounting`` marks a company taxed on payments received, for which no
 	early payment discount is booked."""
@@ -382,10 +381,11 @@ class Settings:
 		if self.transfer_window_days < 0:
 			raise ValueError("the transfer window is zero days or more")
 		for pattern in (self.sales_invoice_pattern, self.purchase_invoice_pattern):
-			try:
-				re.compile(pattern)
-			except re.error:
-				raise ValueError("an invoice pattern must be a regular expression") from None
+			if pattern:
+				try:
+					safe_pattern.check(pattern)
+				except safe_pattern.PatternError:
+					raise ValueError("an invoice pattern is in the family's safe subset") from None
 		object.__setattr__(
 			self,
 			"payment_service_ibans",

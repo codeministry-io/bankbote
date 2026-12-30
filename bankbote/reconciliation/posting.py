@@ -645,8 +645,11 @@ def _prepare(spec: object, values: dict) -> tuple[BankRow, str, vs.Spec]:
 	except vs.Refused as refused:
 		raise refuse(refused.code, SPEC_REFUSED, refused.field, refused.code) from None
 	currency = frappe.get_cached_value("Company", company, "default_currency") or ""
-	for line in checked.counter_lines:
+	found = [
 		reading.counter_line(company, currency, line, account, row.direction)
+		for line in checked.counter_lines
+	]
+	reading.settlement_mix(checked.counter_lines, found)
 	if checked.doctype == PAYMENT_ENTRY:
 		checked = dataclasses.replace(checked, party_account=reading.open_references(company, checked))
 	found = reading.states(company, [values], reading.NO_PROPOSALS)

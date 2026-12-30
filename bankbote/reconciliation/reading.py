@@ -130,13 +130,17 @@ ACCOUNT_NOT_A_COUNTER_ACCOUNT = (
 )
 ACCOUNT_IN_ANOTHER_CURRENCY = "The account {0} is kept in {1}. Choose an account in {2}."
 PARTY_LINE_ACCOUNT = (
-	"The account {0} of a line with a party is no receivable or payable account. A party is booked only on such "
-	"an account."
+	"The account {0} of a line with a party is no receivable or payable account. A party is booked only on such an "
+	"account, or on a liability account by a line that settles it on the side that settles it."
 )
 PARTY_NOT_FOUND = "{0} {1} does not exist, or you may not read it."
 INVOICE_OF_ANOTHER_PARTY = "{0} {1} is an invoice of another party than {2}."
 MORE_THAN_OUTSTANDING = "{0} {1} has {2} outstanding, less than the {3} the voucher gives it."
 PARTY_LINE_TYPES = frozenset({"Receivable", "Payable"})
+SETTLEMENT_WITH_OTHER_LINES = (
+	"The voucher settles a tax account of a tax template together with the account {0}. Such a settlement goes only "
+	"with other settlements of balance sheet accounts and with expenses, never with an income."
+)
 SETTLEMENT_NEVER = frozenset({"Bank", "Cash", "Stock"})
 TAX_ACCOUNT_OF_A_TEMPLATE = (
 	"The account {0} is a tax account of the tax template {1}. The workbench books no tax of its own: enter the "
@@ -1709,13 +1713,18 @@ def _counter_account(company: str, currency: str, name: str, account: OwnBankAcc
 	return name
 
 
-def counter_line(company: str, currency: str, line, account: OwnBankAccount, direction: str) -> None:
+def counter_line(
+	company: str, currency: str, line, account: OwnBankAccount, direction: str
+) -> tuple[str, bool]:
 	"""A line of a voucher another app describes (voucher_spec.Line), other than the bank line, checked as the
-	workbench checks its own counter account. A line that declares it ``settles`` a tax or liability account may
-	also book, on the side that settles it (the debit of a withdrawal, the credit of a deposit), on a tax account of
-	root type Liability that a tax template uses, and may carry a party on an account that is no receivable or
-	payable, as ERPNext allows; it is still no bank, cash or stock account. A party line needs a party the person
-	may read; a receivable or payable account needs a party."""
+	workbench checks its own counter account; returns the root type of its account and whether it settles a tax
+	account of a tax template.
+
+	A line that declares it ``settles`` a liability, on the side that settles it (the debit of a withdrawal, the
+	credit of a deposit), may book on a tax account of root type Liability that a tax template uses, and may carry a
+	party on an account of root type Liability that is no payable, as ERPNext allows. Any other party line is on a
+	receivable or payable account; a tax account of a template of any other root type stays refused. A party line
+	needs a party the person may read."""
 	found = frappe.get_list(
 		"Account",
 		filters={"name": line.account, "company": company},
@@ -1735,27 +1744,38 @@ def counter_line(company: str, currency: str, line, account: OwnBankAccount, dir
 			values.account_currency,
 			currency,
 		)
-	settling_side = line.debit > 0 if direction == OUT else line.credit > 0
+	settling = (
+		line.settles
+		and values.root_type == "Liability"
+		and (line.debit > 0 if direction == OUT else line.credit > 0)
+	)
 	if line.party:
 		if not frappe.db.exists("Party Type", line.party_type) or not frappe.get_list(
 			line.party_type, filters={"name": line.party}, limit=1
 		):
 			raise refuse("party_not_found", PARTY_NOT_FOUND, _(line.party_type), line.party)
 		if values.account_type in PARTY_LINE_TYPES:
-			return
-		if not line.settles:
+			return values.root_type, False
+		if not settling or values.account_type in SETTLEMENT_NEVER:
 			raise refuse("party_line_account", PARTY_LINE_ACCOUNT, line.account)
-		if values.account_type in SETTLEMENT_NEVER or line.account == account.gl_account:
-			raise refuse(
-				"account_not_a_counter_account",
-				ACCOUNT_NOT_A_COUNTER_ACCOUNT,
-				line.account,
-				_(values.account_type or "Bank"),
-			)
-		return
-	if line.settles and settling_side and values.account_type == TAX and values.root_type == "Liability":
-		return
+		return values.root_type, values.account_type == TAX and bool(tax_template_of(company, line.account))
+	if settling and values.account_type == TAX:
+		return values.root_type, bool(tax_template_of(company, line.account))
 	_counter_account(company, currency, line.account, account)
+	return values.root_type, False
+
+
+def settlement_mix(lines, found: Sequence[tuple[str, bool]]) -> None:
+	"""A tax account of a tax template is settled only in a voucher whose other counter lines settle balance sheet
+	accounts or are expenses, such as a charge for late payment: never with an income, which would book tax on a
+	payment that no invoice carries."""
+	if not any(template for _root, template in found):
+		return
+	for line, (root, template) in zip(lines, found, strict=True):
+		if template:
+			continue
+		if not (root == "Expense" or (line.settles and root in ("Asset", "Liability"))):
+			raise refuse("settlement_with_other_lines", SETTLEMENT_WITH_OTHER_LINES, line.account)
 
 
 def open_references(company: str, spec) -> str:
