@@ -7,7 +7,7 @@ import re
 from unittest import TestCase
 
 from bankbote.reconciliation import ranking
-from bankbote.reconciliation.number_patterns import derive_pattern
+from bankbote.reconciliation.number_patterns import Derived, derive_pattern
 
 
 class DerivePatternTest(TestCase):
@@ -22,10 +22,19 @@ class DerivePatternTest(TestCase):
 		self.assertEqual(derive_pattern(["A.1", "A.22"]).pattern, r"A\.\d{1,2}")
 		self.assertEqual(derive_pattern(["A(1)", "A(22)"]).pattern, r"A\(\d{1,2}\)")
 
-	def test_letters_of_another_case_are_another_shape_as_the_workbench_matches_them(self):
+	def test_letters_of_another_case_are_one_shape_as_the_matcher_ignores_case(self):
 		derived = derive_pattern(["RE-1", "RE-2", "re-3"])
-		self.assertEqual(derived.pattern, r"RE-\d{1}|re-\d{1}")
-		self.assertEqual(derived.matched, 3)
+		self.assertEqual(derived.pattern, r"RE-\d{1}")
+		self.assertEqual((derived.matched, derived.total), (3, 3))
+
+	def test_counts_the_numbers_as_the_matcher_matches_them(self):
+		numbers = [f"RE-{index:05d}" for index in range(19)] + ["re-00099", "GS-7"]
+		derived = derive_pattern(numbers)
+		self.assertEqual(derived.pattern, r"RE-\d{5}")
+		self.assertEqual((derived.matched, derived.total), (20, 21))
+
+	def test_a_pattern_the_matcher_does_not_read_is_no_proposal(self):
+		self.assertEqual(derive_pattern(["1" * 51]), Derived(None, 0, 1))
 
 	def test_the_most_common_shapes_until_nearly_every_number_matches(self):
 		numbers = [f"RE-{index:05d}" for index in range(18)] + ["2026-001", "GS-7"]

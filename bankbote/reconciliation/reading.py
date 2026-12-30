@@ -1178,7 +1178,7 @@ def _assess(
 		banked=site.banked,
 	)
 	return ranked, (
-		*ranking.notes(row, site.parties, site.names),
+		*ranking.notes(row, site.parties, site.names, site.settings),
 		*ranking.number_notes(ranked),
 		*findings.notes,
 	)

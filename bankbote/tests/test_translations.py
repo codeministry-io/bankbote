@@ -18,6 +18,7 @@ from bankbote.reconciliation import (
 	document_data,
 	provider_contract,
 	ranking,
+	safe_pattern,
 	settings,
 	views,
 )
@@ -130,6 +131,7 @@ class TranslationsTest(TestCase):
 			| set(discount.TEXTS)
 			| set(views.TEXTS)
 			| set(capture_names.TEXTS)
+			| set(safe_pattern.TEXTS)
 		)
 		self.assertEqual(sorted(texts - self.german.keys()), [])
 

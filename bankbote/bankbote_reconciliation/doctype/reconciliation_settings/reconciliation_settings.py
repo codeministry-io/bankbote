@@ -84,7 +84,7 @@ class ReconciliationSettings(Document):
 			currency = frappe.get_cached_value("Company", self.company, "default_currency")
 			settings.discount_accounts(rows, self.company, currency)
 		except settings.Refused as refused:
-			frappe.throw(_(refused.message).format(*refused.arguments))
+			frappe.throw(_(refused.message).format(*(_worded(argument) for argument in refused.arguments)))
 		if warning:
 			frappe.msgprint(_(warning[0]).format(*warning[1]), indicator="orange", alert=True)
 		for message, arguments in settings.discount_warnings(rows):
@@ -113,6 +113,13 @@ class ReconciliationSettings(Document):
 				)
 			)
 		return rows
+
+
+def _worded(argument: str | settings.Sentence) -> str:
+	"""An argument of a refusal in the person's language: a Sentence through translation, a name as it is."""
+	if isinstance(argument, settings.Sentence):
+		return _(argument.template).format(**dict(argument.params))
+	return argument
 
 
 def tax_regime_note(company: str, marked: bool, today) -> dict:

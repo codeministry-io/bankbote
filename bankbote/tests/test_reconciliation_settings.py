@@ -140,6 +140,22 @@ class ReconciliationSettingsTest(IntegrationTestCase):
 		finally:
 			frappe.local.lang = "en"
 
+	def test_a_pattern_outside_the_subset_is_refused_in_one_language(self):
+		frappe.local.lang = "de"
+		try:
+			with self.assertRaises(frappe.ValidationError) as refused:
+				self.new(sales_invoice_pattern="(RE|AR)-\\d+").insert()
+		finally:
+			frappe.local.lang = "en"
+		message = str(refused.exception)
+		self.assertIn("Gruppen werden nicht unterstützt: ganze Alternativen ohne Gruppe schreiben", message)
+		self.assertNotIn("groups are not supported", message)
+		with self.assertRaises(frappe.ValidationError) as refused:
+			self.new(sales_invoice_pattern="(RE|AR)-\\d+").insert()
+		self.assertIn(
+			"groups are not supported: write whole alternatives without a group", str(refused.exception)
+		)
+
 	def test_changes_are_tracked(self):
 		doc = self.new().insert()
 		doc.transfer_window_days = 3

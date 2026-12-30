@@ -216,10 +216,23 @@ class Account:
 	account_currency: str = ""
 
 
-class Refused(ValueError):
-	"""A value the settings cannot hold; ``message`` is one of MESSAGES, ``arguments`` fill its placeholders."""
+@dataclass(frozen=True)
+class Sentence:
+	"""A part of a message that the caller translates on its own: ``template`` in English with named placeholders,
+	filled by ``params``; as a string, the English sentence."""
 
-	def __init__(self, message: str, *arguments: str):
+	template: str
+	params: tuple[tuple[str, str], ...] = ()
+
+	def __str__(self) -> str:
+		return self.template.format(**dict(self.params))
+
+
+class Refused(ValueError):
+	"""A value the settings cannot hold; ``message`` is one of MESSAGES, ``arguments`` fill its placeholders, a
+	Sentence among them translated on its own."""
+
+	def __init__(self, message: str, *arguments: str | Sentence):
 		super().__init__(message)
 		self.message = message
 		self.arguments = arguments
@@ -282,7 +295,8 @@ def invoice_pattern(value: str | None, invalid: str) -> str | None:
 	try:
 		safe_pattern.check(pattern)
 	except safe_pattern.PatternError as error:
-		raise Refused(PATTERN_OUTSIDE_SUBSET, pattern, str(error)) from None
+		reason = Sentence(safe_pattern.MESSAGES[error.code], tuple(error.params.items()))
+		raise Refused(PATTERN_OUTSIDE_SUBSET, pattern, reason) from None
 	return pattern
 
 

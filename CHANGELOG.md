@@ -10,6 +10,9 @@ All notable changes to Bankbote are documented in this file. The format follows 
 
 ### Changed
 
+- **A pattern outside the safe subset is refused in one language.** The matcher refuses with a code and its parameters, and the Reconciliation Settings word the reason through the translation, so a German message no longer carries an English reason. The shared file of cases lists the code of every refused case.
+- **A text too long to search with the pattern says so.** A bank transaction whose text the pattern of the settings cannot search (more than 2,000 characters, or too much work for the matcher) gets the note `text_not_searched` in its detail, instead of silently finding no number of another invoice.
+- **Derive from My Invoices counts as the matcher matches.** Letters of another case are one shape, and the share of matched numbers is counted ignoring case, as the workbench and the rules match a pattern.
 - **E-invoices are read by einvoice-parser**, the e-invoice library of the app family, which the app now declares as its dependency (at one commit until the library has a release; `bench get-app` and `bench setup requirements` install it with git from GitHub; the library raises its version with every change, so `bench update` brings a newer commit the app names, and only an installation that still has its version `0.1.0.dev0` takes it once with `bench pip install --force-reinstall --no-deps`, see [Installation](docs/app.md)). The workbench shows the same data as before; what reads differently ([E-invoices](docs/reconciliation.md#e-invoices)):
   - A PDF that only restricts printing or copying is read; before, it was refused as `encrypted_pdf`. A PDF that needs a password stays refused.
   - Bytes that are no XML, XML nested deeper than 256 elements and XML in a declared encoding the parser cannot read are `not_xml`; before, deep nesting was `not_an_einvoice` and such an encoding raised an error.

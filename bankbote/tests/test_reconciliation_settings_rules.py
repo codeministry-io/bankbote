@@ -2,7 +2,7 @@
 
 from unittest import TestCase
 
-from bankbote.reconciliation import facts, settings
+from bankbote.reconciliation import facts, safe_pattern, settings
 from bankbote.reconciliation.settings import Account, ChartAccount, DiscountRow, Refused
 
 COMPANY = "Bankbote Nord GmbH"
@@ -167,7 +167,17 @@ class PatternTest(TestCase):
 				settings.invoice_pattern(pattern, settings.SALES_PATTERN_INVALID)
 			self.assertEqual(refused.exception.message, settings.PATTERN_OUTSIDE_SUBSET)
 			self.assertEqual(refused.exception.arguments[0], pattern)
-			self.assertIn(reason, refused.exception.arguments[1])
+			self.assertIn(reason, str(refused.exception.arguments[1]))
+
+	def test_the_reason_outside_the_subset_is_a_sentence_the_app_translates_on_its_own(self):
+		with self.assertRaises(Refused) as refused:
+			settings.invoice_pattern("RE\\d{60}", settings.SALES_PATTERN_INVALID)
+		reason = refused.exception.arguments[1]
+		self.assertEqual(
+			reason,
+			settings.Sentence(safe_pattern.MESSAGES[safe_pattern.REPETITION_TOO_LARGE], (("limit", "50"),)),
+		)
+		self.assertEqual(str(reason), "a repetition is at most 50")
 
 	def test_an_invalid_pattern_is_refused_with_the_reason(self):
 		for message in (settings.SALES_PATTERN_INVALID, settings.PURCHASE_PATTERN_INVALID):

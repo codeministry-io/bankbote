@@ -32,8 +32,69 @@ ESCAPABLE = frozenset(".^$*+?{}[]()|\\-/")
 QUANTIFIERS = frozenset("*+?{")
 
 
+ENDS_EARLY = "pattern_ends_early"
+EMPTY = "pattern_empty"
+TOO_LONG = "pattern_too_long"
+TOO_MANY_STEPS = "pattern_too_many_steps"
+DOLLAR_NOT_AT_END = "pattern_dollar_not_at_end"
+EMPTY_ALTERNATIVE = "pattern_empty_alternative"
+GROUP = "pattern_group"
+LOOK_AROUND = "pattern_look_around"
+INLINE_FLAG = "pattern_inline_flag"
+CLOSING_PARENTHESIS = "pattern_closing_parenthesis"
+NOTHING_TO_REPEAT = "pattern_nothing_to_repeat"
+CARET_NOT_AT_START = "pattern_caret_not_at_start"
+MUST_BE_ESCAPED = "pattern_must_be_escaped"
+WORD_BOUNDARY = "pattern_word_boundary"
+ESCAPE_NOT_SUPPORTED = "pattern_escape_not_supported"
+BRACKET_IN_CLASS = "pattern_bracket_in_class"
+RANGE_END = "pattern_range_end"
+RANGE_BACKWARDS = "pattern_range_backwards"
+EMPTY_CLASS = "pattern_empty_class"
+QUANTIFIER_AFTER_QUANTIFIER = "pattern_quantifier_after_quantifier"
+BRACE_WITHOUT_REPETITION = "pattern_brace_without_repetition"
+REPETITION_NOT_CLOSED = "pattern_repetition_not_closed"
+REPETITION_TOO_LARGE = "pattern_repetition_too_large"
+REPETITION_BACKWARDS = "pattern_repetition_backwards"
+# Why a pattern is refused, by code, in English with its placeholders; an app words a refusal from the code and its
+# parameters through its translation, so that a sentence never mixes languages.
+MESSAGES = {
+	ENDS_EARLY: "the pattern ends too early",
+	EMPTY: "the pattern is empty",
+	TOO_LONG: "a pattern has at most {limit} characters",
+	TOO_MANY_STEPS: "the pattern repeats too much; it may have at most {limit} steps",
+	DOLLAR_NOT_AT_END: "'$' may only end an alternative; escape it as '\\$' to match a dollar sign",
+	EMPTY_ALTERNATIVE: "an empty alternative would match every text",
+	GROUP: "groups are not supported: write whole alternatives without a group, such as RE-\\d+|AR-\\d+",
+	LOOK_AROUND: "look-arounds such as (?=...) are not supported: write the number itself",
+	INLINE_FLAG: "inline flags such as (?i) are not needed: the match ignores case",
+	CLOSING_PARENTHESIS: "')' must be escaped as '\\)' to match it",
+	NOTHING_TO_REPEAT: "'{char}' must follow something to repeat; escape it to match it",
+	CARET_NOT_AT_START: "'^' may only start an alternative; escape it as '\\^' to match it",
+	MUST_BE_ESCAPED: "'{char}' must be escaped",
+	WORD_BOUNDARY: "'\\{char}' is not needed: a number is found only where it stands on its own, not inside a longer word",
+	ESCAPE_NOT_SUPPORTED: "'\\{char}' is not supported",
+	BRACKET_IN_CLASS: "'[' must be escaped inside a class",
+	RANGE_END: "a range ends with a single character",
+	RANGE_BACKWARDS: "the range {low}-{high} runs backwards",
+	EMPTY_CLASS: "an empty class matches nothing",
+	QUANTIFIER_AFTER_QUANTIFIER: "a quantifier may not follow a quantifier",
+	BRACE_WITHOUT_REPETITION: "'{{' starts a repetition such as {{2}} or {{1,3}}; escape it to match it",
+	REPETITION_NOT_CLOSED: "a repetition such as {{1,3}} is not closed",
+	REPETITION_TOO_LARGE: "a repetition is at most {limit}",
+	REPETITION_BACKWARDS: "the repetition {{{minimum},{maximum}}} runs backwards",
+}
+TEXTS = tuple(MESSAGES.values())
+
+
 class PatternError(ValueError):
-	"""A pattern outside the safe subset, or not well formed."""
+	"""A pattern outside the safe subset, or not well formed: ``code`` is a key of MESSAGES, ``params`` fill its
+	placeholders; the text of the error is the English sentence."""
+
+	def __init__(self, code: str, **params: str) -> None:
+		super().__init__(MESSAGES[code].format(**params))
+		self.code = code
+		self.params = params
 
 
 def _variants(char: str) -> tuple[str, ...]:
@@ -269,7 +330,7 @@ class _Reader:
 	def take(self) -> str:
 		char = self.peek()
 		if char is None:
-			raise PatternError("the pattern ends too early")
+			raise PatternError(ENDS_EARLY)
 		self.index += 1
 		return char
 
@@ -277,16 +338,16 @@ class _Reader:
 def compile_pattern(source: object) -> Pattern:
 	"""Compiles a pattern of the safe subset; anything outside it raises `PatternError`."""
 	if not isinstance(source, str) or not source:
-		raise PatternError("a pattern is a non-empty string")
+		raise PatternError(EMPTY)
 	if len(source) > MAX_LENGTH:
-		raise PatternError(f"a pattern has at most {MAX_LENGTH} characters")
+		raise PatternError(TOO_LONG, limit=str(MAX_LENGTH))
 	reader = _Reader(source)
 	alternatives = [_alternative(reader)]
 	while reader.peek() == "|":
 		reader.take()
 		alternatives.append(_alternative(reader))
 	if sum(len(alternative.steps) for alternative in alternatives) > MAX_STEPS:
-		raise PatternError(f"the pattern repeats too much; it may have at most {MAX_STEPS} steps")
+		raise PatternError(TOO_MANY_STEPS, limit=str(MAX_STEPS))
 	return Pattern(source, tuple(alternatives))
 
 
@@ -300,9 +361,7 @@ def _alternative(reader: _Reader) -> Alternative:
 		if char == "$":
 			reader.take()
 			if reader.peek() not in (None, "|"):
-				raise PatternError(
-					"'$' may only end an alternative; escape it as '\\$' to match a dollar sign"
-				)
+				raise PatternError(DOLLAR_NOT_AT_END)
 			anchored_end = True
 			break
 		atom = _atom(reader)
@@ -313,9 +372,9 @@ def _alternative(reader: _Reader) -> Alternative:
 		else:
 			steps += [Step(atom, optional=True)] * (maximum - minimum)
 		if len(steps) > MAX_STEPS:
-			raise PatternError(f"the pattern repeats too much; it may have at most {MAX_STEPS} steps")
+			raise PatternError(TOO_MANY_STEPS, limit=str(MAX_STEPS))
 	if not steps:
-		raise PatternError("an empty alternative would match every text")
+		raise PatternError(EMPTY_ALTERNATIVE)
 	return Alternative(tuple(steps), anchored_start, anchored_end)
 
 
@@ -328,15 +387,15 @@ def _atom(reader: _Reader) -> Atom:
 	if char == "[":
 		return _class(reader)
 	if char == "(":
-		raise PatternError(_group_message(reader))
+		raise PatternError(_group_refusal(reader))
 	if char == ")":
-		raise PatternError("')' must be escaped as '\\)' to match it")
+		raise PatternError(CLOSING_PARENTHESIS)
 	if char in QUANTIFIERS:
-		raise PatternError(f"{char!r} must follow something to repeat; escape it to match it")
+		raise PatternError(NOTHING_TO_REPEAT, char=char)
 	if char == "^":
-		raise PatternError("'^' may only start an alternative; escape it as '\\^' to match it")
+		raise PatternError(CARET_NOT_AT_START)
 	if char in "]}":
-		raise PatternError(f"{char!r} must be escaped")
+		raise PatternError(MUST_BE_ESCAPED, char=char)
 	return Literal(char)
 
 
@@ -349,10 +408,8 @@ def _escape(reader: _Reader) -> Literal | Named:
 	if char in ESCAPABLE:
 		return Literal(char)
 	if char in "bB":
-		raise PatternError(
-			f"'\\{char}' is not needed: a number is found only where it stands on its own, not inside a longer word"
-		)
-	raise PatternError(f"'\\{char}' is not supported")
+		raise PatternError(WORD_BOUNDARY, char=char)
+	raise PatternError(ESCAPE_NOT_SUPPORTED, char=char)
 
 
 def _class(reader: _Reader) -> CharClass:
@@ -363,7 +420,7 @@ def _class(reader: _Reader) -> CharClass:
 	named: list[Named] = []
 	while (char := reader.take()) != "]":
 		if char == "[":
-			raise PatternError("'[' must be escaped inside a class")
+			raise PatternError(BRACKET_IN_CLASS)
 		item = _escape(reader) if char == "\\" else Literal(char)
 		if isinstance(item, Named):
 			named.append(item)
@@ -374,14 +431,14 @@ def _class(reader: _Reader) -> CharClass:
 			end = reader.take()
 			high = _escape(reader) if end == "\\" else Literal(end)
 			if not isinstance(high, Literal):
-				raise PatternError("a range ends with a single character")
+				raise PatternError(RANGE_END)
 			if high.char < low:
-				raise PatternError(f"the range {low}-{high.char} runs backwards")
+				raise PatternError(RANGE_BACKWARDS, low=low, high=high.char)
 			ranges.append((low, high.char))
 		else:
 			ranges.append((low, low))
 	if not ranges and not named:
-		raise PatternError("an empty class matches nothing")
+		raise PatternError(EMPTY_CLASS)
 	return CharClass(tuple(ranges), tuple(named), negated)
 
 
@@ -408,36 +465,36 @@ def _quantifier(reader: _Reader) -> tuple[int, int | None]:
 		bounds = _braces(reader)
 	following = reader.peek()
 	if following is not None and following in QUANTIFIERS:
-		raise PatternError("a quantifier may not follow a quantifier")
+		raise PatternError(QUANTIFIER_AFTER_QUANTIFIER)
 	return bounds
 
 
 def _braces(reader: _Reader) -> tuple[int, int | None]:
 	minimum = _number(reader)
 	if minimum is None:
-		raise PatternError("'{' starts a repetition such as {2} or {1,3}; escape it to match it")
+		raise PatternError(BRACE_WITHOUT_REPETITION)
 	maximum: int | None = minimum
 	if reader.peek() == ",":
 		reader.take()
 		maximum = _number(reader)
 	if reader.take() != "}":
-		raise PatternError("a repetition such as {1,3} is not closed")
+		raise PatternError(REPETITION_NOT_CLOSED)
 	if minimum > MAX_REPEAT or (maximum is not None and maximum > MAX_REPEAT):
-		raise PatternError(f"a repetition is at most {MAX_REPEAT}")
+		raise PatternError(REPETITION_TOO_LARGE, limit=str(MAX_REPEAT))
 	if maximum is not None and maximum < minimum:
-		raise PatternError(f"the repetition {{{minimum},{maximum}}} runs backwards")
+		raise PatternError(REPETITION_BACKWARDS, minimum=str(minimum), maximum=str(maximum))
 	return minimum, maximum
 
 
-def _group_message(reader: _Reader) -> str:
-	"""Why a group is refused, with the rewrite: a flag such as (?i) is not needed, a look-around is not supported,
-	and alternatives are written without a group."""
+def _group_refusal(reader: _Reader) -> str:
+	"""Why a group is refused, as a code with the rewrite: a flag such as (?i) is not needed, a look-around is not
+	supported, and alternatives are written without a group."""
 	rest = reader.source[reader.index : reader.index + 2]
 	if rest[:1] == "?" and rest[1:2] in ("=", "!", "<"):
-		return "look-arounds such as (?=...) are not supported: write the number itself"
+		return LOOK_AROUND
 	if rest[:1] == "?":
-		return "inline flags such as (?i) are not needed: the match ignores case"
-	return "groups are not supported: write whole alternatives without a group, such as RE-\\d+|AR-\\d+"
+		return INLINE_FLAG
+	return GROUP
 
 
 check = compile_pattern
