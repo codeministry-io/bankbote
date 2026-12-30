@@ -67,3 +67,21 @@ class BoundaryTest(TestCase):
 				self.assertEqual(
 					{module for module in imports(APP / name) if "reconciliation" in module}, set()
 				)
+
+	def test_the_settings_form_and_the_patch_read_the_tax_regime_without_the_reading_of_the_workbench(self):
+		"""The settings and the patch must import where the e-invoice reader is not installed yet, as on a site that
+		takes the app without pip; the reading of the workbench imports it, the tax regime module does not."""
+		for path in (
+			APP
+			/ "bankbote_reconciliation"
+			/ "doctype"
+			/ "reconciliation_settings"
+			/ "reconciliation_settings.py",
+			APP / "patches" / "report_cash_accounting_mark.py",
+			APP / "reconciliation" / "tax_regime.py",
+		):
+			with self.subTest(module=path.name):
+				found = imports(path)
+				self.assertNotIn("bankbote.reconciliation.reading", found)
+				self.assertNotIn("bankbote.reconciliation.document_sources", found)
+				self.assertNotIn("bankbote.reconciliation.einvoice", found)

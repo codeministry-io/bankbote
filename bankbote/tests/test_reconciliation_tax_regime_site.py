@@ -12,7 +12,7 @@ import frappe
 
 from bankbote.bankbote_reconciliation.doctype.reconciliation_settings import reconciliation_settings as form
 from bankbote.patches import report_cash_accounting_mark as patch
-from bankbote.reconciliation import discount, facts, reading, settings
+from bankbote.reconciliation import discount, facts, reading, settings, tax_regime
 from bankbote.tests import reconciliation_data as data
 from bankbote.tests import reconciliation_site as s
 from bankbote.tests.reconciliation_site import COMPANY
@@ -39,8 +39,8 @@ class WithoutErpGermanyTest(DiscountCase):
 		return preview
 
 	def test_the_box_of_the_settings_answers_every_day(self):
-		self.assertEqual(reading.taxation(COMPANY), facts.Taxation())
-		self.assertEqual(reading.taxation(COMPANY, True).on(s.day(3)), facts.MARKED_CASH_ACCOUNTING)
+		self.assertEqual(tax_regime.taxation(COMPANY), facts.Taxation())
+		self.assertEqual(tax_regime.taxation(COMPANY, True).on(s.day(3)), facts.MARKED_CASH_ACCOUNTING)
 
 	def test_without_the_box_the_discount_is_booked(self):
 		self.assertEqual(self.paid_sale()["discounts"][0]["amount"], "23.80")
@@ -109,7 +109,7 @@ class WithErpGermanyTest(WithErpGermanyCase):
 	def test_reads_the_periods_of_the_tax_regime_from_erp_germany(self):
 		self.regime("Received Consideration", 30, 6)
 		self.regime("Agreed Consideration", 5)
-		taxation = reading.taxation(COMPANY)
+		taxation = tax_regime.taxation(COMPANY)
 		self.assertEqual(
 			taxation,
 			facts.Taxation(
@@ -189,7 +189,7 @@ class BoxWithErpGermanyTest(WithErpGermanyCase):
 
 	def test_the_box_is_not_read_where_erp_germany_records_the_tax_regime(self):
 		self.regime("Agreed Consideration", 30)
-		self.assertEqual(reading.taxation(COMPANY, True).on(s.day(3)), facts.AGREED_CONSIDERATION)
+		self.assertEqual(tax_regime.taxation(COMPANY, True).on(s.day(3)), facts.AGREED_CONSIDERATION)
 		preview, _row, _choice = self.paid_sale()
 		self.assertEqual(preview["discounts"][0]["amount"], "23.80")
 
