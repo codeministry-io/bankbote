@@ -1244,6 +1244,7 @@ def list_rows(
 			duplicate=row.name in found.duplicates,
 			has_candidates=strong[row.name],
 			lookups=lookups,
+			text_not_searched=ranking.text_not_searched(row, site.settings),
 		)
 
 	return views.list_view(

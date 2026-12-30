@@ -30,7 +30,7 @@ The [Reconciliation Settings](reconciliation.md#settings) of a company, or `None
 | `transit_account` | str | the account through which a transfer between two own accounts is booked, each leg on its own bank date |
 | `fee_account` | str | the expense account for bank fees and fees of payment services, booked without tax |
 | `transfer_window_days` | int | how many days apart the two legs of a transfer may be, 1 to 31 |
-| `sales_invoice_pattern` | str | a regular expression (Python syntax) the number of a sales invoice matches |
+| `sales_invoice_pattern` | str | a pattern of the family's safe subset (`reconciliation/safe_pattern.py`, written like a regular expression) the number of a sales invoice matches |
 | `purchase_invoice_pattern` | str | the same for the supplier's number of a purchase invoice |
 | `discount_accounts` | list of dict | the rows of the table of discount accounts, in their order, each with `side`, `match_by`, `tax_account`, `item_account`, `discount_account` (str each) and `use_item_account` (bool) |
 
