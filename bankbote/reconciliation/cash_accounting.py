@@ -8,31 +8,33 @@ sales invoices therefore book their tax on an account of output tax not yet due,
 it contains to the account of output tax due, in the Payment Entry of the payment itself: per invoice and pair of
 accounts a row that deducts the share from the account not yet due and one that adds it to the due account.
 
+Whether it is taxed so on the bank date of a payment is what ERP-Germany's tax regime of the company says; where that
+is not known, a payment is refused as soon as the tax of its invoice stands on an account of the pairs. Without
+ERP-Germany nothing is transferred, and a company that marks itself as taxed on payments received is told so.
+
 A part payment contains tax at the share rate / (100 + rate) of the amount paid when the whole invoice is net amount
-plus tax at that rate; it transfers that share rounded commercially to the cent (half a cent away from zero), and
-the payment that settles the invoice transfers what is left of its tax, so the transfers of an invoice add up to its
-tax to the cent. No statute sets this rounding: the tax due follows the consideration received (section 13 (1)
-no. 1 (b), section 10 (1) UStG) and adds up to the tax the invoice shows; the rule is the operator's assumption,
-provisional until a tax advisor confirms it. Everything the first version does not cover is refused (an amount
+plus tax at that rate; it transfers that share rounded to the cent, and the payment that settles the invoice transfers
+what is left of its tax, so the transfers of an invoice add up to its tax to the cent. Both are computed by
+ERP-Germany's functions (facts.VatShare), passed in: the app that declares the tax takes them from there as well, so
+the books and the return cannot differ, and the rounding is settled and changed in one place. Everything the first version does not cover is refused (an amount
 left with the customer, a payment that settles more than it receives through deductions, an invoice in another
 currency than the company, a tax row on an account of no pair, a credit note, a part payment of an invoice with
 several rates or with a part not taxed at its rate, an earlier payment without its transfer, an opening, rounded,
 written off or point-of-sale invoice, a settlement that is no Payment Entry, an earlier payment with deductions,
 rows that cannot be told to belong to the invoice, a transfer beyond the tax not yet transferred). An invoice with
-nothing to transfer is paid as without the switch; a company with the switch and without VAT transfer accounts gets
+nothing to transfer is paid as on agreed consideration; a company taxed on payments received without VAT transfer accounts gets
 every other payment to a sales invoice refused, never booked without its transfer.
 
 A row of a payment belongs to an invoice only when its description names the invoice as a word of its own, split at
 white space; it counts only when it names exactly one invoice, its payment is submitted and that payment settles the
 invoice. Vouchers that are cancelled count in no rule."""
 
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
-from fractions import Fraction
 
-from bankbote.reconciliation import money
+from bankbote.reconciliation import facts, money
 from bankbote.reconciliation.allocation import Allocation, Share
 from bankbote.reconciliation.facts import (
 	MARKED_CASH_ACCOUNTING,
@@ -40,7 +42,10 @@ from bankbote.reconciliation.facts import (
 	PAYMENT_ENTRY,
 	RECEIVED_CONSIDERATION,
 	SALES_INVOICE,
+	TAX_REGIME_APP_FAILED,
+	TAX_REGIME_APP_TOO_OLD,
 	Settings,
+	VatShare,
 	VatTransferPair,
 )
 
@@ -75,6 +80,20 @@ UNMERGED = "vat_transfer_unmerged"
 DEDUCTIONS = "vat_transfer_deductions"
 EARLIER_DEDUCTIONS = "vat_transfer_earlier_deductions"
 FOREIGN_CURRENCY = "vat_transfer_foreign_currency"
+TAXATION_UNKNOWN = "vat_transfer_taxation_unknown"
+APP_TOO_OLD = "vat_transfer_app_too_old"
+APP_FAILED = "vat_transfer_app_failed"
+NO_INVOICE = "vat_transfer_no_invoice"
+PAYOUT = "vat_transfer_payout"
+JOURNAL_CUSTOMER = "vat_transfer_journal_customer"
+
+# How a bank date is unknown (facts.Taxation.on), as the code a payment is refused with; the app without its functions
+# for the share of tax is refused with the same codes.
+_UNKNOWN = {
+	facts.TAXATION_UNKNOWN: TAXATION_UNKNOWN,
+	TAX_REGIME_APP_TOO_OLD: APP_TOO_OLD,
+	TAX_REGIME_APP_FAILED: APP_FAILED,
+}
 
 # A voucher booked by hand for a case refused here fails the check vat_transfer of an assignment as well, so the
 # payment is reconciled in ERPNext's own tool.
@@ -84,7 +103,7 @@ _ELSEWHERE = (
 )
 _MANUAL = "Book the payment with the transfer of its tax " + _ELSEWHERE
 TEMPLATES = {
-	NO_PAIRS: "The company is marked as taxed on payments received (cash accounting), but its Reconciliation "
+	NO_PAIRS: "The company is taxed on payments received (cash accounting), but its Reconciliation "
 	"Settings have no VAT transfer accounts, so the tax this payment contains cannot be transferred from not yet "
 	"due to due. Enter the VAT transfer accounts in the Reconciliation Settings, or let Propose VAT transfer "
 	"accounts propose them.",
@@ -144,13 +163,27 @@ TEMPLATES = {
 	"settled. " + _MANUAL,
 	FOREIGN_CURRENCY: "Invoice {invoice} is in {currency}, not in {company_currency}, the currency of the company; "
 	"which exchange rate fixes the tax that becomes due with a payment of it is not settled. " + _MANUAL,
+	TAXATION_UNKNOWN: "ERP-Germany records no tax regime of the company for {date}, so whether this payment transfers "
+	"the tax of invoice {invoice} from not yet due to due is not known, and nothing is booked. Add the period to the "
+	"Tax Regime of the company (tab Legal and Tax).",
+	APP_TOO_OLD: "The installed ERP-Germany does not give the tax regime of the company or the tax a payment contains: "
+	"it is older than the first release that contains them. The payment of invoice {invoice} is therefore not booked, "
+	"since its tax may have to be transferred from not yet due to due. Update ERP-Germany.",
+	APP_FAILED: "ERP-Germany could not give the tax regime of the company or the tax this payment contains. The "
+	"payment of invoice {invoice} is therefore not booked, since its tax may have to be transferred from not yet due "
+	"to due. Try again, and check ERP-Germany if it happens again.",
+	NO_INVOICE: "This payment from a customer names no invoice. A company taxed on payments received owes the tax it "
+	"contains, and without an invoice that tax is not settled. Name the invoices the payment pays.",
+	PAYOUT: "This voucher pays an amount out to a customer. How the tax of such a payout is corrected for a company "
+	"taxed on payments received is not settled. Book it by hand in ERPNext.",
+	JOURNAL_CUSTOMER: "A line of this journal entry books on {account} with a customer. A company taxed on payments "
+	"received transfers the tax a customer's payment contains, which only a payment of sales invoices does. Describe "
+	"it as a payment with the invoices it pays.",
 }
 # The rows of a payment carry this description, translated and filled in by the module that posts them; the name of
 # the invoice stands as a word of its own, which is how a row is told to belong to it (named_invoices).
 DESCRIPTION = "VAT transfer {invoice} {rate} %"
 TEXTS = (*TEMPLATES.values(), DESCRIPTION)
-
-_HUNDRED = Fraction(100)
 
 
 @dataclass(frozen=True)
@@ -323,23 +356,74 @@ def named_invoices(description: str, candidates: Iterable[str]) -> frozenset[str
 	return frozenset(name for name in candidates if name in words)
 
 
-def _share(amount: Decimal, rate: Decimal) -> Fraction:
-	"""The tax a gross amount at the rate contains: amount * rate / (100 + rate), exactly."""
-	rate = Fraction(rate)
-	return Fraction(amount) * rate / (_HUNDRED + rate)
-
-
-def rounded_cents(value: Fraction) -> Decimal:
-	"""The value rounded commercially to the cent: half a cent and more away from zero, less towards it. The twin of
-	discount.round_cents for an exact fraction, so that a share is rounded once and not after a division in decimals."""
-	cents = abs(value) * 100
-	whole = (cents.numerator * 2 + cents.denominator) // (cents.denominator * 2)
-	return Decimal(whole if value >= 0 else -whole).scaleb(-2)
-
-
 def transfers_on(settings: Settings, day: date) -> bool:
 	"""Whether a payment received on the day transfers the tax it contains."""
-	return settings.taxation.on(day) in (MARKED_CASH_ACCOUNTING, RECEIVED_CONSIDERATION)
+	return settings.taxation.on(day) == RECEIVED_CONSIDERATION
+
+
+def needs_pairs(settings: Settings, day: date) -> bool:
+	"""Whether the VAT transfer accounts decide something for a payment on the day: what it transfers, or, where the
+	taxation of the day is unknown, whether it is refused."""
+	return transfers_on(settings, day) or settings.taxation.on(day) in _UNKNOWN
+
+
+def not_transferred(settings: Settings, day: date) -> bool:
+	"""Whether the company marks itself as taxed on payments received on a site without ERP-Germany: its payments are
+	booked without a transfer of tax, and it is told so."""
+	return settings.taxation.on(day) == MARKED_CASH_ACCOUNTING
+
+
+def unknown_refusal(
+	names: Iterable[str], details: Mapping[str, VatTransferDetails], settings: Settings, day: date
+) -> Refusal | None:
+	"""Why a payment of the invoices is refused on a day whose taxation is unknown: the first invoice with tax on an
+	account of the pairs, not yet due or due. None for invoices whose tax stands elsewhere, as those of a company
+	without this split of its tax accounts do."""
+	code = _UNKNOWN[settings.taxation.on(day)]
+	params = {"date": day.isoformat()} if code == TAXATION_UNKNOWN else {}
+	accounts = {account for pair in settings.vat_transfer_pairs for account in (pair.not_due, pair.due)}
+	for name in names:
+		if any(row.amount != 0 and row.account in accounts for row in details[name].taxes):
+			return _refuse(name, code, **params).refusal
+	return None
+
+
+def payment_refusal(
+	payment_type: str, party_type: str, invoices: int, settings: Settings, day: date
+) -> Refusal | None:
+	"""Why a payment another app describes is refused under received consideration before its invoices are looked at:
+	an amount from a customer without an invoice, which carries tax nobody can compute yet, and a payout to a
+	customer, which would have to correct tax. The workbench itself books neither."""
+	if party_type != "Customer" or not transfers_on(settings, day):
+		return None
+	if payment_type != "Receive":
+		return Refusal("", PAYOUT, ())
+	return None if invoices else Refusal("", NO_INVOICE, ())
+
+
+def line_refusal(
+	party_type: str, account_type: str, account: str, settings: Settings, day: date
+) -> Refusal | None:
+	"""Why a line of a Journal Entry another app describes is refused under received consideration: with a customer on
+	a receivable account it settles what the customer owes without the transfer, which only a Payment Entry carries."""
+	if (party_type, account_type) != ("Customer", "Receivable") or not transfers_on(settings, day):
+		return None
+	return Refusal("", JOURNAL_CUSTOMER, (("account", account),))
+
+
+def _computed(
+	invoice: str, vat_share: VatShare, function: Callable[..., Decimal], *args, **values
+) -> Decimal:
+	"""The answer of one of ERP-Germany's functions. That a payment does not fit the tax that is left is refused as
+	such; whatever else it raises is a failure of the app, and the payment is refused, not booked without its share."""
+	try:
+		return function(*args, **values)
+	except vat_share.beyond_tax as beyond:
+		raise _refuse(
+			invoice, BEYOND_TAX, amount=money.text(beyond.amount), rest=money.text(beyond.rest)
+		) from None
+	except Exception:
+		raise _refuse(invoice, APP_FAILED) from None
 
 
 def _nothing_to_transfer(details: VatTransferDetails, settings: Settings) -> bool:
@@ -509,6 +593,7 @@ def _transferred(
 	payments: Mapping[str, Decimal],
 	rows: list[TransferRow],
 	allocated: Decimal,
+	vat_share: VatShare,
 ) -> Decimal:
 	"""What the earlier payments of an invoice taxed in full on one pair transferred. Each payment carries one row
 	that deducts from the account not yet due and one that adds the same amount to the due account; the amount is the
@@ -522,6 +607,10 @@ def _transferred(
 	another payment than the rule would put it. A payment without these two rows is refused as one without its transfer; one whose rows
 	carry another amount, such as a share a cent off, is refused with that amount, so the sentence can send this
 	payment to a booking by hand as well."""
+
+	def share_of(amount: Decimal) -> Decimal:
+		return _computed(details.invoice, vat_share, vat_share.tax_share, amount, pair.rate)
+
 	gross = details.grand_total
 	reopened = details.withdrawn + money.total(
 		-entry.amount for entry in details.settlements if entry.docstatus == CANCELLED and entry.amount < 0
@@ -535,14 +624,14 @@ def _transferred(
 		added = money.total(r.amount for r in own if (r.account, r.add_deduct) == (pair.due, ADD))
 		kinds = {(row.account, row.add_deduct) for row in own}
 		expected = len(own) == 2 and kinds == {(pair.not_due, DEDUCT), (pair.due, ADD)} and deducted == added
-		exact = deducted == rounded_cents(_share(settled, pair.rate))
+		exact = deducted == share_of(settled)
 		others = money.total(
-			rounded_cents(_share(amount, pair.rate))
+			share_of(amount)
 			for amount in (*(each for other, each in payments.items() if other != voucher), allocated)
 		)
 		closing = may_close and deducted in (
 			tax - others,
-			tax - rounded_cents(_share(gross - settled, pair.rate)),
+			tax - share_of(gross - settled),
 		)
 		if not expected:
 			raise _refuse(details.invoice, EARLIER_WITHOUT_TRANSFER, voucher=voucher)
@@ -561,7 +650,11 @@ def _transferred(
 
 
 def _transfers(
-	share: Share, details: VatTransferDetails, settings: Settings, selected: tuple[str, ...]
+	share: Share,
+	details: VatTransferDetails,
+	settings: Settings,
+	selected: tuple[str, ...],
+	vat_share: VatShare,
 ) -> list[VatTransfer]:
 	"""What the payment transfers of the tax of one invoice: first the refusals, then the share. The share rate /
 	(100 + rate) of an amount paid is the tax it contains only when the whole invoice is net amount plus tax at that
@@ -586,10 +679,16 @@ def _transfers(
 				raise _refuse(name, SEVERAL_RATES_PARTIAL)
 			raise _refuse(name, PARTLY_TAXED, rate=_rate_text(pair.rate))
 		return [VatTransfer(name, each, value.tax) for each, value in carried.items() if value.tax != 0]
-	rest = found.tax - _transferred(details, pair, found.tax, payments, rows, share.allocated)
-	amount = rest if settles else rounded_cents(_share(share.allocated, pair.rate))
-	if amount < 0 or amount > rest:
-		raise _refuse(name, BEYOND_TAX, amount=money.text(amount), rest=money.text(rest))
+	amount = _computed(
+		name,
+		vat_share,
+		vat_share.tax_of_payment,
+		share.allocated,
+		pair.rate,
+		tax=found.tax,
+		transferred=_transferred(details, pair, found.tax, payments, rows, share.allocated, vat_share),
+		settles=settles,
+	)
 	return [VatTransfer(name, pair, amount)] if amount != 0 else []
 
 
@@ -611,33 +710,40 @@ def vat_transfers(
 	details: Mapping[str, VatTransferDetails],
 	settings: Settings,
 	day: date,
+	vat_share: VatShare,
 	deducted: bool = False,
 ) -> tuple[VatTransfer, ...] | Refusal:
 	"""What the payment received on ``day`` transfers, per invoice in the order chosen and per pair in the order of
-	the invoice's tax rows, or why it is refused. Nothing for a company not taxed on payments received on that day and for a payment to purchase
-	invoices, whose input tax follows its own rules; ``details`` are keyed by the name of each sales invoice of the
+	the invoice's tax rows, or why it is refused. Nothing for a company not taxed on payments received on that day and
+	for a payment to purchase invoices, whose input tax follows its own rules; on a day whose taxation is unknown it is
+	refused when the tax of an invoice stands on an account of the pairs (unknown_refusal). ``vat_share`` are
+	ERP-Germany's functions, needed only for an invoice with tax to transfer; ``details`` are keyed by the name of each sales invoice of the
 	payment, and ``deducted`` says that the payment, a Payment Entry booked beside the workbench, has deductions. A
 	company taxed on payments received without VAT transfer accounts gets a payment refused as soon as one of its
 	invoices has tax to transfer, before any other refusal, since only the pairs tell what is to be transferred:
 	booked without its transfer, the payment would leave due tax on the account not yet due."""
-	if not transfers_on(settings, day) or result.doctype != SALES_INVOICE:
+	if not needs_pairs(settings, day) or result.doctype != SALES_INVOICE:
 		return ()
 	names = [share.invoice.name for share in result.shares]
 	if set(names) - set(details):
 		raise ValueError("the details of every invoice of the payment are given")
+	if not transfers_on(settings, day):
+		return unknown_refusal(names, details, settings, day) or ()
 	selected = tuple(names)
 	relevant = [
 		share for share in result.shares if not _nothing_to_transfer(details[share.invoice.name], settings)
 	]
 	if relevant and not settings.vat_transfer_pairs:
 		return Refusal("", NO_PAIRS, ())
+	if relevant and vat_share.unavailable:
+		return _refuse(relevant[0].invoice.name, _UNKNOWN[vat_share.unavailable]).refusal
 	try:
 		_deductions_refused(relevant, deducted)
 		if relevant and result.unallocated > 0:
 			raise _refuse("", UNALLOCATED)
 		found = []
 		for share in relevant:
-			found += _transfers(share, details[share.invoice.name], settings, selected)
+			found += _transfers(share, details[share.invoice.name], settings, selected, vat_share)
 	except _Refused as refused:
 		return refused.refusal
 	return tuple(found)

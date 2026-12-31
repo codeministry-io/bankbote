@@ -140,6 +140,9 @@ VAT_TRANSFER_UNMERGED = "vat_transfer_unmerged"
 VAT_TRANSFER_DATE_DIFFERS = "vat_transfer_date_differs"
 VAT_TRANSFER_NO_BANK_DATE = "vat_transfer_no_bank_date"
 VAT_TRANSFER_REFUSED = "vat_transfer_refused"
+VAT_TRANSFER_TAXATION_UNKNOWN = cash_accounting.TAXATION_UNKNOWN
+VAT_TRANSFER_APP_TOO_OLD = cash_accounting.APP_TOO_OLD
+VAT_TRANSFER_APP_FAILED = cash_accounting.APP_FAILED
 CHECKS = {
 	PERIOD: (PERIOD_OPEN, ACCOUNTS_FROZEN, BOOKS_CLOSED, ACCOUNTING_PERIOD_CLOSED),
 	ROW: (ROW_FREE, ROW_RECONCILED, ROW_RESERVED, ROW_HELD, ROW_DUPLICATE),
@@ -152,6 +155,9 @@ CHECKS = {
 		VAT_TRANSFER_DATE_DIFFERS,
 		VAT_TRANSFER_NO_BANK_DATE,
 		VAT_TRANSFER_REFUSED,
+		VAT_TRANSFER_TAXATION_UNKNOWN,
+		VAT_TRANSFER_APP_TOO_OLD,
+		VAT_TRANSFER_APP_FAILED,
 	),
 }
 DISCOUNT_SETTLES = "discount_settles"
@@ -159,6 +165,7 @@ DISCOUNT_TAX_MONTH = "discount_tax_month"
 DISCOUNT_AFTER_PERIOD = "discount_after_period"
 VAT_TRANSFER = "vat_transfer"
 VAT_TRANSFER_BANK_PAIR = "vat_transfer_bank_pair"
+VAT_NOT_TRANSFERRED = "vat_not_transferred"
 TEMPLATES = {
 	NO_FEE_ACCOUNT: "No fee account is set in the Reconciliation Settings.",
 	NO_TRANSIT_ACCOUNT: "No transit account is set in the Reconciliation Settings.",
@@ -252,6 +259,21 @@ TEMPLATES = {
 		"takes no such voucher either. The preview of a payment of the invoice says why and what to do; a payment the "
 		"workbench does not book is reconciled in ERPNext's Bank Reconciliation Tool."
 	),
+	VAT_TRANSFER_TAXATION_UNKNOWN: (
+		"{voucher} settles invoice {invoice}, whose tax stands on an account of the VAT transfer accounts, but "
+		"ERP-Germany records no tax regime of the company for {date}, so whether the voucher must transfer that tax is "
+		"not known. Add the period to the Tax Regime of the company (tab Legal and Tax) before you assign it."
+	),
+	VAT_TRANSFER_APP_TOO_OLD: (
+		"{voucher} settles invoice {invoice}, whose tax stands on an account of the VAT transfer accounts, but the "
+		"installed ERP-Germany is older than the first release that gives the tax regime of the company and the tax a "
+		"payment contains. Update ERP-Germany before you assign it."
+	),
+	VAT_TRANSFER_APP_FAILED: (
+		"{voucher} settles invoice {invoice}, whose tax stands on an account of the VAT transfer accounts, but "
+		"ERP-Germany could not give the tax regime of the company or the tax a payment contains. Try again, and check "
+		"ERP-Germany if it happens again."
+	),
 	VAT_TRANSFER: (
 		"{amount} of the tax of invoice {invoice} at {rate} % is due with this payment and is transferred from "
 		"{not_due} to {due} (§ 13 (1) no. 1 (b) UStG)."
@@ -259,6 +281,12 @@ TEMPLATES = {
 	VAT_TRANSFER_BANK_PAIR: (
 		"Each transfer of tax adds a debit and a credit of the same amount on {account}, which cancel out: "
 		"ERPNext books the counter line of every tax row of a payment on its bank account."
+	),
+	VAT_NOT_TRANSFERRED: (
+		"The settings mark the company as taxed on payments received, but the output tax this payment contains is not "
+		"transferred from not yet due to due: Bankbote transfers it only with ERP-Germany, which records the tax "
+		"regime of the company and computes the tax. If the invoices book their tax as not yet due, book the transfer "
+		"yourself."
 	),
 }
 
@@ -1191,6 +1219,7 @@ def payment_preview(
 	discounts: Sequence[discount.Discount] = (),
 	refusals: Sequence[discount.Refusal] = (),
 	vat_transfers: Sequence[cash_accounting.VatTransfer] = (),
+	vat_not_transferred: bool = False,
 ) -> dict:
 	"""The Payment Entry of an allocation: bank against the party's account, the shares and what stays open. It
 	is posted on the bank date with the row as its reference. With the discounts of a settlement (discount.py),
@@ -1198,7 +1227,9 @@ def payment_preview(
 	book the discounts; the refusals say why an invoice that stays partly open gets none. With the transfers of
 	output tax of a company taxed on payments received (cash_accounting.py), each pair is debited on its account
 	not yet due and credited on its due account, and the bank account carries the counter line ERPNext books for
-	each of these tax rows, not netted, since that is how the posted voucher is read back."""
+	each of these tax rows, not netted, since that is how the posted voucher is read back.
+	``vat_not_transferred`` adds the sentence for a company marked as taxed on payments received without ERP-Germany
+	(cash_accounting.not_transferred)."""
 	if vat_transfers and row.direction != IN:
 		raise ValueError("output tax is transferred with a payment received")
 	amount = allocation.amount
@@ -1215,7 +1246,7 @@ def payment_preview(
 		(line.account, max(line.amount, money.ZERO), max(-line.amount, money.ZERO), "", "")
 		for line in discount.deduction_lines(allocation, direction=row.direction, cost_center="")
 	]
-	lines += _vat_transfer_lines(vat_transfers, bank_account.gl_account)
+	lines += vat_transfer_lines(vat_transfers, bank_account.gl_account)
 	lines.sort(key=lambda line: line[1] == 0)
 	notes = []
 	if allocation.unallocated > 0:
@@ -1254,6 +1285,8 @@ def payment_preview(
 	]
 	if vat_transfers:
 		notes.append(_sentence(VAT_TRANSFER_BANK_PAIR, account=bank_account.gl_account))
+	if vat_not_transferred:
+		notes.append(_sentence(VAT_NOT_TRANSFERRED))
 	return _preview(
 		row,
 		kind=PAYMENT,
@@ -1278,7 +1311,7 @@ def payment_preview(
 	)
 
 
-def _vat_transfer_lines(
+def vat_transfer_lines(
 	transfers: Sequence[cash_accounting.VatTransfer], bank: str
 ) -> list[tuple[str, Decimal, Decimal, str, str]]:
 	"""The lines of the transfers of a payment received: per account of a pair one line, the transfers of all

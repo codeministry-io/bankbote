@@ -29,6 +29,9 @@ PASSED_ON = (
 	views.VAT_TRANSFER_DATE_DIFFERS,
 	views.VAT_TRANSFER_NO_BANK_DATE,
 	views.VAT_TRANSFER_REFUSED,
+	views.VAT_TRANSFER_TAXATION_UNKNOWN,
+	views.VAT_TRANSFER_APP_TOO_OLD,
+	views.VAT_TRANSFER_APP_FAILED,
 )
 
 
@@ -102,7 +105,9 @@ def confirm(decision: str | None = None, preview_digest: str | None = None) -> d
 	vat_transfer_no_pairs without VAT transfer accounts, naming the voucher. So is a voucher with the transfer that is
 	not dated on the bank date of the bank transaction the provider reconciled it with, the date on which the
 	workbench books the transfer (vat_transfer_date_differs), or that is reconciled with none (vat_transfer_no_bank_date),
-	and a voucher for a case whose transfer the workbench refuses (vat_transfer_refused)."""
+	and a voucher for a case whose transfer the workbench refuses (vat_transfer_refused). While ERP-Germany does not say
+	how the company is taxed on that date, a voucher that settles an invoice with tax on a VAT transfer account is
+	rolled back as well (vat_transfer_taxation_unknown, vat_transfer_app_too_old, vat_transfer_app_failed)."""
 	check_access("write")
 	try:
 		with posting.savepoint(VAT_TRANSFER_SAVEPOINT):

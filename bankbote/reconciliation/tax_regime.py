@@ -14,6 +14,10 @@ APP = "erp_germany"
 # for the row of a day.
 TAX_REGIMES = "erp_germany.identity.tax_regimes"
 REGIME_ON = "erp_germany.identity_rules.regime_on"
+# Its functions for the tax a payment contains, and the exception the second one raises.
+TAX_SHARE = "erp_germany.vat_share.tax_share"
+TAX_OF_PAYMENT = "erp_germany.vat_share.tax_of_payment"
+BEYOND_TAX = "erp_germany.vat_share.BeyondTax"
 
 
 def app_installed() -> bool:
@@ -39,3 +43,19 @@ def taxation(company: str, start: date, end: date, cash_accounting: bool = False
 		frappe.clear_last_message()
 		return facts.Taxation(recorded=True, unavailable=facts.TAX_REGIME_APP_FAILED)
 	return facts.Taxation(rows=rows, regime_on=regime_on, recorded=True)
+
+
+def vat_share() -> facts.VatShare:
+	"""ERP-Germany's functions for the tax a payment contains, for a company it records as taxed on payments received.
+	An ERP-Germany without them is too old, which refuses the payments that need them. Asked only once ERP-Germany has
+	said how the company is taxed, so the app is installed."""
+	try:
+		return facts.VatShare(
+			tax_share=frappe.get_attr(TAX_SHARE),
+			tax_of_payment=frappe.get_attr(TAX_OF_PAYMENT),
+			beyond_tax=frappe.get_attr(BEYOND_TAX),
+		)
+	except ImportError, AttributeError:
+		return facts.VatShare(unavailable=facts.TAX_REGIME_APP_TOO_OLD)
+	except Exception:
+		return facts.VatShare(unavailable=facts.TAX_REGIME_APP_FAILED)

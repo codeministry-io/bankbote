@@ -264,14 +264,16 @@ def require_settings(company: str) -> dict:
 
 def transfer_settings(company: str, day: date) -> Settings:
 	"""The settings the transfer of output tax on the day needs: how the company is taxed then and, when it is taxed
-	on payments received, its VAT transfer accounts; those of a company without Reconciliation Settings are none."""
+	on payments received or that is unknown, its VAT transfer accounts; those of a company without Reconciliation
+	Settings are none."""
 	marked = bool(frappe.db.get_value(SETTINGS, company, "cash_accounting"))
 	return _with_pairs(company, Settings(taxation=tax_regime.taxation(company, day, day, marked)), day)
 
 
 def _with_pairs(company: str, settings: Settings, day: date) -> Settings:
-	"""The settings with the VAT transfer accounts of the company when a payment on the day needs them."""
-	if not cash_accounting.transfers_on(settings, day):
+	"""The settings with the VAT transfer accounts of the company when they decide something for a payment on the
+	day; nothing is read for a company on agreed consideration or on a site without ERP-Germany."""
+	if not cash_accounting.needs_pairs(settings, day):
 		return settings
 	return replace(settings, vat_transfer_pairs=_vat_transfer_pairs(company))
 
@@ -1840,6 +1842,8 @@ def plan(values: dict, kind: str, choice: object, proposals: Proposals = NO_PROP
 			discounts=settlement.discounts,
 			refusals=settlement.refusals,
 			vat_transfers=vat_transfers,
+			vat_not_transferred=settlement.allocation.doctype == SALES_INVOICE
+			and cash_accounting.not_transferred(settings, row.date),
 		)
 	else:
 		counter_row = ""
@@ -2002,14 +2006,16 @@ def _vat_transfers(
 	company: str, settings: Settings, paid: allocation.Allocation, day: date
 ) -> tuple[cash_accounting.VatTransfer, ...]:
 	"""The transfers of output tax a payment to sales invoices carries for a company taxed on payments received,
-	also one without VAT transfer accounts, whose payment with tax to transfer is refused; nothing is read
-	otherwise. A payment with transfers is refused while ERPNext does not merge similar account heads."""
-	if not cash_accounting.transfers_on(settings, day) or paid.doctype != SALES_INVOICE:
+	also one without VAT transfer accounts, whose payment with tax to transfer is refused; so is one on a day whose
+	taxation is unknown when its tax stands on an account of the pairs. Nothing is read otherwise. A payment with
+	transfers is refused while ERPNext does not merge similar account heads. The workbench and the apps that book
+	through its interface take the transfers from here."""
+	if not cash_accounting.needs_pairs(settings, day) or paid.doctype != SALES_INVOICE:
 		return ()
 	details = vat_transfer_details(
 		company, [share.invoice.name for share in paid.shares], settings.vat_transfer_pairs
 	)
-	found = cash_accounting.vat_transfers(paid, details, settings, day)
+	found = cash_accounting.vat_transfers(paid, details, settings, day, tax_regime.vat_share())
 	if isinstance(found, cash_accounting.Refusal):
 		raise refuse_sentence(found.code, found.template, dict(found.params))
 	refusal = cash_accounting.bank_line_refusal(found, bool(found) and merged_account_heads())
@@ -2113,13 +2119,20 @@ def vat_transfer_check(
 	return period in which the payment is received (section 13 (1) no. 1 (b) UStG), and without a bank date with
 	vat_transfer_no_bank_date. One whose counter lines of the rows stand on the bank account apart from its own line,
 	booked without similar account heads merged, fails with vat_transfer_unmerged: the bank reconciliation would count
-	it as more than it moves and leave it open for another bank transaction."""
-	if not cash_accounting.transfers_on(settings, day) or doctype not in (PAYMENT_ENTRY, JOURNAL_ENTRY):
+	it as more than it moves and leave it open for another bank transaction. On a ``day`` whose taxation is unknown a
+	voucher that settles an invoice with tax on an account of the pairs fails with the reason ERP-Germany does not
+	give it, and so does one under received consideration while its functions for the share of tax are missing."""
+	if not cash_accounting.needs_pairs(settings, day) or doctype not in (PAYMENT_ENTRY, JOURNAL_ENTRY):
 		return None
 	settled, unallocated, posting_date = _settled_sales_invoices(doctype, name)
 	if not settled:
 		return None
 	details = vat_transfer_details(company, list(settled), settings.vat_transfer_pairs)
+	if not cash_accounting.transfers_on(settings, day):
+		unknown = cash_accounting.unknown_refusal(
+			[invoice for invoice in settled if invoice in details], details, settings, day
+		)
+		return _unknown_check(unknown, name) if unknown else None
 	own = next(iter(details.values())).transfer_rows if details else ()
 	others = {
 		invoice: replace(
@@ -2178,8 +2191,12 @@ def vat_transfer_check(
 		),
 	)
 	deducted = doctype == PAYMENT_ENTRY and name in _with_deductions([name])
-	found = cash_accounting.vat_transfers(paid, others, settings, day, deducted=deducted)
+	found = cash_accounting.vat_transfers(
+		paid, others, settings, day, tax_regime.vat_share(), deducted=deducted
+	)
 	if isinstance(found, cash_accounting.Refusal):
+		if found.code in (cash_accounting.APP_TOO_OLD, cash_accounting.APP_FAILED):
+			return _unknown_check(found, name)
 		return views.check(
 			views.VAT_TRANSFER_CHECK, views.VAT_TRANSFER_REFUSED, voucher=name, invoice=invoice
 		)
@@ -2201,6 +2218,11 @@ def vat_transfer_check(
 			views.VAT_TRANSFER_CHECK, views.VAT_TRANSFER_UNMERGED, voucher=name, account=account
 		)
 	return views.check(views.VAT_TRANSFER_CHECK, views.VAT_TRANSFER_CARRIED, voucher=name)
+
+
+def _unknown_check(refusal: cash_accounting.Refusal, voucher: str) -> dict:
+	"""The failed check of a voucher for a reason ERP-Germany gives, which the preview of a payment names alike."""
+	return views.check(views.VAT_TRANSFER_CHECK, refusal.code, voucher=voucher, **dict(refusal.params))
 
 
 def _assignable(

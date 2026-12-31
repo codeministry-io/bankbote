@@ -419,6 +419,26 @@ class Taxation:
 
 
 @dataclass(frozen=True)
+class VatShare:
+	"""ERP-Germany's functions for the tax a payment contains (erp_germany.vat_share), looked up when they are needed
+	and passed in, so that the books and the VAT return take the share from one place: ``tax_share`` of an amount at a
+	rate, ``tax_of_payment``, what a payment carries of an invoice's tax, and ``beyond_tax``, the exception it raises
+	when that does not fit what is left. Or ``unavailable`` says why they are not there (TAX_REGIME_APP_TOO_OLD or
+	TAX_REGIME_APP_FAILED)."""
+
+	tax_share: Callable[[Decimal, Decimal], Decimal] | None = None
+	tax_of_payment: Callable[..., Decimal] | None = None
+	beyond_tax: type[Exception] | None = None
+	unavailable: str = ""
+
+	def __post_init__(self):
+		if self.unavailable not in ("", TAX_REGIME_APP_TOO_OLD, TAX_REGIME_APP_FAILED):
+			raise ValueError("the app is too old or failed")
+		if not self.unavailable and None in (self.tax_share, self.tax_of_payment, self.beyond_tax):
+			raise ValueError("the share of tax is computed by the functions of the app")
+
+
+@dataclass(frozen=True)
 class VatTransferPair:
 	"""A row of the VAT transfer accounts of the Reconciliation Settings: the output tax a company taxed on payments
 	received books on ``not_due`` with its invoices is transferred to ``due`` as the payments come in. ``rate`` is the
