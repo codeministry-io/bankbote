@@ -193,28 +193,32 @@ jobs:
           print(f"Coverage of the app in the Frappe tests: lines {float(root.get('line-rate')):.1%}")
           EOF
 
-      - name: Install ERP-Germany and run the tests that read the tax regime from it
-        # The app erp_germany is the folder erp_germany of its repository, so it is installed the way the image of
-        # ERP-Germany installs it: the folder under apps, its package in editable mode, its line in sites/apps.txt.
-        # Its main is taken at one commit; a newer commit is an update by hand.
+      - name: Install ERP-Germany and run the tests that read the tax regime and the share of tax from it
+        # The app erp_germany is the root of its repository with the package erp_germany in it, so the checkout goes
+        # under apps, its package is installed in editable mode and it gets its line in sites/apps.txt. It is taken at
+        # one commit; a newer commit is an update by hand. The commit is on a branch of a fork, because the functions
+        # for the tax a payment contains (erp_germany.vat_share) are in no release yet: once they are, this goes back
+        # to a commit of encircle360-oss/erp-germany.
         working-directory: /home/runner/frappe-bench
         env:
-          ERP_GERMANY_BRANCH: main
-          ERP_GERMANY_COMMIT: 0a7237057d519a80a8a95cf2ccaf32653eb5b1b4
+          ERP_GERMANY_REPOSITORY: https://github.com/codeministry-io/erpnext_germanized
+          ERP_GERMANY_BRANCH: feat/ist-tax-share
+          ERP_GERMANY_COMMIT: 6fae13f69d935f93c48c7c7cfb671cd5563a86b5
         run: |
-          if ! git clone --quiet --depth 1 --branch "$ERP_GERMANY_BRANCH" https://github.com/encircle360-oss/erp-germany "$RUNNER_TEMP/erp-germany" \
+          if ! git clone --quiet --depth 1 --branch "$ERP_GERMANY_BRANCH" "$ERP_GERMANY_REPOSITORY" "$RUNNER_TEMP/erp-germany" \
             || ! git -C "$RUNNER_TEMP/erp-germany" fetch --quiet --depth 1 origin "$ERP_GERMANY_COMMIT" \
             || ! git -C "$RUNNER_TEMP/erp-germany" checkout --quiet "$ERP_GERMANY_COMMIT"; then
-            echo "::error::ERP-Germany $ERP_GERMANY_COMMIT of branch $ERP_GERMANY_BRANCH cannot be fetched; pin ERP_GERMANY_BRANCH and ERP_GERMANY_COMMIT in .github/workflows/app.yml to a branch and a commit that exist."
+            echo "::error::ERP-Germany $ERP_GERMANY_COMMIT of branch $ERP_GERMANY_BRANCH cannot be fetched from $ERP_GERMANY_REPOSITORY; pin ERP_GERMANY_REPOSITORY, ERP_GERMANY_BRANCH and ERP_GERMANY_COMMIT in .github/workflows/app.yml to a branch and a commit that exist."
             exit 1
           fi
-          cp -r "$RUNNER_TEMP/erp-germany/erp_germany" apps/erp_germany
+          cp -r "$RUNNER_TEMP/erp-germany" apps/erp_germany
           ./env/bin/python -m pip install --quiet --editable apps/erp_germany
           if [ -n "$(tail -c 1 sites/apps.txt)" ]; then echo >> sites/apps.txt; fi
           echo erp_germany >> sites/apps.txt
           bench --site test_site install-app erp_germany
           (cd sites && ../env/bin/python -m bankbote.tests.ci test_site check_erp_germany installed)
           bench --site test_site run-tests --module bankbote.tests.test_reconciliation_tax_regime_site
+          bench --site test_site run-tests --module bankbote.tests.test_reconciliation_vat_share_site
 
       - name: Remove the app and check the site without it
         working-directory: /home/runner/frappe-bench
