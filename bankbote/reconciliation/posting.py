@@ -766,7 +766,7 @@ def _notices(settings: facts.Settings, spec: vs.Spec, day: date) -> list[dict]:
 	is not transferred, for a company marked as taxed on payments received on a site without ERP-Germany."""
 	told = (
 		spec.doctype == PAYMENT_ENTRY
-		and spec.party_type == "Customer"
+		and (spec.payment_type, spec.party_type) == ("Receive", "Customer")
 		and cash_accounting.not_transferred(settings, day)
 	)
 	code = views.VAT_NOT_TRANSFERRED
@@ -808,7 +808,8 @@ def _book_spec(spec: object) -> dict:
 def book_voucher(spec: object, *, savepoint_name: str = "bankbote_book_voucher") -> dict:
 	"""Book the voucher a spec describes for its row (voucher_spec.read) and reconcile it with the row, or refuse
 	with a stable code; nothing is recorded with a provider of rule proposals, since the caller records its own
-	decision. ``notices`` in the answer says what the caller should know about the voucher. Everything is rolled back to the savepoint when it refuses."""
+	decision. ``notices`` in the answer says what the caller should know about the voucher. Everything is rolled back
+	to the savepoint when it refuses."""
 	return _guarded(savepoint_name, lambda: _book_spec(spec))
 
 
