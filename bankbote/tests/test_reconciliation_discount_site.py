@@ -8,7 +8,7 @@ from unittest import mock
 import frappe
 from frappe.utils import add_days
 
-from bankbote.reconciliation import api, discount, reading, views
+from bankbote.reconciliation import api, discount, views
 from bankbote.tests import reconciliation_data as data
 from bankbote.tests import reconciliation_site as s
 from bankbote.tests.reconciliation_site import ABBR, COMPANY
@@ -789,8 +789,9 @@ class CandidatesTest(DiscountCase):
 
 class CashAccountingDiscountTest(DiscountCase):
 	"""A company taxed on payments received books no early payment discount: the preview says why for each invoice
-	with a discount term, the list reads no discount details, and the amount less the discount is a part payment
-	with the transfer of the tax it contains (the tax treatment of the discount is a question for the tax advisor)."""
+	with a discount term, the list gives the same reason at the candidate, and the amount less the discount is a part
+	payment with the transfer of the tax it contains (the tax treatment of the discount is a question for the tax
+	advisor)."""
 
 	@classmethod
 	def setUpClass(cls):
@@ -823,13 +824,15 @@ class CashAccountingDiscountTest(DiscountCase):
 		self.assertEqual(frappe.db.get_value("Sales Invoice", invoice, "outstanding_amount"), 23.8)
 		self.assertEqual(frappe.db.count("Journal Entry", {"cheque_no": row}), 0)
 
-	def test_the_list_reads_no_discount_details(self):
+	def test_the_candidate_says_that_the_discount_is_not_booked(self):
 		invoice = self.sale()
-		s.bank_row(self.site.giro, 1166.20, iban=data.CUSTOMER_IBAN, description=f"RE {invoice}")
-		with mock.patch.object(reading, "with_discount_details", wraps=reading.with_discount_details) as read:
-			self.rows()
-		read.assert_not_called()
+		row = s.bank_row(self.site.giro, 1166.20, iban=data.CUSTOMER_IBAN, description=f"RE {invoice}")
+
+		def codes() -> set[str]:
+			(candidate,) = [item for item in self.detail(row)["candidates"] if item["name"] == invoice]
+			return {reason["code"] for reason in candidate["reasons"]}
+
+		refused, booked = "discount_not_booked_cash_accounting", "amount_equals_discounted"
+		self.assertEqual(codes() & {refused, booked}, {refused})
 		s.set_agreed_consideration()
-		with mock.patch.object(reading, "with_discount_details", wraps=reading.with_discount_details) as read:
-			self.rows()
-		read.assert_called_once()
+		self.assertEqual(codes() & {refused, booked}, {booked})
