@@ -5,6 +5,8 @@ const DERIVE =
 	"bankbote.bankbote_reconciliation.doctype.reconciliation_settings.reconciliation_settings.derive_invoice_pattern";
 const PROPOSE_PAIRS =
 	"bankbote.bankbote_reconciliation.doctype.reconciliation_settings.reconciliation_settings.propose_vat_transfer_accounts";
+const VAT_TRANSFER_SHOWN =
+	"bankbote.bankbote_reconciliation.doctype.reconciliation_settings.reconciliation_settings.vat_transfer_shown";
 const LOGO_STATUS =
 	"bankbote.bankbote_reconciliation.doctype.reconciliation_settings.reconciliation_settings.logo_status";
 const TAX_ACCOUNT = "Tax Account";
@@ -117,6 +119,7 @@ frappe.ui.form.on("Reconciliation Settings", {
 		show_logo_status(frm);
 		offer_derived_patterns(frm);
 		show_tax_regime(frm);
+		show_vat_transfer(frm);
 	},
 
 	logo_provider(frm) {
@@ -133,6 +136,7 @@ frappe.ui.form.on("Reconciliation Settings", {
 		frm.refresh_field("discount_accounts");
 		frm.clear_table("vat_transfer_accounts");
 		frm.refresh_field("vat_transfer_accounts");
+		show_vat_transfer(frm);
 		describe_filters(frm);
 	},
 
@@ -220,6 +224,22 @@ function show_tax_regime(frm) {
 	} else {
 		frm.set_intro(frappe.utils.escape_html(regime.where), "blue");
 	}
+}
+
+// The VAT transfer accounts are shown where ERP-Germany records received consideration for the company, now or within a
+// year, or where it has rows already. A saved document brings the answer along; for a new one the server is asked,
+// since it cannot be saved without a pair while the company is taxed on payments received.
+async function show_vat_transfer(frm) {
+	const show = (shown) => frm.toggle_display("section_vat_transfer", Boolean(shown));
+	if (!frm.is_new()) {
+		show(frm.doc.__onload?.vat_transfer_shown);
+		return;
+	}
+	show(false);
+	const company = frm.doc.company;
+	if (!company) return;
+	const response = await frappe.call({ method: VAT_TRANSFER_SHOWN, type: "GET", args: { company } });
+	if (frm.is_new() && frm.doc.company === company) show(response.message);
 }
 
 function describe_filters(frm) {

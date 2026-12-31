@@ -4,7 +4,7 @@ import json
 import frappe
 from frappe import _
 from frappe.model.document import Document
-from frappe.utils import getdate
+from frappe.utils import add_days, getdate
 from frappe.utils.password import remove_encrypted_password
 
 from bankbote.reconciliation import facts, logo_job, number_patterns, settings, tax_regime
@@ -54,8 +54,10 @@ class ReconciliationSettings(Document):
 
 	def onload(self):
 		"""For the form: whether ERP-Germany records the tax regime, which then hides the box, and the note about a
-		box still ticked that ERP-Germany contradicts or does not record for today."""
+		box still ticked that ERP-Germany contradicts or does not record for today; and whether the VAT transfer
+		accounts are shown."""
 		self.set_onload("tax_regime", tax_regime_note(self.company, bool(self.cash_accounting), getdate()))
+		self.set_onload("vat_transfer_shown", _vat_transfer_shown(self.company))
 
 	def on_update(self):
 		"""Without a provider no key is kept: clearing the provider clears the key."""
@@ -85,7 +87,10 @@ class ReconciliationSettings(Document):
 			currency = frappe.get_cached_value("Company", self.company, "default_currency")
 			settings.discount_accounts(rows, self.company, currency)
 			settings.vat_transfer_accounts(
-				self._vat_transfer_rows(), self.company, bool(self.cash_accounting)
+				self._vat_transfer_rows(),
+				self.company,
+				used=tax_regime.app_installed(),
+				required=tax_regime.received_on(self.company, getdate()),
 			)
 		except settings.Refused as refused:
 			frappe.throw(_(refused.message).format(*(_worded(argument) for argument in refused.arguments)))
@@ -119,9 +124,9 @@ class ReconciliationSettings(Document):
 		return rows
 
 	def _vat_transfer_rows(self) -> list[settings.VatTransferRow]:
-		"""The rows of the table of VAT transfer accounts for the rules. Without cash accounting the rules do not
-		read them, so no account is looked up for a hidden table."""
-		if not self.cash_accounting:
+		"""The rows of the table of VAT transfer accounts for the rules. Without ERP-Germany the rules do not read
+		them, so no account is looked up for a hidden table."""
+		if not tax_regime.app_installed():
 			return []
 		return [
 			settings.VatTransferRow(
@@ -152,6 +157,27 @@ def tax_regime_note(company: str, marked: bool, today) -> dict:
 		"note": _(note) if note else None,
 		"removable": marked and note in (settings.MARK_CONFLICT, settings.MARK_NOT_RECORDED),
 	}
+
+
+def _vat_transfer_shown(company: str) -> bool:
+	"""Whether the form shows the VAT transfer accounts: with ERP-Germany, when the company is taxed on payments
+	received today or will be within a year, so that the pairs can be entered before the change, or when it has rows
+	already. Without ERP-Germany nothing is transferred, and the rows of the hidden table stay as they are."""
+	if not company or not tax_regime.app_installed():
+		return False
+	today = getdate()
+	return tax_regime.received_between(company, today, add_days(today, 366)) or bool(
+		frappe.db.exists("Reconciliation VAT Transfer Account", {"parenttype": DOCTYPE, "parent": company})
+	)
+
+
+@frappe.whitelist(methods=["GET"])
+def vat_transfer_shown(company: str) -> bool:
+	"""Whether the form shows the VAT transfer accounts for the company chosen in a document not yet saved, which has
+	no onload."""
+	frappe.has_permission(DOCTYPE, "write", throw=True)
+	frappe.has_permission("Company", "read", doc=company, throw=True)
+	return _vat_transfer_shown(company)
 
 
 @frappe.whitelist(methods=["POST"])

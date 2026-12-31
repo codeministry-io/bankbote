@@ -464,16 +464,17 @@ def _vat_transfer_pair(row: VatTransferRow, company: str) -> facts.VatTransferPa
 
 
 def vat_transfer_accounts(
-	rows: Sequence[VatTransferRow], company: str, cash_accounting: bool
+	rows: Sequence[VatTransferRow], company: str, *, used: bool, required: bool = False
 ) -> tuple[facts.VatTransferPair, ...]:
 	"""The rows of the table as the reconciliation uses them, each checked; an account is in one row at most, in
-	either column, so that every tax row of an invoice and every row of a payment belongs to one pair. Cash
-	accounting is their switch and needs at least one pair, since a payment booked without its transfer would leave
-	due tax on the account not yet due. Without the switch the table is hidden: it is not checked, so that no
-	hidden field blocks saving, and its rows stay for when the switch is ticked again, but give no pairs."""
-	if not cash_accounting:
+	either column, so that every tax row of an invoice and every row of a payment belongs to one pair. The table is
+	``used`` where ERP-Germany records the tax regime, and ``required`` to hold at least one pair while that is
+	received consideration, since a payment booked without its transfer would leave due tax on the account not yet
+	due. Where it is not used it is hidden: it is not checked, so that no hidden field blocks saving, and its rows
+	stay but give no pairs."""
+	if not used:
 		return ()
-	if not rows:
+	if required and not rows:
 		raise Refused(VAT_TRANSFER_PAIRS_REQUIRED)
 	checked = []
 	seen: dict[str, int] = {}

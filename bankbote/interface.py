@@ -68,7 +68,10 @@ def bank_settings(company: str) -> dict | None:
 def book_voucher(spec: dict) -> dict:
 	"""Book the voucher a spec describes for its bank row and reconcile it with the row, as the session user, with
 	the builder, the checks and the read-back of the Reconciliation Workbench; or refuse. Returns
-	{"ok": True, "voucher": {"doctype", "name"}} or {"ok": False, "reason", "message"}. Commits nothing; on a
+	{"ok": True, "voucher": {"doctype", "name"}} or {"ok": False, "reason", "message"}. A payment of sales invoices of
+	a company taxed on payments received carries the transfer of its output tax as the workbench books it; the spec
+	does not mention it. ``notices``, a list of {"code", "message"}, is in the answer only when the caller should know
+	something about the booked voucher. Commits nothing; on a
 	refusal everything is rolled back to Bankbote's own savepoint. The voucher keeps the caller's remark as it is;
 	the party account of a payment is the one its invoices are booked on."""
 	from bankbote.reconciliation import posting
@@ -78,7 +81,8 @@ def book_voucher(spec: dict) -> dict:
 
 def check_voucher(spec: dict) -> dict:
 	"""The checks book_voucher makes before it books, as the session user, without booking, locking or writing
-	anything: {"ok": True} when the voucher would be booked as the site stands now, otherwise the refusal
+	anything: {"ok": True}, with the ``notices`` of book_voucher if there are any, when the voucher would be booked as
+	the site stands now, otherwise the refusal
 	{"ok": False, "reason", "message"} that book_voucher would give. A rule asks it when it decides, so that a
 	decision it calls certain is one Bankbote books."""
 	from bankbote.reconciliation import posting

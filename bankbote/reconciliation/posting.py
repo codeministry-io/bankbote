@@ -27,6 +27,7 @@ from bankbote.reconciliation import (
 	capture_reading,
 	cash_accounting,
 	discount,
+	facts,
 	money,
 	providers,
 	reading,
@@ -501,7 +502,8 @@ def _check_schedules(spec: vs.Spec, before: dict) -> None:
 
 def _expected_lines(spec: vs.Spec, doc) -> tuple:
 	"""The General Ledger lines the voucher must make: those of the spec, or for a payment without them, the bank
-	against the party's account of the voucher, which must be the party account the spec names."""
+	against the party's account of the voucher, which must be the party account the spec names, and the lines of its
+	transfers of output tax with their counter lines on the bank, as the preview of the workbench shows them."""
 	if spec.lines:
 		return tuple(
 			(line.account, line.debit, line.credit, line.party_type, line.party) for line in spec.lines
@@ -512,7 +514,11 @@ def _expected_lines(spec: vs.Spec, doc) -> tuple:
 		raise Mismatch("party account")
 	bank = (spec.bank_ledger, money.ZERO, spec.amount) if pay else (spec.bank_ledger, spec.amount, money.ZERO)
 	party = (party_account, spec.amount, money.ZERO) if pay else (party_account, money.ZERO, spec.amount)
-	return ((*bank, "", ""), (*party, spec.party_type, spec.party))
+	return (
+		(*bank, "", ""),
+		(*party, spec.party_type, spec.party),
+		*views.vat_transfer_lines(spec.vat_transfers, spec.bank_ledger),
+	)
 
 
 VAT_TRANSFER_FIELDS = (
@@ -709,14 +715,16 @@ def book(values: dict, plan: Plan, kind: str, choice: object, proposals: Proposa
 	return {"doctype": doctype, "name": voucher_name}
 
 
-def _prepare(spec: object, values: dict) -> tuple[BankRow, str, vs.Spec]:
+def _prepare(spec: object, values: dict) -> tuple[BankRow, str, vs.Spec, list[dict]]:
 	"""The checks of a voucher another app describes, against its row as read: the spec checked against the row,
 	each line of a Journal Entry and each invoice of a Payment Entry checked as the workbench checks its own, the
-	party account taken from the invoices, and the checks of a preview repeated. Raises Refused; writes nothing."""
+	party account taken from the invoices, the transfers of output tax a payment carries on the bank date worked out
+	or refused as in the workbench, and the checks of a preview repeated. Returns the row, the company, the spec with
+	what the workbench adds and the notices for the caller. Raises Refused; writes nothing."""
 	row = reading.bank_row(values)
 	company = values.company
 	try:
-		reading.require_settings(company)
+		settings = reading.booking_settings(company, row.date)
 	except frappe.ValidationError:
 		raise refuse("not_set_up", reading.NOT_SET_UP, company) from None
 	account = next((item for item in reading.own_accounts(company) if item.name == row.bank_account), None)
@@ -734,8 +742,12 @@ def _prepare(spec: object, values: dict) -> tuple[BankRow, str, vs.Spec]:
 		for line in checked.counter_lines
 	]
 	reading.settlement_mix(checked.counter_lines, found, row.direction)
+	reading.taxed_lines(settings, checked.counter_lines, row.date)
 	if checked.doctype == PAYMENT_ENTRY:
 		checked = dataclasses.replace(checked, party_account=reading.open_references(company, checked))
+		checked = dataclasses.replace(
+			checked, vat_transfers=reading.spec_transfers(company, settings, checked, row.date)
+		)
 	found = reading.states(company, [values], reading.NO_PROPOSALS)
 	shown = {"kind": "book_voucher", "doctype": checked.doctype}
 	failed = [
@@ -746,7 +758,24 @@ def _prepare(spec: object, values: dict) -> tuple[BankRow, str, vs.Spec]:
 	if failed:
 		sentence = failed[0]["sentence"]
 		raise reading.refuse_sentence(sentence["code"], sentence["template"], sentence["params"])
-	return row, company, checked
+	return row, company, checked, _notices(settings, checked, row.date)
+
+
+def _notices(settings: facts.Settings, spec: vs.Spec, day: date) -> list[dict]:
+	"""What the caller should know about a voucher that is booked: that the output tax a customer's payment contains
+	is not transferred, for a company marked as taxed on payments received on a site without ERP-Germany."""
+	told = (
+		spec.doctype == PAYMENT_ENTRY
+		and spec.party_type == "Customer"
+		and cash_accounting.not_transferred(settings, day)
+	)
+	code = views.VAT_NOT_TRANSFERRED
+	return [{"code": code, "message": _(views.TEMPLATES[code])}] if told else []
+
+
+def _answer(answer: dict, notices: list[dict]) -> dict:
+	"""The answer of the interface; ``notices`` is there only when there is one, so every other answer keeps its keys."""
+	return answer | {"notices": notices} if notices else answer
 
 
 def _row_of(spec: object) -> str:
@@ -757,7 +786,7 @@ def _row_of(spec: object) -> str:
 def _book_spec(spec: object) -> dict:
 	"""A voucher another app describes, booked for its row with the workbench's own builder and read-back, the row
 	locked and read again as the person may read it."""
-	row, company, checked = _prepare(spec, lock(_row_of(spec)))
+	row, company, checked, notices = _prepare(spec, lock(_row_of(spec)))
 	schedule = schedules(checked.references) if checked.doctype == PAYMENT_ENTRY else None
 	doc = build(checked, row, company, schedule)
 	doc.insert()
@@ -770,16 +799,17 @@ def _book_spec(spec: object) -> dict:
 	try:
 		read_back_spec(checked, row, doc.doctype, doc.name, schedule)
 		_check_row(row, doc.doctype, doc.name, row.unallocated, row.unallocated)
+		_check_cleared(row, checked.bank_ledger, doc.doctype, doc.name, row.unallocated)
 	except Mismatch:
 		raise refuse("readback_mismatch", READBACK_MISMATCH) from None
-	return {"doctype": doc.doctype, "name": doc.name}
+	return _answer({"ok": True, "voucher": {"doctype": doc.doctype, "name": doc.name}}, notices)
 
 
 def book_voucher(spec: object, *, savepoint_name: str = "bankbote_book_voucher") -> dict:
 	"""Book the voucher a spec describes for its row (voucher_spec.read) and reconcile it with the row, or refuse
 	with a stable code; nothing is recorded with a provider of rule proposals, since the caller records its own
-	decision. Everything is rolled back to the savepoint when it refuses."""
-	return _guarded(savepoint_name, lambda: {"ok": True, "voucher": _book_spec(spec)})
+	decision. ``notices`` in the answer says what the caller should know about the voucher. Everything is rolled back to the savepoint when it refuses."""
+	return _guarded(savepoint_name, lambda: _book_spec(spec))
 
 
 def check_voucher(spec: object, *, savepoint_name: str = "bankbote_check_voucher") -> dict:
@@ -787,8 +817,8 @@ def check_voucher(spec: object, *, savepoint_name: str = "bankbote_check_voucher
 	voucher would be booked as far as the site shows now, otherwise the refusal book_voucher would give."""
 
 	def step() -> dict:
-		_prepare(spec, reading.find_row(_row_of(spec)))
-		return {"ok": True}
+		*_checked, notices = _prepare(spec, reading.find_row(_row_of(spec)))
+		return _answer({"ok": True}, notices)
 
 	return _guarded(savepoint_name, step)
 

@@ -270,6 +270,13 @@ def transfer_settings(company: str, day: date) -> Settings:
 	return _with_pairs(company, Settings(taxation=tax_regime.taxation(company, day, day, marked)), day)
 
 
+def booking_settings(company: str, day: date) -> Settings:
+	"""The settings a voucher booked on the day needs: those of the company, how it is taxed on that day and, when that
+	asks for them, its VAT transfer accounts. Raises for a company the workbench is not set up for."""
+	values = require_settings(company)
+	return _with_pairs(company, _settings(values, tax=_taxation(company, values, day, day)), day)
+
+
 def _with_pairs(company: str, settings: Settings, day: date) -> Settings:
 	"""The settings with the VAT transfer accounts of the company when they decide something for a payment on the
 	day; nothing is read for a company on agreed consideration or on a site without ERP-Germany."""
@@ -323,7 +330,7 @@ def _vat_transfer_pairs(company: str) -> tuple[facts.VatTransferPair, ...]:
 		accounts = [_rule_account(values, side) for side in ("not_due", "due")]
 		try:
 			(pair,) = rules.vat_transfer_accounts(
-				[rules.VatTransferRow(values.idx, *accounts)], company, cash_accounting=True
+				[rules.VatTransferRow(values.idx, *accounts)], company, used=True
 			)
 		except rules.Refused:
 			continue
@@ -1814,9 +1821,7 @@ def plan(values: dict, kind: str, choice: object, proposals: Proposals = NO_PROP
 	choice = _choice(choice)
 	row = bank_row(values)
 	company = values.company
-	settings_values = require_settings(company)
-	settings = _settings(settings_values, tax=_taxation(company, settings_values, row.date, row.date))
-	settings = _with_pairs(company, settings, row.date)
+	settings = booking_settings(company, row.date)
 	account = next(
 		(item for item in own_accounts(company) if item.name == row.bank_account),
 		None,
@@ -2017,10 +2022,10 @@ def _vat_transfers(
 	)
 	found = cash_accounting.vat_transfers(paid, details, settings, day, tax_regime.vat_share())
 	if isinstance(found, cash_accounting.Refusal):
-		raise refuse_sentence(found.code, found.template, dict(found.params))
+		raise _refused_transfer(found)
 	refusal = cash_accounting.bank_line_refusal(found, bool(found) and merged_account_heads())
 	if refusal:
-		raise refuse_sentence(refusal.code, refusal.template, dict(refusal.params))
+		raise _refused_transfer(refusal)
 	return found
 
 
@@ -2417,6 +2422,44 @@ def open_references(company: str, spec) -> str:
 	from erpnext.accounts.party import get_party_account
 
 	return get_party_account(spec.party_type, spec.party, company)
+
+
+def _refused_transfer(refusal: cash_accounting.Refusal) -> Refused:
+	return refuse_sentence(refusal.code, refusal.template, dict(refusal.params))
+
+
+def taxed_lines(settings: Settings, lines, day: date) -> None:
+	"""Refuses a line of a Journal Entry another app describes that settles what a customer owes, for a company taxed
+	on payments received on the day (cash_accounting.line_refusal)."""
+	for line in lines:
+		account_type = frappe.get_cached_value("Account", line.account, "account_type") if line.party else ""
+		refusal = cash_accounting.line_refusal(
+			line.party_type, account_type or "", line.account, settings, day
+		)
+		if refusal:
+			raise _refused_transfer(refusal)
+
+
+def spec_transfers(
+	company: str, settings: Settings, spec, day: date
+) -> tuple[cash_accounting.VatTransfer, ...]:
+	"""The transfers of output tax of a payment another app describes (voucher_spec.Spec), worked out by the function
+	the workbench uses for the same payment, or its refusal. The invoices are read again only where the taxation of
+	the day asks for it; open_references has checked them."""
+	refusal = cash_accounting.payment_refusal(
+		spec.payment_type, spec.party_type, len(spec.references), settings, day
+	)
+	if refusal:
+		raise _refused_transfer(refusal)
+	wanted = [item for item in spec.references if item.doctype == SALES_INVOICE]
+	if not wanted or not cash_accounting.needs_pairs(settings, day):
+		return ()
+	found = {item.name: item for item in invoices(company, SALES_INVOICE, [item.name for item in wanted])[0]}
+	paid = allocation.Allocation(
+		amount=spec.amount,
+		shares=tuple(allocation.Share(invoice=found[item.name], allocated=item.amount) for item in wanted),
+	)
+	return _vat_transfers(company, settings, paid, day)
 
 
 def tax_template_of(company: str, account: str) -> str | None:

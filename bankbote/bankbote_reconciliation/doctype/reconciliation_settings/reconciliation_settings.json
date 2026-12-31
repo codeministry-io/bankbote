@@ -116,8 +116,8 @@
    "fieldname": "section_vat_transfer",
    "fieldtype": "Section Break",
    "label": "VAT transfer accounts",
-   "depends_on": "cash_accounting",
-   "description": "Shown because the company is taxed on payments received (cash accounting, under Early payment discount). Its sales invoices book their tax on accounts of output tax not yet due; with each payment to a sales invoice the workbench transfers the tax the payment contains to the account of output tax due, in the payment itself, on the bank date. It needs one pair per rate the invoices use; with cash accounting ticked and no pair, the settings are not saved and payments to sales invoices with tax are refused."
+   "hidden": 1,
+   "description": "For a company that ERP-Germany records as taxed on payments received (Received Consideration in the Tax Regime of the company). Its sales invoices book their tax on accounts of output tax not yet due; with each payment to a sales invoice the workbench transfers the tax the payment contains to the account of output tax due, in the payment itself, on the bank date. It needs one pair per rate the invoices use; while the company is taxed on payments received and has no pair, the settings are not saved and payments to sales invoices with tax are refused."
   },
   {
    "fieldname": "propose_vat_transfer_accounts",
@@ -155,7 +155,7 @@
    "fieldname": "cash_accounting",
    "fieldtype": "Check",
    "label": "Taxed on payments received (cash accounting)",
-   "description": "Only on a site without ERP-Germany: tick this when the company pays VAT on the payments it receives rather than on its invoices. The workbench then books no early payment discount, since the treatment of the discount under cash accounting is not settled; book it with a manual voucher. With ERP-Germany, the Tax Regime of the company there decides for each bank date, and this box is neither shown nor read."
+   "description": "Only on a site without ERP-Germany: tick this when the company pays VAT on the payments it receives rather than on its invoices. The workbench then books no early payment discount, since the treatment of the discount under cash accounting is not settled; book it with a manual voucher. It transfers no output tax from not yet due to due, which needs ERP-Germany, and says so with each payment. With ERP-Germany, the Tax Regime of the company there decides for each bank date, and this box is neither shown nor read."
   },
   {
    "fieldname": "section_advanced",
@@ -183,7 +183,7 @@
  ],
  "index_web_pages_for_search": 0,
  "links": [],
- "modified": "2026-12-30 18:00:00.000000",
+ "modified": "2026-12-31 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "Bankbote Reconciliation",
  "name": "Reconciliation Settings",

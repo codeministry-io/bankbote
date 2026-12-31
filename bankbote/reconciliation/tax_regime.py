@@ -45,6 +45,18 @@ def taxation(company: str, start: date, end: date, cash_accounting: bool = False
 	return facts.Taxation(rows=rows, regime_on=regime_on, recorded=True)
 
 
+def received_on(company: str, day: date) -> bool:
+	"""Whether ERP-Germany records the company as taxed on payments received on the day."""
+	return app_installed() and taxation(company, day, day).on(day) == facts.RECEIVED_CONSIDERATION
+
+
+def received_between(company: str, start: date, end: date) -> bool:
+	"""Whether ERP-Germany records the company as taxed on payments received on any day of the range."""
+	return app_installed() and any(
+		facts.taxation_of(row) == facts.RECEIVED_CONSIDERATION for row in taxation(company, start, end).rows
+	)
+
+
 def vat_share() -> facts.VatShare:
 	"""ERP-Germany's functions for the tax a payment contains, for a company it records as taxed on payments received.
 	An ERP-Germany without them is too old, which refuses the payments that need them. Asked only once ERP-Germany has
