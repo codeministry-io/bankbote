@@ -799,6 +799,9 @@ class ChecksTest(TestCase):
 				"vat_transfer_date_differs",
 				"vat_transfer_no_bank_date",
 				"vat_transfer_refused",
+				"vat_transfer_taxation_unknown",
+				"vat_transfer_app_too_old",
+				"vat_transfer_app_failed",
 			),
 		)
 		self.assertEqual(
@@ -946,6 +949,19 @@ class ChecksTest(TestCase):
 			},
 		)
 		self.assertIn(views.TEMPLATES["vat_transfer_refused"], views.TEXTS)
+
+	def test_the_check_fails_while_erp_germany_does_not_say_how_the_company_is_taxed(self):
+		for code, more in (
+			("vat_transfer_taxation_unknown", {"date": "2027-01-14"}),
+			("vat_transfer_app_too_old", {}),
+			("vat_transfer_app_failed", {}),
+		):
+			with self.subTest(code=code):
+				params = {"voucher": "ACC-PAY-2027-00001", "invoice": "RE-2027-0003"} | more
+				check = views.check("vat_transfer", code, **params)
+				self.assertEqual((check["passed"], check["sentence"]["params"]), (False, params))
+				self.assertIn("ERP-Germany", check["sentence"]["template"])
+				self.assertIn(views.TEMPLATES[code], views.TEXTS)
 
 	def test_the_shown_preview_carries_checks_and_a_digest_of_the_voucher(self):
 		row = data.row(deposit=0, withdrawal=7.5, unallocated=7.5)
@@ -1409,8 +1425,27 @@ class VatTransferPreviewTest(TestCase):
 				row, result, data.GIRO, vat_transfers=(VatTransfer("RE-1", PAIR_19, Decimal(190)),)
 			)
 
+	def test_a_payment_whose_tax_is_not_transferred_says_so_and_is_otherwise_unchanged(self):
+		"""Without ERP-Germany a company marked as taxed on payments received is booked as every other, and told."""
+		row = data.row(deposit=1190.0, unallocated=1190.0)
+		result = allocation.allocate(row, [data.sales_invoice()])
+		plain = views.payment_preview(row, result, data.GIRO)
+		told = views.payment_preview(row, result, data.GIRO, vat_not_transferred=True)
+		self.assertEqual(told["notes"][:-1], plain["notes"])
+		self.assertEqual(
+			told["notes"][-1],
+			{
+				"code": "vat_not_transferred",
+				"template": views.TEMPLATES["vat_not_transferred"],
+				"params": {},
+			},
+		)
+		self.assertIn("ERP-Germany", views.TEMPLATES["vat_not_transferred"])
+		self.assertEqual(told | {"notes": []}, plain | {"notes": []})
+		self.assertNotEqual(views.digest(told), views.digest(plain))
+
 	def test_the_sentences_are_texts_of_the_page(self):
-		for code in ("vat_transfer", "vat_transfer_bank_pair"):
+		for code in ("vat_transfer", "vat_transfer_bank_pair", "vat_not_transferred"):
 			with self.subTest(code=code):
 				self.assertIn(views.TEMPLATES[code], views.TEXTS)
 		self.assertEqual(

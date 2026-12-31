@@ -5,7 +5,6 @@ import csv
 import dataclasses
 from datetime import date
 from decimal import Decimal
-from fractions import Fraction
 from pathlib import Path
 from unittest import TestCase
 
@@ -19,8 +18,17 @@ from bankbote.reconciliation.cash_accounting import (
 	VatTransfer,
 	VatTransferDetails,
 )
-from bankbote.reconciliation.facts import Settings, Taxation, VatTransferPair
+from bankbote.reconciliation.facts import (
+	AGREED_CONSIDERATION,
+	TAX_REGIME_APP_FAILED,
+	TAX_REGIME_APP_TOO_OLD,
+	Settings,
+	Taxation,
+	VatShare,
+	VatTransferPair,
+)
 from bankbote.tests import reconciliation_data as data
+from bankbote.tests.vat_share import SHARE
 
 NOT_DUE_19 = "1766 - Umsatzsteuer nicht fällig 19 % - BBN"
 DUE_19 = "1776 - Umsatzsteuer 19 % - BBN"
@@ -29,8 +37,25 @@ DUE_7 = "1771 - Umsatzsteuer 7 % - BBN"
 PAIR_19 = VatTransferPair(NOT_DUE_19, DUE_19, Decimal(19))
 PAIR_7 = VatTransferPair(NOT_DUE_7, DUE_7, Decimal(7))
 DAY = date(2027, 3, 1)
-MARKED = Taxation(cash_accounting=True)
-SETTINGS = Settings(taxation=MARKED, vat_transfer_pairs=(PAIR_19, PAIR_7))
+
+
+def regime(*rows: tuple[str, date], **values) -> Taxation:
+	"""The tax regime ERP-Germany records: per row its kind of VAT taxation and the day it starts."""
+
+	def regime_on(found, day):
+		return next((row for row in reversed(found) if row["from_date"] <= day), None)
+
+	return Taxation(
+		rows=tuple({"vat_taxation": kind, "from_date": start} for kind, start in rows),
+		regime_on=regime_on,
+		recorded=True,
+		**values,
+	)
+
+
+RECEIVED = regime(("Received Consideration", date(2027, 1, 1)))
+AGREED = regime(("Agreed Consideration", date(2027, 1, 1)))
+SETTINGS = Settings(taxation=RECEIVED, vat_transfer_pairs=(PAIR_19, PAIR_7))
 
 
 def invoice(name: str = "RE-1", outstanding: float = 1190.0, **values):
@@ -93,11 +118,18 @@ def rows(
 	)
 
 
-def pay(amount: float, *invoices, settings: Settings = SETTINGS, **by_name):
+def pay(
+	amount: float,
+	*invoices,
+	settings: Settings = SETTINGS,
+	share: VatShare = SHARE,
+	day: date = DAY,
+	**by_name,
+):
 	invoices = invoices or (invoice(),)
 	found = by_name or {item.name: details(item.name, float(item.outstanding)) for item in invoices}
 	result = allocation.allocate(data.row(deposit=amount, unallocated=amount), invoices)
-	return cash_accounting.vat_transfers(result, found, settings, DAY)
+	return cash_accounting.vat_transfers(result, found, settings, day, share)
 
 
 class Case(TestCase):
@@ -153,17 +185,22 @@ class FullPaymentTest(Case):
 			cash_accounting.named_invoices("VAT transfer RE-1 19 %", ("RE-1", "RE-2")), frozenset({"RE-1"})
 		)
 
-	def test_nothing_is_transferred_without_cash_accounting_or_for_a_purchase_invoice(self):
-		pair_only = Settings(vat_transfer_pairs=(PAIR_19,))
-		for settings in (Settings(), pair_only):
+	def test_nothing_is_transferred_on_agreed_consideration_without_the_app_or_for_a_purchase_invoice(self):
+		pairs = (PAIR_19,)
+		for settings in (
+			Settings(),
+			Settings(vat_transfer_pairs=pairs),
+			Settings(taxation=Taxation(cash_accounting=True), vat_transfer_pairs=pairs),
+			Settings(taxation=AGREED, vat_transfer_pairs=pairs),
+		):
 			with self.subTest(settings=settings):
 				self.assertEqual(pay(1190.0, settings=settings), ())
-		self.assert_refused(pay(1190.0, settings=Settings(taxation=MARKED)), cash_accounting.NO_PAIRS)
+		self.assert_refused(pay(1190.0, settings=Settings(taxation=RECEIVED)), cash_accounting.NO_PAIRS)
 		bought = data.purchase_invoice(name="ER-1", outstanding=1190.0)
 		result = allocation.allocate(data.row(deposit=0.0, withdrawal=1190.0, unallocated=1190.0), (bought,))
-		for settings in (SETTINGS, Settings(taxation=MARKED)):
+		for settings in (SETTINGS, Settings(taxation=RECEIVED)):
 			with self.subTest(settings=settings):
-				self.assertEqual(cash_accounting.vat_transfers(result, {}, settings, DAY), ())
+				self.assertEqual(cash_accounting.vat_transfers(result, {}, settings, DAY, SHARE), ())
 
 	def test_every_invoice_of_the_payment_needs_its_details(self):
 		with self.assertRaises(ValueError):
@@ -197,20 +234,6 @@ class PartialPaymentTest(Case):
 		self.assertEqual(
 			pay(0.119, invoice(outstanding=1190.0)), (VatTransfer("RE-1", PAIR_19, Decimal("0.02")),)
 		)
-
-	def test_the_share_is_rounded_to_the_cent_half_away_from_zero(self):
-		"""At 19 % and 7 % an amount in whole cents never contains exactly half a cent of tax (38 times the cents is
-		even, 119 times an odd number is odd; likewise 14 and 107), so the half is shown on the rule itself."""
-		for value, cents in (
-			(Fraction(1, 200), "0.01"),
-			(Fraction(-1, 200), "-0.01"),
-			(Fraction(1, 300), "0.00"),
-			(Fraction(-1, 300), "0.00"),
-			(Fraction(3, 200), "0.02"),
-			(Fraction(1597, 100), "15.97"),
-		):
-			with self.subTest(value=value):
-				self.assertEqual(cash_accounting.rounded_cents(value), Decimal(cents))
 
 	def test_three_part_payments_with_shares_rounded_transfer_together_the_tax_of_the_invoice(self):
 		first = pay(100.0)
@@ -813,7 +836,7 @@ class DeductionsTest(Case):
 			with self.subTest(amount=amount):
 				result = allocation.allocate(data.row(deposit=amount, unallocated=amount), (item,))
 				outcome = cash_accounting.vat_transfers(
-					result, {"RE-1": details()}, SETTINGS, DAY, deducted=True
+					result, {"RE-1": details()}, SETTINGS, DAY, SHARE, deducted=True
 				)
 				self.assert_refused(outcome, cash_accounting.DEDUCTIONS, invoice="RE-1")
 
@@ -825,7 +848,7 @@ class DeductionsTest(Case):
 		)
 		result = allocation.Allocation(amount=Decimal("1166.20"), shares=(share,))
 		self.assert_refused(
-			cash_accounting.vat_transfers(result, {"RE-1": details()}, SETTINGS, DAY),
+			cash_accounting.vat_transfers(result, {"RE-1": details()}, SETTINGS, DAY, SHARE),
 			cash_accounting.DEDUCTIONS,
 			invoice="RE-1",
 		)
@@ -835,7 +858,7 @@ class DeductionsTest(Case):
 		result = allocation.allocate(data.row(deposit=1690.0, unallocated=1690.0), (export, taxed))
 		found = {"RE-1": details("RE-1", 500.0, taxes=()), "RE-2": details("RE-2")}
 		self.assert_refused(
-			cash_accounting.vat_transfers(result, found, SETTINGS, DAY, deducted=True),
+			cash_accounting.vat_transfers(result, found, SETTINGS, DAY, SHARE, deducted=True),
 			cash_accounting.DEDUCTIONS,
 			invoice="RE-2",
 		)
@@ -845,7 +868,9 @@ class DeductionsTest(Case):
 			data.row(deposit=500.0, unallocated=500.0), (invoice(outstanding=500.0),)
 		)
 		found = {"RE-1": details(gross=500.0, taxes=())}
-		self.assertEqual(cash_accounting.vat_transfers(result, found, SETTINGS, DAY, deducted=True), ())
+		self.assertEqual(
+			cash_accounting.vat_transfers(result, found, SETTINGS, DAY, SHARE, deducted=True), ()
+		)
 
 	def test_an_earlier_payment_with_deductions_is_refused_whatever_it_transferred(self):
 		for transferred in (95.0, 93.1):
@@ -1012,7 +1037,7 @@ class NoPairsTest(Case):
 	accounting has after the update: a payment to a sales invoice with tax to transfer is refused, never booked
 	without its transfer; one with nothing to transfer is paid as without the switch."""
 
-	NO_PAIRS = Settings(taxation=MARKED)
+	NO_PAIRS = Settings(taxation=RECEIVED)
 
 	def pay(self, amount: float, *invoices, **by_name):
 		return pay(amount, *invoices, settings=self.NO_PAIRS, **by_name)
@@ -1053,13 +1078,209 @@ class NoPairsTest(Case):
 		self.assertEqual(self.pay(1190.0).as_dict()["params"], {})
 
 
+class TaxationOfTheDayTest(Case):
+	"""Whether a payment transfers tax is decided by how the company is taxed on the bank date, as ERP-Germany records
+	it; where that is not known, a payment is refused as soon as the tax of its invoice stands on an account of the
+	pairs, and never booked silently without its transfer."""
+
+	def test_the_day_the_regime_changes_decides(self):
+		changing = regime(
+			("Agreed Consideration", date(2026, 1, 1)), ("Received Consideration", date(2027, 1, 1))
+		)
+		settings = dataclasses.replace(SETTINGS, taxation=changing)
+		self.assertEqual(pay(1190.0, settings=settings, day=date(2026, 12, 31)), ())
+		self.assertEqual(
+			pay(1190.0, settings=settings, day=date(2027, 1, 1)),
+			(VatTransfer("RE-1", PAIR_19, Decimal("190.00")),),
+		)
+
+	def unknown(self):
+		def failing(rows, day):
+			raise RuntimeError("no rule")
+
+		return (
+			(regime(), cash_accounting.TAXATION_UNKNOWN, {"date": "2027-03-01"}),
+			(
+				Taxation(recorded=True, unavailable=TAX_REGIME_APP_TOO_OLD),
+				cash_accounting.APP_TOO_OLD,
+				{},
+			),
+			(Taxation(recorded=True, unavailable=TAX_REGIME_APP_FAILED), cash_accounting.APP_FAILED, {}),
+			(Taxation(recorded=True, regime_on=failing), cash_accounting.APP_FAILED, {}),
+		)
+
+	def test_an_unknown_day_refuses_an_invoice_whose_tax_stands_on_an_account_of_the_pairs(self):
+		on_due = details(taxes=(tax19(account=DUE_19),))
+		for taxation, code, params in self.unknown():
+			settings = dataclasses.replace(SETTINGS, taxation=taxation)
+			for found in (details(), on_due):
+				with self.subTest(code=code, account=found.taxes[0].account):
+					self.assert_refused(
+						pay(1190.0, settings=settings, **{"RE-1": found}), code, invoice="RE-1", **params
+					)
+
+	def test_an_unknown_day_names_the_first_invoice_with_such_tax(self):
+		free, taxed = invoice("RE-1", 1000.0), invoice("RE-2")
+		self.assert_refused(
+			pay(
+				2190.0,
+				free,
+				taxed,
+				settings=dataclasses.replace(SETTINGS, taxation=regime()),
+				**{"RE-1": details("RE-1", 1000.0, ()), "RE-2": details("RE-2")},
+			),
+			cash_accounting.TAXATION_UNKNOWN,
+			invoice="RE-2",
+			date="2027-03-01",
+		)
+
+	def test_an_unknown_day_leaves_every_other_invoice_as_it_is(self):
+		elsewhere = details(taxes=(tax19(account="1777 - Umsatzsteuer 16 % - BBN"),))
+		zero = details(gross=1000.0, taxes=(tax19(0.0, base=1000.0, rate=0.0),))
+		for taxation, code, _params in self.unknown():
+			for case, settings, found in (
+				("another account", SETTINGS, elsewhere),
+				("no tax", SETTINGS, details(gross=1190.0, taxes=())),
+				("tax of nothing", SETTINGS, zero),
+				("no pairs", Settings(), details()),
+			):
+				with self.subTest(code=code, case=case):
+					settings = dataclasses.replace(settings, taxation=taxation)
+					self.assertEqual(pay(1190.0, settings=settings, **{"RE-1": found}), ())
+
+	def test_the_pairs_are_read_only_where_they_decide_something(self):
+		for taxation, asked in (
+			(RECEIVED, True),
+			(AGREED, False),
+			(Taxation(), False),
+			(Taxation(cash_accounting=True), False),
+			*((taxation, True) for taxation, _code, _params in self.unknown()),
+		):
+			with self.subTest(taxation=taxation.on(DAY)):
+				self.assertEqual(cash_accounting.needs_pairs(Settings(taxation=taxation), DAY), asked)
+
+	def test_only_a_marked_company_without_the_app_is_told_that_nothing_is_transferred(self):
+		for taxation, told in (
+			(Taxation(cash_accounting=True), True),
+			(Taxation(), False),
+			(RECEIVED, False),
+			(AGREED, False),
+			(regime(), False),
+		):
+			with self.subTest(taxation=taxation.on(DAY)):
+				self.assertEqual(cash_accounting.not_transferred(Settings(taxation=taxation), DAY), told)
+		self.assertEqual(AGREED.on(DAY), AGREED_CONSIDERATION)
+
+
+class SharePassedInTest(Case):
+	"""The share of tax is computed by the functions passed in, ERP-Germany's; the rule holds no copy of them."""
+
+	def test_an_app_without_the_functions_refuses_what_has_tax_to_transfer(self):
+		free = details(gross=1190.0, taxes=())
+		for reason, code in (
+			(TAX_REGIME_APP_TOO_OLD, cash_accounting.APP_TOO_OLD),
+			(TAX_REGIME_APP_FAILED, cash_accounting.APP_FAILED),
+		):
+			missing = VatShare(unavailable=reason)
+			with self.subTest(reason=reason):
+				self.assert_refused(pay(1190.0, share=missing), code, invoice="RE-1")
+				self.assertEqual(pay(1190.0, share=missing, **{"RE-1": free}), ())
+				self.assert_refused(
+					pay(1190.0, share=missing, settings=Settings(taxation=RECEIVED)), cash_accounting.NO_PAIRS
+				)
+
+	def test_a_function_that_fails_refuses_the_payment(self):
+		def failing(*args, **values):
+			raise RuntimeError("broken")
+
+		earlier = details(settlements=(paid("PE-1", 595.0),), transfer_rows=rows("PE-1", 95.0))
+		for share in (
+			dataclasses.replace(SHARE, tax_share=failing),
+			dataclasses.replace(SHARE, tax_of_payment=failing),
+		):
+			with self.subTest(share=share):
+				self.assert_refused(
+					pay(595.0, invoice(outstanding=595.0), share=share, **{"RE-1": earlier}),
+					cash_accounting.APP_FAILED,
+					invoice="RE-1",
+				)
+
+	def test_the_payment_carries_what_the_function_says(self):
+		asked = []
+
+		def tax_of_payment(amount, rate, **values):
+			asked.append((amount, rate, values))
+			return Decimal("42.00")
+
+		outcome = pay(595.0, share=dataclasses.replace(SHARE, tax_of_payment=tax_of_payment))
+		self.assertEqual(outcome, (VatTransfer("RE-1", PAIR_19, Decimal("42.00")),))
+		self.assertEqual(
+			asked,
+			[
+				(
+					Decimal("595.00"),
+					Decimal("19.00"),
+					{"tax": Decimal("190.00"), "transferred": Decimal("0.00"), "settles": False},
+				)
+			],
+		)
+
+	def test_the_functions_are_all_there_or_the_reason_is(self):
+		for values in ({}, {"tax_share": SHARE.tax_share}, {"unavailable": "something"}):
+			with self.subTest(values=values), self.assertRaises(ValueError):
+				VatShare(**values)
+
+
+class VoucherWithoutInvoiceTest(Case):
+	"""What another app may describe and the workbench itself never books: under received consideration a voucher that
+	moves a customer's account without an invoice carries tax nobody computes, so it is refused."""
+
+	def test_a_payment_from_a_customer_without_an_invoice_and_a_payout_are_refused(self):
+		for payment_type, party_type, invoices, code in (
+			("Receive", "Customer", 0, cash_accounting.NO_INVOICE),
+			("Pay", "Customer", 0, cash_accounting.PAYOUT),
+			("Pay", "Customer", 1, cash_accounting.PAYOUT),
+		):
+			with self.subTest(payment_type=payment_type, invoices=invoices):
+				self.assert_refused(
+					cash_accounting.payment_refusal(payment_type, party_type, invoices, SETTINGS, DAY), code
+				)
+
+	def test_a_payment_of_invoices_and_every_payment_to_or_from_a_supplier_is_not(self):
+		for case in (("Receive", "Customer", 1), ("Receive", "Supplier", 0), ("Pay", "Supplier", 0)):
+			with self.subTest(case=case):
+				self.assertIsNone(cash_accounting.payment_refusal(*case, SETTINGS, DAY))
+
+	def test_a_line_of_a_journal_entry_with_a_customer_on_a_receivable_account_is_refused(self):
+		self.assert_refused(
+			cash_accounting.line_refusal("Customer", "Receivable", "1400 - Forderungen - BBN", SETTINGS, DAY),
+			cash_accounting.JOURNAL_CUSTOMER,
+			account="1400 - Forderungen - BBN",
+		)
+		for party_type, account_type in (("Supplier", "Payable"), ("", "Receivable"), ("Customer", "Tax")):
+			with self.subTest(party_type=party_type, account_type=account_type):
+				self.assertIsNone(
+					cash_accounting.line_refusal(party_type, account_type, "1400", SETTINGS, DAY)
+				)
+
+	def test_they_are_refused_only_under_received_consideration(self):
+		for taxation in (Taxation(), Taxation(cash_accounting=True), AGREED, regime()):
+			settings = dataclasses.replace(SETTINGS, taxation=taxation)
+			with self.subTest(taxation=taxation.on(DAY)):
+				self.assertIsNone(cash_accounting.payment_refusal("Receive", "Customer", 0, settings, DAY))
+				self.assertIsNone(cash_accounting.payment_refusal("Pay", "Customer", 0, settings, DAY))
+				self.assertIsNone(
+					cash_accounting.line_refusal("Customer", "Receivable", "1400", settings, DAY)
+				)
+
+
 class VoucherCheckTest(Case):
 	"""What the check of a voucher booked beside the workbench needs: whether an invoice has tax to transfer at all,
 	and whether the rows of the voucher on the accounts of the pairs are exactly those of its transfers."""
 
 	def test_an_invoice_has_tax_to_transfer_unless_nothing_is_taxed_on_it(self):
 		self.assertTrue(cash_accounting.has_tax_to_transfer(details(), SETTINGS))
-		self.assertTrue(cash_accounting.has_tax_to_transfer(details(), Settings(taxation=MARKED)))
+		self.assertTrue(cash_accounting.has_tax_to_transfer(details(), Settings(taxation=RECEIVED)))
 		free = details(gross=1000.0, taxes=())
 		self.assertFalse(cash_accounting.has_tax_to_transfer(free, SETTINGS))
 		self.assertTrue(

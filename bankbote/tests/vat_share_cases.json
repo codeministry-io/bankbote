@@ -1,0 +1,21 @@
+{
+  "about": "Cases of erp_germany.vat_share: the tax contained in an amount received, and the transfers of the payments of an invoice. Apps that call the functions may copy this file for their tests. Every value is invented.",
+  "shares": [
+    {"amount": "500.00", "rate": "19", "share": "79.83"},
+    {"amount": "690.00", "rate": "19", "share": "110.17"},
+    {"amount": "119.00", "rate": "19", "share": "19.00"},
+    {"amount": "107.00", "rate": "7", "share": "7.00"},
+    {"amount": "100.00", "rate": "7", "share": "6.54"},
+    {"amount": "0.03", "rate": "19", "share": "0.00"},
+    {"amount": "0.04", "rate": "19", "share": "0.01"},
+    {"amount": "100.00", "rate": "0", "share": "0.00"},
+    {"amount": "0.00", "rate": "19", "share": "0.00"},
+    {"amount": "-119.00", "rate": "19", "share": "-19.00"}
+  ],
+  "invoices": [
+    {"name": "paid at once", "gross": "1190.00", "tax": "190.00", "rate": "19", "payments": ["1190.00"], "moves": ["190.00"]},
+    {"name": "two payments", "gross": "1190.00", "tax": "190.00", "rate": "19", "payments": ["500.00", "690.00"], "moves": ["79.83", "110.17"]},
+    {"name": "the rest differs from its own share", "gross": "119.00", "tax": "19.00", "rate": "19", "payments": ["39.67", "39.67", "39.66"], "moves": ["6.33", "6.33", "6.34"]},
+    {"name": "three payments at 7 percent", "gross": "107.00", "tax": "7.00", "rate": "7", "payments": ["35.00", "35.00", "37.00"], "moves": ["2.29", "2.29", "2.42"]}
+  ]
+}

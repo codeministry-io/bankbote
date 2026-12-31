@@ -28,6 +28,7 @@ PURE = (
 	"capture_names",
 	"capture_bundle",
 	"voucher_spec",
+	"cash_accounting",
 	"safe_pattern",
 )
 # The only module outside the reconciliation that its pure modules may import: the names of the app's fields.
