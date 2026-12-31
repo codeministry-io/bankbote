@@ -16,6 +16,7 @@ from bankbote.reconciliation import discount, facts, ranking, reading, settings,
 from bankbote.tests import reconciliation_data as data
 from bankbote.tests import reconciliation_site as s
 from bankbote.tests.reconciliation_site import COMPANY
+from bankbote.tests.tax_regime_rows import clear_regime
 from bankbote.tests.test_reconciliation_discount_site import DiscountCase
 
 OWNER = "erp_germany"
@@ -130,6 +131,9 @@ class WithErpGermanyTest(WithErpGermanyCase):
 		)
 
 	def test_taxation_on_payments_received_on_the_bank_date_books_no_discount_and_says_why(self):
+		"""The company has the VAT transfer accounts a payment under received consideration needs."""
+		s.set_cash_accounting_on(self.accounts.output_19, s.make_vat_transfer_accounts())
+		clear_regime(COMPANY)
 		self.regime("Received Consideration", 30)
 		preview, _row, choice = self.paid_sale()
 		self.assertEqual(preview["discounts"], [])
