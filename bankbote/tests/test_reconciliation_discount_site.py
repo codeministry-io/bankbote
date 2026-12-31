@@ -646,7 +646,7 @@ class TestCasesInASiteTest(DiscountCase):
 		row = s.bank_row(self.site.giro, 1166.20, iban=data.CUSTOMER_IBAN)
 		preview, _version = self.shown(row, "pay_invoices", self.pay(row, ("Sales Invoice", invoice)))
 		self.assertEqual(preview["discounts"], [])
-		self.assertIn(discount.CASH_ACCOUNTING, [note["code"] for note in preview["notes"]])
+		self.assertIn(discount.RECEIVED_CONSIDERATION, [note["code"] for note in preview["notes"]])
 
 
 class AfterThePeriodSiteTest(DiscountCase):
@@ -808,7 +808,7 @@ class CashAccountingDiscountTest(DiscountCase):
 		preview, _version = self.shown(row, "pay_invoices", choice)
 		self.assertEqual(preview["discounts"], [])
 		self.assertIn(
-			(discount.CASH_ACCOUNTING, invoice),
+			(discount.RECEIVED_CONSIDERATION, invoice),
 			[(note["code"], note["params"].get("invoice")) for note in preview["notes"]],
 		)
 		voucher = self.assert_posted(self.post(row, "pay_invoices", choice))["name"]
@@ -829,7 +829,7 @@ class CashAccountingDiscountTest(DiscountCase):
 		with mock.patch.object(reading, "with_discount_details", wraps=reading.with_discount_details) as read:
 			self.rows()
 		read.assert_not_called()
-		frappe.db.set_value("Reconciliation Settings", COMPANY, "cash_accounting", 0)
+		s.set_agreed_consideration()
 		with mock.patch.object(reading, "with_discount_details", wraps=reading.with_discount_details) as read:
 			self.rows()
 		read.assert_called_once()

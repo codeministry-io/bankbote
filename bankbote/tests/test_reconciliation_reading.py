@@ -19,6 +19,7 @@ from bankbote.reconciliation import api, icons, reading, views
 from bankbote.tests import helpers
 from bankbote.tests import reconciliation_data as data
 from bankbote.tests import reconciliation_site as s
+from bankbote.tests import tax_regime_rows as regime
 from bankbote.tests.reconciliation_site import COMPANY
 
 ROWS = "/api/method/bankbote.reconciliation.api.rows"
@@ -1326,6 +1327,8 @@ class GoldenQueriesTest(ReadingCase):
 	def setUpClass(cls):
 		s.require_golden_versions()
 		super().setUpClass()
+		# Another class of this run may have recorded a tax regime; its stand-in asks the database for its rows.
+		regime.stop_stand_in()
 
 	@classmethod
 	def tearDownClass(cls):

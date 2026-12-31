@@ -7,6 +7,7 @@ from frappe.tests import IntegrationTestCase
 
 from bankbote.reconciliation import api, icons
 from bankbote.tests import helpers
+from bankbote.tests import tax_regime_rows as regime
 from bankbote.tests.helpers import NORTH, SOUTH, request
 
 # A PNG of one pixel.
@@ -189,8 +190,8 @@ class WithCashAccountingInTheNorth:
 		super().setUpClass()
 		accounts = helpers.make_vat_transfer_accounts()
 		helpers.make_settings(NORTH)
+		regime.record_always(NORTH, regime.RECEIVED)
 		settings = frappe.get_doc("Reconciliation Settings", NORTH)
-		settings.cash_accounting = 1
 		settings.set(
 			"vat_transfer_accounts",
 			[
@@ -206,7 +207,7 @@ class WithCashAccountingInTheNorth:
 		frappe.db.delete(
 			"Reconciliation VAT Transfer Account", {"parenttype": "Reconciliation Settings", "parent": NORTH}
 		)
-		frappe.db.set_value("Reconciliation Settings", NORTH, "cash_accounting", 0)
+		regime.clear_regime(NORTH)
 		frappe.db.commit()  # nosemgrep: frappe-manual-commit -- undoes what setUpClass committed for the requests
 		super().tearDownClass()
 

@@ -19,6 +19,7 @@ from frappe.utils import getdate
 
 from bankbote.tests import helpers
 from bankbote.tests import reconciliation_data as data
+from bankbote.tests import tax_regime_rows as regime
 
 COMPANY = "Bankbote Abgleich GmbH"
 ABBR = "BBA"
@@ -419,12 +420,12 @@ def taxes_of(template: str) -> dict:
 
 
 def set_cash_accounting(pairs: list[tuple[str, str]], company: str = COMPANY):
-	"""Sets cash accounting with the pairs as a person saves the settings, through the document and its checks, and
-	ticks Merge similar Account Heads in the Accounts Settings, which a payment with its transfer needs; rolled back
-	with the test."""
+	"""Cash accounting: the tax regime of the company is received consideration, and its settings get the pairs as a
+	person saves them, through the document and its checks; ticks Merge similar Account Heads in the Accounts Settings,
+	which a payment with its transfer needs. Rolled back with the test."""
 	frappe.db.set_single_value(ACCOUNTS_SETTINGS, "merge_similar_account_heads", 1)
+	set_received_consideration(company)
 	settings = frappe.get_doc(SETTINGS, company)
-	settings.cash_accounting = 1
 	settings.set(
 		"vat_transfer_accounts",
 		[{"not_due_account": not_due, "due_account": due} for not_due, due in pairs],
@@ -450,24 +451,35 @@ class WithCashAccounting:
 		super().tearDown()
 		# A test that changes the schema (a Property Setter on a column, say) commits implicitly in MariaDB, and
 		# with it the cash accounting of setUp: the classes after it must find the company as before.
-		if frappe.db.get_value(SETTINGS, COMPANY, "cash_accounting"):
+		if regime.recorded(COMPANY):
 			unset_cash_accounting()
 
 
 def unset_cash_accounting(company: str = COMPANY):
-	"""Cash accounting off and no pair, similar account heads not merged, committed: the settings of the test company
+	"""No tax regime and no pair, similar account heads not merged, committed: the settings of the test company
 	and the site as the site set them up."""
 	frappe.db.delete(VAT_TRANSFER_ACCOUNT, {"parenttype": SETTINGS, "parent": company})
-	frappe.db.set_value(SETTINGS, company, "cash_accounting", 0)
+	regime.clear_regime(company)
 	frappe.db.set_single_value(ACCOUNTS_SETTINGS, "merge_similar_account_heads", 0)
 	frappe.db.commit()  # nosemgrep: frappe-manual-commit -- undoes what an implicit commit of a test left
 
 
 def set_cash_accounting_without_pairs(company: str = COMPANY):
-	"""Sets cash accounting without any pair and without the checks of saving, as the settings of a company that
-	ticked it before the update stand after bench migrate; rolled back with the test."""
+	"""Received consideration without any pair, as a company stands whose settings were saved before its tax regime
+	was recorded; rolled back with the test."""
 	frappe.db.delete(VAT_TRANSFER_ACCOUNT, {"parenttype": SETTINGS, "parent": company})
-	frappe.db.set_value(SETTINGS, company, "cash_accounting", 1)
+	set_received_consideration(company)
+
+
+def set_received_consideration(company: str = COMPANY):
+	"""The company is taxed on payments received on every day of the tests; its settings stay as they are."""
+	regime.record_always(company, regime.RECEIVED)
+
+
+def set_agreed_consideration(company: str = COMPANY):
+	"""The company is taxed on agreed consideration on every day of the tests; its settings, with pairs or without,
+	stay as they are."""
+	regime.record_always(company, regime.AGREED)
 
 
 def set_cash_accounting_on(account: str, accounts: VatTransferAccounts, company: str = COMPANY):

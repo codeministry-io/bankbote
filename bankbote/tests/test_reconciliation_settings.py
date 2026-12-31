@@ -3,13 +3,17 @@ messages, the history of its changes, and who may read and change it."""
 
 import csv
 import json
+from datetime import timedelta
 from pathlib import Path
 
 import frappe
 from frappe.tests import IntegrationTestCase
+from frappe.utils import getdate
 
+from bankbote.bankbote_reconciliation.doctype.reconciliation_settings import reconciliation_settings as form
 from bankbote.reconciliation import safe_pattern, settings
 from bankbote.tests import helpers
+from bankbote.tests import tax_regime_rows as regime
 from bankbote.tests.helpers import NORTH, SOUTH, request
 
 DOCTYPE = "Reconciliation Settings"
@@ -265,7 +269,6 @@ class ReconciliationDiscountAccountsTest(IntegrationTestCase):
 				"use_item_account": 1,
 			},
 			cash_accounting=1,
-			# Cash accounting needs its VAT transfer accounts since it transfers the output tax of each payment.
 			vat_transfer_accounts=[
 				{"not_due_account": self.pairs.not_due_19, "due_account": self.pairs.due_19}
 			],
@@ -473,9 +476,10 @@ def server_messages(response) -> list[str]:
 
 
 class ReconciliationVatTransferAccountsTest(IntegrationTestCase):
-	"""Cash accounting is the one switch of the transfer of output tax, and with it the settings need the VAT
-	transfer accounts. A company that had ticked it before the update keeps it and has no pairs; saving it then is
-	refused until the pairs are entered, and nothing stored changes on the way."""
+	"""The tax regime ERP-Germany records is the one switch of the transfer of output tax: while it is received
+	consideration the settings need the VAT transfer accounts. Settings saved before the regime was recorded have no
+	pairs; saving them then is refused until the pairs are entered, and nothing stored changes on the way. The box
+	cash accounting, which a site without ERP-Germany reads, asks for no pairs."""
 
 	@classmethod
 	def setUpClass(cls):
@@ -490,6 +494,7 @@ class ReconciliationVatTransferAccountsTest(IntegrationTestCase):
 		frappe.db.rollback()
 		for company in (NORTH, SOUTH):
 			frappe.delete_doc_if_exists(DOCTYPE, company, force=True)
+			regime.clear_regime(company)
 		frappe.db.commit()  # nosemgrep: frappe-manual-commit -- the requests of these tests commit their settings
 		super().tearDown()
 
@@ -505,10 +510,10 @@ class ReconciliationVatTransferAccountsTest(IntegrationTestCase):
 			{"doctype": DOCTYPE, "company": company, "vat_transfer_accounts": list(pairs), **values}
 		)
 
-	def marked_before_the_update(self, company: str = NORTH) -> dict:
-		"""Settings with cash accounting ticked as they were stored before the update: no pairs, nothing checked."""
+	def saved_before_the_regime(self, company: str = NORTH) -> dict:
+		"""Settings without pairs, saved before the company's tax regime became received consideration."""
 		self.new(company=company).insert()
-		frappe.db.set_value(DOCTYPE, company, "cash_accounting", 1)
+		regime.record_always(company, regime.RECEIVED)
 		frappe.db.commit()  # nosemgrep: frappe-manual-commit -- the requests of the tests run in their own connection
 		return self.stored(company)
 
@@ -536,36 +541,39 @@ class ReconciliationVatTransferAccountsTest(IntegrationTestCase):
 		self.assertEqual((doc.cash_accounting, doc.vat_transfer_accounts), (0, []))
 		meta = frappe.get_meta(DOCTYPE)
 		self.assertFalse(meta.get_field("cash_accounting").default)
-		self.assertEqual(meta.get_field("section_vat_transfer").depends_on, "cash_accounting")
+		self.assertEqual(meta.get_field("section_vat_transfer").hidden, 1)
 
 	def test_a_company_marked_before_the_update_keeps_its_mark_without_pairs_and_without_new_accounts(self):
 		accounts = frappe.db.count("Account", {"company": NORTH})
-		self.assertEqual(
-			self.marked_before_the_update(), {"cash_accounting": 1, "transfer_window_days": 5, "rows": []}
-		)
+		self.new().insert()
+		frappe.db.set_value(DOCTYPE, NORTH, "cash_accounting", 1)
+		self.assertEqual(self.stored(), {"cash_accounting": 1, "transfer_window_days": 5, "rows": []})
 		doc = frappe.get_doc(DOCTYPE, NORTH)
 		self.assertEqual((doc.cash_accounting, doc.vat_transfer_accounts), (1, []))
 		self.assertEqual(frappe.db.count("Account", {"company": NORTH}), accounts)
 		patches = (Path(__file__).resolve().parents[1] / "patches.txt").read_text(encoding="utf-8")
-		self.assertNotIn("cash_accounting", patches)
+		# The one patch about it reports the mark and changes nothing.
+		self.assertEqual(
+			[line for line in patches.splitlines() if "cash_accounting" in line],
+			["bankbote.patches.report_cash_accounting_mark"],
+		)
 		self.assertNotIn("vat_transfer", patches)
 
-	def test_saving_cash_accounting_without_a_pair_is_refused_over_rest_in_german_and_changes_nothing(self):
-		before = self.marked_before_the_update()
+	def test_saving_without_a_pair_is_refused_over_rest_in_german_and_changes_nothing(self):
+		before = self.saved_before_the_regime()
 		response = helpers.request(
 			"PUT", f"{RESOURCE}/{NORTH}", self.token, headers=GERMAN, json={"transfer_window_days": 7}
 		)
 		self.assert_refused_in_german(response, settings.VAT_TRANSFER_PAIRS_REQUIRED)
 		self.assertIn("Umbuchungskonten vorschlagen", self.in_german(settings.VAT_TRANSFER_PAIRS_REQUIRED))
 		self.assertEqual(self.stored(), before)
-		created = helpers.request(
-			"POST", RESOURCE, self.token, headers=GERMAN, json={"company": SOUTH, "cash_accounting": 1}
-		)
+		regime.record_always(SOUTH, regime.RECEIVED)
+		created = helpers.request("POST", RESOURCE, self.token, headers=GERMAN, json={"company": SOUTH})
 		self.assert_refused_in_german(created, settings.VAT_TRANSFER_PAIRS_REQUIRED)
 		self.assertFalse(frappe.db.exists(DOCTYPE, SOUTH))
 
-	def test_cash_accounting_with_its_pairs_is_saved_over_rest(self):
-		self.marked_before_the_update()
+	def test_received_consideration_with_its_pairs_is_saved_over_rest(self):
+		self.saved_before_the_regime()
 		seven = self.pair(self.accounts.not_due_7, self.accounts.due_7)
 		response = helpers.request(
 			"PUT",
@@ -628,7 +636,7 @@ class ReconciliationVatTransferAccountsTest(IntegrationTestCase):
 				("1", "2", accounts.due_19),
 			),
 		)
-		self.marked_before_the_update()
+		self.saved_before_the_regime()
 		before = self.stored()
 		for rows, message, arguments in cases:
 			with self.subTest(message=message, rows=rows):
@@ -642,7 +650,42 @@ class ReconciliationVatTransferAccountsTest(IntegrationTestCase):
 				self.assert_refused_in_german(response, message, *arguments)
 				self.assertEqual(self.stored(), before)
 
-	def test_without_cash_accounting_rows_that_break_a_rule_are_saved_and_stay(self):
+	def test_agreed_consideration_needs_no_pair_but_checks_the_rows_it_has(self):
+		regime.record_always(NORTH, regime.AGREED)
+		self.new().insert()
+		with self.assertRaises(frappe.ValidationError):
+			self.new(self.pair(due=self.accounts.due_7)).insert()
+		self.assertEqual(len(self.new(self.pair()).insert().vat_transfer_accounts), 1)
+
+	def test_the_box_without_erp_germany_needs_no_pair_and_the_section_stays_hidden(self):
+		if regime.owner_installed():
+			self.skipTest("the box is not read where ERP-Germany is installed")
+		doc = self.new(cash_accounting=1).insert()
+		self.assertEqual((doc.cash_accounting, doc.vat_transfer_accounts), (1, []))
+		doc.run_method("onload")
+		self.assertFalse(doc.get_onload().vat_transfer_shown)
+
+	def test_the_section_is_shown_for_received_consideration_now_or_within_a_year_or_with_rows(self):
+		today = getdate()
+		later = today + timedelta(days=30)
+		regime.record_always(NORTH, regime.AGREED)
+		self.assertFalse(form.vat_transfer_shown(NORTH))
+		regime.record_regime(
+			NORTH,
+			(regime.AGREED, today - timedelta(days=30), later - timedelta(days=1)),
+			(regime.RECEIVED, later, None),
+		)
+		self.assertTrue(form.vat_transfer_shown(NORTH))
+		regime.record_always(NORTH, regime.RECEIVED)
+		self.assertTrue(form.vat_transfer_shown(NORTH))
+		regime.record_always(NORTH, regime.AGREED)
+		self.new(self.pair()).insert()
+		self.assertTrue(form.vat_transfer_shown(NORTH))
+
+	def test_without_received_consideration_rows_that_break_a_rule_are_saved_and_stay(self):
+		"""On a site without ERP-Germany the table is hidden, so nothing in it blocks saving and nothing is lost."""
+		if regime.owner_installed():
+			self.skipTest("the table is checked where ERP-Germany is installed")
 		broken = [{"not_due_account": self.accounts.not_due_19}, self.pair(due=self.accounts.due_7)]
 		doc = self.new(*broken).insert()
 		self.assertEqual(doc.cash_accounting, 0)
@@ -730,11 +773,11 @@ class VatTransferProposalSiteTest(IntegrationTestCase):
 		self.assertEqual(answer["missing"], [])
 		self.assertEqual(self.propose(self.skr04, [not_due_19.name])["rows"], [answer["rows"][1]])
 		frappe.db.delete(DOCTYPE, {"company": self.skr04})
+		regime.record_always(self.skr04, regime.RECEIVED)
 		doc = frappe.get_doc(
 			{
 				"doctype": DOCTYPE,
 				"company": self.skr04,
-				"cash_accounting": 1,
 				"vat_transfer_accounts": answer["rows"],
 			}
 		)

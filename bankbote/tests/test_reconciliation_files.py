@@ -454,8 +454,8 @@ class DiscountSectionTest(TestCase):
 
 
 class VatTransferSectionTest(TestCase):
-	"""Cash accounting is the one switch of the transfer of output tax: the button and the table of the VAT transfer
-	accounts appear only with it, and no other field switches the transfer."""
+	"""The tax regime ERP-Germany records is the one switch of the transfer of output tax: the button and the table of
+	the VAT transfer accounts appear only with it, and no field of the settings switches the transfer."""
 
 	def setUp(self):
 		self.definition = read_json(SETTINGS / "reconciliation_settings.json")
@@ -464,7 +464,7 @@ class VatTransferSectionTest(TestCase):
 		self.script = (SETTINGS / "reconciliation_settings.js").read_text(encoding="utf-8")
 		self.compact = re.sub(r"\s+", "", self.script)
 
-	def test_a_section_shown_only_with_cash_accounting_holds_the_button_and_the_table(self):
+	def test_a_section_hidden_until_the_tax_regime_asks_for_it_holds_the_button_and_the_table(self):
 		start = self.order.index("section_vat_transfer")
 		self.assertEqual(
 			self.order[start : start + 4],
@@ -477,7 +477,9 @@ class VatTransferSectionTest(TestCase):
 		)
 		section = self.fields["section_vat_transfer"]
 		self.assertEqual(section["fieldtype"], "Section Break")
-		self.assertEqual(section.get("depends_on"), "cash_accounting")
+		self.assertEqual((section.get("hidden"), section.get("depends_on")), (1, None))
+		self.assertIn('frm.toggle_display("section_vat_transfer",Boolean(shown));', self.compact)
+		self.assertNotIn("frm.doc.cash_accounting", self.script)
 		self.assertTrue(section.get("label"))
 		self.assertGreater(len(section.get("description") or ""), 30)
 
@@ -491,6 +493,7 @@ class VatTransferSectionTest(TestCase):
 		for words in (
 			"Only on a site without ERP-Germany",
 			"no early payment discount",
+			"transfers no output tax",
 			"With ERP-Germany, the Tax Regime of the company there decides for each bank date",
 		):
 			with self.subTest(words=words):
@@ -518,6 +521,18 @@ class VatTransferSectionTest(TestCase):
 		self.assertIsNotNone(company)
 		self.assertIn('frm.clear_table("vat_transfer_accounts");', company[1])
 		self.assertIn('frm.refresh_field("vat_transfer_accounts");', company[1])
+		self.assertIn("show_vat_transfer(frm);", company[1])
+
+	def test_the_form_asks_for_a_new_company_whether_the_table_is_shown_with_a_read(self):
+		"""A document not yet saved has no onload, and one that needs a pair cannot be saved without the table."""
+		self.assertIn(
+			"bankbote.bankbote_reconciliation.doctype.reconciliation_settings.reconciliation_settings"
+			".vat_transfer_shown",
+			self.script,
+		)
+		source = (SETTINGS / "reconciliation_settings.py").read_text(encoding="utf-8")
+		self.assertIn('@frappe.whitelist(methods=["GET"])\ndef vat_transfer_shown(company: str)', source)
+		self.assertIn('self.set_onload("vat_transfer_shown",', source)
 
 	def test_the_button_asks_the_server_with_the_accounts_the_table_names_and_creates_no_account_itself(self):
 		self.assertIn("propose_vat_transfer_accounts(frm){propose_vat_transfer_accounts(frm);}", self.compact)

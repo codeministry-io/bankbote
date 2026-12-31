@@ -680,10 +680,10 @@ def pair_row(number: int = 1, **values) -> VatTransferRow:
 
 class VatTransferAccountsTest(TestCase):
 	"""The rules of the pairs of accounts whose tax a payment transfers from not yet due to due (section 20
-	UStG); the switch they belong to is the company's cash accounting."""
+	UStG); they are used where ERP-Germany records the tax regime, and required while it is received consideration."""
 
 	def checked(self, *rows: VatTransferRow):
-		return settings.vat_transfer_accounts(rows, COMPANY, cash_accounting=True)
+		return settings.vat_transfer_accounts(rows, COMPANY, used=True, required=True)
 
 	def assert_refused(self, rows, message: str, *arguments: str):
 		with self.assertRaises(Refused) as refused:
@@ -707,18 +707,30 @@ class VatTransferAccountsTest(TestCase):
 			),
 		)
 
-	def test_cash_accounting_without_a_pair_is_refused_and_names_the_table_and_the_proposal(self):
+	def test_received_consideration_without_a_pair_is_refused_and_names_the_table_and_the_proposal(self):
 		self.assert_refused((), settings.VAT_TRANSFER_PAIRS_REQUIRED)
 		for words in ("VAT transfer accounts", "Propose VAT transfer accounts"):
 			with self.subTest(words=words):
 				self.assertIn(words, settings.VAT_TRANSFER_PAIRS_REQUIRED)
 		self.assertIn(settings.VAT_TRANSFER_PAIRS_REQUIRED, settings.MESSAGES)
 
-	def test_without_cash_accounting_the_hidden_table_is_not_checked_and_gives_no_pairs(self):
+	def test_a_table_that_is_used_but_not_required_may_be_empty_and_its_rows_are_checked(self):
+		self.assertEqual(settings.vat_transfer_accounts((), COMPANY, used=True, required=False), ())
+		(pair,) = settings.vat_transfer_accounts((pair_row(1),), COMPANY, used=True, required=False)
+		self.assertEqual(pair.rate, Decimal(19))
+		with self.assertRaises(Refused) as refused:
+			settings.vat_transfer_accounts(
+				(pair_row(1, due_account=None),), COMPANY, used=True, required=False
+			)
+		self.assertEqual(refused.exception.message, settings.VAT_TRANSFER_ROW_ACCOUNTS)
+
+	def test_where_it_is_not_used_the_hidden_table_is_not_checked_and_gives_no_pairs(self):
 		broken = (pair_row(1, due_account=None), pair_row(2, not_due_account=not_due(rate=None)))
 		for rows in ((), (pair_row(1),), broken):
 			with self.subTest(rows=rows):
-				self.assertEqual(settings.vat_transfer_accounts(rows, COMPANY, cash_accounting=False), ())
+				self.assertEqual(
+					settings.vat_transfer_accounts(rows, COMPANY, used=False, required=False), ()
+				)
 
 	def test_a_row_without_both_accounts_is_refused(self):
 		for values in ({"not_due_account": None}, {"due_account": None}):

@@ -62,6 +62,10 @@ class InterfaceCase(PostingCase):
 			rows += [
 				(row.account, row.amount, row.cost_center or "", 0.0) for row in doc.get("deductions") or []
 			]
+			rows += [
+				(row.account_head, row.add_deduct_tax, row.description, row.tax_amount)
+				for row in doc.get("taxes") or []
+			]
 		return {
 			"fields": {field: doc.get(field) for field in fields},
 			"rows": sorted(rows),

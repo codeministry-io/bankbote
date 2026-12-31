@@ -14,6 +14,7 @@ from bankbote.tests import helpers
 from bankbote.tests import reconciliation_data as data
 from bankbote.tests import reconciliation_fake_provider as fake
 from bankbote.tests import reconciliation_site as s
+from bankbote.tests import tax_regime_rows as regime
 from bankbote.tests.reconciliation_site import COMPANY
 from bankbote.tests.test_reconciliation_posting import CashAccountingCase
 
@@ -588,9 +589,19 @@ class ConfirmWithCashAccountingTest(CashAccountingCase):
 		self.assertIn("Bank Reconciliation Tool", answer["message"])
 		self.assertEqual(frappe.db.get_value("Sales Invoice", invoice, "outstanding_amount"), 1071.0)
 
+	def test_a_payment_on_a_bank_date_without_a_tax_regime_is_rolled_back_and_says_so(self):
+		"""Whether the voucher must carry the transfer is not known, so it does not stand, with its rows or without."""
+		regime.record_regime(COMPANY, (regime.RECEIVED, s.day(4), None))
+		invoice = self.sale(1000.0)
+		for description in ("", f"VAT transfer {invoice} 19 %"):
+			with self.subTest(description=description):
+				answer, voucher = self.confirm(invoice, description)
+				self.assert_nothing_stands(answer, "vat_transfer_taxation_unknown", voucher)
+				self.assertIn("ERP-Germany", answer["message"])
+
 	def test_without_cash_accounting_the_answer_is_passed_on_unchanged(self):
 		invoice = self.sale(1000.0)
-		frappe.db.set_value("Reconciliation Settings", COMPANY, "cash_accounting", 0)
+		s.set_agreed_consideration()
 		answer, voucher = self.confirm(invoice)
 		self.assertEqual(
 			answer,
@@ -656,6 +667,13 @@ class ConfirmWithoutPairsTest(ConfirmWithCashAccountingTest):
 		invoice = self.mixed_sale()
 		answer, voucher = self.confirm(invoice, f"VAT transfer {invoice} 19 %", amount=100.0, share=15.97)
 		self.assert_nothing_stands(answer, "vat_transfer_no_pairs", voucher)
+
+	def test_a_payment_on_a_bank_date_without_a_tax_regime_is_rolled_back_and_says_so(self):
+		"""Without pairs no account says that the invoice's tax is not yet due, so an unknown day refuses nothing."""
+		regime.record_regime(COMPANY, (regime.RECEIVED, s.day(4), None))
+		answer, voucher = self.confirm(self.sale(1000.0))
+		self.assertTrue(answer["ok"], answer)
+		self.assertEqual(frappe.db.get_value("Payment Entry", voucher, "docstatus"), 1)
 
 	def test_a_payment_with_a_deduction_is_rolled_back_and_says_so(self):
 		"""Without pairs the missing pairs are the reason, before the deduction."""

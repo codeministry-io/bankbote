@@ -17,6 +17,7 @@ from bankbote.reconciliation import api, money, posting, providers, reading
 from bankbote.tests import helpers
 from bankbote.tests import reconciliation_data as data
 from bankbote.tests import reconciliation_site as s
+from bankbote.tests import tax_regime_rows as regime
 from bankbote.tests.reconciliation_site import COMPANY
 from bankbote.tests.test_reconciliation_reading import ReadingCase
 
@@ -973,17 +974,40 @@ class GoldenPreviewTest(PostingCase):
 			row = self.deposit("BKB-GOLD-BT-7", 1166.2, f"RE {invoice}")
 		self.assert_golden("sale_discount", row, "pay_invoices", self.pay(("Sales Invoice", invoice)))
 
-	def test_a_sale_paid_less_its_discount_with_cash_accounting_set(self):
-		"""Recorded on upstream for a company with cash accounting and no VAT transfer accounts; such a company, as
-		every one that had ticked cash accounting before the update, now gets the payment refused instead of
-		booked without the transfer of its tax. The recorded preview stays in the fixture as it was."""
+	def test_a_sale_paid_less_its_discount_with_the_box_of_cash_accounting_is_the_recording_plus_a_notice(
+		self,
+	):
+		"""Recorded on upstream for a company that ticks the box, which only a site without ERP-Germany reads: the
+		preview is the recording, character for character, plus the sentence that the tax is not transferred, and has
+		another digest for it. The recorded preview stays in the fixture as it was."""
+		if regime.owner_installed():
+			self.skipTest("the box is not read where ERP-Germany is installed")
+		frappe.db.set_value("Reconciliation Settings", COMPANY, "cash_accounting", 1)
+		with self.freeze_time(s.GOLDEN_TIME):
+			invoice = self.sale("BKB-GOLD-SI-8", 1000.0, payment_terms_template="Bankbote 2 % 30 days")
+			row = self.deposit("BKB-GOLD-BT-8", 1166.2, f"RE {invoice}")
+			preview = self.preview(row, "pay_invoices", self.pay(("Sales Invoice", invoice)))
+		if s.recording_golden():
+			return
+		recorded = s.golden("previews")["sale_cash_accounting"]
+		*others, notice = preview["notes"]
+		self.assertEqual(notice["code"], "vat_not_transferred")
+		self.assertNotEqual(preview["preview_digest"], recorded["preview_digest"])
+		same = {"preview_digest": ""}
+		self.assertEqual(
+			json.dumps(preview | {"notes": others} | same, ensure_ascii=False, indent=1),
+			json.dumps(recorded | same, ensure_ascii=False, indent=1),
+		)
+
+	def test_a_sale_paid_less_its_discount_on_received_consideration_without_pairs_is_refused(self):
+		"""A company ERP-Germany records as taxed on payments received that has no VAT transfer accounts yet gets the
+		payment refused instead of booked without the transfer of its tax."""
 		s.set_cash_accounting_without_pairs()
 		with self.freeze_time(s.GOLDEN_TIME):
 			invoice = self.sale("BKB-GOLD-SI-8", 1000.0, payment_terms_template="Bankbote 2 % 30 days")
 			row = self.deposit("BKB-GOLD-BT-8", 1166.2, f"RE {invoice}")
 		if s.recording_golden():
 			return
-		self.assertIn("sale_cash_accounting", s.golden("previews"))
 		with mock.patch.object(frappe.local, "lang", "de"), self.freeze_time(s.GOLDEN_TIME):
 			preview = self.preview(row, "pay_invoices", self.pay(("Sales Invoice", invoice)))
 		self.assertEqual(
@@ -991,7 +1015,7 @@ class GoldenPreviewTest(PostingCase):
 			{
 				"ok": False,
 				"reason": "vat_transfer_no_pairs",
-				"message": "Das Unternehmen ist als ist-versteuert markiert (Steuer nach vereinnahmten Entgelten), "
+				"message": "Das Unternehmen ist ist-versteuert (Steuer nach vereinnahmten Entgelten), "
 				"aber seine Abgleich-Einstellungen haben keine Umbuchungskonten, darum kann die Steuer dieser "
 				"Zahlung nicht von nicht fällig auf fällig umgebucht werden. Die Umbuchungskonten in den "
 				"Abgleich-Einstellungen eintragen oder mit „Umbuchungskonten vorschlagen“ vorschlagen lassen.",
@@ -1003,7 +1027,7 @@ class GoldenPreviewTest(PostingCase):
 	):
 		"""The recorded case with a pair whose account not yet due is the output tax of the invoice: the preview is the
 		recording, character for character, plus the lines and sentences of the transfer of 186.20 and with another
-		digest; the discount is still not booked, and the note says why."""
+		digest; the discount is still not booked, and the note says why, now by the tax regime of the bank date."""
 		s.set_cash_accounting_on(self.accounts.output_19, self.vat_transfer_accounts)
 		due = self.vat_transfer_accounts.due_for(self.accounts.output_19)
 		with self.freeze_time(s.GOLDEN_TIME):
@@ -1029,12 +1053,14 @@ class GoldenPreviewTest(PostingCase):
 			],
 		)
 		codes = [note["code"] for note in preview["notes"]]
-		self.assertIn("discount_cash_accounting", codes)
+		self.assertIn("discount_received_consideration", codes)
+		self.assertNotIn("vat_not_transferred", codes)
 		self.assertNotEqual(preview["preview_digest"], recorded["preview_digest"])
 		shown = dict(preview)
 		shown["lines"] = [line for line in preview["lines"] if line not in transfer]
+		by_box = next(note for note in recorded["notes"] if note["code"] == "discount_cash_accounting")
 		shown["notes"] = [
-			note
+			by_box if note["code"] == "discount_received_consideration" else note
 			for note in preview["notes"]
 			if note["code"] not in ("vat_transfer", "vat_transfer_bank_pair")
 		]
@@ -1259,7 +1285,7 @@ class CashAccountingCase(PostingCase):
 		cases.append((out, "transfer_leg", {"counter_row": into}))
 		mark()
 		marked = [self.preview(row, kind, choice) for row, kind, choice in cases]
-		frappe.db.set_value("Reconciliation Settings", COMPANY, "cash_accounting", 0)
+		s.set_agreed_consideration()
 		self.assertEqual(marked, [self.preview(row, kind, choice) for row, kind, choice in cases])
 		mark()
 		for (row, kind, choice), shown in zip(cases, marked, strict=True):
@@ -1480,7 +1506,7 @@ class CashAccountingWithoutPairsTest(CashAccountingCase):
 		invoice = self.sale(1000.0)
 		row = self.deposit(1190.0, invoice)
 		marked = (self.rows(), self.detail(row))
-		frappe.db.set_value("Reconciliation Settings", COMPANY, "cash_accounting", 0)
+		s.set_agreed_consideration()
 		self.assertEqual(marked, (self.rows(), self.detail(row)))
 		self.assertIn(invoice, [item["name"] for item in marked[1]["candidates"]])
 
@@ -1488,7 +1514,7 @@ class CashAccountingWithoutPairsTest(CashAccountingCase):
 		self.assert_shown_and_booked_as_without(s.set_cash_accounting_without_pairs)
 
 	def test_a_payment_booked_before_the_update_is_undone_as_before(self):
-		frappe.db.set_value("Reconciliation Settings", COMPANY, "cash_accounting", 0)
+		s.set_agreed_consideration()
 		invoice = s.sales_invoice(1190.0)
 		row = self.deposit(1190.0, invoice)
 		voucher = self.assert_posted(self.post(row, "pay_invoices", self.choice(invoice)))["name"]
@@ -2099,9 +2125,9 @@ class CashAccountingRefusalTest(CashAccountingCase):
 
 	def test_an_earlier_payment_without_its_transfer(self):
 		invoice = self.sale(1000.0)
-		frappe.db.set_value("Reconciliation Settings", COMPANY, "cash_accounting", 0)
+		s.set_agreed_consideration()
 		self.pay(595.0, invoice, days_ago=6)
-		frappe.db.set_value("Reconciliation Settings", COMPANY, "cash_accounting", 1)
+		s.set_received_consideration()
 		self.refused_everywhere("vat_transfer_earlier_without_transfer", 595.0, invoice)
 
 	def test_a_part_payment_whose_tax_is_not_a_whole_number_of_cents_is_booked_with_its_share_rounded(self):

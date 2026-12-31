@@ -1366,7 +1366,7 @@ class CaptureWithCashAccountingTest(CaptureCase):
 		row, documents = self.prepared("R-2027-0051")
 		marked = self.preview(row, documents)
 		self.assertTrue(marked["ok"], marked)
-		frappe.db.set_value("Reconciliation Settings", COMPANY, "cash_accounting", 0)
+		s.set_agreed_consideration()
 		self.assertEqual(self.preview(row, documents), marked)
 		other_row, other_documents = self.prepared("R-2027-0052")
 		without = self.booked(
