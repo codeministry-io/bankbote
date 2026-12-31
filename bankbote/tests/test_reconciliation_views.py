@@ -3,12 +3,14 @@
 import dataclasses
 import json
 from datetime import date, timedelta
+from decimal import Decimal
 from typing import ClassVar
 from unittest import TestCase
 
 from bankbote import bank_transaction_fields
 from bankbote.reconciliation import allocation, discount, facts, icons, ranking, transfers, views
-from bankbote.reconciliation.facts import UNKNOWN, Settings
+from bankbote.reconciliation.cash_accounting import VatTransfer
+from bankbote.reconciliation.facts import UNKNOWN, Settings, VatTransferPair
 from bankbote.tests import discount_data as d
 from bankbote.tests import reconciliation_data as data
 
@@ -782,6 +784,169 @@ class ChecksTest(TestCase):
 		with self.assertRaises(ValueError):
 			views.check("row", "row_reserved")
 
+	def test_the_check_of_the_transfer_of_output_tax_names_the_voucher_and_the_invoice(self):
+		carried = views.check("vat_transfer", "vat_transfer_carried", voucher="ACC-PAY-2027-00001")
+		missing = views.check(
+			"vat_transfer", "vat_transfer_missing", voucher="ACC-JV-2027-00001", invoice="RE-2027-0003"
+		)
+		self.assertEqual(
+			views.CHECKS["vat_transfer"],
+			(
+				"vat_transfer_carried",
+				"vat_transfer_missing",
+				"vat_transfer_no_pairs",
+				"vat_transfer_unmerged",
+				"vat_transfer_date_differs",
+				"vat_transfer_no_bank_date",
+				"vat_transfer_refused",
+			),
+		)
+		self.assertEqual(
+			carried,
+			{
+				"code": "vat_transfer",
+				"passed": True,
+				"sentence": {
+					"code": "vat_transfer_carried",
+					"template": "{voucher} carries the transfer of the output tax of the sales invoices it settles.",
+					"params": {"voucher": "ACC-PAY-2027-00001"},
+				},
+			},
+		)
+		self.assertEqual(
+			missing,
+			{
+				"code": "vat_transfer",
+				"passed": False,
+				"sentence": {
+					"code": "vat_transfer_missing",
+					"template": "{voucher} settles invoice {invoice} but does not carry the transfer of its output "
+					"tax from not yet due to due, which a company taxed on payments received books with each "
+					"payment. Book the payment with the workbench, or correct the voucher, before you assign it.",
+					"params": {"voucher": "ACC-JV-2027-00001", "invoice": "RE-2027-0003"},
+				},
+			},
+		)
+		for code in views.CHECKS["vat_transfer"]:
+			with self.subTest(code=code):
+				self.assertIn(views.TEMPLATES[code], views.TEXTS)
+
+	def test_the_check_fails_without_vat_transfer_accounts_and_says_to_enter_or_propose_them(self):
+		no_pairs = views.check(
+			"vat_transfer", "vat_transfer_no_pairs", voucher="ACC-PAY-2027-00001", invoice="RE-2027-0003"
+		)
+		self.assertEqual(
+			no_pairs,
+			{
+				"code": "vat_transfer",
+				"passed": False,
+				"sentence": {
+					"code": "vat_transfer_no_pairs",
+					"template": "{voucher} settles invoice {invoice}, whose output tax a company taxed on payments "
+					"received transfers from not yet due to due with each payment, but the Reconciliation Settings "
+					"have no VAT transfer accounts. Enter the VAT transfer accounts in the Reconciliation Settings, "
+					"or let Propose VAT transfer accounts propose them, before you assign it.",
+					"params": {"voucher": "ACC-PAY-2027-00001", "invoice": "RE-2027-0003"},
+				},
+			},
+		)
+		self.assertIn(views.TEMPLATES["vat_transfer_no_pairs"], views.TEXTS)
+
+	def test_the_check_fails_for_counter_lines_of_their_own_and_says_to_merge_and_book_again(self):
+		unmerged = views.check(
+			"vat_transfer", "vat_transfer_unmerged", voucher="ACC-PAY-2027-00001", account="1200 - Giro - EX"
+		)
+		self.assertEqual(
+			unmerged,
+			{
+				"code": "vat_transfer",
+				"passed": False,
+				"sentence": {
+					"code": "vat_transfer_unmerged",
+					"template": "{voucher} carries the transfer of the output tax, but ERPNext booked the counter "
+					"lines of its rows on {account} as lines of their own, which the bank reconciliation adds to "
+					"the payment, so the voucher would stay open for more than it moves. Tick Merge similar "
+					"Account Heads in the Accounts Settings, then cancel the voucher and book it again before you "
+					"assign it.",
+					"params": {"voucher": "ACC-PAY-2027-00001", "account": "1200 - Giro - EX"},
+				},
+			},
+		)
+		self.assertIn(views.TEMPLATES["vat_transfer_unmerged"], views.TEXTS)
+
+	def test_the_check_fails_for_a_voucher_not_dated_on_the_bank_date_and_says_why(self):
+		"""The tax becomes due in the period in which the payment is received, and the workbench books the transfer on
+		the bank date: a voucher dated on another day, or one whose bank date is not known, carries the right amounts
+		in the wrong period or in none known."""
+		differs = views.check(
+			"vat_transfer",
+			"vat_transfer_date_differs",
+			voucher="ACC-PAY-2027-00001",
+			posting_date="2027-02-01",
+			bank_date="2027-01-29",
+		)
+		unknown = views.check("vat_transfer", "vat_transfer_no_bank_date", voucher="ACC-PAY-2027-00001")
+		self.assertEqual(
+			differs,
+			{
+				"code": "vat_transfer",
+				"passed": False,
+				"sentence": {
+					"code": "vat_transfer_date_differs",
+					"template": "{voucher} carries the transfer of the output tax, but is dated {posting_date} and the "
+					"bank transaction {bank_date}. The tax is due in the period in which the payment is received, and "
+					"the workbench books the transfer on the bank date (§ 13 (1) no. 1 (b) UStG). Cancel the voucher "
+					"and book it again on the bank date, or book the payment with the workbench, before you assign it.",
+					"params": {
+						"voucher": "ACC-PAY-2027-00001",
+						"posting_date": "2027-02-01",
+						"bank_date": "2027-01-29",
+					},
+				},
+			},
+		)
+		self.assertEqual(
+			unknown,
+			{
+				"code": "vat_transfer",
+				"passed": False,
+				"sentence": {
+					"code": "vat_transfer_no_bank_date",
+					"template": "{voucher} carries the transfer of the output tax, but is not reconciled with a bank "
+					"transaction, or with bank transactions of different dates, so the day the payment was received, "
+					"on which the transfer is booked, is not known. Book the payment with the workbench.",
+					"params": {"voucher": "ACC-PAY-2027-00001"},
+				},
+			},
+		)
+		self.assertIn(views.TEMPLATES["vat_transfer_date_differs"], views.TEXTS)
+		self.assertIn(views.TEMPLATES["vat_transfer_no_bank_date"], views.TEXTS)
+
+	def test_the_check_fails_for_a_case_the_workbench_books_no_transfer_for_and_says_where_it_is_reconciled(
+		self,
+	):
+		"""A voucher for a case the rule refuses cannot be made to pass, so the sentence does not send the person back
+		to the workbench or to a corrected voucher."""
+		refused = views.check(
+			"vat_transfer", "vat_transfer_refused", voucher="ACC-PAY-2027-00001", invoice="RE-2027-0003"
+		)
+		self.assertEqual(
+			refused,
+			{
+				"code": "vat_transfer",
+				"passed": False,
+				"sentence": {
+					"code": "vat_transfer_refused",
+					"template": "{voucher} settles invoice {invoice} in a case for which the workbench books no "
+					"transfer of output tax, so it takes no such voucher either. The preview of a payment of the "
+					"invoice says why and what to do; a payment the workbench does not book is reconciled in "
+					"ERPNext's Bank Reconciliation Tool.",
+					"params": {"voucher": "ACC-PAY-2027-00001", "invoice": "RE-2027-0003"},
+				},
+			},
+		)
+		self.assertIn(views.TEMPLATES["vat_transfer_refused"], views.TEXTS)
+
 	def test_the_shown_preview_carries_checks_and_a_digest_of_the_voucher(self):
 		row = data.row(deposit=0, withdrawal=7.5, unallocated=7.5)
 		preview = views.bank_entry_preview(
@@ -1097,6 +1262,162 @@ class DiscountNoteTest(TestCase):
 				"params": {"limit": "100"},
 			},
 		)
+
+
+NOT_DUE_19 = "1766 - Output tax not yet due 19 % - EX"
+DUE_19 = "1776 - Output tax 19 % - EX"
+NOT_DUE_7 = "1761 - Output tax not yet due 7 % - EX"
+DUE_7 = "1771 - Output tax 7 % - EX"
+PAIR_19 = VatTransferPair(NOT_DUE_19, DUE_19, Decimal(19))
+PAIR_7 = VatTransferPair(NOT_DUE_7, DUE_7, Decimal(7))
+GIRO_ACCOUNT = "1220 - Giro - EX"
+
+
+def transferred_preview(amount: float, invoices, transfers) -> dict:
+	row = data.row(deposit=amount, unallocated=amount)
+	return views.payment_preview(row, allocation.allocate(row, invoices), data.GIRO, vat_transfers=transfers)
+
+
+def transfer_note(transfer: VatTransfer) -> dict:
+	return {
+		"code": "vat_transfer",
+		"template": "{amount} of the tax of invoice {invoice} at {rate} % is due with this payment and is "
+		"transferred from {not_due} to {due} (§ 13 (1) no. 1 (b) UStG).",
+		"params": {
+			"amount": f"{transfer.amount:.2f}",
+			"invoice": transfer.invoice,
+			"rate": f"{transfer.pair.rate.normalize():f}",
+			"not_due": transfer.pair.not_due,
+			"due": transfer.pair.due,
+		},
+	}
+
+
+BANK_PAIR_NOTE = {
+	"code": "vat_transfer_bank_pair",
+	"template": "Each transfer of tax adds a debit and a credit of the same amount on {account}, which cancel out: "
+	"ERPNext books the counter line of every tax row of a payment on its bank account.",
+	"params": {"account": GIRO_ACCOUNT},
+}
+
+
+class VatTransferPreviewTest(TestCase):
+	"""The preview of a payment to sales invoices of a company taxed on payments received shows the transfer of
+	their tax as lines of the voucher and sentences; the digest covers both (docs/reconciliation.md)."""
+
+	def test_a_full_payment_shows_the_pair_and_the_counter_lines_on_the_bank_account(self):
+		transfer = VatTransfer("RE-2027-0003", PAIR_19, Decimal("190.00"))
+		value = transferred_preview(1190.0, [data.sales_invoice()], (transfer,))
+		keys_of("preview", value, self)
+		json.dumps(value)
+		self.assertEqual(
+			booked(value),
+			[
+				(GIRO_ACCOUNT, "1190.00", "0.00"),
+				(NOT_DUE_19, "190.00", "0.00"),
+				(GIRO_ACCOUNT, "190.00", "0.00"),
+				("1400 - Debtors - EX", "0.00", "1190.00"),
+				(DUE_19, "0.00", "190.00"),
+				(GIRO_ACCOUNT, "0.00", "190.00"),
+			],
+		)
+		self.assertEqual([line["party"] for line in value["lines"]], ["", "", "", "10001", "", ""])
+		self.assertEqual(
+			(value["total_debit"], value["total_credit"], value["balanced"]), ("1570.00", "1570.00", True)
+		)
+		self.assertEqual(
+			value["notes"],
+			[
+				{
+					"code": "selection_equals_amount",
+					"template": "The selected invoices add up to the amount.",
+					"params": {},
+				},
+				transfer_note(transfer),
+				BANK_PAIR_NOTE,
+			],
+		)
+		self.assertEqual(value["discounts"], [])
+
+	def test_the_lines_of_a_pair_add_up_its_invoices_and_the_bank_keeps_one_line_per_row(self):
+		first = data.sales_invoice(name="RE-1", outstanding=1190.0)
+		second = data.sales_invoice(name="RE-2", outstanding=630.0)
+		transfers = (
+			VatTransfer("RE-1", PAIR_19, Decimal("190.00")),
+			VatTransfer("RE-2", PAIR_19, Decimal("76.00")),
+			VatTransfer("RE-2", PAIR_7, Decimal("14.00")),
+		)
+		value = transferred_preview(1820.0, [first, second], transfers)
+		self.assertEqual(
+			booked(value),
+			[
+				(GIRO_ACCOUNT, "1820.00", "0.00"),
+				(NOT_DUE_19, "266.00", "0.00"),
+				(NOT_DUE_7, "14.00", "0.00"),
+				(GIRO_ACCOUNT, "190.00", "0.00"),
+				(GIRO_ACCOUNT, "76.00", "0.00"),
+				(GIRO_ACCOUNT, "14.00", "0.00"),
+				("1400 - Debtors - EX", "0.00", "1820.00"),
+				(DUE_19, "0.00", "266.00"),
+				(DUE_7, "0.00", "14.00"),
+				(GIRO_ACCOUNT, "0.00", "190.00"),
+				(GIRO_ACCOUNT, "0.00", "76.00"),
+				(GIRO_ACCOUNT, "0.00", "14.00"),
+			],
+		)
+		self.assertEqual(
+			(value["total_debit"], value["total_credit"], value["balanced"]), ("2380.00", "2380.00", True)
+		)
+		self.assertEqual(
+			value["notes"][1:], [*(transfer_note(transfer) for transfer in transfers), BANK_PAIR_NOTE]
+		)
+
+	def test_a_part_payment_shows_its_share_next_to_what_stays_open(self):
+		transfer = VatTransfer("RE-2027-0003", PAIR_19, Decimal("95.00"))
+		value = transferred_preview(595.0, [data.sales_invoice()], (transfer,))
+		self.assertEqual(
+			booked(value),
+			[
+				(GIRO_ACCOUNT, "595.00", "0.00"),
+				(NOT_DUE_19, "95.00", "0.00"),
+				(GIRO_ACCOUNT, "95.00", "0.00"),
+				("1400 - Debtors - EX", "0.00", "595.00"),
+				(DUE_19, "0.00", "95.00"),
+				(GIRO_ACCOUNT, "0.00", "95.00"),
+			],
+		)
+		self.assertEqual(
+			[note["code"] for note in value["notes"]],
+			["invoice_stays_open", "vat_transfer", "vat_transfer_bank_pair"],
+		)
+
+	def test_the_digest_covers_the_transfer(self):
+		invoices = [data.sales_invoice()]
+		plain = transferred_preview(1190.0, invoices, ())
+		row = data.row(deposit=1190.0, unallocated=1190.0)
+		self.assertEqual(plain, views.payment_preview(row, allocation.allocate(row, invoices), data.GIRO))
+		full = transferred_preview(1190.0, invoices, (VatTransfer("RE-2027-0003", PAIR_19, Decimal(190)),))
+		other = transferred_preview(1190.0, invoices, (VatTransfer("RE-2027-0003", PAIR_19, Decimal(189)),))
+		digests = {views.digest(plain), views.digest(full), views.digest(other)}
+		self.assertEqual(len(digests), 3)
+
+	def test_a_transfer_comes_only_with_a_payment_received(self):
+		row = data.row(deposit=0, withdrawal=1000.0, unallocated=1000.0)
+		result = allocation.allocate(row, [data.purchase_invoice()])
+		with self.assertRaises(ValueError):
+			views.payment_preview(
+				row, result, data.GIRO, vat_transfers=(VatTransfer("RE-1", PAIR_19, Decimal(190)),)
+			)
+
+	def test_the_sentences_are_texts_of_the_page(self):
+		for code in ("vat_transfer", "vat_transfer_bank_pair"):
+			with self.subTest(code=code):
+				self.assertIn(views.TEMPLATES[code], views.TEXTS)
+		self.assertEqual(
+			views.TEMPLATES["vat_transfer"],
+			transfer_note(VatTransfer("RE-1", PAIR_19, Decimal(1)))["template"],
+		)
+		self.assertEqual(views.TEMPLATES["vat_transfer_bank_pair"], BANK_PAIR_NOTE["template"])
 
 
 class FieldKindTest(TestCase):
@@ -1688,3 +2009,48 @@ class IconTest(TestCase):
 		)
 		keys_of("detail", value, self)
 		self.assertTrue(all(item["icon"]["kind"] for item in value["candidates"]))
+
+
+class PreviewAsOnUpstreamTest(TestCase):
+	"""A payment preview without a VAT transfer shows what it showed on upstream 7b57d63: every value of the
+	preview goes into its digest (views.digest), so the digests recorded there pin every case, and the keys keep
+	their order."""
+
+	RECORDED: ClassVar[dict[str, str]] = {
+		"sale_paid": "826f895542d2bcefe94c7c7cd93c784fd727c4e3d36f4e90d0ef565377bf511d",
+		"sale_partial": "155b87b96c3ce515d0cb316e4627148da44aa9a0651704b0d330da89b8c96b56",
+		"two_sales": "2d0b684a99337a89f894a6dd2c6033706f23a1e19959a4b69711dbe71cc4d91c",
+		"purchases_with_credit_left": "51033e0093de2bd11720eeaae833475185f9da122848035d3e8d6668956ed208",
+		"sale_discount": "f985dae052fc7f34f49c7e58a7d71b7b8ae6aff07e2720568bb87ef6477b13c8",
+		"sale_discount_cash_accounting": "c41276741b34a8ce2b90b98cc32f2086a888c292ff8a78b0c921d7215ae50b9c",
+	}
+
+	def cases(self):
+		sale = data.sales_invoice()
+		row = data.row(deposit=1190.0, unallocated=1190.0)
+		yield "sale_paid", views.payment_preview(row, allocation.allocate(row, [sale]), data.GIRO)
+		part = data.row(deposit=595.0, unallocated=595.0)
+		yield "sale_partial", views.payment_preview(part, allocation.allocate(part, [sale]), data.GIRO)
+		both = data.row(deposit=1785.0, unallocated=1785.0)
+		two = [sale, data.sales_invoice(name="ACC-SINV-2027-00012", outstanding=595.0)]
+		yield "two_sales", views.payment_preview(both, allocation.allocate(both, two), data.GIRO)
+		out = data.row(deposit=0, withdrawal=1000.0, unallocated=1000.0)
+		bought = [
+			data.purchase_invoice(),
+			data.purchase_invoice(name="ACC-PINV-2027-00012", outstanding=357.0),
+		]
+		yield (
+			"purchases_with_credit_left",
+			views.payment_preview(out, allocation.allocate(out, bought), data.GIRO),
+		)
+		yield "sale_discount", discounted_preview(d.deposit(1166.20), [d.sale_19()])
+		cash = dataclasses.replace(d.SKR03, taxation=facts.Taxation(cash_accounting=True))
+		yield "sale_discount_cash_accounting", discounted_preview(d.deposit(1166.20), [d.sale_19()], cash)
+
+	def test_each_preview_has_the_digest_recorded_on_upstream(self):
+		shown = dict(self.cases())
+		self.assertEqual(set(shown), set(self.RECORDED))
+		for case, value in shown.items():
+			with self.subTest(case=case):
+				self.assertEqual(tuple(value), views.KEYS["preview"])
+				self.assertEqual(views.digest(value), self.RECORDED[case])

@@ -8,10 +8,14 @@ import frappe
 from frappe import _
 from frappe.tests import IntegrationTestCase
 
-from bankbote.reconciliation import provider_api, providers, reading
+from bankbote.reconciliation import api, provider_api, providers, reading
 from bankbote.reconciliation import provider_contract as contract
 from bankbote.tests import helpers
+from bankbote.tests import reconciliation_data as data
 from bankbote.tests import reconciliation_fake_provider as fake
+from bankbote.tests import reconciliation_site as s
+from bankbote.tests.reconciliation_site import COMPANY
+from bankbote.tests.test_reconciliation_posting import CashAccountingCase
 
 ROW = "ACC-BTN-2026-00001"
 OTHER = "ACC-BTN-2026-00002"
@@ -465,3 +469,284 @@ class RecordManualTest(ProviderTestCase):
 		with self.hook(fake.UNDOING_ENTRY), self.assertRaises(providers.NotRecorded) as raised:
 			providers.after_undo(ROW, RESULT, REASON)
 		self.assertEqual(str(raised.exception), _(contract.NOT_RECORDED_UNKNOWN))
+
+
+class ConfirmWithCashAccountingTest(CashAccountingCase):
+	"""A proposal confirmed through the provider that books a payment to a sales invoice with tax not yet due stands
+	only with the transfer of its share of tax; otherwise neither the voucher nor the provider's record of it stands."""
+
+	def setUp(self):
+		super().setUp()
+		fake.PROVIDER.reset()
+		fake.PROVIDER.writes = True
+
+	def confirm(
+		self,
+		invoice: str,
+		description: str = "",
+		days_ago: int = 5,
+		reconciled: bool = True,
+		amount: float = 595.0,
+		share: float | None = None,
+		deduction: float = 0.0,
+	) -> tuple[dict, str]:
+		"""Confirms a proposal whose voucher pays ``amount`` of the invoice, booked ``days_ago`` and, as interface 1
+		says confirm does, reconciled with the bank transaction of the proposal, a deposit five days ago of what the
+		voucher receives, ``amount`` less a ``deduction``; with ``reconciled`` False the provider leaves it
+		unreconciled."""
+		from erpnext.accounts.doctype.bank_reconciliation_tool.bank_reconciliation_tool import (
+			reconcile_vouchers,
+		)
+
+		row = s.bank_row(self.site.giro, round(amount - deduction, 2), iban=data.CUSTOMER_IBAN, days_ago=5)
+		booked = []
+
+		def books() -> dict:
+			booked.append(
+				self.manual_payment(
+					invoice, amount, description, share=share, days_ago=days_ago, deduction=deduction
+				)
+			)
+			if reconciled:
+				reconcile_vouchers(
+					row, json.dumps([{"payment_doctype": "Payment Entry", "payment_name": booked[0]}])
+				)
+			return {"doctype": "Payment Entry", "name": booked[0]}
+
+		fake.PROVIDER.books = books
+		with self.patch_hooks({providers.HOOK: [fake.ENTRY]}):
+			answer = self.as_user(s.ACCOUNTANT, provider_api.confirm, "DEC-0001", DIGEST)
+		return answer, booked[0]
+
+	def assert_nothing_stands(self, answer: dict, reason: str, voucher: str):
+		self.assertEqual((answer["ok"], answer["reason"]), (False, reason), answer)
+		self.assertIn(voucher, answer["message"])
+		self.assertFalse(frappe.db.exists("Payment Entry", voucher))
+		self.assertEqual(notes(), 0)
+
+	def test_a_payment_without_its_transfer_is_rolled_back_with_the_record_of_the_provider(self):
+		invoice = self.sale(1000.0)
+		answer, voucher = self.confirm(invoice)
+		self.assert_nothing_stands(answer, "vat_transfer_confirmed_without_transfer", voucher)
+		self.assertEqual(frappe.db.get_value("Sales Invoice", invoice, "outstanding_amount"), 1190.0)
+
+	def test_a_payment_with_its_transfer_is_confirmed(self):
+		invoice = self.sale(1000.0)
+		answer, voucher = self.confirm(invoice, f"VAT transfer {invoice} 19 %")
+		self.assertEqual(
+			answer,
+			{"ok": True, "decision": "DEC-0001", "voucher": {"doctype": "Payment Entry", "name": voucher}},
+		)
+		self.assertEqual(frappe.db.get_value("Payment Entry", voucher, "docstatus"), 1)
+		self.assertEqual(notes(), 1)
+
+	def test_a_payment_whose_counter_lines_stand_apart_is_rolled_back_with_the_record_of_the_provider(self):
+		frappe.db.set_single_value("Accounts Settings", "merge_similar_account_heads", 0)
+		invoice = self.sale(1000.0)
+		answer, voucher = self.confirm(invoice, f"VAT transfer {invoice} 19 %")
+		self.assert_nothing_stands(answer, "vat_transfer_unmerged", voucher)
+		self.assertIn("Merge similar Account Heads", answer["message"])
+
+	def test_a_payment_with_its_transfer_dated_off_the_bank_date_is_rolled_back_with_the_record_of_the_provider(
+		self,
+	):
+		invoice = self.sale(1000.0)
+		answer, voucher = self.confirm(invoice, f"VAT transfer {invoice} 19 %", days_ago=6)
+		self.assert_nothing_stands(answer, "vat_transfer_date_differs", voucher)
+		self.assertIn(s.day(6).isoformat(), answer["message"])
+		self.assertIn(s.day(5).isoformat(), answer["message"])
+
+	def test_a_payment_with_its_transfer_not_reconciled_with_a_bank_transaction_is_rolled_back(self):
+		invoice = self.sale(1000.0)
+		answer, voucher = self.confirm(invoice, f"VAT transfer {invoice} 19 %", reconciled=False)
+		self.assert_nothing_stands(answer, "vat_transfer_no_bank_date", voucher)
+
+	def test_a_payment_for_a_case_the_workbench_books_no_transfer_for_is_rolled_back_and_says_so(self):
+		"""A part payment of an invoice at 19 % and 7 %: how it splits over the rates is not settled."""
+		invoice = self.mixed_sale()
+		answer, voucher = self.confirm(invoice, f"VAT transfer {invoice} 19 %", amount=100.0, share=15.97)
+		self.assert_nothing_stands(answer, "vat_transfer_refused", voucher)
+		self.assertIn("Bank Reconciliation Tool", answer["message"])
+
+	def test_a_payment_with_a_deduction_is_rolled_back_and_says_so(self):
+		"""A voucher that settles the invoice in full with an early payment discount as its deduction receives less than
+		it settles; the workbench books no such payment for a company taxed on payments received."""
+		invoice = self.sale(1000.0)
+		answer, voucher = self.confirm(
+			invoice, f"VAT transfer {invoice} 19 %", amount=1190.0, share=190.0, deduction=23.8
+		)
+		self.assert_nothing_stands(answer, "vat_transfer_refused", voucher)
+		self.assertIn("Bank Reconciliation Tool", answer["message"])
+		self.assertEqual(frappe.db.get_value("Sales Invoice", invoice, "outstanding_amount"), 1190.0)
+
+	def test_a_payment_of_an_invoice_in_another_currency_is_rolled_back_and_says_so(self):
+		"""A voucher that pays an invoice in another currency on a receivable account in euro, with the transfer of its
+		tax in euro; the workbench books no such payment for a company taxed on payments received."""
+		invoice = self.foreign_sale()
+		answer, voucher = self.confirm(invoice, f"VAT transfer {invoice} 19 %", amount=1071.0, share=171.0)
+		self.assert_nothing_stands(answer, "vat_transfer_refused", voucher)
+		self.assertIn("Bank Reconciliation Tool", answer["message"])
+		self.assertEqual(frappe.db.get_value("Sales Invoice", invoice, "outstanding_amount"), 1071.0)
+
+	def test_without_cash_accounting_the_answer_is_passed_on_unchanged(self):
+		invoice = self.sale(1000.0)
+		frappe.db.set_value("Reconciliation Settings", COMPANY, "cash_accounting", 0)
+		answer, voucher = self.confirm(invoice)
+		self.assertEqual(
+			answer,
+			{"ok": True, "decision": "DEC-0001", "voucher": {"doctype": "Payment Entry", "name": voucher}},
+		)
+		self.assertEqual(notes(), 1)
+
+	def test_a_refusal_or_a_voucher_without_a_sales_invoice_is_passed_on_unchanged(self):
+		refusal = {"ok": False, "reason": "not_allowed", "message": "You need the role to confirm proposals."}
+		fake.PROVIDER.answers["confirm"] = refusal
+		with self.patch_hooks({providers.HOOK: [fake.ENTRY]}):
+			self.assertEqual(self.as_user(s.ACCOUNTANT, provider_api.confirm, "DEC-0001", DIGEST), refusal)
+		fake.PROVIDER.answers.clear()
+		fee = s.bank_row(self.site.giro, -7.5, days_ago=5)
+		entry = self.assert_posted(self.post(fee, "bank_fee"))
+		fake.PROVIDER.books = lambda: {"doctype": "Journal Entry", "name": entry["name"]}
+		with self.patch_hooks({providers.HOOK: [fake.ENTRY]}):
+			answer = self.as_user(s.ACCOUNTANT, provider_api.confirm, "DEC-0001", DIGEST)
+		self.assertEqual(answer["voucher"], {"doctype": "Journal Entry", "name": entry["name"]})
+
+
+class ConfirmWithoutPairsTest(ConfirmWithCashAccountingTest):
+	"""A company marked as taxed on payments received without VAT transfer accounts."""
+
+	def setUp(self):
+		super().setUp()
+		s.set_cash_accounting_without_pairs()
+
+	def test_a_payment_without_its_transfer_is_rolled_back_with_the_record_of_the_provider(self):
+		invoice = self.sale(1000.0)
+		answer, voucher = self.confirm(invoice)
+		self.assert_nothing_stands(answer, "vat_transfer_no_pairs", voucher)
+
+	def test_a_payment_with_its_transfer_is_confirmed(self):
+		"""Without pairs no payment to a sales invoice with tax not yet due is confirmed, carried rows or not."""
+		invoice = self.sale(1000.0)
+		answer, voucher = self.confirm(invoice)
+		self.assert_nothing_stands(answer, "vat_transfer_no_pairs", voucher)
+
+	def test_a_payment_whose_counter_lines_stand_apart_is_rolled_back_with_the_record_of_the_provider(self):
+		"""Without pairs the missing pairs are the reason, before the lines on the bank account."""
+		frappe.db.set_single_value("Accounts Settings", "merge_similar_account_heads", 0)
+		invoice = self.sale(1000.0)
+		answer, voucher = self.confirm(invoice, f"VAT transfer {invoice} 19 %")
+		self.assert_nothing_stands(answer, "vat_transfer_no_pairs", voucher)
+
+	def test_a_payment_with_its_transfer_dated_off_the_bank_date_is_rolled_back_with_the_record_of_the_provider(
+		self,
+	):
+		"""Without pairs the missing pairs are the reason, before the date of the voucher."""
+		invoice = self.sale(1000.0)
+		answer, voucher = self.confirm(invoice, f"VAT transfer {invoice} 19 %", days_ago=6)
+		self.assert_nothing_stands(answer, "vat_transfer_no_pairs", voucher)
+
+	def test_a_payment_with_its_transfer_not_reconciled_with_a_bank_transaction_is_rolled_back(self):
+		"""Without pairs the missing pairs are the reason, before the bank date."""
+		invoice = self.sale(1000.0)
+		answer, voucher = self.confirm(invoice, f"VAT transfer {invoice} 19 %", reconciled=False)
+		self.assert_nothing_stands(answer, "vat_transfer_no_pairs", voucher)
+
+	def test_a_payment_for_a_case_the_workbench_books_no_transfer_for_is_rolled_back_and_says_so(self):
+		"""Without pairs the missing pairs are the reason, before the rule of the transfer."""
+		invoice = self.mixed_sale()
+		answer, voucher = self.confirm(invoice, f"VAT transfer {invoice} 19 %", amount=100.0, share=15.97)
+		self.assert_nothing_stands(answer, "vat_transfer_no_pairs", voucher)
+
+	def test_a_payment_with_a_deduction_is_rolled_back_and_says_so(self):
+		"""Without pairs the missing pairs are the reason, before the deduction."""
+		invoice = self.sale(1000.0)
+		answer, voucher = self.confirm(
+			invoice, f"VAT transfer {invoice} 19 %", amount=1190.0, share=190.0, deduction=23.8
+		)
+		self.assert_nothing_stands(answer, "vat_transfer_no_pairs", voucher)
+
+	def test_a_payment_of_an_invoice_in_another_currency_is_rolled_back_and_says_so(self):
+		"""Without pairs the missing pairs are the reason, before the currency of the invoice."""
+		invoice = self.foreign_sale()
+		answer, voucher = self.confirm(invoice, f"VAT transfer {invoice} 19 %", amount=1071.0, share=171.0)
+		self.assert_nothing_stands(answer, "vat_transfer_no_pairs", voucher)
+
+
+class RecordWithCashAccountingTest(CashAccountingCase):
+	"""A payment booked by hand with the transfer of its tax is recorded with the provider in the same savepoint, with
+	a preview_digest that covers the rows of the transfer; when the provider cannot record it, or its undo, neither the
+	payment nor its transfer, or neither the reversal nor its transfer, stands."""
+
+	def setUp(self):
+		super().setUp()
+		fake.UNDOING.reset()
+		fake.UNDOING.writes = True
+
+	def shown_payment(self, invoice: str) -> tuple[str, dict, dict]:
+		row = s.bank_row(
+			self.site.giro, 1190.0, description=f"RE {invoice}", iban=data.CUSTOMER_IBAN, days_ago=5
+		)
+		choice = {"invoices": [{"doctype": "Sales Invoice", "name": invoice}]}
+		return row, choice, self.preview(row, "pay_invoices", choice)
+
+	def post_recorded(self, invoice: str) -> tuple[str, dict]:
+		row, choice, preview = self.shown_payment(invoice)
+		with self.patch_hooks({providers.HOOK: [fake.UNDOING_ENTRY]}):
+			answer = self.post(row, "pay_invoices", choice)
+		return row, answer | {"preview": preview}
+
+	def test_record_manual_gets_the_payment_and_a_digest_that_covers_its_transfer(self):
+		invoice = self.sale(1000.0)
+		row, answer = self.post_recorded(invoice)
+		voucher = self.assert_posted(answer)
+		((_method, recorded_row, result, shown),) = [
+			call for call in fake.UNDOING.calls if call[0] == "record_manual"
+		]
+		self.assertEqual((recorded_row, result), (row, {"doctype": "Payment Entry", "name": voucher["name"]}))
+		preview = answer["preview"]
+		self.assertEqual(shown["preview_digest"], preview["preview_digest"])
+		self.assertIn(
+			(self.accounts.not_due_19, "190.00", "0.00"),
+			[(line["account"], line["debit"], line["credit"]) for line in preview["lines"]],
+		)
+		self.assertEqual(notes(), 1)
+		self.assertEqual(self.balance(self.accounts.due_19, voucher["name"]), 190.0)
+
+	def test_a_failing_or_misfitting_record_leaves_neither_payment_nor_transfer(self):
+		for case, change in (
+			("raises", lambda: fake.UNDOING.raises.update(record_manual=RuntimeError("database gone"))),
+			("no form", lambda: fake.UNDOING.answers.update(record_manual={"ok": True, "created": True})),
+		):
+			fake.UNDOING.answers, fake.UNDOING.raises = {}, {}
+			change()
+			with self.subTest(case=case):
+				invoice = self.sale(1000.0)
+				before = frappe.db.count("Payment Entry")
+				_row, answer = self.post_recorded(invoice)
+				self.assertEqual((answer["ok"], answer["reason"]), (False, "not_recorded"), answer)
+				self.assertEqual(frappe.db.count("Payment Entry"), before)
+				self.assertEqual(self.balance(self.accounts.not_due_19, invoice), 190.0)
+				self.assertEqual(frappe.db.get_value("Sales Invoice", invoice, "outstanding_amount"), 1190.0)
+				self.assertEqual(notes(), 0)
+
+	def test_a_failing_record_of_the_undo_leaves_the_payment_and_its_transfer_standing(self):
+		invoice = self.sale(1000.0)
+		row, answer = self.post_recorded(invoice)
+		voucher = self.assert_posted(answer)["name"]
+		fake.UNDOING.raises["record_undo"] = RuntimeError("database gone")
+		with self.patch_hooks({providers.HOOK: [fake.UNDOING_ENTRY]}):
+			undone = self.as_user(
+				s.ACCOUNTANT, api.undo, row, "Payment Entry", voucher, "cancel", "Wrong invoice"
+			)
+		self.assertEqual((undone["ok"], undone["reason"]), (False, "not_recorded"), undone)
+		self.assertEqual(frappe.db.get_value("Payment Entry", voucher, "docstatus"), 1)
+		self.assertEqual(self.balance(self.accounts.not_due_19, invoice, voucher), 0.0)
+		self.assertEqual(self.balance(self.accounts.due_19, invoice, voucher), 190.0)
+		fake.UNDOING.raises.clear()
+		with self.patch_hooks({providers.HOOK: [fake.UNDOING_ENTRY]}):
+			undone = self.as_user(
+				s.ACCOUNTANT, api.undo, row, "Payment Entry", voucher, "cancel", "Wrong invoice"
+			)
+		self.assertTrue(undone["ok"], undone)
+		self.assertEqual([call[0] for call in fake.UNDOING.calls].count("record_undo"), 2)
+		self.assertEqual(self.balance(self.accounts.due_19, invoice, voucher), 0.0)

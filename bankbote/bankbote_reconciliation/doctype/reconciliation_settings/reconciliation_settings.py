@@ -18,6 +18,7 @@ ACCOUNT_VALUES = (
 	"root_type",
 	"account_number",
 	"account_currency",
+	"tax_rate",
 )
 
 
@@ -33,6 +34,9 @@ class ReconciliationSettings(Document):
 		from bankbote.bankbote_reconciliation.doctype.reconciliation_discount_account.reconciliation_discount_account import (
 			ReconciliationDiscountAccount,
 		)
+		from bankbote.bankbote_reconciliation.doctype.reconciliation_vat_transfer_account.reconciliation_vat_transfer_account import (
+			ReconciliationVATTransferAccount,
+		)
 
 		cash_accounting: DF.Check
 		company: DF.Link
@@ -45,6 +49,7 @@ class ReconciliationSettings(Document):
 		sales_invoice_pattern: DF.Data | None
 		transfer_window_days: DF.Int
 		transit_account: DF.Link | None
+		vat_transfer_accounts: DF.Table[ReconciliationVATTransferAccount]
 	# end: auto-generated types
 
 	def onload(self):
@@ -79,6 +84,9 @@ class ReconciliationSettings(Document):
 			rows = self._discount_rows()
 			currency = frappe.get_cached_value("Company", self.company, "default_currency")
 			settings.discount_accounts(rows, self.company, currency)
+			settings.vat_transfer_accounts(
+				self._vat_transfer_rows(), self.company, bool(self.cash_accounting)
+			)
 		except settings.Refused as refused:
 			frappe.throw(_(refused.message).format(*(_worded(argument) for argument in refused.arguments)))
 		if warning:
@@ -110,6 +118,20 @@ class ReconciliationSettings(Document):
 			)
 		return rows
 
+	def _vat_transfer_rows(self) -> list[settings.VatTransferRow]:
+		"""The rows of the table of VAT transfer accounts for the rules. Without cash accounting the rules do not
+		read them, so no account is looked up for a hidden table."""
+		if not self.cash_accounting:
+			return []
+		return [
+			settings.VatTransferRow(
+				number=row.idx,
+				not_due_account=_account(row.not_due_account) if row.not_due_account else None,
+				due_account=_account(row.due_account) if row.due_account else None,
+			)
+			for row in self.vat_transfer_accounts
+		]
+
 
 def _worded(argument: str | settings.Sentence) -> str:
 	"""An argument of a refusal in the person's language: a Sentence through translation, a name as it is."""
@@ -139,7 +161,33 @@ def propose_discount_accounts(company: str, existing: str = "[]") -> dict:
 	frappe.has_permission(DOCTYPE, "write", throw=True)
 	frappe.has_permission("Company", "read", doc=company, throw=True)
 	pairs = [(str(side), str(account)) for side, account in json.loads(existing or "[]")]
-	accounts = [
+	chart = frappe.db.get_value("Company", company, "chart_of_accounts") or ""
+	proposal = settings.propose(chart, _chart_accounts(company), pairs)
+	return {
+		"chart": proposal.chart,
+		"rows": [dataclasses.asdict(row) for row in proposal.rows],
+		"missing": [dataclasses.asdict(item) for item in proposal.missing],
+	}
+
+
+@frappe.whitelist(methods=["POST"])
+def propose_vat_transfer_accounts(company: str, existing: str = "[]") -> dict:
+	"""The pairs "Propose VAT transfer accounts" would add to the table of the company, which already names the
+	accounts in ``existing``, and the accounts of a pair its chart lacks. Nothing is written."""
+	frappe.has_permission(DOCTYPE, "write", throw=True)
+	frappe.has_permission("Company", "read", doc=company, throw=True)
+	named = [str(account) for account in json.loads(existing or "[]")]
+	chart = frappe.db.get_value("Company", company, "chart_of_accounts") or ""
+	proposal = settings.propose_vat_transfer_accounts(chart, _chart_accounts(company), named)
+	return {
+		"chart": proposal.chart,
+		"rows": [dataclasses.asdict(row) for row in proposal.rows],
+		"missing": [dataclasses.asdict(item) for item in proposal.missing],
+	}
+
+
+def _chart_accounts(company: str) -> list[settings.ChartAccount]:
+	return [
 		settings.ChartAccount(
 			name=account.name,
 			number=account.account_number or "",
@@ -153,13 +201,6 @@ def propose_discount_accounts(company: str, existing: str = "[]") -> dict:
 			fields=["name", "account_number", "parent_account", "is_group", "disabled"],
 		)
 	]
-	chart = frappe.db.get_value("Company", company, "chart_of_accounts") or ""
-	proposal = settings.propose(chart, accounts, pairs)
-	return {
-		"chart": proposal.chart,
-		"rows": [dataclasses.asdict(row) for row in proposal.rows],
-		"missing": [dataclasses.asdict(item) for item in proposal.missing],
-	}
 
 
 @frappe.whitelist(methods=["GET"])
@@ -222,4 +263,5 @@ def _account(name: str) -> settings.Account:
 		root_type=values.root_type,
 		account_number=values.account_number or "",
 		account_currency=values.account_currency or "",
+		tax_rate=values.tax_rate,
 	)

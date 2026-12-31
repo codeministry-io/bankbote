@@ -2,6 +2,8 @@
 in the shapes of the interface, and a test changes what it answers through the attributes of PROVIDER. The tests
 register it under the hook with `patch_hooks`; no hooks.py names it."""
 
+from collections.abc import Callable
+
 import frappe
 
 ENTRY = "bankbote.tests.reconciliation_fake_provider.PROVIDER"
@@ -59,6 +61,7 @@ class FakeProvider:
 		self.calls: list[tuple] = []
 		self.writes = False
 		self.functions: list[str] | None = None
+		self.books: Callable[[], dict] | None = None
 
 	def _answer(self, method: str, default: object) -> object:
 		if method in self.raises:
@@ -88,12 +91,12 @@ class FakeProvider:
 		return self._answer("proposals", {"ok": True, "rows": rows})
 
 	def confirm(self, decision, preview_digest):
+		"""Confirms the proposal; with `books` set, it books the voucher of the proposal through it, records its
+		decision in the same transaction and answers with the voucher booked."""
 		self.calls.append(("confirm", decision, preview_digest))
+		voucher = self.books() if self.books else {"doctype": "Journal Entry", "name": "JV-1"}
 		self._write("confirm")
-		return self._answer(
-			"confirm",
-			{"ok": True, "decision": decision, "voucher": {"doctype": "Journal Entry", "name": "JV-1"}},
-		)
+		return self._answer("confirm", {"ok": True, "decision": decision, "voucher": voucher})
 
 	def reject(self, decision, reason):
 		self.calls.append(("reject", decision, reason))

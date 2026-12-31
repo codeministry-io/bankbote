@@ -1,6 +1,10 @@
 """The DocType Reconciliation Settings in a site: one per company, the rules its controller enforces with their
 messages, the history of its changes, and who may read and change it."""
 
+import csv
+import json
+from pathlib import Path
+
 import frappe
 from frappe.tests import IntegrationTestCase
 
@@ -218,6 +222,7 @@ class ReconciliationDiscountAccountsTest(IntegrationTestCase):
 	def setUpClass(cls):
 		super().setUpClass()
 		cls.accounts = helpers.make_discount_accounts()
+		cls.pairs = helpers.make_vat_transfer_accounts()
 		helpers.make_user(helpers.READER, ["Accounts User"])
 
 	def tearDown(self):
@@ -260,6 +265,10 @@ class ReconciliationDiscountAccountsTest(IntegrationTestCase):
 				"use_item_account": 1,
 			},
 			cash_accounting=1,
+			# Cash accounting needs its VAT transfer accounts since it transfers the output tax of each payment.
+			vat_transfer_accounts=[
+				{"not_due_account": self.pairs.not_due_19, "due_account": self.pairs.due_19}
+			],
 		).insert()
 		self.assertEqual(
 			[
@@ -442,3 +451,306 @@ class DeriveInvoicePatternTest(IntegrationTestCase):
 		frappe.set_user(s.ACCOUNTANT)
 		with self.assertRaises(frappe.PermissionError):
 			reconciliation_settings.derive_invoice_pattern(s.COMPANY, "sales")
+
+
+VAT_TRANSFER_ROWS = "Reconciliation VAT Transfer Account"
+RESOURCE = f"/api/resource/{DOCTYPE}"
+MANAGER = "bankbote-manager-de@example.com"
+# A client of the REST API asks for German in the header Accept-Language; Frappe reads it before it knows the user
+# of a token (frappe/auth.py, HTTPRequest.set_lang; frappe/translate.py, get_language).
+GERMAN = {"Accept-Language": "de"}
+
+
+def german_texts() -> dict[str, str]:
+	path = Path(__file__).resolve().parents[1] / "translations" / "de.csv"
+	with path.open(encoding="utf-8", newline="") as file:
+		return {row[0]: row[1] for row in csv.reader(file) if len(row) > 1}
+
+
+def server_messages(response) -> list[str]:
+	"""The messages Frappe sends with a refused request, in the language of the user."""
+	return [json.loads(item)["message"] for item in json.loads(response.json.get("_server_messages") or "[]")]
+
+
+class ReconciliationVatTransferAccountsTest(IntegrationTestCase):
+	"""Cash accounting is the one switch of the transfer of output tax, and with it the settings need the VAT
+	transfer accounts. A company that had ticked it before the update keeps it and has no pairs; saving it then is
+	refused until the pairs are entered, and nothing stored changes on the way."""
+
+	@classmethod
+	def setUpClass(cls):
+		super().setUpClass()
+		cls.accounts = helpers.make_vat_transfer_accounts()
+		helpers.make_user(MANAGER, ["Accounts Manager"])
+		cls.token = helpers.api_token(MANAGER)
+		cls.german = german_texts()
+
+	def tearDown(self):
+		frappe.set_user("Administrator")
+		frappe.db.rollback()
+		for company in (NORTH, SOUTH):
+			frappe.delete_doc_if_exists(DOCTYPE, company, force=True)
+		frappe.db.commit()  # nosemgrep: frappe-manual-commit -- the requests of these tests commit their settings
+		super().tearDown()
+
+	def pair(self, not_due: str | None = None, due: str | None = None) -> dict:
+		return {
+			"not_due_account": not_due or self.accounts.not_due_19,
+			"due_account": due or self.accounts.due_19,
+		}
+
+	def new(self, *pairs: dict, company: str = NORTH, **values):
+		frappe.db.delete(DOCTYPE, {"company": company})
+		return frappe.get_doc(
+			{"doctype": DOCTYPE, "company": company, "vat_transfer_accounts": list(pairs), **values}
+		)
+
+	def marked_before_the_update(self, company: str = NORTH) -> dict:
+		"""Settings with cash accounting ticked as they were stored before the update: no pairs, nothing checked."""
+		self.new(company=company).insert()
+		frappe.db.set_value(DOCTYPE, company, "cash_accounting", 1)
+		frappe.db.commit()  # nosemgrep: frappe-manual-commit -- the requests of the tests run in their own connection
+		return self.stored(company)
+
+	def stored(self, company: str = NORTH) -> dict:
+		values = frappe.db.get_value(
+			DOCTYPE, company, ["cash_accounting", "transfer_window_days"], as_dict=True
+		)
+		rows = frappe.get_all(
+			VAT_TRANSFER_ROWS,
+			filters={"parent": company},
+			fields=["not_due_account", "due_account"],
+			order_by="idx asc",
+		)
+		return {**values, "rows": rows}
+
+	def in_german(self, message: str, *arguments: str) -> str:
+		return self.german[message].format(*arguments)
+
+	def assert_refused_in_german(self, response, message: str, *arguments: str):
+		self.assertEqual(response.status, 417, response.text)
+		self.assertIn(self.in_german(message, *arguments), server_messages(response))
+
+	def test_new_settings_have_cash_accounting_off_and_no_pairs(self):
+		doc = self.new().insert()
+		self.assertEqual((doc.cash_accounting, doc.vat_transfer_accounts), (0, []))
+		meta = frappe.get_meta(DOCTYPE)
+		self.assertFalse(meta.get_field("cash_accounting").default)
+		self.assertEqual(meta.get_field("section_vat_transfer").depends_on, "cash_accounting")
+
+	def test_a_company_marked_before_the_update_keeps_its_mark_without_pairs_and_without_new_accounts(self):
+		accounts = frappe.db.count("Account", {"company": NORTH})
+		self.assertEqual(
+			self.marked_before_the_update(), {"cash_accounting": 1, "transfer_window_days": 5, "rows": []}
+		)
+		doc = frappe.get_doc(DOCTYPE, NORTH)
+		self.assertEqual((doc.cash_accounting, doc.vat_transfer_accounts), (1, []))
+		self.assertEqual(frappe.db.count("Account", {"company": NORTH}), accounts)
+		patches = (Path(__file__).resolve().parents[1] / "patches.txt").read_text(encoding="utf-8")
+		self.assertNotIn("cash_accounting", patches)
+		self.assertNotIn("vat_transfer", patches)
+
+	def test_saving_cash_accounting_without_a_pair_is_refused_over_rest_in_german_and_changes_nothing(self):
+		before = self.marked_before_the_update()
+		response = helpers.request(
+			"PUT", f"{RESOURCE}/{NORTH}", self.token, headers=GERMAN, json={"transfer_window_days": 7}
+		)
+		self.assert_refused_in_german(response, settings.VAT_TRANSFER_PAIRS_REQUIRED)
+		self.assertIn("Umbuchungskonten vorschlagen", self.in_german(settings.VAT_TRANSFER_PAIRS_REQUIRED))
+		self.assertEqual(self.stored(), before)
+		created = helpers.request(
+			"POST", RESOURCE, self.token, headers=GERMAN, json={"company": SOUTH, "cash_accounting": 1}
+		)
+		self.assert_refused_in_german(created, settings.VAT_TRANSFER_PAIRS_REQUIRED)
+		self.assertFalse(frappe.db.exists(DOCTYPE, SOUTH))
+
+	def test_cash_accounting_with_its_pairs_is_saved_over_rest(self):
+		self.marked_before_the_update()
+		seven = self.pair(self.accounts.not_due_7, self.accounts.due_7)
+		response = helpers.request(
+			"PUT",
+			f"{RESOURCE}/{NORTH}",
+			self.token,
+			headers=GERMAN,
+			json={"vat_transfer_accounts": [self.pair(), seven]},
+		)
+		self.assertEqual(response.status, 200, response.text)
+		self.assertEqual(
+			[
+				(row["not_due_rate"], row["due_rate"])
+				for row in response.json["data"]["vat_transfer_accounts"]
+			],
+			[(19, 19), (7, 7)],
+		)
+		self.assertEqual(
+			self.stored()["rows"],
+			[
+				{"not_due_account": self.accounts.not_due_19, "due_account": self.accounts.due_19},
+				{"not_due_account": self.accounts.not_due_7, "due_account": self.accounts.due_7},
+			],
+		)
+
+	def test_each_rule_of_the_pairs_reaches_the_user_in_german_over_rest(self):
+		accounts = self.accounts
+		cases = (
+			([{"not_due_account": accounts.not_due_19}], settings.VAT_TRANSFER_ROW_ACCOUNTS, ("1",)),
+			(
+				[self.pair(accounts.not_due_19_south)],
+				settings.ACCOUNT_OF_ANOTHER_COMPANY,
+				(accounts.not_due_19_south, NORTH),
+			),
+			([self.pair(due=accounts.group)], settings.ACCOUNT_IS_A_GROUP, (accounts.group,)),
+			([self.pair(accounts.disabled)], settings.ACCOUNT_IS_DISABLED, (accounts.disabled,)),
+			([self.pair(accounts.income)], settings.VAT_TRANSFER_NOT_A_TAX_ACCOUNT, ("1", accounts.income)),
+			(
+				[self.pair(due=accounts.receivable)],
+				settings.VAT_TRANSFER_NOT_A_TAX_ACCOUNT,
+				("1", accounts.receivable),
+			),
+			(
+				[self.pair(due=accounts.without_rate)],
+				settings.VAT_TRANSFER_WITHOUT_RATE,
+				("1", accounts.without_rate),
+			),
+			(
+				[self.pair(due=accounts.due_7)],
+				settings.VAT_TRANSFER_RATES_DIFFER,
+				("1", accounts.not_due_19, accounts.due_7, "19", "7"),
+			),
+			(
+				[self.pair(due=accounts.not_due_19)],
+				settings.VAT_TRANSFER_SAME_ACCOUNT,
+				("1", accounts.not_due_19),
+			),
+			(
+				[self.pair(), self.pair(accounts.due_19, accounts.not_due_19)],
+				settings.VAT_TRANSFER_ACCOUNT_TWICE,
+				("1", "2", accounts.due_19),
+			),
+		)
+		self.marked_before_the_update()
+		before = self.stored()
+		for rows, message, arguments in cases:
+			with self.subTest(message=message, rows=rows):
+				response = helpers.request(
+					"PUT",
+					f"{RESOURCE}/{NORTH}",
+					self.token,
+					headers=GERMAN,
+					json={"vat_transfer_accounts": rows},
+				)
+				self.assert_refused_in_german(response, message, *arguments)
+				self.assertEqual(self.stored(), before)
+
+	def test_without_cash_accounting_rows_that_break_a_rule_are_saved_and_stay(self):
+		broken = [{"not_due_account": self.accounts.not_due_19}, self.pair(due=self.accounts.due_7)]
+		doc = self.new(*broken).insert()
+		self.assertEqual(doc.cash_accounting, 0)
+		self.assertEqual(
+			[(row.not_due_account, row.due_account) for row in doc.vat_transfer_accounts],
+			[(self.accounts.not_due_19, None), (self.accounts.not_due_19, self.accounts.due_7)],
+		)
+		doc.transfer_window_days = 7
+		doc.save()
+		self.assertEqual(len(frappe.get_doc(DOCTYPE, NORTH).vat_transfer_accounts), 2)
+
+
+PROPOSE_PAIRS = (
+	"bankbote.bankbote_reconciliation.doctype.reconciliation_settings.reconciliation_settings"
+	".propose_vat_transfer_accounts"
+)
+
+
+class VatTransferProposalSiteTest(IntegrationTestCase):
+	"""The proposal of the VAT transfer accounts at ERPNext's own charts: SKR03 has no accounts of output tax not
+	yet due, SKR04 has them without an account type and a tax rate. Nothing is created either way."""
+
+	@classmethod
+	def setUpClass(cls):
+		super().setUpClass()
+		cls.skr03 = helpers.make_company_with_chart(helpers.SKR03_COMPANY, "BK3", "SKR03 mit Kontonummern")
+		cls.skr04 = helpers.make_company_with_chart(helpers.SKR04_COMPANY, "BK4", "SKR04 mit Kontonummern")
+		helpers.make_user(helpers.READER, ["Accounts User"])
+
+	def tearDown(self):
+		frappe.set_user("Administrator")
+		frappe.db.rollback()
+		super().tearDown()
+
+	def account(self, company: str, number: str) -> dict:
+		return frappe.db.get_value(
+			"Account",
+			{"company": company, "account_number": number},
+			["name", "parent_account", "account_type", "tax_rate"],
+			as_dict=True,
+		)
+
+	def propose(self, company: str, existing: list[str] | None = None) -> dict:
+		accounts = frappe.db.count("Account", {"company": company})
+		answer = frappe.call(PROPOSE_PAIRS, company=company, existing=frappe.as_json(existing or []))
+		self.assertEqual(frappe.db.count("Account", {"company": company}), accounts)
+		return answer
+
+	def test_at_skr03_both_pairs_lack_the_account_not_yet_due_and_nothing_is_created(self):
+		due_19, due_7 = self.account(self.skr03, "1776"), self.account(self.skr03, "1771")
+		answer = self.propose(self.skr03)
+		self.assertEqual((answer["chart"], answer["rows"]), ("SKR03", []))
+		self.assertEqual(
+			answer["missing"],
+			[
+				{
+					"number": "1766",
+					"name": "Umsatzsteuer nicht fällig 19 %",
+					"parent": due_19.parent_account,
+					"disabled": "",
+				},
+				{
+					"number": "1761",
+					"name": "Umsatzsteuer nicht fällig 7 %",
+					"parent": due_7.parent_account,
+					"disabled": "",
+				},
+			],
+		)
+		self.assertIsNone(self.account(self.skr03, "1766"))
+
+	def test_at_skr04_both_pairs_are_proposed_and_saving_asks_for_the_tax_rate(self):
+		not_due_19, due_19 = self.account(self.skr04, "3816"), self.account(self.skr04, "3806")
+		not_due_7, due_7 = self.account(self.skr04, "3811"), self.account(self.skr04, "3801")
+		self.assertEqual((not_due_19.account_type, not_due_19.tax_rate), ("", 0))
+		answer = self.propose(self.skr04)
+		self.assertEqual(answer["chart"], "SKR04")
+		self.assertEqual(
+			answer["rows"],
+			[
+				{"not_due_account": not_due_19.name, "due_account": due_19.name},
+				{"not_due_account": not_due_7.name, "due_account": due_7.name},
+			],
+		)
+		self.assertEqual(answer["missing"], [])
+		self.assertEqual(self.propose(self.skr04, [not_due_19.name])["rows"], [answer["rows"][1]])
+		frappe.db.delete(DOCTYPE, {"company": self.skr04})
+		doc = frappe.get_doc(
+			{
+				"doctype": DOCTYPE,
+				"company": self.skr04,
+				"cash_accounting": 1,
+				"vat_transfer_accounts": answer["rows"],
+			}
+		)
+		with self.assertRaises(frappe.ValidationError) as refused:
+			doc.insert()
+		self.assertIn(settings.VAT_TRANSFER_WITHOUT_RATE.format("1", not_due_19.name), str(refused.exception))
+
+	def test_only_who_may_change_the_settings_may_ask_for_a_proposal_and_only_with_a_post(self):
+		frappe.set_user(helpers.READER)
+		with self.assertRaises(frappe.PermissionError):
+			frappe.call(PROPOSE_PAIRS, company=self.skr03, existing="[]")
+		frappe.set_user("Administrator")
+		source = (Path(__file__).resolve().parents[1] / "bankbote_reconciliation" / "doctype").joinpath(
+			"reconciliation_settings", "reconciliation_settings.py"
+		)
+		self.assertIn(
+			'@frappe.whitelist(methods=["POST"])\ndef propose_vat_transfer_accounts(',
+			source.read_text(encoding="utf-8"),
+		)

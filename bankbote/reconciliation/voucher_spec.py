@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 
 from bankbote.reconciliation import money
+from bankbote.reconciliation.cash_accounting import VatTransfer
 from bankbote.reconciliation.facts import (
 	IN,
 	JOURNAL_ENTRY,
@@ -75,7 +76,8 @@ class Spec:
 	"""A voucher for one bank row, whose bank account books on ``bank_ledger``. A Journal Entry has ``lines``; a Payment Entry has the party, the ``amount`` of the
 	row, the ``references`` it allocates to invoices, its ``deductions`` and, where known, the ``unallocated`` rest
 	and the General Ledger ``lines`` it must make. ``party_account`` is the party's ledger account when the caller
-	knows it."""
+	knows it. ``vat_transfers`` is what the workbench adds itself: the transfers of the output tax a payment to sales
+	invoices contains (cash_accounting.py), whose lines are among ``lines`` where those are given."""
 
 	doctype: str
 	bank_transaction: str
@@ -90,6 +92,7 @@ class Spec:
 	references: tuple[Reference, ...] = ()
 	deductions: tuple[Deduction, ...] = ()
 	unallocated: Decimal | None = None
+	vat_transfers: tuple[VatTransfer, ...] = ()
 
 	@property
 	def counter_lines(self) -> tuple[Line, ...]:

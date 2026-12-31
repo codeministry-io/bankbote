@@ -18,12 +18,14 @@ from pathlib import Path
 
 import frappe
 from frappe import _
+from frappe.query_builder import Criterion
 from frappe.query_builder.functions import Sum
 from frappe.utils import getdate, strip_html
 
 from bankbote import bank_transaction_fields
 from bankbote.reconciliation import (
 	allocation,
+	cash_accounting,
 	discount,
 	document_sources,
 	facts,
@@ -34,6 +36,7 @@ from bankbote.reconciliation import (
 	transfers,
 	views,
 )
+from bankbote.reconciliation import settings as rules
 from bankbote.reconciliation.facts import (
 	BANK_TRANSACTION,
 	BY_TAX_ACCOUNT,
@@ -63,6 +66,7 @@ from bankbote.reconciliation.facts import (
 
 SETTINGS = "Reconciliation Settings"
 DISCOUNT_ACCOUNT = "Reconciliation Discount Account"
+VAT_TRANSFER_ACCOUNT = "Reconciliation VAT Transfer Account"
 PAGE_SIZE = 50
 # The open rows one list reads, counts and ranks; with the index of invoices a row costs little, so this is far
 # above any month of a company and stays a bound for a range of years.
@@ -256,6 +260,92 @@ def require_settings(company: str) -> dict:
 		order_by="idx asc",
 	)
 	return values
+
+
+def transfer_settings(company: str, day: date) -> Settings:
+	"""The settings the transfer of output tax on the day needs: how the company is taxed then and, when it is taxed
+	on payments received, its VAT transfer accounts; those of a company without Reconciliation Settings are none."""
+	marked = bool(frappe.db.get_value(SETTINGS, company, "cash_accounting"))
+	return _with_pairs(company, Settings(taxation=tax_regime.taxation(company, day, day, marked)), day)
+
+
+def _with_pairs(company: str, settings: Settings, day: date) -> Settings:
+	"""The settings with the VAT transfer accounts of the company when a payment on the day needs them."""
+	if not cash_accounting.transfers_on(settings, day):
+		return settings
+	return replace(settings, vat_transfer_pairs=_vat_transfer_pairs(company))
+
+
+ACCOUNT_FIELDS = (
+	"name",
+	"company",
+	"is_group",
+	"disabled",
+	"account_type",
+	"root_type",
+	"account_number",
+	"account_currency",
+	"tax_rate",
+)
+
+
+def _vat_transfer_pairs(company: str) -> tuple[facts.VatTransferPair, ...]:
+	"""The VAT transfer accounts of a company taxed on payments received, with the accounts as they stand now, in
+	one query. The settings check the rows when they are saved; a row that no longer fits (an account disabled since,
+	a rate changed) or whose account is in an earlier row is left out rather than trusted, like a discount account. A
+	company left without a pair gets its payments with tax to transfer refused (cash_accounting.NO_PAIRS)."""
+	row = frappe.qb.DocType(VAT_TRANSFER_ACCOUNT)
+	not_due = frappe.qb.DocType("Account").as_("not_due")
+	due = frappe.qb.DocType("Account").as_("due")
+	found = (
+		frappe.qb.from_(row)
+		.left_join(not_due)
+		.on(not_due.name == row.not_due_account)
+		.left_join(due)
+		.on(due.name == row.due_account)
+		.select(
+			row.idx,
+			*(not_due[field].as_(f"not_due_{field}") for field in ACCOUNT_FIELDS),
+			*(due[field].as_(f"due_{field}") for field in ACCOUNT_FIELDS),
+		)
+		.where(
+			(row.parenttype == SETTINGS)
+			& (row.parent == company)
+			& (row.parentfield == "vat_transfer_accounts")
+		)
+		.orderby(row.idx)
+	).run(as_dict=True)
+	pairs: list[facts.VatTransferPair] = []
+	used: set[str] = set()
+	for values in found:
+		accounts = [_rule_account(values, side) for side in ("not_due", "due")]
+		try:
+			(pair,) = rules.vat_transfer_accounts(
+				[rules.VatTransferRow(values.idx, *accounts)], company, cash_accounting=True
+			)
+		except rules.Refused:
+			continue
+		if {pair.not_due, pair.due} & used:
+			continue
+		used |= {pair.not_due, pair.due}
+		pairs.append(pair)
+	return tuple(pairs)
+
+
+def _rule_account(values: dict, side: str) -> rules.Account | None:
+	if not values.get(f"{side}_name"):
+		return None
+	return rules.Account(
+		name=values[f"{side}_name"],
+		company=values[f"{side}_company"] or "",
+		is_group=bool(values[f"{side}_is_group"]),
+		disabled=bool(values[f"{side}_disabled"]),
+		account_type=values[f"{side}_account_type"],
+		root_type=values[f"{side}_root_type"],
+		account_number=values[f"{side}_account_number"] or "",
+		account_currency=values[f"{side}_account_currency"] or "",
+		tax_rate=values[f"{side}_tax_rate"],
+	)
 
 
 def _discount_accounts(rows: Iterable[dict]) -> tuple[DiscountAccount, ...]:
@@ -974,6 +1064,263 @@ def _discount_matches(rows: Sequence[BankRow]) -> Callable[[OpenInvoice, Terms],
 	return wanted
 
 
+def _settlements(company: str, names: Sequence[str]) -> dict[str, list[cash_accounting.Settlement]]:
+	"""The Payment Ledger Entries of other vouchers against the invoices, with the docstatus of their voucher and
+	whether a Payment Entry among them has deductions. A voucher of a type not joined here keeps none and counts as
+	submitted, so it is refused, not passed over."""
+	entry = frappe.qb.DocType("Payment Ledger Entry")
+	payment = frappe.qb.DocType(PAYMENT_ENTRY)
+	journal = frappe.qb.DocType(JOURNAL_ENTRY)
+	invoice = frappe.qb.DocType(SALES_INVOICE)
+	found: dict[str, list[cash_accounting.Settlement]] = {}
+	rows = (
+		frappe.qb.from_(entry)
+		.left_join(payment)
+		.on((entry.voucher_type == PAYMENT_ENTRY) & (payment.name == entry.voucher_no))
+		.left_join(journal)
+		.on((entry.voucher_type == JOURNAL_ENTRY) & (journal.name == entry.voucher_no))
+		.left_join(invoice)
+		.on((entry.voucher_type == SALES_INVOICE) & (invoice.name == entry.voucher_no))
+		.select(
+			entry.against_voucher_no,
+			entry.voucher_type,
+			entry.voucher_no,
+			entry.amount,
+			entry.delinked,
+			payment.docstatus.as_("payment_docstatus"),
+			journal.docstatus.as_("journal_docstatus"),
+			invoice.docstatus.as_("invoice_docstatus"),
+		)
+		.where(
+			(entry.company == company)
+			& (entry.against_voucher_type == SALES_INVOICE)
+			& entry.against_voucher_no.isin(list(names))
+			& ~((entry.voucher_type == SALES_INVOICE) & (entry.voucher_no == entry.against_voucher_no))
+		)
+		.orderby(entry.creation)
+		.orderby(entry.name)
+	).run(as_dict=True)
+	deducted = _with_deductions(row.voucher_no for row in rows if row.voucher_type == PAYMENT_ENTRY)
+	for row in rows:
+		docstatus = next(
+			(
+				value
+				for value in (row.payment_docstatus, row.journal_docstatus, row.invoice_docstatus)
+				if value is not None
+			),
+			cash_accounting.SUBMITTED,
+		)
+		found.setdefault(row.against_voucher_no, []).append(
+			cash_accounting.Settlement(
+				voucher_type=row.voucher_type,
+				voucher_no=row.voucher_no,
+				amount=row.amount or 0,
+				docstatus=docstatus,
+				delinked=bool(row.delinked),
+				deducted=row.voucher_type == PAYMENT_ENTRY and row.voucher_no in deducted,
+			)
+		)
+	return found
+
+
+def _with_deductions(payment_entries: Iterable[str]) -> set[str]:
+	"""The Payment Entries among the names that have a deduction with an amount (Payment Entry Deduction), such as an
+	early payment discount or a fee kept back: they settle more or less than they receive. One query."""
+	names = list(dict.fromkeys(payment_entries))
+	if not names:
+		return set()
+	return set(
+		frappe.get_all(
+			"Payment Entry Deduction",
+			filters={
+				"parenttype": PAYMENT_ENTRY,
+				"parentfield": "deductions",
+				"parent": ["in", names],
+				"amount": ["!=", 0],
+			},
+			pluck="parent",
+		)
+	)
+
+
+def _vat_transfer_rows(
+	company: str, names: Sequence[str], pairs: Sequence[facts.VatTransferPair]
+) -> tuple[cash_accounting.TransferRow, ...]:
+	"""The rows of the taxes of draft and submitted Payment Entries of the company on an account of a pair that
+	settle one of the invoices or name it in their description, each with the sales invoices its Payment Entry
+	settles; one query for any number of invoices, none without pairs, since then no account carries such a row.
+	The match on the description is wider than a name as a word of its own; cash_accounting.named_invoices
+	decides."""
+	accounts = [account for pair in pairs for account in (pair.not_due, pair.due)]
+	if not accounts:
+		return ()
+	tax = frappe.qb.DocType("Advance Taxes and Charges")
+	payment = frappe.qb.DocType(PAYMENT_ENTRY)
+	reference = frappe.qb.DocType("Payment Entry Reference")
+	settled = frappe.qb.DocType("Payment Entry Reference").as_("settled")
+	settling = (
+		frappe.qb.from_(reference)
+		.select(reference.parent)
+		.where(
+			(reference.parenttype == PAYMENT_ENTRY)
+			& (reference.reference_doctype == SALES_INVOICE)
+			& reference.reference_name.isin(list(names))
+		)
+	)
+	found: dict[str, dict] = {}
+	for row in (
+		frappe.qb.from_(tax)
+		.join(payment)
+		.on(payment.name == tax.parent)
+		.left_join(settled)
+		.on(
+			(settled.parenttype == PAYMENT_ENTRY)
+			& (settled.parent == tax.parent)
+			& (settled.reference_doctype == SALES_INVOICE)
+		)
+		.select(
+			tax.name,
+			tax.parent,
+			payment.docstatus,
+			tax.account_head,
+			tax.add_deduct_tax,
+			tax.base_tax_amount,
+			tax.description,
+			settled.reference_name,
+			settled.allocated_amount,
+		)
+		.where(
+			(tax.parenttype == PAYMENT_ENTRY)
+			& (tax.parentfield == "taxes")
+			& (payment.company == company)
+			& payment.docstatus.isin([cash_accounting.DRAFT, cash_accounting.SUBMITTED])
+			& tax.account_head.isin(accounts)
+			& (
+				tax.parent.isin(settling)
+				| Criterion.any([tax.description.like(f"%{name}%") for name in names])
+			)
+		)
+		.orderby(payment.creation)
+		.orderby(tax.parent)
+		.orderby(tax.idx)
+		.orderby(settled.idx)
+	).run(as_dict=True):
+		item = found.setdefault(row.name, frappe._dict(row, settles=[]))
+		if row.reference_name:
+			item["settles"].append((row.reference_name, money.to_decimal(row.allocated_amount or 0)))
+	return tuple(
+		cash_accounting.TransferRow(
+			payment_entry=row.parent,
+			docstatus=row.docstatus,
+			account=row.account_head,
+			add_deduct=row.add_deduct_tax or "",
+			amount=row.base_tax_amount or 0,
+			description=row.description or "",
+			settles=tuple(row["settles"]),
+		)
+		for row in found.values()
+	)
+
+
+def vat_transfer_details(
+	company: str, names: Sequence[str], pairs: Sequence[facts.VatTransferPair] = ()
+) -> dict[str, cash_accounting.VatTransferDetails]:
+	"""What the transfer of the output tax of the sales invoices depends on, in a fixed number of queries for any
+	number of invoices: their totals and what puts them out of the first version, their tax rows with the item-wise
+	details, the other vouchers that settle them and the rows of payments on the accounts of the pairs that settle
+	or name them. Amounts are those of the company currency, with the currency of each invoice and that of the
+	company: an invoice in another currency can stand on a party account in the company currency and pass the
+	currency checks of the allocation, so the rule of the transfer refuses it itself."""
+	names = list(dict.fromkeys(names))
+	if not names:
+		return {}
+	invoice = frappe.qb.DocType(SALES_INVOICE)
+	note = frappe.qb.DocType(SALES_INVOICE).as_("note")
+	headers = (
+		frappe.qb.from_(invoice)
+		.left_join(note)
+		.on(
+			(note.return_against == invoice.name)
+			& (note.is_return == 1)
+			& (note.docstatus == cash_accounting.SUBMITTED)
+		)
+		.select(
+			invoice.name,
+			invoice.currency,
+			invoice.base_grand_total,
+			invoice.base_net_total,
+			invoice.base_total_taxes_and_charges,
+			invoice.is_opening,
+			invoice.is_pos,
+			invoice.base_write_off_amount,
+			invoice.base_rounding_adjustment,
+			note.name.as_("credit_note"),
+		)
+		.where(invoice.name.isin(names) & (invoice.company == company))
+		.orderby(invoice.name)
+		.orderby(note.name)
+	).run(as_dict=True)
+	credit_notes: dict[str, list[str]] = {}
+	for header in headers:
+		credit_notes.setdefault(header.name, []).extend([header.credit_note] if header.credit_note else [])
+	headers = list({header.name: header for header in headers}.values())
+	tax_rows: dict[str, list[dict]] = {}
+	for tax in frappe.get_all(
+		"Sales Taxes and Charges",
+		filters={"parenttype": SALES_INVOICE, "parentfield": "taxes", "parent": ["in", names]},
+		fields=[
+			"parent",
+			"name",
+			"account_head",
+			"rate",
+			"charge_type",
+			"base_tax_amount_after_discount_amount",
+		],
+		order_by="parent asc, idx asc",
+	):
+		tax_rows.setdefault(tax.parent, []).append(tax)
+	item_taxes: dict[str, list[cash_accounting.ItemTaxDetail]] = {}
+	for detail in frappe.get_all(
+		"Item Wise Tax Detail",
+		filters={"parenttype": SALES_INVOICE, "parent": ["in", names]},
+		fields=["tax_row", "rate", "taxable_amount"],
+	):
+		item_taxes.setdefault(detail.tax_row, []).append(
+			cash_accounting.ItemTaxDetail(rate=detail.rate or 0, taxable=detail.taxable_amount or 0)
+		)
+	settlements = _settlements(company, names)
+	transfer_rows = _vat_transfer_rows(company, names, pairs)
+	company_currency = frappe.get_cached_value("Company", company, "default_currency") or ""
+	return {
+		header.name: cash_accounting.VatTransferDetails(
+			invoice=header.name,
+			grand_total=header.base_grand_total or 0,
+			net_total=header.base_net_total or 0,
+			total_taxes=header.base_total_taxes_and_charges or 0,
+			taxes=tuple(
+				cash_accounting.TaxRow(
+					account=tax.account_head or "",
+					amount=tax.base_tax_amount_after_discount_amount or 0,
+					rate=tax.rate or 0,
+					charge_type=tax.charge_type or "",
+					item_taxes=tuple(item_taxes.get(tax.name, ())),
+				)
+				for tax in tax_rows.get(header.name, [])
+			),
+			settlements=tuple(settlements.get(header.name, ())),
+			transfer_rows=transfer_rows,
+			opening=header.is_opening == "Yes",
+			pos=bool(header.is_pos),
+			write_off=header.base_write_off_amount or 0,
+			rounding_adjustment=header.base_rounding_adjustment or 0,
+			credit_notes=tuple(credit_notes[header.name]),
+			currency=header.currency or "",
+			company_currency=company_currency,
+		)
+		for header in headers
+	}
+
+
 def read_site(company: str, start: date, end: date, *, with_candidates: bool = True) -> Site:
 	"""The settings, accounts and open rows of a company between the dates, widened by the transfer window so that
 	every counter leg of a row in the range is among them, and, for candidates, the open invoices, the posted
@@ -1444,6 +1791,7 @@ class Plan:
 	voucher: PostedVoucher | None = None
 	counter_account: str = ""
 	user_remark: str = ""
+	vat_transfers: tuple[cash_accounting.VatTransfer, ...] = ()
 
 
 def _choice(choice: object) -> dict:
@@ -1466,6 +1814,7 @@ def plan(values: dict, kind: str, choice: object, proposals: Proposals = NO_PROP
 	company = values.company
 	settings_values = require_settings(company)
 	settings = _settings(settings_values, tax=_taxation(company, settings_values, row.date, row.date))
+	settings = _with_pairs(company, settings, row.date)
 	account = next(
 		(item for item in own_accounts(company) if item.name == row.bank_account),
 		None,
@@ -1481,14 +1830,16 @@ def plan(values: dict, kind: str, choice: object, proposals: Proposals = NO_PROP
 		result.voucher = voucher
 		preview = views.assignment_preview(row, voucher, allocable)
 	elif kind == "pay_invoices":
-		settlement = _settlement(row, company, company_currency, settings, choice)
+		settlement, vat_transfers = _settlement(row, company, company_currency, settings, choice)
 		result.allocation = settlement.allocation
+		result.vat_transfers = vat_transfers
 		preview = views.payment_preview(
 			row,
 			settlement.allocation,
 			account,
 			discounts=settlement.discounts,
 			refusals=settlement.refusals,
+			vat_transfers=vat_transfers,
 		)
 	else:
 		counter_row = ""
@@ -1514,9 +1865,13 @@ def plan(values: dict, kind: str, choice: object, proposals: Proposals = NO_PROP
 			counter_row=counter_row,
 		)
 	found = states(company, [values], proposals)
-	result.preview = views.shown(
-		preview, checks(with_state(row, found), found, company, company_currency, preview)
-	)
+	shown = checks(with_state(row, found), found, company, company_currency, preview)
+	if result.voucher is not None:
+		vat_transfer = vat_transfer_check(
+			company, settings, result.voucher.doctype, result.voucher.name, row.date, row.date
+		)
+		shown += [vat_transfer] if vat_transfer else []
+	result.preview = views.shown(preview, shown)
 	return result
 
 
@@ -1606,10 +1961,11 @@ def period_check(company: str, doctype: str, posting_date: date) -> dict:
 
 def _settlement(
 	row: BankRow, company: str, company_currency: str, settings: Settings, choice: dict
-) -> discount.Settlement:
-	"""The payment of the chosen invoices, with the early payment discounts they allow on the bank date. The
-	details are read for every chosen invoice with a discount term, also to say why one gets none.
-	``late_discounts`` names the chosen invoices whose discount the person accepts after its period."""
+) -> tuple[discount.Settlement, tuple[cash_accounting.VatTransfer, ...]]:
+	"""The payment of the chosen invoices, with the early payment discounts they allow on the bank date and, for a
+	company taxed on payments received, the transfers of the output tax it contains. The details are read for
+	every chosen invoice with a discount term, also to say why one gets none. ``late_discounts`` names the chosen
+	invoices whose discount the person accepts after its period."""
 	chosen = choice.get("invoices")
 	if not isinstance(chosen, list) or not all(isinstance(item, dict) for item in chosen):
 		raise refuse("invalid_choice", INVALID_CHOICE)
@@ -1636,9 +1992,215 @@ def _settlement(
 		company, company_currency, [found[key] for key in wanted], lambda invoice, terms: True
 	)
 	try:
-		return discount.settle(row, chosen, settings, frozenset(late))
+		settlement = discount.settle(row, chosen, settings, frozenset(late))
 	except allocation.Refused as refused:
 		raise refuse_sentence(refused.code, allocation.TEMPLATES[refused.code], refused.params) from None
+	return settlement, _vat_transfers(company, settings, settlement.allocation, row.date)
+
+
+def _vat_transfers(
+	company: str, settings: Settings, paid: allocation.Allocation, day: date
+) -> tuple[cash_accounting.VatTransfer, ...]:
+	"""The transfers of output tax a payment to sales invoices carries for a company taxed on payments received,
+	also one without VAT transfer accounts, whose payment with tax to transfer is refused; nothing is read
+	otherwise. A payment with transfers is refused while ERPNext does not merge similar account heads."""
+	if not cash_accounting.transfers_on(settings, day) or paid.doctype != SALES_INVOICE:
+		return ()
+	details = vat_transfer_details(
+		company, [share.invoice.name for share in paid.shares], settings.vat_transfer_pairs
+	)
+	found = cash_accounting.vat_transfers(paid, details, settings, day)
+	if isinstance(found, cash_accounting.Refusal):
+		raise refuse_sentence(found.code, found.template, dict(found.params))
+	refusal = cash_accounting.bank_line_refusal(found, bool(found) and merged_account_heads())
+	if refusal:
+		raise refuse_sentence(refusal.code, refusal.template, dict(refusal.params))
+	return found
+
+
+def merged_account_heads() -> bool:
+	"""Whether ERPNext merges similar account heads when it books a Payment Entry, read as it reads it
+	(payment_entry.py:1542)."""
+	return bool(frappe.get_single_value("Accounts Settings", "merge_similar_account_heads"))
+
+
+def _counted_over(doctype: str, name: str) -> str | None:
+	"""The bank account on which ERPNext's bank reconciliation counts the voucher as more than it moves, None when
+	there is none."""
+	lines = frappe.get_all(
+		"GL Entry",
+		filters={"voucher_type": doctype, "voucher_no": name, "is_cancelled": 0},
+		fields=["account", "debit_in_account_currency", "credit_in_account_currency"],
+		order_by="creation asc, name asc",
+	)
+	if not lines:
+		return None
+	banks = set(
+		frappe.get_all(
+			"Account",
+			filters={"name": ["in", list({line.account for line in lines})], "account_type": "Bank"},
+			pluck="name",
+		)
+	)
+	return cash_accounting.counted_over(
+		(line.account, line.debit_in_account_currency, line.credit_in_account_currency)
+		for line in lines
+		if line.account in banks
+	)
+
+
+def _settled_sales_invoices(doctype: str, name: str) -> tuple[dict[str, Decimal], Decimal, date | None]:
+	"""The sales invoices a submitted voucher settles, with what it settles of each, in the order of its rows, what a
+	Payment Entry leaves unallocated with the party, and its posting date (None for a Journal Entry, which never
+	carries a transfer)."""
+	settled: dict[str, Decimal] = {}
+	if doctype == PAYMENT_ENTRY:
+		rows = frappe.get_all(
+			"Payment Entry Reference",
+			filters={"parenttype": PAYMENT_ENTRY, "parent": name, "reference_doctype": SALES_INVOICE},
+			fields=["reference_name", "allocated_amount"],
+			order_by="idx asc",
+		)
+		for row in rows:
+			settled[row.reference_name] = settled.get(row.reference_name, money.ZERO) + money.to_decimal(
+				row.allocated_amount or 0
+			)
+		unallocated, posting_date = frappe.db.get_value(
+			PAYMENT_ENTRY, name, ["unallocated_amount", "posting_date"]
+		)
+		return settled, money.to_decimal(unallocated or 0), getdate(posting_date)
+	for row in frappe.get_all(
+		"Journal Entry Account",
+		filters={"parenttype": JOURNAL_ENTRY, "parent": name, "reference_type": SALES_INVOICE},
+		fields=["reference_name", "credit", "debit"],
+		order_by="idx asc",
+	):
+		settled[row.reference_name] = settled.get(row.reference_name, money.ZERO) + money.to_decimal(
+			(row.credit or 0) - (row.debit or 0)
+		)
+	return settled, money.ZERO, None
+
+
+def reconciled_bank_date(doctype: str, name: str) -> date | None:
+	"""The bank date of the submitted bank transactions a voucher is reconciled with, None when there is none or
+	they have different dates."""
+	rows = frappe.get_all(
+		"Bank Transaction Payments",
+		filters={"parenttype": BANK_TRANSACTION, "payment_document": doctype, "payment_entry": name},
+		pluck="parent",
+	)
+	dates = (
+		set(frappe.get_all(BANK_TRANSACTION, filters={"name": ["in", rows], "docstatus": 1}, pluck="date"))
+		if rows
+		else set()
+	)
+	return getdate(dates.pop()) if len(dates) == 1 else None
+
+
+def vat_transfer_check(
+	company: str, settings: Settings, doctype: str, name: str, bank_date: date | None, day: date
+) -> dict | None:
+	"""The check `vat_transfer` of a voucher booked beside the workbench that is to be assigned, for a company taxed
+	on payments received and only when the voucher settles a sales invoice with tax to transfer; None otherwise. The
+	voucher passes when it carries what the workbench would have booked: the rule of the transfer applied to the
+	invoices with this voucher as their payment, the other vouchers as earlier ones, on ``bank_date``, the date of the
+	bank transaction, on which the workbench books the transfer. A Journal Entry never carries it (the contract knows
+	the rows in the taxes of a Payment Entry only); without VAT transfer accounts the check fails with
+	vat_transfer_no_pairs, and for a case the rule refuses with vat_transfer_refused, since the workbench would book
+	no such payment, so the person is not sent back to it; among them a Payment Entry with deductions, which settles
+	more or less than it receives, and one of an invoice in another currency than the company. A Payment Entry with
+	the right rows dated on another day fails with vat_transfer_date_differs, since the tax is due in the advance
+	return period in which the payment is received (section 13 (1) no. 1 (b) UStG), and without a bank date with
+	vat_transfer_no_bank_date. One whose counter lines of the rows stand on the bank account apart from its own line,
+	booked without similar account heads merged, fails with vat_transfer_unmerged: the bank reconciliation would count
+	it as more than it moves and leave it open for another bank transaction."""
+	if not cash_accounting.transfers_on(settings, day) or doctype not in (PAYMENT_ENTRY, JOURNAL_ENTRY):
+		return None
+	settled, unallocated, posting_date = _settled_sales_invoices(doctype, name)
+	if not settled:
+		return None
+	details = vat_transfer_details(company, list(settled), settings.vat_transfer_pairs)
+	own = next(iter(details.values())).transfer_rows if details else ()
+	others = {
+		invoice: replace(
+			found,
+			settlements=tuple(
+				entry
+				for entry in found.settlements
+				if (entry.voucher_type, entry.voucher_no) != (doctype, name)
+			),
+			transfer_rows=tuple(row for row in found.transfer_rows if row.payment_entry != name),
+			withdrawn=money.to_decimal(settled.get(invoice, 0)),
+		)
+		for invoice, found in details.items()
+	}
+	taxed = [
+		invoice
+		for invoice in settled
+		if invoice in others and cash_accounting.has_tax_to_transfer(others[invoice], settings)
+	]
+	own_rows = tuple(row for row in own if row.payment_entry == name)
+	if not taxed and not own_rows:
+		return None
+	invoice = (taxed or list(settled))[0]
+	if not settings.vat_transfer_pairs:
+		return views.check(
+			views.VAT_TRANSFER_CHECK, views.VAT_TRANSFER_NO_PAIRS, voucher=name, invoice=invoice
+		)
+	missing = views.check(views.VAT_TRANSFER_CHECK, views.VAT_TRANSFER_MISSING, voucher=name, invoice=invoice)
+	if set(settled) - set(others):
+		return missing
+	outstanding = {
+		row.name: money.to_decimal(row.outstanding_amount or 0)
+		for row in frappe.get_all(
+			SALES_INVOICE, filters={"name": ["in", list(settled)]}, fields=["name", "outstanding_amount"]
+		)
+	}
+	paid = allocation.Allocation(
+		amount=money.total(settled.values()) + unallocated,
+		shares=tuple(
+			allocation.Share(
+				invoice=OpenInvoice(
+					doctype=SALES_INVOICE,
+					name=each,
+					party_type="Customer",
+					party="",
+					party_name="",
+					party_account="",
+					posting_date=date.min,
+					due_date=None,
+					currency="",
+					outstanding=outstanding[each] + amount,
+				),
+				allocated=amount,
+			)
+			for each, amount in settled.items()
+		),
+	)
+	deducted = doctype == PAYMENT_ENTRY and name in _with_deductions([name])
+	found = cash_accounting.vat_transfers(paid, others, settings, day, deducted=deducted)
+	if isinstance(found, cash_accounting.Refusal):
+		return views.check(
+			views.VAT_TRANSFER_CHECK, views.VAT_TRANSFER_REFUSED, voucher=name, invoice=invoice
+		)
+	if doctype != PAYMENT_ENTRY or not cash_accounting.carries(found, own_rows):
+		return missing
+	if bank_date is None:
+		return views.check(views.VAT_TRANSFER_CHECK, views.VAT_TRANSFER_NO_BANK_DATE, voucher=name)
+	if posting_date != bank_date:
+		return views.check(
+			views.VAT_TRANSFER_CHECK,
+			views.VAT_TRANSFER_DATE_DIFFERS,
+			voucher=name,
+			posting_date=posting_date.isoformat(),
+			bank_date=bank_date.isoformat(),
+		)
+	account = _counted_over(doctype, name) if own_rows else None
+	if account:
+		return views.check(
+			views.VAT_TRANSFER_CHECK, views.VAT_TRANSFER_UNMERGED, voucher=name, account=account
+		)
+	return views.check(views.VAT_TRANSFER_CHECK, views.VAT_TRANSFER_CARRIED, voucher=name)
 
 
 def _assignable(

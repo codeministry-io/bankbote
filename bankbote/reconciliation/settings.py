@@ -5,8 +5,9 @@ translates, with the values to put into it, and says what to do instead."""
 
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
+from decimal import Decimal
 
-from bankbote.reconciliation import facts, safe_pattern
+from bankbote.reconciliation import facts, money, safe_pattern
 
 WINDOW_DAYS = range(1, 32)
 DEFAULT_WINDOW_DAYS = 5
@@ -147,6 +148,32 @@ DISCOUNT_ACCOUNT_WITHOUT_RATE = (
 	"assigns accounts by their numbers may hold the return until the amount is on an account for one rate. "
 	"Prefer the discount account for the rate of the tax account in this row."
 )
+VAT_TRANSFER_ROW_ACCOUNTS = (
+	"Row {0} of the VAT transfer accounts: choose the account of the output tax not yet due and the account of "
+	"the output tax due."
+)
+VAT_TRANSFER_NOT_A_TAX_ACCOUNT = (
+	"Row {0} of the VAT transfer accounts: the account {1} is no account for output tax. Choose a balance sheet "
+	"account that is no bank, cash, receivable or payable account."
+)
+VAT_TRANSFER_WITHOUT_RATE = (
+	"Row {0} of the VAT transfer accounts: the account {1} has no tax rate. Set the Account Type of the account to "
+	"Tax, which makes ERPNext show the field Tax Rate, and enter its rate there."
+)
+VAT_TRANSFER_RATES_DIFFER = (
+	"Row {0} of the VAT transfer accounts: the accounts {1} and {2} have different tax rates, {3} % and {4} %. "
+	"Choose two accounts of the same rate."
+)
+VAT_TRANSFER_SAME_ACCOUNT = (
+	"Row {0} of the VAT transfer accounts names the account {1} twice. Choose the account of the output tax not "
+	"yet due and another one for the output tax due."
+)
+VAT_TRANSFER_ACCOUNT_TWICE = "Rows {0} and {1} of the VAT transfer accounts both name the account {2}. An account belongs to one pair only."
+VAT_TRANSFER_PAIRS_REQUIRED = (
+	"A company taxed on payments received (cash accounting) transfers the tax of each payment to a sales invoice "
+	"from output tax not yet due to output tax due, and needs the VAT transfer accounts for it. Enter at least one "
+	"pair in the VAT transfer accounts, or let Propose VAT transfer accounts propose them."
+)
 MESSAGES = (
 	ACCOUNT_OF_ANOTHER_COMPANY,
 	ACCOUNT_IS_A_GROUP,
@@ -179,6 +206,13 @@ MESSAGES = (
 	NOT_RECORDED,
 	TAX_REGIME_APP_TOO_OLD,
 	TAX_REGIME_APP_FAILED,
+	VAT_TRANSFER_ROW_ACCOUNTS,
+	VAT_TRANSFER_NOT_A_TAX_ACCOUNT,
+	VAT_TRANSFER_WITHOUT_RATE,
+	VAT_TRANSFER_RATES_DIFFER,
+	VAT_TRANSFER_SAME_ACCOUNT,
+	VAT_TRANSFER_ACCOUNT_TWICE,
+	VAT_TRANSFER_PAIRS_REQUIRED,
 )
 
 # A tax row books on a balance sheet account; ERPNext's German charts give some of them no account type Tax.
@@ -203,6 +237,7 @@ class Account:
 	root_type: str | None
 	account_number: str = ""
 	account_currency: str = ""
+	tax_rate: Decimal | float | None = None
 
 
 @dataclass(frozen=True)
@@ -382,6 +417,74 @@ def discount_warnings(rows: Iterable[DiscountRow]) -> tuple[tuple[str, tuple[str
 		and not row.use_item_account
 		and row.discount_account.account_number.strip() in WITHOUT_RATE
 	)
+
+
+@dataclass(frozen=True)
+class VatTransferRow:
+	"""A row of the table of VAT transfer accounts as the form holds it; ``number`` is its row number on screen, an
+	account not chosen is None."""
+
+	number: int
+	not_due_account: Account | None = None
+	due_account: Account | None = None
+
+
+def _rate(account: Account) -> Decimal:
+	return money.ZERO if account.tax_rate is None else money.to_decimal(account.tax_rate)
+
+
+def _rate_text(rate: Decimal) -> str:
+	return f"{rate.normalize():f}"
+
+
+def _vat_transfer_pair(row: VatTransferRow, company: str) -> facts.VatTransferPair:
+	number = str(row.number)
+	if row.not_due_account is None or row.due_account is None:
+		raise Refused(VAT_TRANSFER_ROW_ACCOUNTS, number)
+	for account in (row.not_due_account, row.due_account):
+		_check_account(account, company)
+		# The output tax of a sales invoice books on a balance sheet account, as any tax row does (TAX_ROOT_TYPES).
+		if account.root_type not in TAX_ROOT_TYPES or account.account_type in NOT_FOR_TAX:
+			raise Refused(VAT_TRANSFER_NOT_A_TAX_ACCOUNT, number, account.name)
+		if _rate(account) <= 0:
+			raise Refused(VAT_TRANSFER_WITHOUT_RATE, number, account.name)
+	if row.not_due_account.name == row.due_account.name:
+		raise Refused(VAT_TRANSFER_SAME_ACCOUNT, number, row.not_due_account.name)
+	rate, other = _rate(row.not_due_account), _rate(row.due_account)
+	if rate != other:
+		raise Refused(
+			VAT_TRANSFER_RATES_DIFFER,
+			number,
+			row.not_due_account.name,
+			row.due_account.name,
+			_rate_text(rate),
+			_rate_text(other),
+		)
+	return facts.VatTransferPair(row.not_due_account.name, row.due_account.name, rate)
+
+
+def vat_transfer_accounts(
+	rows: Sequence[VatTransferRow], company: str, cash_accounting: bool
+) -> tuple[facts.VatTransferPair, ...]:
+	"""The rows of the table as the reconciliation uses them, each checked; an account is in one row at most, in
+	either column, so that every tax row of an invoice and every row of a payment belongs to one pair. Cash
+	accounting is their switch and needs at least one pair, since a payment booked without its transfer would leave
+	due tax on the account not yet due. Without the switch the table is hidden: it is not checked, so that no
+	hidden field blocks saving, and its rows stay for when the switch is ticked again, but give no pairs."""
+	if not cash_accounting:
+		return ()
+	if not rows:
+		raise Refused(VAT_TRANSFER_PAIRS_REQUIRED)
+	checked = []
+	seen: dict[str, int] = {}
+	for row in rows:
+		pair = _vat_transfer_pair(row, company)
+		for account in (pair.not_due, pair.due):
+			first = seen.setdefault(account, row.number)
+			if first != row.number:
+				raise Refused(VAT_TRANSFER_ACCOUNT_TWICE, str(first), str(row.number), account)
+		checked.append(pair)
+	return tuple(checked)
 
 
 @dataclass(frozen=True)
@@ -637,3 +740,79 @@ def regime_note(marked: bool, today: str) -> str | None:
 	if today == facts.AGREED_CONSIDERATION and marked:
 		return MARK_CONFLICT
 	return None
+
+
+# The pairs of accounts between which a company taxed on payments received (section 20 UStG) transfers its output
+# tax as payments come in (section 13 (1) no. 1 (b) UStG): the account of the tax not yet due and the account of
+# the tax due, at 19 % and 7 %, as the charts of accounts SKR 03 and SKR 04 number and name them. The charts name no
+# due account for the other accounts of tax not yet due (1760, 1762, 1764 and 3810, 3812, 3814), so none is proposed.
+VAT_TRANSFER_DEFAULTS = {
+	"SKR03": (
+		("1766", "1776", "Umsatzsteuer nicht fällig 19 %", "Umsatzsteuer 19 %"),
+		("1761", "1771", "Umsatzsteuer nicht fällig 7 %", "Umsatzsteuer 7 %"),
+	),
+	"SKR04": (
+		("3816", "3806", "Umsatzsteuer nicht fällig 19 %", "Umsatzsteuer 19 %"),
+		("3811", "3801", "Umsatzsteuer nicht fällig 7 %", "Umsatzsteuer 7 %"),
+	),
+}
+
+
+@dataclass(frozen=True)
+class VatTransferProposedRow:
+	not_due_account: str
+	due_account: str
+
+
+@dataclass(frozen=True)
+class VatTransferMissing:
+	"""An account of a pair the chart lacks: its ``number`` and ``name`` and the group it belongs in, "" when none
+	was found. ``disabled`` names an account with that number that exists but is disabled."""
+
+	number: str
+	name: str
+	parent: str
+	disabled: str = ""
+
+
+@dataclass(frozen=True)
+class VatTransferProposal:
+	"""What "Propose VAT transfer accounts" would add: the chart it recognised (None when it recognised none), the
+	pairs whose accounts both exist, and the accounts missing for the others."""
+
+	chart: str | None
+	rows: tuple[VatTransferProposedRow, ...]
+	missing: tuple[VatTransferMissing, ...]
+
+
+def propose_vat_transfer_accounts(
+	chart_of_accounts: str, accounts: Sequence[ChartAccount], existing: Iterable[str]
+) -> VatTransferProposal:
+	"""The pairs of the company's chart that the table does not have yet, recognised as the discount accounts are
+	(chart_of). A pair one of whose accounts the table already names is left out, so that no row is replaced and no
+	account goes into a second pair. A pair is proposed only when both its accounts exist; otherwise the missing
+	ones are listed with their number, name and group, next to the other tax accounts of the pairs, and nothing is
+	created."""
+	chart = chart_of(chart_of_accounts, accounts)
+	if chart is None:
+		return VatTransferProposal(None, (), ())
+	leaves = {_number(a): a for a in accounts if _number(a) and not a.is_group}
+	usable = {number: a for number, a in leaves.items() if not a.disabled}
+	defaults = VAT_TRANSFER_DEFAULTS[chart]
+	numbers = [number for row in defaults for number in row[:2]]
+	near = next((usable[number].parent for number in numbers if number in usable), "")
+	taken = set(existing)
+	rows, missing = [], []
+	for not_due, due, *names in defaults:
+		found = [usable.get(number) for number in (not_due, due)]
+		if any(account is not None and account.name in taken for account in found):
+			continue
+		if all(found):
+			rows.append(VatTransferProposedRow(found[0].name, found[1].name))
+			continue
+		for number, name, account, other in zip((not_due, due), names, found, reversed(found), strict=True):
+			if account is None:
+				parent = other.parent if other is not None else near
+				disabled = leaves[number].name if number in leaves else ""
+				missing.append(VatTransferMissing(number, name, parent, disabled))
+	return VatTransferProposal(chart, tuple(rows), tuple(missing))

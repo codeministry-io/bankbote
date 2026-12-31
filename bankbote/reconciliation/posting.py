@@ -10,19 +10,28 @@ and a translated sentence; a permission ERPNext or Frappe refuses stays an excep
 
 import dataclasses
 import json
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
 from datetime import date
 from decimal import Decimal
 
 import frappe
 from erpnext.accounts.doctype.bank_reconciliation_tool.bank_reconciliation_tool import reconcile_vouchers
+from erpnext.accounts.doctype.bank_transaction.bank_transaction import get_related_bank_gl_entries
 from frappe import _
 from frappe.desk.doctype.tag.tag import DocTags
 from frappe.desk.form import assign_to
 from frappe.utils import getdate, strip_html
 
-from bankbote.reconciliation import capture_reading, discount, money, providers, reading, views
+from bankbote.reconciliation import (
+	capture_reading,
+	cash_accounting,
+	discount,
+	money,
+	providers,
+	reading,
+	views,
+)
 from bankbote.reconciliation import provider_contract as contract
 from bankbote.reconciliation import voucher_spec as vs
 from bankbote.reconciliation.allocation import Allocation, by_terms
@@ -291,7 +300,31 @@ def voucher_spec(plan: Plan) -> vs.Spec:
 			for item in deductions(allocation, row.direction, plan.company)
 		),
 		unallocated=money.to_decimal(preview["unallocated"]),
+		vat_transfers=plan.vat_transfers,
 	)
+
+
+def vat_transfer_rows(transfers: Iterable[cash_accounting.VatTransfer], company: str) -> list[dict]:
+	"""The rows of the taxes of the payment that transfer the output tax it contains from not yet due to due, per
+	invoice and pair (cash_accounting.py): one that deducts the share from the account not yet due and one that adds
+	it to the due account. Actual amounts outside the amount paid, so that both cancel out in the payment and
+	ERPNext books each one against the bank account; the description names the invoice as a word of its own."""
+	if not transfers:
+		return []
+	cost_center = frappe.get_cached_value("Company", company, "cost_center")
+	return [
+		{
+			"charge_type": "Actual",
+			"account_head": account,
+			"add_deduct_tax": add_deduct,
+			"tax_amount": _float(amount),
+			"description": _(cash_accounting.DESCRIPTION).format(**transfer.description_params()),
+			"cost_center": cost_center,
+			"included_in_paid_amount": 0,
+		}
+		for transfer in transfers
+		for account, add_deduct, amount in transfer.rows()
+	]
 
 
 def _party_account(spec: vs.Spec, company: str) -> str:
@@ -363,6 +396,8 @@ def _payment_entry(spec: vs.Spec, row: BankRow, company: str, schedule: dict):
 				"description": deduction.description,
 			},
 		)
+	for tax in vat_transfer_rows(spec.vat_transfers, company):
+		entry.append("taxes", tax)
 	return entry
 
 
@@ -480,6 +515,38 @@ def _expected_lines(spec: vs.Spec, doc) -> tuple:
 	return ((*bank, "", ""), (*party, spec.party_type, spec.party))
 
 
+VAT_TRANSFER_FIELDS = (
+	"charge_type",
+	"account_head",
+	"add_deduct_tax",
+	"tax_amount",
+	"description",
+	"cost_center",
+	"included_in_paid_amount",
+)
+
+
+def _check_vat_transfer_rows(spec: vs.Spec, doc) -> None:
+	"""The taxes of the Payment Entry are exactly the rows of the transfer of output tax, in their order, and add up
+	to nothing; without a transfer it has none, as every other payment."""
+	booked = [
+		tuple(
+			money.to_decimal(row.get(field) or 0) if field == "tax_amount" else row.get(field)
+			for field in VAT_TRANSFER_FIELDS
+		)
+		for row in doc.get("taxes") or []
+	]
+	shown = [
+		tuple(
+			money.to_decimal(row[field]) if field == "tax_amount" else row[field]
+			for field in VAT_TRANSFER_FIELDS
+		)
+		for row in vat_transfer_rows(spec.vat_transfers, doc.company)
+	]
+	if booked != shown or money.to_decimal(doc.get("total_taxes_and_charges") or 0) != 0:
+		raise Mismatch("taxes")
+
+
 def read_back_spec(spec: vs.Spec, row: BankRow, doctype: str, name: str, schedule: dict | None) -> None:
 	"""Compare what ERPNext booked with the spec, exactly; raise Mismatch on any difference."""
 	doc = frappe.get_doc(doctype, name)
@@ -536,8 +603,9 @@ def read_back_spec(spec: vs.Spec, row: BankRow, doctype: str, name: str, schedul
 		(item.account, money.to_decimal(item.amount)) for item in doc.get("deductions") or []
 	)
 	shown_deductions = sorted((item.account, item.amount) for item in spec.deductions)
-	if doc.get("taxes") or booked_deductions != shown_deductions:
+	if booked_deductions != shown_deductions:
 		raise Mismatch("deductions")
+	_check_vat_transfer_rows(spec, doc)
 	_check_schedules(spec, schedule if schedule is not None else {})
 
 
@@ -557,6 +625,20 @@ def _check_row(
 		raise Mismatch("bank transaction")
 
 
+def _check_cleared(row: BankRow, bank_ledger: str, doctype: str, name: str, allocated: Decimal) -> None:
+	"""ERPNext's bank reconciliation counts a voucher booked for the row as exactly what the row holds of it, so
+	the voucher is cleared on the bank date and left open for no other bank transaction: it adds up each General
+	Ledger line on the bank account on its own and clears a voucher only when the row holds all it counts
+	(bank_transaction.py:202-224, :481-515)."""
+	key = (doctype, name)
+	counted = get_related_bank_gl_entries([key]).get(key, {}).get(bank_ledger)
+	if counted is None or money.to_decimal(counted) != allocated:
+		raise Mismatch("clearance")
+	cleared = frappe.db.get_value(doctype, name, "clearance_date")
+	if not cleared or getdate(cleared) != row.date:
+		raise Mismatch("clearance")
+
+
 def read_back(
 	plan: Plan, doctype: str, name: str, unallocated_before: Decimal, schedule: dict | None = None
 ) -> None:
@@ -567,6 +649,8 @@ def read_back(
 		read_back_spec(voucher_spec(plan), plan.row, doctype, name, schedule)
 		allocated = unallocated_before
 	_check_row(plan.row, doctype, name, unallocated_before, allocated)
+	if plan.kind != "assign_voucher":
+		_check_cleared(plan.row, plan.account.gl_account, doctype, name, allocated)
 
 
 # ---------------------------------------------------------------------------------------------------------------

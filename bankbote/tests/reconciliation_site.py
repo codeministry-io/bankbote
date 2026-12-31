@@ -6,9 +6,14 @@ enabled Reconciliation Settings. A fresh site has none of the master data an inv
 party types, unit, price lists), so it is made here too. Everything is committed and looked up before it is made,
 so a second run finds it; the rows, invoices and vouchers of a test are made inside the test and rolled back."""
 
+import json
+import os
+import unittest
 from dataclasses import dataclass
 from datetime import date, timedelta
+from pathlib import Path
 
+import erpnext
 import frappe
 from frappe.utils import getdate
 
@@ -254,6 +259,223 @@ def tax_template_account(site: Site) -> str:
 	return site.tax
 
 
+# ---------------------------------------------------------------------------------------------------------------
+# Cash accounting: the accounts of output tax not yet due and due, and the switch with and without their pairs.
+
+SETTINGS = "Reconciliation Settings"
+ACCOUNTS_SETTINGS = "Accounts Settings"
+VAT_TRANSFER_ACCOUNT = "Reconciliation VAT Transfer Account"
+ITEM_NOT_DUE_19 = "BANKBOTE-SERVICE-NOT-DUE-19"
+ITEM_NOT_DUE_7 = "BANKBOTE-SERVICE-NOT-DUE-7"
+
+
+@dataclass(frozen=True)
+class VatTransferAccounts:
+	"""Accounts of output tax not yet due and due of the company at 19 % and 7 % with their tax rates, once with the
+	numbers of SKR 03 and once with those of SKR 04, and the sales tax templates and items that book an invoice's
+	tax on the accounts not yet due. The due accounts of SKR 03 are the output tax accounts the tests of the early
+	payment discount book on."""
+
+	not_due_19: str
+	due_19: str
+	not_due_7: str
+	due_7: str
+	skr04_not_due_19: str
+	skr04_due_19: str
+	skr04_not_due_7: str
+	skr04_due_7: str
+	template_19: str
+	template_7: str
+	template_19_and_7: str
+	skr04_template_19: str
+
+	def pairs(self, chart: str = "SKR03") -> list[tuple[str, str]]:
+		"""The pairs a person enters for the chart: not yet due to due, 19 % first."""
+		if chart == "SKR04":
+			return [(self.skr04_not_due_19, self.skr04_due_19), (self.skr04_not_due_7, self.skr04_due_7)]
+		return [(self.not_due_19, self.due_19), (self.not_due_7, self.due_7)]
+
+	def due_for(self, account: str) -> str:
+		"""A due account at the rate of the account, other than the account itself."""
+		rate = frappe.db.get_value("Account", account, "tax_rate")
+		return next(
+			due
+			for due in (self.due_19, self.skr04_due_19, self.due_7, self.skr04_due_7)
+			if due != account and frappe.db.get_value("Account", due, "tax_rate") == rate
+		)
+
+
+def numbered_account(
+	number: str, name: str, parent: str, root_type: str, account_type: str, rate: float
+) -> str:
+	"""An account of the company with a number of the chart and a tax rate, named as ERPNext names it."""
+	docname = f"{number} - {name} - {ABBR}"
+	if not frappe.db.exists("Account", docname):
+		frappe.get_doc(
+			{
+				"doctype": "Account",
+				"company": COMPANY,
+				"account_number": number,
+				"account_name": name,
+				"parent_account": f"{parent} - {ABBR}",
+				"root_type": root_type,
+				"account_type": account_type,
+				"tax_rate": rate,
+				"account_currency": CURRENCY,
+			}
+		).insert(ignore_permissions=True)
+	return docname
+
+
+def _output_tax(number: str, name: str, rate: float) -> str:
+	return numbered_account(number, name, "Duties and Taxes", "Liability", "Tax", rate)
+
+
+def _sales_template(title: str, rows: list[tuple[str, float]]) -> str:
+	name = f"{title} - {ABBR}"
+	if not frappe.db.exists("Sales Taxes and Charges Template", name):
+		frappe.get_doc(
+			{
+				"doctype": "Sales Taxes and Charges Template",
+				"title": title,
+				"company": COMPANY,
+				"taxes": [
+					{
+						"charge_type": "On Net Total",
+						"account_head": account,
+						"description": f"Umsatzsteuer {rate:g} %",
+						"rate": rate,
+					}
+					for account, rate in rows
+				],
+			}
+		).insert(ignore_permissions=True)
+	return name
+
+
+def _item_with_tax(item: str, title: str, taxes: list[tuple[str, float]]):
+	template = f"{title} - {ABBR}"
+	if not frappe.db.exists("Item Tax Template", template):
+		frappe.get_doc(
+			{
+				"doctype": "Item Tax Template",
+				"title": title,
+				"company": COMPANY,
+				"taxes": [{"tax_type": account, "tax_rate": rate} for account, rate in taxes],
+			}
+		).insert(ignore_permissions=True)
+	_ensure(
+		"Item",
+		item,
+		item_code=item,
+		item_name=item,
+		item_group="Bankbote Items",
+		stock_uom="Nos",
+		is_stock_item=0,
+		taxes=[{"item_tax_template": template}],
+	)
+
+
+def make_vat_transfer_accounts() -> VatTransferAccounts:
+	"""The accounts of the pairs of SKR 03 (1766 to 1776, 1761 to 1771) and SKR 04 (3816 to 3806, 3811 to 3801), a
+	sales tax template per rate and chart on the accounts not yet due, one with both rates of SKR 03, and an item
+	taxed at 19 % and one at 7 % on those of SKR 03, so an invoice with both rates taxes each line at its own; made
+	once and committed."""
+	not_due_19 = _output_tax("1766", "Umsatzsteuer nicht fällig 19 %", 19)
+	not_due_7 = _output_tax("1761", "Umsatzsteuer nicht fällig 7 %", 7)
+	skr04_not_due_19 = _output_tax("3816", "Umsatzsteuer nicht fällig 19 % SKR 04", 19)
+	skr04_not_due_7 = _output_tax("3811", "Umsatzsteuer nicht fällig 7 % SKR 04", 7)
+	accounts = VatTransferAccounts(
+		not_due_19=not_due_19,
+		due_19=_output_tax("1776", "Umsatzsteuer 19 %", 19),
+		not_due_7=not_due_7,
+		due_7=_output_tax("1771", "Umsatzsteuer 7 %", 7),
+		skr04_not_due_19=skr04_not_due_19,
+		skr04_due_19=_output_tax("3806", "Umsatzsteuer 19 % SKR 04", 19),
+		skr04_not_due_7=skr04_not_due_7,
+		skr04_due_7=_output_tax("3801", "Umsatzsteuer 7 % SKR 04", 7),
+		template_19=_sales_template("Nicht fällig 19 %", [(not_due_19, 19)]),
+		template_7=_sales_template("Nicht fällig 7 %", [(not_due_7, 7)]),
+		template_19_and_7=_sales_template("Nicht fällig 19 % und 7 %", [(not_due_19, 19), (not_due_7, 7)]),
+		skr04_template_19=_sales_template("Nicht fällig 19 % SKR 04", [(skr04_not_due_19, 19)]),
+	)
+	# Only the accounts of SKR 03: ERPNext adds a tax row for every account of an item's template an invoice lacks.
+	_item_with_tax(ITEM_NOT_DUE_19, "Nicht fällig 19", [(not_due_19, 19), (not_due_7, 0)])
+	_item_with_tax(ITEM_NOT_DUE_7, "Nicht fällig 7", [(not_due_19, 0), (not_due_7, 7)])
+	frappe.db.commit()  # nosemgrep: frappe-manual-commit -- the requests of the tests run in their own connection
+	return accounts
+
+
+def taxes_of(template: str) -> dict:
+	"""The template and its rows as an invoice made in a test takes them: ERPNext fills the rows of a template only
+	in the form, not when a document is inserted."""
+	rows = frappe.get_all(
+		"Sales Taxes and Charges",
+		filters={"parenttype": "Sales Taxes and Charges Template", "parent": template},
+		fields=["charge_type", "account_head", "description", "rate"],
+		order_by="idx asc",
+	)
+	return {"taxes_and_charges": template, "taxes": [dict(row) for row in rows]}
+
+
+def set_cash_accounting(pairs: list[tuple[str, str]], company: str = COMPANY):
+	"""Sets cash accounting with the pairs as a person saves the settings, through the document and its checks, and
+	ticks Merge similar Account Heads in the Accounts Settings, which a payment with its transfer needs; rolled back
+	with the test."""
+	frappe.db.set_single_value(ACCOUNTS_SETTINGS, "merge_similar_account_heads", 1)
+	settings = frappe.get_doc(SETTINGS, company)
+	settings.cash_accounting = 1
+	settings.set(
+		"vat_transfer_accounts",
+		[{"not_due_account": not_due, "due_account": due} for not_due, due in pairs],
+	)
+	settings.save(ignore_permissions=True)
+
+
+class WithCashAccounting:
+	"""Mixed in before a test class of a function the workbench keeps unchanged for a company taxed on payments
+	received, it runs every test of the class again for the company with cash accounting and its VAT transfer
+	accounts."""
+
+	@classmethod
+	def setUpClass(cls):
+		super().setUpClass()
+		cls.vat_transfer_accounts = make_vat_transfer_accounts()
+
+	def setUp(self):
+		super().setUp()
+		set_cash_accounting(self.vat_transfer_accounts.pairs())
+
+	def tearDown(self):
+		super().tearDown()
+		# A test that changes the schema (a Property Setter on a column, say) commits implicitly in MariaDB, and
+		# with it the cash accounting of setUp: the classes after it must find the company as before.
+		if frappe.db.get_value(SETTINGS, COMPANY, "cash_accounting"):
+			unset_cash_accounting()
+
+
+def unset_cash_accounting(company: str = COMPANY):
+	"""Cash accounting off and no pair, similar account heads not merged, committed: the settings of the test company
+	and the site as the site set them up."""
+	frappe.db.delete(VAT_TRANSFER_ACCOUNT, {"parenttype": SETTINGS, "parent": company})
+	frappe.db.set_value(SETTINGS, company, "cash_accounting", 0)
+	frappe.db.set_single_value(ACCOUNTS_SETTINGS, "merge_similar_account_heads", 0)
+	frappe.db.commit()  # nosemgrep: frappe-manual-commit -- undoes what an implicit commit of a test left
+
+
+def set_cash_accounting_without_pairs(company: str = COMPANY):
+	"""Sets cash accounting without any pair and without the checks of saving, as the settings of a company that
+	ticked it before the update stand after bench migrate; rolled back with the test."""
+	frappe.db.delete(VAT_TRANSFER_ACCOUNT, {"parenttype": SETTINGS, "parent": company})
+	frappe.db.set_value(SETTINGS, company, "cash_accounting", 1)
+
+
+def set_cash_accounting_on(account: str, accounts: VatTransferAccounts, company: str = COMPANY):
+	"""Sets cash accounting with one pair whose account not yet due is the given one, such as the output tax account
+	invoices of the tests are taxed on, and whose due account is another one at its rate."""
+	set_cash_accounting([(account, accounts.due_for(account))], company)
+
+
 def day(days_ago: int) -> date:
 	return getdate() - timedelta(days=days_ago)
 
@@ -270,9 +492,11 @@ def bank_row(
 	reference: str = "",
 	transaction_type: str = "",
 	company: str = COMPANY,
+	docname: str = "",
 	**fields,
 ) -> str:
-	"""A submitted Bank Transaction: a positive amount is a deposit, a negative one a withdrawal."""
+	"""A submitted Bank Transaction: a positive amount is a deposit, a negative one a withdrawal. With a docname it
+	gets that name instead of one of the naming series, for previews that must not change from run to run."""
 	row = frappe.get_doc(
 		{
 			"doctype": "Bank Transaction",
@@ -291,12 +515,12 @@ def bank_row(
 			**fields,
 		}
 	)
-	row.insert(ignore_permissions=True)
+	row.insert(ignore_permissions=True, set_name=docname or None)
 	row.submit()
 	return row.name
 
 
-def _invoice(doctype: str, amount: float, days_ago: int, due_in: int, **values) -> str:
+def _invoice(doctype: str, amount: float, days_ago: int, due_in: int, docname: str = "", **values) -> str:
 	party = {"Sales Invoice": {"customer": CUSTOMER}, "Purchase Invoice": {"supplier": SUPPLIER}}[doctype]
 	price_list = {"Sales Invoice": "selling_price_list", "Purchase Invoice": "buying_price_list"}[doctype]
 	invoice = frappe.get_doc(
@@ -316,7 +540,7 @@ def _invoice(doctype: str, amount: float, days_ago: int, due_in: int, **values) 
 	if amount < 0:
 		invoice.is_return = 1
 		invoice.items[0].qty = -1
-	invoice.insert(ignore_permissions=True)
+	invoice.insert(ignore_permissions=True, set_name=docname or None)
 	invoice.submit()
 	return invoice.name
 
@@ -340,6 +564,7 @@ def payment(
 	reference_no: str = "REF-1",
 	days_ago: int = 3,
 	submit: bool = True,
+	docname: str = "",
 ) -> str:
 	"""A Payment Entry of the customer (Receive) or to the supplier (Pay) on a bank ledger account, without
 	references: an advance."""
@@ -363,7 +588,7 @@ def payment(
 			"reference_date": day(days_ago),
 		}
 	)
-	entry.insert(ignore_permissions=True)
+	entry.insert(ignore_permissions=True, set_name=docname or None)
 	if submit:
 		entry.submit()
 	return entry.name
@@ -401,3 +626,88 @@ def journal(
 	if submit:
 		entry.submit()
 	return entry.name
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# Golden previews: what the workbench showed and cost on upstream before a change, compared after it.
+
+GOLDEN = Path(__file__).with_name("reconciliation_golden_previews.json")
+GOLDEN_COMMIT = "7b57d632e566c2846d296e249ba86323479697ae"
+GOLDEN_DAY = "2026-11-16"
+GOLDEN_TIME = f"{GOLDEN_DAY} 10:00:00"
+RECORD_GOLDEN = "BANKBOTE_RECORD_GOLDEN"
+GOLDEN_REQUIRED = "BANKBOTE_GOLDEN_REQUIRED"
+
+
+def recording_golden() -> bool:
+	return os.environ.get(RECORD_GOLDEN) == "1"
+
+
+def site_versions() -> dict:
+	return {"frappe": frappe.__version__, "erpnext": erpnext.__version__}
+
+
+def golden_required() -> bool:
+	return os.environ.get(GOLDEN_REQUIRED) == "1"
+
+
+def _golden_fixture() -> dict:
+	if not GOLDEN.exists():
+		raise AssertionError(f"{GOLDEN.name} is missing: record it as docs/development.md describes")
+	return json.loads(GOLDEN.read_text(encoding="utf-8"))
+
+
+def require_golden_versions():
+	"""Skips the comparison on versions of Frappe and ERPNext other than those the fixture was recorded on, with
+	that reason: a preview of another version may differ for reasons of that version, and comparing it would prove
+	nothing. Where the comparison has to run, as in the CI job golden on the recorded versions,
+	BANKBOTE_GOLDEN_REQUIRED=1 makes the difference fail instead, so it cannot pass by being skipped there. A
+	recording writes the versions of the site and is never skipped."""
+	if recording_golden():
+		return
+	recorded = _golden_fixture()["versions"]
+	if recorded == site_versions():
+		return
+	reason = (
+		f"{GOLDEN.name} was recorded on {recorded}, this site runs {site_versions()}: the comparison runs on "
+		"the recorded versions, or record it again on this version from the commit it names, as "
+		"docs/development.md describes"
+	)
+	if golden_required():
+		raise AssertionError(reason)
+	raise unittest.SkipTest(reason)
+
+
+def golden(section: str) -> dict:
+	"""The recorded values of a section, only on the versions of Frappe and ERPNext they were recorded on."""
+	require_golden_versions()
+	fixture = _golden_fixture()
+	if section not in fixture:
+		raise AssertionError(f"{GOLDEN.name} has no section {section!r}: record it")
+	return fixture[section]
+
+
+def record_golden(section: str, values: dict):
+	"""Writes the values of a section with the commit and versions they were recorded on and the day of the
+	recording; called outside a frozen clock."""
+	fixture = json.loads(GOLDEN.read_text(encoding="utf-8")) if GOLDEN.exists() else {}
+	fixture |= {
+		"upstream_commit": GOLDEN_COMMIT,
+		"versions": site_versions(),
+		"day": GOLDEN_DAY,
+		"recorded": str(getdate()),
+	}
+	fixture.setdefault(section, {}).update(values)
+	GOLDEN.write_text(json.dumps(fixture, ensure_ascii=False, indent="\t") + "\n", encoding="utf-8")
+
+
+def golden_fiscal_year():
+	"""The fiscal year of the frozen day, which the years around today stop holding after a while."""
+	number = GOLDEN_DAY[:4]
+	_ensure(
+		"Fiscal Year",
+		number,
+		year=number,
+		year_start_date=f"{number}-01-01",
+		year_end_date=f"{number}-12-31",
+	)

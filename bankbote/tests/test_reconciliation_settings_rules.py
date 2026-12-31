@@ -1,9 +1,10 @@
 """The rules of the Reconciliation Settings of a company, without a bench."""
 
+from decimal import Decimal
 from unittest import TestCase
 
 from bankbote.reconciliation import facts, safe_pattern, settings
-from bankbote.reconciliation.settings import Account, ChartAccount, DiscountRow, Refused
+from bankbote.reconciliation.settings import Account, ChartAccount, DiscountRow, Refused, VatTransferRow
 
 COMPANY = "Bankbote Nord GmbH"
 
@@ -663,3 +664,239 @@ class RegimeNoteTest(TestCase):
 		for marked, today, expected in cases:
 			with self.subTest(marked=marked, today=today):
 				self.assertEqual(settings.regime_note(marked, today), expected)
+
+
+def not_due(number: str = "1766", rate=19.0, **values) -> Account:
+	return tax(number, **{"name": f"{number} - Umsatzsteuer nicht fällig - BBN", "tax_rate": rate} | values)
+
+
+def due(number: str = "1776", rate=19.0, **values) -> Account:
+	return tax(number, **{"tax_rate": rate} | values)
+
+
+def pair_row(number: int = 1, **values) -> VatTransferRow:
+	return VatTransferRow(number=number, **({"not_due_account": not_due(), "due_account": due()} | values))
+
+
+class VatTransferAccountsTest(TestCase):
+	"""The rules of the pairs of accounts whose tax a payment transfers from not yet due to due (section 20
+	UStG); the switch they belong to is the company's cash accounting."""
+
+	def checked(self, *rows: VatTransferRow):
+		return settings.vat_transfer_accounts(rows, COMPANY, cash_accounting=True)
+
+	def assert_refused(self, rows, message: str, *arguments: str):
+		with self.assertRaises(Refused) as refused:
+			self.checked(*rows)
+		self.assertEqual((refused.exception.message, refused.exception.arguments), (message, arguments))
+
+	def test_the_pairs_of_skr03_and_skr04_are_taken_with_their_rate(self):
+		rows = (
+			pair_row(1),
+			pair_row(2, not_due_account=not_due("1761", 7.0), due_account=due("1771", 7.0)),
+		)
+		self.assertEqual(
+			self.checked(*rows),
+			(
+				facts.VatTransferPair(
+					"1766 - Umsatzsteuer nicht fällig - BBN", "1776 - Umsatzsteuer - BBN", Decimal("19.0")
+				),
+				facts.VatTransferPair(
+					"1761 - Umsatzsteuer nicht fällig - BBN", "1771 - Umsatzsteuer - BBN", Decimal("7.0")
+				),
+			),
+		)
+
+	def test_cash_accounting_without_a_pair_is_refused_and_names_the_table_and_the_proposal(self):
+		self.assert_refused((), settings.VAT_TRANSFER_PAIRS_REQUIRED)
+		for words in ("VAT transfer accounts", "Propose VAT transfer accounts"):
+			with self.subTest(words=words):
+				self.assertIn(words, settings.VAT_TRANSFER_PAIRS_REQUIRED)
+		self.assertIn(settings.VAT_TRANSFER_PAIRS_REQUIRED, settings.MESSAGES)
+
+	def test_without_cash_accounting_the_hidden_table_is_not_checked_and_gives_no_pairs(self):
+		broken = (pair_row(1, due_account=None), pair_row(2, not_due_account=not_due(rate=None)))
+		for rows in ((), (pair_row(1),), broken):
+			with self.subTest(rows=rows):
+				self.assertEqual(settings.vat_transfer_accounts(rows, COMPANY, cash_accounting=False), ())
+
+	def test_a_row_without_both_accounts_is_refused(self):
+		for values in ({"not_due_account": None}, {"due_account": None}):
+			with self.subTest(values=values):
+				self.assert_refused((pair_row(3, **values),), settings.VAT_TRANSFER_ROW_ACCOUNTS, "3")
+
+	def test_an_account_of_another_company_a_group_or_a_disabled_one_is_refused(self):
+		for column in ("not_due_account", "due_account"):
+			make = not_due if column == "not_due_account" else due
+			for values, message, extra in (
+				({"company": "Bankbote Süd GmbH"}, settings.ACCOUNT_OF_ANOTHER_COMPANY, (COMPANY,)),
+				({"is_group": True}, settings.ACCOUNT_IS_A_GROUP, ()),
+				({"disabled": True}, settings.ACCOUNT_IS_DISABLED, ()),
+			):
+				with self.subTest(column=column, values=values):
+					chosen = make(**values)
+					self.assert_refused((pair_row(**{column: chosen}),), message, chosen.name, *extra)
+
+	def test_an_account_that_is_no_balance_sheet_account_or_of_a_kind_tax_cannot_be_on_is_refused(self):
+		for column in ("not_due_account", "due_account"):
+			make = not_due if column == "not_due_account" else due
+			for values in (
+				{"root_type": "Income"},
+				{"root_type": "Expense"},
+				*({"root_type": "Asset", "account_type": kind} for kind in ("Bank", "Cash", "Receivable")),
+				{"root_type": "Liability", "account_type": "Payable"},
+			):
+				with self.subTest(column=column, values=values):
+					chosen = make(**values)
+					self.assert_refused(
+						(pair_row(2, **{column: chosen}),),
+						settings.VAT_TRANSFER_NOT_A_TAX_ACCOUNT,
+						"2",
+						chosen.name,
+					)
+
+	def test_an_account_without_a_tax_rate_is_refused(self):
+		for column in ("not_due_account", "due_account"):
+			make = not_due if column == "not_due_account" else due
+			for rate in (None, 0, 0.0):
+				with self.subTest(column=column, rate=rate):
+					chosen = make(rate=rate)
+					self.assert_refused(
+						(pair_row(**{column: chosen}),), settings.VAT_TRANSFER_WITHOUT_RATE, "1", chosen.name
+					)
+
+	def test_the_refusal_of_an_account_without_a_rate_says_to_make_it_a_tax_account_first(self):
+		"""ERPNext's Account form shows Tax Rate on an account it has saved only when its Account Type is Tax, and
+		ERPNext's SKR04 chart gives its accounts of output tax not yet due no account type (docs/app.md)."""
+		self.assertEqual(
+			settings.VAT_TRANSFER_WITHOUT_RATE,
+			"Row {0} of the VAT transfer accounts: the account {1} has no tax rate. Set the Account Type of the "
+			"account to Tax, which makes ERPNext show the field Tax Rate, and enter its rate there.",
+		)
+
+	def test_two_accounts_with_different_rates_are_refused(self):
+		self.assert_refused(
+			(pair_row(due_account=due("1771", 7.0)),),
+			settings.VAT_TRANSFER_RATES_DIFFER,
+			"1",
+			"1766 - Umsatzsteuer nicht fällig - BBN",
+			"1771 - Umsatzsteuer - BBN",
+			"19",
+			"7",
+		)
+
+	def test_the_same_account_on_both_sides_is_refused(self):
+		self.assert_refused(
+			(pair_row(due_account=not_due()),), settings.VAT_TRANSFER_SAME_ACCOUNT, "1", not_due().name
+		)
+
+	def test_an_account_in_two_rows_or_in_both_columns_is_refused(self):
+		seven = {"not_due_account": not_due("1761", 7.0), "due_account": due("1771", 7.0)}
+		for second, account in (
+			(pair_row(2, due_account=due("1771", 19.0)), not_due().name),
+			(pair_row(2, not_due_account=not_due("1761", 19.0)), due().name),
+			(pair_row(2, not_due_account=due(), due_account=due("1777", 19.0)), due().name),
+			(pair_row(2, not_due_account=not_due("1761", 19.0), due_account=not_due()), not_due().name),
+		):
+			with self.subTest(second=second):
+				self.assert_refused(
+					(pair_row(1), second), settings.VAT_TRANSFER_ACCOUNT_TWICE, "1", "2", account
+				)
+		self.assertEqual(len(self.checked(pair_row(1), pair_row(2, **seven))), 2)
+
+
+class VatTransferProposalTest(TestCase):
+	"""The pairs of the charts SKR 03 and SKR 04 for output tax at 19 % and 7 %; nothing for the accounts of the
+	not yet due tax whose due account the charts do not name (1760, 1762, 1764 and 3810, 3812, 3814)."""
+
+	def test_skr03_without_the_accounts_of_tax_not_yet_due_gets_them_listed_as_missing(self):
+		proposal = settings.propose_vat_transfer_accounts("SKR03 mit Kontonummern", SKR03_ACCOUNTS, ())
+		self.assertEqual((proposal.chart, proposal.rows), ("SKR03", ()))
+		self.assertEqual(
+			proposal.missing,
+			(
+				settings.VatTransferMissing("1766", "Umsatzsteuer nicht fällig 19 %", "Umsatzsteuer - BBN"),
+				settings.VatTransferMissing("1761", "Umsatzsteuer nicht fällig 7 %", "Umsatzsteuer - BBN"),
+			),
+		)
+
+	def test_skr03_and_skr04_with_all_accounts_get_their_two_pairs(self):
+		for chart, numbers in (
+			("SKR03", (("1766", "1776"), ("1761", "1771"))),
+			("SKR04", (("3816", "3806"), ("3811", "3801"))),
+		):
+			with self.subTest(chart=chart):
+				accounts = tuple(
+					chart_account(number, "Umsatzsteuer - BBN") for pair in numbers for number in pair
+				)
+				proposal = settings.propose_vat_transfer_accounts("", accounts, ())
+				self.assertEqual(proposal.chart, chart)
+				self.assertEqual(
+					proposal.rows,
+					tuple(
+						settings.VatTransferProposedRow(f"{low} - Konto - BBN", f"{high} - Konto - BBN")
+						for low, high in numbers
+					),
+				)
+				self.assertEqual(proposal.missing, ())
+
+	def test_nothing_is_proposed_for_the_accounts_without_a_named_due_account(self):
+		accounts = tuple(
+			chart_account(number, "Umsatzsteuer - BBN")
+			for number in ("1760", "1762", "1764", "1776", "1771", "3810", "3812", "3814")
+		)
+		proposal = settings.propose_vat_transfer_accounts("SKR03", accounts, ())
+		self.assertEqual(proposal.rows, ())
+		self.assertEqual([m.number for m in proposal.missing], ["1766", "1761"])
+		for number in ("1760", "1762", "1764", "3810", "3812", "3814"):
+			self.assertNotIn(
+				number, {n for pair in settings.VAT_TRANSFER_DEFAULTS.values() for p in pair for n in p[:2]}
+			)
+
+	def test_a_row_the_table_has_is_never_replaced_and_no_account_goes_into_a_second_pair(self):
+		accounts = tuple(
+			chart_account(number, "Umsatzsteuer - BBN") for number in ("3816", "3806", "3811", "3801")
+		)
+		for existing in (("3816 - Konto - BBN",), ("3806 - Konto - BBN",)):
+			with self.subTest(existing=existing):
+				proposal = settings.propose_vat_transfer_accounts("SKR04", accounts, existing)
+				self.assertEqual(
+					proposal.rows,
+					(settings.VatTransferProposedRow("3811 - Konto - BBN", "3801 - Konto - BBN"),),
+				)
+
+	def test_a_disabled_account_is_named_to_be_enabled_and_a_missing_one_without_a_group_has_none(self):
+		accounts = (
+			chart_account("3816", "Umsatzsteuer - BBN", disabled=True),
+			chart_account("3806", "Umsatzsteuer - BBN"),
+		)
+		proposal = settings.propose_vat_transfer_accounts("SKR04", accounts, ())
+		self.assertEqual(proposal.rows, ())
+		self.assertEqual(
+			proposal.missing,
+			(
+				settings.VatTransferMissing(
+					"3816", "Umsatzsteuer nicht fällig 19 %", "Umsatzsteuer - BBN", "3816 - Konto - BBN"
+				),
+				settings.VatTransferMissing("3811", "Umsatzsteuer nicht fällig 7 %", "Umsatzsteuer - BBN"),
+				settings.VatTransferMissing("3801", "Umsatzsteuer 7 %", "Umsatzsteuer - BBN"),
+			),
+		)
+		bare = settings.propose_vat_transfer_accounts("SKR04", (), ())
+		self.assertEqual(
+			[(m.number, m.parent) for m in bare.missing],
+			[("3816", ""), ("3806", ""), ("3811", ""), ("3801", "")],
+		)
+
+	def test_a_group_account_is_not_proposed_and_an_unknown_chart_gets_nothing(self):
+		accounts = (
+			chart_account("1766", "Umsatzsteuer - BBN", is_group=True),
+			chart_account("1776", "Umsatzsteuer - BBN"),
+		)
+		proposal = settings.propose_vat_transfer_accounts("SKR03", accounts, ())
+		self.assertEqual(proposal.rows, ())
+		self.assertEqual(proposal.missing[0].number, "1766")
+		self.assertEqual(
+			settings.propose_vat_transfer_accounts("IKR", (chart_account("2800"),), ()),
+			settings.VatTransferProposal(None, (), ()),
+		)
