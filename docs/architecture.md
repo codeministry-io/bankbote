@@ -260,7 +260,7 @@ It does not survive:
 - **The bank starts or stops delivering its transaction id**, for example after a switch from MT940 to CAMT: the transactions in the window get the other kind of key and are delivered a second time.
 - **The bank delivers a different text for transactions without their own id**, for example a purpose text assembled differently or a different counterparty account: the affected transactions in the window are delivered a second time.
 - **The bank changes a booked transaction afterwards** in booking date, value date, amount, counterparty account, purpose or id: it arrives as a new transaction, and the old one stays in ERPNext.
-- **The source shows a pending transaction as booked**, as the Hibiscus Server currently does for card accounts ([Hibiscus Server](hibiscus.md#accounts-without-an-iban)): it is delivered, and if the bank changes the day, value date, amount or purpose when booking it, the booked transaction arrives as a further one.
+- **The source shows a pending transaction as booked**, as a Hibiscus Server with HBCI4Java up to 4.1.18 does for card accounts ([Hibiscus Server](hibiscus.md#accounts-without-an-iban)): it is delivered, and if the bank changes the day, value date, amount or purpose when booking it, the booked transaction arrives as a further one.
 
 Duplicates of this kind affect at most the window of one run and appear side by side in ERPNext; they can be cancelled there.
 
