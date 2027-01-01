@@ -56,6 +56,36 @@ class StatementNumberTest {
     assertThat(StatementNumber.fromSourcePath(path)).isEqualTo(Optional.empty());
   }
 
+  @ParameterizedTest(name = "{0}")
+  @CsvSource({
+    "2026/2026-010.pdf, 2026",
+    "2026/2026-001-00001.pdf, 2026",
+    "2026/2026-010-00002.sta, 2026",
+    "2026/2026-010.PDF, 2026",
+    "2026/12/statement.pdf, 2026",
+    "2026/Kontoauszug 2026-010.pdf, 2026"
+  })
+  void theYearOfAPathIsThatOfItsFolder(String path, int year) {
+    assertThat(StatementNumber.yearOf(path)).hasValue(year);
+  }
+
+  /** A folder and a name that state two years leave it open which one holds. */
+  @ParameterizedTest(name = "{0}")
+  @ValueSource(
+      strings = {
+        "2026/2027-010.pdf",
+        "2026/2027-001-00001.pdf",
+        "2026-001-00001.pdf",
+        "0999/0999-010.pdf",
+        "archiv/2026/2026-010.pdf",
+        "20261/2026-010.pdf",
+        "2026/",
+        ""
+      })
+  void aPathWithoutAYearFolderOrWithAnotherYearInTheNameHasNoYear(String path) {
+    assertThat(StatementNumber.yearOf(path)).isEmpty();
+  }
+
   @Test
   void theHeadingOfTheStatementGivesYearAndNumberWhereTheNameGivesNone() {
     byte[] pdf = StatementPdfs.page("Kontoauszug 13/2026");

@@ -167,6 +167,32 @@ class StatementEarliestDateTest {
     }
   }
 
+  /**
+   * A bank that sends no number: Hibiscus names every statement of a year {@code 001}, from the
+   * second one on with a counter. The folder still names the year.
+   */
+  @Test
+  void aNameWithTheCounterOfHibiscusIsBoundedByTheYearOfItsFolder() throws Exception {
+    FakeStatements counted =
+        new FakeStatements()
+            .statement(A1, "2026/2026-001.pdf", pdf("2026 a"))
+            .statement(A1, "2026/2026-001-00001.pdf", pdf("2026 b"))
+            .statement(A1, "2026/2026-001-00002.pdf", pdf("2026 c"))
+            .statement(A1, "2027/2027-001.pdf", pdf("2027 a"))
+            .statement(A1, "2027/2027-001-00001.pdf", pdf("2027 b"))
+            .statement(A1, "2026/2027-001-00001.pdf", pdf("two years"));
+    try (FakeErpNext erp = erp()) {
+      RunReport report = run(erp, LocalDate.of(2027, 1, 1), counted);
+
+      assertThat(statements(report)).isEqualTo(new StatementReport(6, 3, 0, 0, 0, 3, 1, null));
+      assertThat(attached(erp))
+          .containsExactlyInAnyOrder(
+              A1 + "_2027/2027-001.pdf",
+              A1 + "_2027/2027-001-00001.pdf",
+              A1 + "_2026/2027-001-00001.pdf");
+    }
+  }
+
   @Test
   void whenEveryStatementIsTooEarlyErpNextIsNotAskedForAFile() throws Exception {
     FakeStatements old =
