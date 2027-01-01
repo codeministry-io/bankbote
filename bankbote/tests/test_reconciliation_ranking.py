@@ -1,13 +1,16 @@
 """Candidates, their reasons and their fixed ranking, without a bench."""
 
+import re
 import string
+import time
 from dataclasses import replace
 from datetime import date, timedelta
 from decimal import Decimal
 from unittest import TestCase
 
-from bankbote.reconciliation import facts, ranking
+from bankbote.reconciliation import facts, ranking, safe_pattern
 from bankbote.reconciliation.facts import UNKNOWN, Settings
+from bankbote.reconciliation.number_patterns import derive_pattern
 from bankbote.reconciliation.ranking import Candidate, reason
 from bankbote.tests import discount_data as d
 from bankbote.tests import reconciliation_data as data
@@ -55,6 +58,28 @@ class InvoiceNumberTest(TestCase):
 		self.assertIsNone(ranking.invoice_number(data.sales_invoice(name="RE-2027-0003-1"), settings))
 		self.assertEqual(ranking.invoice_number(data.purchase_invoice(), settings), "4711")
 		self.assertIsNone(ranking.invoice_number(data.purchase_invoice(bill_no="12"), settings))
+
+	def test_a_number_is_read_with_runs_of_whitespace_as_one_blank_as_a_text_is_searched(self):
+		invoice = data.purchase_invoice(bill_no="RE  12")
+		derived = derive_pattern([invoice.bill_no])
+		self.assertEqual((derived.pattern, derived.matched), (r"RE \d{2}", 1))
+		settings = Settings(purchase_invoice_pattern=derived.pattern)
+		self.assertEqual(ranking.invoice_number(invoice, settings), "RE 12")
+		self.assertEqual(ranking.invoice_number(invoice, Settings()), "RE 12")
+		self.assertEqual(
+			ranking.invoice_number(
+				data.sales_invoice(name="RE\t\t2027"), Settings(sales_invoice_pattern=r"RE \d{4}")
+			),
+			"RE 2027",
+		)
+
+	def test_an_invoice_whose_number_has_two_blanks_is_found_by_its_number_in_the_text(self):
+		invoice = data.purchase_invoice(bill_no="RE  12", outstanding=50.0)
+		row = data.row(description="Zahlung RE 12", deposit=0.0, withdrawal=77.0, unallocated=77.0)
+		(found,) = ranking.invoice_candidates(
+			row, [invoice], (), Settings(purchase_invoice_pattern=r"RE \d{2}")
+		)
+		self.assertIn("invoice_number_in_text", [item.code for item in found.reasons])
 
 
 class ReasonTest(TestCase):
@@ -280,6 +305,41 @@ class DiscountReasonTest(TestCase):
 
 	def find(self, row, invoice=None, settings=d.SKR03):
 		return ranking.invoice_candidates(row, [invoice or d.sale_19()], data.PARTIES, settings)
+
+	def test_a_discount_the_taxation_of_the_bank_date_refuses_is_said_without_counting_as_evidence(self):
+		def regime(answer):
+			return lambda rows, day: {"vat_taxation": answer}
+
+		cases = (
+			(facts.Taxation(cash_accounting=True), "discount_not_booked_cash_accounting"),
+			(
+				facts.Taxation(regime_on=regime("Received Consideration"), recorded=True),
+				"discount_not_booked_cash_accounting",
+			),
+			(facts.Taxation(regime_on=regime(""), recorded=True), "discount_not_booked_taxation_unknown"),
+			(
+				facts.Taxation(recorded=True, unavailable=facts.TAX_REGIME_APP_TOO_OLD),
+				"discount_not_booked_tax_regime_app",
+			),
+			(
+				facts.Taxation(recorded=True, unavailable=facts.TAX_REGIME_APP_FAILED),
+				"discount_not_booked_tax_regime_app",
+			),
+		)
+		for taxation, expected in cases:
+			with self.subTest(expected=expected, taxation=taxation):
+				settings = replace(d.SKR03, taxation=taxation)
+				(candidate,) = self.find(d.deposit(1166.20), settings=settings)
+				self.assertNotIn("amount_equals_discounted", codes(candidate))
+				found = next(item for item in candidate.reasons if item.code == expected)
+				self.assertEqual((found.tier, found.as_dict()["params"]), (None, {"date": "2027-01-12"}))
+
+	def test_no_such_reason_for_another_amount_or_after_the_period(self):
+		settings = replace(d.SKR03, taxation=facts.Taxation(cash_accounting=True))
+		for row in (d.deposit(1166.21), d.deposit(1166.20, date=d.UNTIL + timedelta(days=5))):
+			with self.subTest(amount=row.unallocated, date=row.date):
+				(candidate,) = self.find(row, settings=settings)
+				self.assertNotIn("discount_not_booked_cash_accounting", codes(candidate))
 
 	def test_the_amount_less_the_discount_within_its_period_is_a_reason_of_the_amount_tier(self):
 		(candidate,) = self.find(d.deposit(1166.20))
@@ -918,3 +978,97 @@ class NothingFoundTest(TestCase):
 
 	def test_nothing_to_say_about_the_party_when_an_invoice_has_the_amount(self):
 		self.assertEqual(self.explain(data.row(), [data.sales_invoice()]), [])
+
+
+class PatternMatcherTest(TestCase):
+	"""The workbench reads a pattern of the settings with the family's linear matcher, ignoring case, as the rules
+	of Automatisierungsbote read it."""
+
+	def test_a_number_is_found_whatever_its_case_and_never_by_backtracking(self):
+		self.assertEqual(
+			ranking.numbers_of_pattern(["Zahlung re-2027-0001 und RE-2027-0002"], r"RE-\d{4}-\d{4}"),
+			["re-2027-0001", "RE-2027-0002"],
+		)
+		started = time.monotonic()
+		self.assertEqual(ranking.numbers_of_pattern(["1" * 140], r"\d*\d*\d*\d*\d*\d*x"), [])
+		self.assertLess(time.monotonic() - started, 2.0)
+
+
+ORDINARY_PATTERNS = (
+	r"RE-\d{4}-\d{4}",
+	r"ACC-SINV-\d{4}-\d{5}",
+	r"\d{5,}",
+	r"\d{6}",
+	r"RE\d+",
+	r"RE ?\d+",
+	r"INV/\d{4}/\d{2}",
+	r"[A-Z]{2}-\d{4}",
+	r"\d{4}-\d{3}",
+	r"R\d{3,6}",
+	r"AR-\d+|RE-\d+",
+	r"K\d{4}[A-Z]",
+	r"\d{3}/\d{3}",
+)
+ORDINARY_TEXTS = (
+	"Zahlung RE-2027-0042 vielen Dank",
+	"SVWZ+ACC-SINV-2027-00017 EREF+NOTPROVIDED",
+	"Kundennr 123456 Rechnung 654321",
+	"RE4711 und RE 4712",
+	"Ref INV/2027/01 Zahlung",
+	"Beleg AB-1234, AB-5678",
+	"Auftrag 2027-001 Teil 2",
+	"Rechnung R12345 Mahnung R99",
+	"AR-17 und RE-18",
+	"Kunde K1234X Vertrag 77",
+	"Akte 123/456 Abschlag",
+	"Gutschrift zu RE-2027-0042 und RE-2027-0043",
+	"Mueller GmbH Rechnung 2027-104",
+	"Miete Januar 2027 Objekt 12",
+	"Lastschrift Mandat M-0042 Rechnung 00042",
+	"Abschlag 3 von 12 Vertrag 556677",
+	"Re-Nr. RE-2026-1001 Kd-Nr. 4711",
+	"Bestellung 445566 Lieferung 2",
+	"Vielen Dank fuer Ihren Einkauf",
+	"Beitrag Q1 2027 Mitglied 1200345",
+)
+
+
+class OrdinaryNumbersTest(TestCase):
+	"""For ordinary patterns and texts the workbench finds the numbers it found with Python's regular expressions
+	before, ignoring case: the change of the matcher changes no ordinary result."""
+
+	def test_the_numbers_of_ordinary_texts_are_those_found_before(self):
+		for pattern in ORDINARY_PATTERNS:
+			for text in ORDINARY_TEXTS:
+				with self.subTest(pattern=pattern, text=text):
+					before = [
+						match.group()
+						for match in re.finditer(rf"(?<![^\W_])(?:{pattern})(?![^\W_])", text, re.IGNORECASE)
+						if match.group()
+					]
+					self.assertEqual(ranking.numbers_of_pattern([text], pattern), list(dict.fromkeys(before)))
+
+
+class TextNotSearchedTest(TestCase):
+	"""A text a pattern of the settings cannot search: the numbers of that form in it are unknown, which a note says."""
+
+	def test_a_text_too_long_for_the_pattern_gets_a_note(self):
+		row = data.row(description="RE-2027-0001 " + "x" * safe_pattern.MAX_SEARCHED)
+		for settings in (
+			Settings(sales_invoice_pattern=r"RE-\d{4}-\d{4}"),
+			Settings(purchase_invoice_pattern=r"\d{5,}"),
+		):
+			with self.subTest(settings=settings):
+				(note,) = ranking.notes(row, (), None, settings)
+				self.assertEqual(
+					(note.code, dict(note.params), note.tier),
+					("text_not_searched", {"limit": str(safe_pattern.MAX_SEARCHED)}, None),
+				)
+
+	def test_no_note_for_a_short_text_or_without_a_pattern(self):
+		long_row = data.row(description="x" * (safe_pattern.MAX_SEARCHED + 1))
+		self.assertEqual(ranking.notes(long_row, (), None, Settings()), ())
+		self.assertEqual(ranking.notes(long_row, ()), ())
+		self.assertEqual(
+			ranking.notes(data.row(), (), None, Settings(sales_invoice_pattern=r"RE-\d{4}-\d{4}")), ()
+		)

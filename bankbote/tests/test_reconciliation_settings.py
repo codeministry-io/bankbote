@@ -4,7 +4,7 @@ messages, the history of its changes, and who may read and change it."""
 import frappe
 from frappe.tests import IntegrationTestCase
 
-from bankbote.reconciliation import settings
+from bankbote.reconciliation import safe_pattern, settings
 from bankbote.tests import helpers
 from bankbote.tests.helpers import NORTH, SOUTH, request
 
@@ -116,18 +116,21 @@ class ReconciliationSettingsTest(IntegrationTestCase):
 				self.assert_refused(self.new(transfer_window_days=days), settings.WINDOW_INVALID)
 		self.assertEqual(self.new(transfer_window_days="7").insert().transfer_window_days, 7)
 
-	def test_a_pattern_must_be_a_valid_regular_expression_that_needs_a_character(self):
+	def test_a_pattern_is_what_the_matcher_reads(self):
 		self.assert_refused(
 			self.new(sales_invoice_pattern="RE-(\\d"),
-			settings.SALES_PATTERN_INVALID,
-			"missing ), unterminated subpattern at position 3",
+			settings.PATTERN_OUTSIDE_SUBSET,
+			"RE-(\\d",
+			safe_pattern.MESSAGES[safe_pattern.GROUP],
 		)
 		self.assert_refused(
 			self.new(purchase_invoice_pattern="[0-9"),
-			settings.PURCHASE_PATTERN_INVALID,
-			"unterminated character set at position 0",
+			settings.PATTERN_OUTSIDE_SUBSET,
+			"[0-9",
+			safe_pattern.MESSAGES[safe_pattern.ENDS_EARLY],
 		)
-		self.assertEqual(self.new(purchase_invoice_pattern="\\d*").insert().purchase_invoice_pattern, "\\d*")
+		doc = self.new(sales_invoice_pattern="[\\d-z]", purchase_invoice_pattern="\\d*").insert()
+		self.assertEqual((doc.sales_invoice_pattern, doc.purchase_invoice_pattern), ("[\\d-z]", "\\d*"))
 
 	def test_a_message_reaches_the_user_in_german(self):
 		frappe.local.lang = "de"
@@ -139,6 +142,22 @@ class ReconciliationSettingsTest(IntegrationTestCase):
 			)
 		finally:
 			frappe.local.lang = "en"
+
+	def test_a_pattern_outside_the_subset_is_refused_in_one_language(self):
+		frappe.local.lang = "de"
+		try:
+			with self.assertRaises(frappe.ValidationError) as refused:
+				self.new(sales_invoice_pattern="(RE|AR)-\\d+").insert()
+		finally:
+			frappe.local.lang = "en"
+		message = str(refused.exception)
+		self.assertIn("Gruppen werden nicht unterstützt: ganze Alternativen ohne Gruppe schreiben", message)
+		self.assertNotIn("groups are not supported", message)
+		with self.assertRaises(frappe.ValidationError) as refused:
+			self.new(sales_invoice_pattern="(RE|AR)-\\d+").insert()
+		self.assertIn(
+			"groups are not supported: write whole alternatives without a group", str(refused.exception)
+		)
 
 	def test_changes_are_tracked(self):
 		doc = self.new().insert()
@@ -383,3 +402,43 @@ class LogoSettingsTest(IntegrationTestCase):
 		again.logo_provider = ""
 		again.save()
 		self.assertIsNone(self.settings().get_password("logo_provider_key", raise_exception=False))
+
+
+class DeriveInvoicePatternTest(IntegrationTestCase):
+	"""Derive from My Invoices: a pattern from the suppliers' numbers of the company's purchase invoices and the names
+	of its sales invoices, with the share it matches; nothing is saved, and only for a person who may write the
+	settings."""
+
+	@classmethod
+	def setUpClass(cls):
+		super().setUpClass()
+		from bankbote.tests import reconciliation_site
+
+		reconciliation_site.make_site()
+
+	def tearDown(self):
+		frappe.set_user("Administrator")
+		frappe.db.rollback()
+		super().tearDown()
+
+	def test_a_pattern_from_the_numbers_of_the_invoices(self):
+		from bankbote.bankbote_reconciliation.doctype.reconciliation_settings import reconciliation_settings
+		from bankbote.tests import reconciliation_site as s
+
+		for index in range(5):
+			s.purchase_invoice(10.0, bill_no=f"EXQ-2026-{index:04d}")
+		s.sales_invoice(10.0)
+		purchase = reconciliation_settings.derive_invoice_pattern(s.COMPANY, "purchase")
+		self.assertEqual(purchase["pattern"], r"EXQ-\d{4}-\d{4}")
+		self.assertEqual((purchase["matched"], purchase["total"], purchase["share"]), (5, 5, 100))
+		sales = reconciliation_settings.derive_invoice_pattern(s.COMPANY, "sales")
+		self.assertTrue(sales["pattern"])
+		self.assertTrue(sales["examples"])
+		self.assertEqual(
+			frappe.db.get_value("Reconciliation Settings", s.COMPANY, "purchase_invoice_pattern"), None
+		)
+		with self.assertRaises(frappe.ValidationError):
+			reconciliation_settings.derive_invoice_pattern(s.COMPANY, "other")
+		frappe.set_user(s.ACCOUNTANT)
+		with self.assertRaises(frappe.PermissionError):
+			reconciliation_settings.derive_invoice_pattern(s.COMPANY, "sales")

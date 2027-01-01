@@ -377,8 +377,22 @@ target unternehmen-a account DE17…0001: found 9, delivered 3, existing 0, pend
 - **Pending transactions** have no booking date yet; they are counted as `pending` as always and are delivered once they are booked, if that day is not before the earliest date.
 - **A day in the future** is allowed: until then, every booked transaction is counted as too early and nothing is delivered.
 - **Changing the day later.** Moving it back delivers the older transactions with the next run whose window reaches them; use `backfill-from` to reach further. Moving it forward removes nothing from ERPNext: Bankbote never changes or cancels what it delivered.
-- **Electronic statements** are documents, not transactions, and are delivered as before.
+- **Electronic statements** are bounded by the year of the day, not by the day itself, see [Statements and the earliest date](#statements-and-the-earliest-date).
 - **One day for all accounts.** There is no earliest date per account or per target.
+
+### Statements and the earliest date
+
+A statement is a file, and Bankbote knows no period, statement date or creation date of it: Hibiscus Server has no interface for statements, and Bankbote does not read their content. The only date it has is the **year in the path**, which Hibiscus writes in its default layout `<year>/<year>-<number>.<extension>` below the folder of the account, read as described in [Hibiscus Server](hibiscus.md#electronic-statements). Hibiscus takes that year from the bank; when the bank gives none, from the start, the end or the creation of the statement, and as a last resort the current year. So with `earliest-date` set:
+
+- A statement whose path names a year **before the year** of `earliest-date` is not delivered and counted as `before earliest date`.
+- A statement of the **same or a later year** is delivered. The bound works on whole years: with `earliest-date: 2027-03-01`, the statements of January and February 2027 still come, and so does a statement of 2026 that Hibiscus filed under 2027.
+- A statement whose path does **not follow the default layout**, and so names no year (another folder or name template, a counter such as `2026-010-00001.pdf`, an upper-case extension), is delivered as before and counted as `without a year`, so that it is visible.
+
+```text
+target unternehmen-a account DE17…0001: found 9, delivered 3, existing 0, pending 1, failed 0, with bank id 2, before earliest date 5; statements: found 5, delivered 2, existing 0, skipped 0, failed 0, before earliest date 2, without a year 1
+```
+
+The health endpoint carries them as `beforeEarliestDate` and `withoutYear` in `statements` of the account, both only when they are not 0. `found` still counts every statement of the account. Statements left out make no run unsuccessful. Bankbote keeps no record of them, so when the key is removed or moved back to an earlier year, the next run delivers them, as it delivers every statement of the account in every run. Without `earliest-date`, every statement is delivered as before and neither count appears.
 
 ## Health and log
 
@@ -453,7 +467,7 @@ the statements of account DE06…0005 are mapped to no target; its 2 file(s) go 
 1 file(s) of the statements directory are not below a directory named by a valid IBAN; they go nowhere
 ```
 
-The health endpoint then has, per account, `"statements": {"found": 4, "delivered": 1, "existing": 3, "skipped": 0, "failed": 0, "error": null}` and, in the run, `"unmappedStatements": [{"iban": "DE06…0005", "files": 2}]`, with `none` for files that are not below any folder with a valid IBAN. `skipped` counts entries that are not a statement (other extension, link, not a regular file) and does not make the run fail; `failed` counts statements that were not delivered and makes it fail. Without statements, these entries are absent entirely. File names, paths and contents never appear in the log or in the health endpoint.
+The health endpoint then has, per account, `"statements": {"found": 4, "delivered": 1, "existing": 3, "skipped": 0, "failed": 0, "error": null}` and, in the run, `"unmappedStatements": [{"iban": "DE06…0005", "files": 2}]`, with `none` for files that are not below any folder with a valid IBAN. `skipped` counts entries that are not a statement (other extension, link, not a regular file) and does not make the run fail; `failed` counts statements that were not delivered and makes it fail. With an [earliest date](#statements-and-the-earliest-date), `beforeEarliestDate` and `withoutYear` appear in `statements` when they are not 0, in the log `before earliest date` and `without a year`. Without statements, these entries are absent entirely. File names, paths and contents never appear in the log or in the health endpoint.
 
 `with bank id` (in the health endpoint `withBankId`) counts the booked transactions to which the bank has given a transaction id of its own; if it always shows 0 for an account, the bank provides none, and the `transaction_id` follows from the content, see [Architecture](architecture.md#the-identifier-transaction_id). Errors appear as `WARN` with a reason, for example `ERPNext unternehmen-b is unavailable (HTTP 503)`. The log never contains secrets, full IBANs or account numbers, amounts, purpose texts, names or IDs that a source gives a transaction; a transaction that identifies itself appears there only with its `transaction_id`.
 
@@ -646,6 +660,10 @@ A connector with structured bank data also works with an older app or without th
 ### From 0.3.x to 0.4.0: new name of the image
 
 The image is now called `ghcr.io/encircle360-oss/bankbote-connector` instead of `ghcr.io/encircle360-oss/bankbote`. For the update it is enough to change the name of the image, for example in compose `image: ghcr.io/encircle360-oss/bankbote-connector:<version>` or in the pod the `image:` of the container `bankbote`. Nothing else changes: configuration under `bankbote.*`, environment variables `BANKBOTE_*`, ports, endpoints, health output, log and the program `/bankbote` in the image stay as they are. No new versions appear under the old name `ghcr.io/encircle360-oss/bankbote`, and the versions up to and including 0.3.0 are not kept there permanently.
+
+### Statements and the earliest date after an update
+
+Up to 0.16.0, `bankbote.earliest-date` did not limit statements. From 0.17.0 on, an installation that sets it together with `bankbote.statements.directory` no longer delivers the statements whose path names a year before the year of the earliest date, see [Statements and the earliest date](#statements-and-the-earliest-date). What was delivered before stays in ERPNext. If those older statements are wanted, remove the key or move it back to an earlier year; without the key, nothing changes.
 
 ### Switching statements from attachments to documents
 

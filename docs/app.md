@@ -35,7 +35,7 @@ bench --site <site> install-app bankbote
 bench --site <site> migrate
 ```
 
-`bench get-app` clones the whole repository; only the Python package `bankbote/` is installed, the connector and the documentation are not part of it. The version of the app is that of the connector; one tag `vX.Y.Z` applies to both ([Development](development.md#a-release)).
+`bench get-app` clones the whole repository; only the Python package `bankbote/` is installed, the connector and the documentation are not part of it. pip installs with it the one library the app declares, [einvoice-parser](https://github.com/encircle360-oss/einvoice-parser), the e-invoice reader of the app family, from its repository at the commit `pyproject.toml` names, so the bench needs `git` and access to GitHub during the install; an installation that puts the app on the path without pip has to install that library itself. The library raises its version with every change (`0.1.0.dev1` is the first such version), so after an update of the app that names a newer commit, `bench update` installs that commit like any other new version. Only an installation that still has einvoice-parser `0.1.0.dev0` takes the newer commit once with `bench pip install --force-reinstall --no-deps` and the line from `pyproject.toml`; pip keeps an installed copy of the same version number. The version of the app is that of the connector; one tag `vX.Y.Z` applies to both ([Development](development.md#a-release)).
 
 After installing, create the service user as described in [The service user in ERPNext](operation.md#the-service-user-in-erpnext) and give it the role `Bankbote`. The app sets the role's permissions itself.
 
@@ -125,7 +125,7 @@ Both methods need a logged-in user; for the connector, the API key and secret of
                                          "bankbote_original_currency", "bankbote_original_amount"]}}
 ```
 
-`version` is the installed version of the app, during development for example `0.16.1.dev0`. `api` changes only with an incompatible change to the methods. `bank_transaction_fields` names, in this order, the fields of the [structured bank data](#structured-bank-data) that the site has as fields of the app, without the section; a field of the same name created by hand is missing from it. The list is a compatible addition: `api` stays 1, and an app without it is older. The connector sends a value only into a field this list names ([Architecture](architecture.md#structured-bank-data)). `GET` only; every logged-in user gets the response.
+`version` is the installed version of the app, during development for example `0.17.1.dev0`. `api` changes only with an incompatible change to the methods. `bank_transaction_fields` names, in this order, the fields of the [structured bank data](#structured-bank-data) that the site has as fields of the app, without the section; a field of the same name created by hand is missing from it. The list is a compatible addition: `api` stays 1, and an app without it is older. The connector sends a value only into a field this list names ([Architecture](architecture.md#structured-bank-data)). `GET` only; every logged-in user gets the response.
 
 ### `POST /api/method/bankbote.api.deliver_statement`
 
@@ -199,6 +199,12 @@ Next to the API for the connector, the app has a second, optional interface: ano
 
 Interface 1 is defined in [Interface for the Bankbote reconciliation workbench](https://github.com/encircle360-oss/automatisierungsbote/blob/main/docs/en/bankbote-interface.md) in the Automatisierungsbote repository. What Bankbote calls when and what it does in each case are in [Rule proposals](reconciliation.md#rule-proposals). The connector's API (`bankbote.api`, `api` 1) does not change.
 
+## Interfaces for the sister apps
+
+Bankbote is the single source of the bank-side settings of the app family, and the Reconciliation Workbench builds every voucher for a bank row, also those a sister app books by rule. `bankbote.interface` offers `describe`, `bank_settings(company)` and `book_voucher(spec)` as Python calls looked up at call time; Bankbote imports nothing of the caller. The contract is [Interfaces for the sister apps](interfaces.md).
+
+The other way round, Bankbote reads the tax regime of a company from [ERP-Germany](https://github.com/encircle360-oss/erp-germany), which keeps the legal and tax identity of a company, when it is installed: whether the company is taxed on payments received on a bank date decides whether the workbench books an early payment discount ([What Bankbote reads from ERP-Germany](interfaces.md#what-bankbote-reads-from-erp-germany)). Without ERP-Germany, the box "Taxed on payments received" of the Reconciliation Settings says it instead. With ERP-Germany, Bankbote needs its first release that contains the company's tax regime (the image 16.64.1-5 or later); an older one is reported as too old and no discount is booked. Bankbote needs ERP-Germany for nothing else and works without it.
+
 ## Removal
 
 ```bash
@@ -246,7 +252,7 @@ The [Reconciliation Workbench](reconciliation.md) reads and posts through ERPNex
 | A line of a Purchase Invoice needs `item_name`, `uom`, `qty`, `rate`, `conversion_factor` and, without an item, an expense account; the item tax rate of every line is recomputed from the line's own item tax template on each calculation, so a rate of the workbench's own on a line would be lost | `purchase_invoice_item.json`; `erpnext/controllers/taxes_and_totals.py`, `update_item_tax_map` |
 | An item row's `item_tax_template` (a company's Item Tax Template, without an item code no further check) sets the item tax rate of each tax account of that row, over the rate of the tax row, which is how a chart with rate-0 rows and Item Tax Templates gets its tax | `taxes_and_totals.py`, `update_item_tax_map`; `stock/get_item_details.py`, `_get_item_tax_map`; `validate_item_tax_template` checks only rows with an item code |
 | A tax row marked `included_in_print_rate` makes the rates of the lines gross; a row of the charge type `Actual` carries its own `tax_amount` | `taxes_and_totals.py`, `get_current_tax_fraction`, `get_current_tax_and_net_amount` |
-| The PDF library of Frappe 16 is `pypdf`, pinned; Frappe 16 has no XML library beyond the standard library among its dependencies, so the e-invoice reader uses `pypdf` for the XML inside a PDF and `xml.parsers.expat` with every DOCTYPE refused | Frappe `v16.61.0`: `pyproject.toml:27` (`pypdf==6.21.4`), no `defusedxml` or `lxml` in `dependencies` |
+| The PDF library of Frappe 16 is `pypdf`, pinned, and Frappe 16 installs `cryptography`; the e-invoice reader of the app family, einvoice-parser, which the app declares as its one dependency of its own, asks for `pypdf>=6.21.4,<8` and `cryptography>=50.0.0`, so it resolves beside these pins and adds no other library; it parses XML with `xml.parsers.expat` of the standard library, every DOCTYPE refused | Frappe `v16.61.0`: `pyproject.toml:27` (`pypdf==6.21.4`); Frappe `version-16`: `pyproject.toml` (`pypdf==6.21.4`, `cryptography~=50.0.0`); einvoice-parser: `pyproject.toml` (`dependencies`) |
 | A request has its own `frappe.local.cache`, in which the workbench keeps what it read from files and providers for the request | Frappe `v16.61.0`: `frappe/__init__.py:215` and `:387` |
 | The fields the data of a posted invoice is read from exist: `customer`, `customer_name`, `po_no`, `supplier`, `supplier_name`, `bill_no`, `bill_date`, `posting_date`, `due_date`, `currency`, `net_total`, `total_taxes_and_charges`, `grand_total`, `total_advance`, `rounding_adjustment`, `outstanding_amount`, `discount_amount`, `is_return` on the invoices, `idx`, `item_name`, `item_code`, `qty`, `uom`, `rate`, `amount` on their item tables, `description`, `account_head`, `rate`, `tax_amount`, `charge_type` on their tax tables | ERPNext `v16.0.0`: `erpnext/accounts/doctype/{sales_invoice,purchase_invoice,sales_invoice_item,purchase_invoice_item,sales_taxes_and_charges,purchase_taxes_and_charges}/*.json` |
 
@@ -268,5 +274,6 @@ The [Reconciliation Workbench](reconciliation.md) reads and posts through ERPNex
 | Removal | the job `frappe` in `.github/workflows/app.yml` |
 | Reconciliation Workbench: settings, page, methods, bundle | see [Reconciliation Workbench](reconciliation.md#what-is-tested) |
 | Interface for a provider of rule proposals | see [Reconciliation Workbench](reconciliation.md#what-is-tested) |
+| Interfaces for the sister apps | see [Interfaces for the sister apps](interfaces.md#what-is-tested) |
 
 Against the connector, document mode is checked in the CI by `ErpNextStatementDocumentsIT` on a site with the app. The first production use of the app is still ahead, see the [status](../README.md#bankbote).

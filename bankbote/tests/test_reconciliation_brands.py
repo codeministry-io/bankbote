@@ -178,11 +178,11 @@ class DeclaredTokenTest(TestCase):
 
 	def test_the_brand_is_not_found_inside_an_iban_a_card_number_or_an_amount(self):
 		for text in (
-			"DE02 1203 0000 0000 2020 51",
-			"DE89370400440532013000",
-			"DE02DP2400000000202051",
+			"DE04 1234 5678 0000 0000 41",
+			"DE31123456780000000040",
+			"DE04DP2400000000000041",
 			"NL91ABNA0417164300",
-			"IBAN DE12 5001 0517 0648 4898 90",
+			"IBAN DE29 1234 5678 0648 4898 90",
 			"Betrag 1.126,50 EUR",
 			"Rechnung 11 und 1",
 			"1 1",
@@ -510,8 +510,8 @@ class ShippedTableTest(TestCase):
 			"Finanzamt Musterstadt Umsatzsteuer",
 			"Stadtwerke Musterstadt",
 			"RE2026N26001 Beratung",
-			"DE02 1203 0000 0000 2020 51",
-			"DE89370400440532013000 Miete",
+			"DE04 1234 5678 0000 0000 41",
+			"DE31123456780000000040 Miete",
 			"Rechnung 11 und 1 Check 24 Stunden",
 			"Zahlung 1.226,50 EUR",
 		):

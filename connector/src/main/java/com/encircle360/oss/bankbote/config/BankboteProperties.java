@@ -28,7 +28,7 @@ import org.springframework.util.unit.DataSize;
  * @param paypal the PayPal business accounts, or null when there are none
  * @param qonto the Qonto organizations, or null when there are none
  * @param earliestDate the first booking date that is delivered at all, or null when every booking
- *     date is delivered
+ *     date is delivered; for statements, its year is the first year delivered
  * @param stripe the Stripe accounts, or null when there are none
  */
 @ConfigurationProperties("bankbote")

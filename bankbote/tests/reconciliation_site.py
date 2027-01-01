@@ -89,7 +89,7 @@ def _masters():
 		"Price List", "Bankbote Selling", price_list_name="Bankbote Selling", currency=CURRENCY, selling=1
 	)
 	_ensure("Price List", "Bankbote Buying", price_list_name="Bankbote Buying", currency=CURRENCY, buying=1)
-	year = date.today().year
+	year = getdate().year
 	for number in (year - 1, year, year + 1):
 		_ensure(
 			"Fiscal Year",

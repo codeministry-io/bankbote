@@ -6,18 +6,23 @@ from datetime import timedelta
 from decimal import Decimal
 from unittest import TestCase
 
-from bankbote.reconciliation import allocation, discount, money
+from bankbote.reconciliation import allocation, discount, facts, money
 from bankbote.reconciliation.allocation import Adjustment
 from bankbote.reconciliation.facts import (
+	AGREED_CONSIDERATION,
 	AMOUNT,
 	GRANTED,
+	NO_TAX_REGIME_APP,
 	RECEIVED,
+	RECEIVED_CONSIDERATION,
 	DiscountAccount,
 	InvoiceTax,
 	Settings,
+	Taxation,
 )
 from bankbote.tests import discount_data as d
 from bankbote.tests import reconciliation_data as data
+from bankbote.tests.test_reconciliation_facts import first_covering
 
 COST_CENTER = "Main - EX"
 
@@ -329,6 +334,17 @@ class TestCaseListTest(TestCase):
 		)
 
 
+VAT_TAXATION = {
+	AGREED_CONSIDERATION: "Agreed Consideration",
+	RECEIVED_CONSIDERATION: "Received Consideration",
+}
+
+
+def row(start, end, answer: str) -> dict:
+	"""A row of ERP-Germany's tax regime from ``start`` to ``end`` taxed as ``answer``."""
+	return {"from_date": start, "to_date": end, "vat_taxation": VAT_TAXATION[answer]}
+
+
 def refused(invoice) -> tuple[str, dict]:
 	"""Why the invoice allows no discount on the last day of its period."""
 	result = discount.offer(invoice, d.UNTIL, d.SKR03)
@@ -337,12 +353,71 @@ def refused(invoice) -> tuple[str, dict]:
 
 
 class RefusalTest(TestCase):
-	def test_a_company_taxed_on_payments_received_gets_no_discount(self):
-		settings = dataclasses.replace(d.SKR03, cash_accounting=True)
+	def taxed(self, answer: str, day=d.UNTIL) -> Settings:
+		return dataclasses.replace(
+			d.SKR03, taxation=Taxation(rows=(row(day, day, answer),), regime_on=first_covering, recorded=True)
+		)
+
+	def test_a_company_marked_as_taxed_on_payments_received_on_a_site_without_erp_germany_gets_no_discount(
+		self,
+	):
+		settings = dataclasses.replace(d.SKR03, taxation=Taxation(cash_accounting=True))
 		result = discount.offer(d.sale_19(), d.UNTIL, settings)
 		self.assertEqual(
 			(result.code, dict(result.params)), ("discount_cash_accounting", {"invoice": "RE-2027-0003"})
 		)
+
+	def test_a_company_taxed_on_payments_received_on_the_bank_date_gets_no_discount(self):
+		result = discount.offer(d.sale_19(), d.UNTIL, self.taxed(RECEIVED_CONSIDERATION))
+		self.assertEqual(
+			(result.code, dict(result.params)),
+			("discount_received_consideration", {"invoice": "RE-2027-0003", "date": d.UNTIL.isoformat()}),
+		)
+
+	def test_an_erp_germany_too_old_or_failed_gets_no_discount_and_says_which(self):
+		cases = (
+			(facts.TAX_REGIME_APP_TOO_OLD, ("discount_tax_regime_app_too_old", {"invoice": "RE-2027-0003"})),
+			(
+				facts.TAX_REGIME_APP_FAILED,
+				("discount_tax_regime_app_failed", {"invoice": "RE-2027-0003", "date": d.UNTIL.isoformat()}),
+			),
+		)
+		for answer, expected in cases:
+			with self.subTest(answer=answer):
+				settings = dataclasses.replace(d.SKR03, taxation=Taxation(recorded=True, unavailable=answer))
+				result = discount.offer(d.sale_19(), d.UNTIL, settings)
+				self.assertEqual((result.code, dict(result.params)), expected)
+
+	def test_a_bank_date_without_a_known_tax_regime_gets_no_discount(self):
+		settings = self.taxed(AGREED_CONSIDERATION, day=d.UNTIL - timedelta(days=1))
+		result = discount.offer(d.sale_19(), d.UNTIL, settings)
+		self.assertEqual(
+			(result.code, dict(result.params)),
+			("discount_taxation_unknown", {"invoice": "RE-2027-0003", "date": d.UNTIL.isoformat()}),
+		)
+
+	def test_taxation_on_agreed_consideration_on_the_bank_date_allows_the_discount(self):
+		self.assertIsInstance(
+			discount.offer(d.sale_19(), d.UNTIL, self.taxed(AGREED_CONSIDERATION)), discount.Offer
+		)
+
+	def test_received_consideration_on_another_day_does_not_count(self):
+		settings = dataclasses.replace(
+			d.SKR03,
+			taxation=Taxation(
+				rows=(
+					row(d.UNTIL - timedelta(days=30), d.UNTIL - timedelta(days=1), RECEIVED_CONSIDERATION),
+					row(d.UNTIL, None, AGREED_CONSIDERATION),
+				),
+				regime_on=first_covering,
+				recorded=True,
+			),
+		)
+		self.assertIsInstance(discount.offer(d.sale_19(), d.UNTIL, settings), discount.Offer)
+
+	def test_without_the_app_and_without_the_mark_the_discount_is_offered_as_before(self):
+		self.assertEqual(d.SKR03.taxation.on(d.UNTIL), NO_TAX_REGIME_APP)
+		self.assertIsInstance(discount.offer(d.sale_19(), d.UNTIL, d.SKR03), discount.Offer)
 
 	def test_a_term_without_a_last_day(self):
 		invoice = d.sale_19(until=None)

@@ -15,7 +15,7 @@ from datetime import date
 from decimal import Decimal
 from itertools import pairwise
 
-from bankbote.reconciliation import discount, money, party_names
+from bankbote.reconciliation import discount, money, party_names, safe_pattern
 from bankbote.reconciliation.facts import (
 	IN,
 	OUT,
@@ -26,6 +26,7 @@ from bankbote.reconciliation.facts import (
 	PartyNames,
 	PostedVoucher,
 	Settings,
+	Taxation,
 	group_iban,
 	has_value,
 	normalise_iban,
@@ -40,11 +41,15 @@ AMOUNT_EQUALS_OUTSTANDING = "amount_equals_outstanding"
 AMOUNT_EQUALS_DOCUMENT = "amount_equals_document"
 AMOUNT_EQUALS_DISCOUNTED = "amount_equals_discounted"
 AMOUNT_EQUALS_DISCOUNTED_AFTER_PERIOD = "amount_equals_discounted_after_period"
+DISCOUNT_NOT_BOOKED_CASH_ACCOUNTING = "discount_not_booked_cash_accounting"
+DISCOUNT_NOT_BOOKED_TAXATION_UNKNOWN = "discount_not_booked_taxation_unknown"
+DISCOUNT_NOT_BOOKED_TAX_REGIME_APP = "discount_not_booked_tax_regime_app"
 PARTY_IBAN = "party_iban"
 WITHIN_PAYMENT_TERMS = "within_payment_terms"
 WITHIN_TRANSFER_WINDOW = "within_transfer_window"
 COUNTERPART_MISSING = "counterpart_missing"
 IBAN_OF_SEVERAL_PARTIES = "iban_of_several_parties"
+TEXT_NOT_SEARCHED = "text_not_searched"
 NAME_MATCHES = "name_matches"
 PARTY_NAME_IN_COUNTERPARTY = "party_name_in_counterparty"
 COUNTERPARTY_NAME_IN_PARTY = "counterparty_name_in_party"
@@ -76,11 +81,15 @@ TEMPLATES = {
 	AMOUNT_EQUALS_DOCUMENT: "The amount equals the amount of {document}.",
 	AMOUNT_EQUALS_DISCOUNTED: "The amount equals the outstanding amount less the early payment discount until {date}.",
 	AMOUNT_EQUALS_DISCOUNTED_AFTER_PERIOD: "The amount equals the outstanding amount less the early payment discount that ran until {date}; whether it is still granted is for you to decide.",
+	DISCOUNT_NOT_BOOKED_CASH_ACCOUNTING: "The amount equals the outstanding amount less the early payment discount until {date}, but no discount is booked: the company is taxed on payments received on the bank date.",
+	DISCOUNT_NOT_BOOKED_TAXATION_UNKNOWN: "The amount equals the outstanding amount less the early payment discount until {date}, but no discount is booked: ERP-Germany records no tax regime of the company for the bank date.",
+	DISCOUNT_NOT_BOOKED_TAX_REGIME_APP: "The amount equals the outstanding amount less the early payment discount until {date}, but no discount is booked: the installed ERP-Germany does not give the tax regime of the company.",
 	PARTY_IBAN: "The IBAN is a bank account of {party}.",
 	WITHIN_PAYMENT_TERMS: "The bank date is on or before the due date {due_date}.",
 	WITHIN_TRANSFER_WINDOW: "The two dates are {days} days apart, within the window of {window} days.",
 	COUNTERPART_MISSING: "The counterpart of this transfer is missing: no transaction with a matching bank reference was found.",
 	IBAN_OF_SEVERAL_PARTIES: "The IBAN {iban} is recorded for several parties ({parties}), so it points to none of them.",
+	TEXT_NOT_SEARCHED: "The text of this bank transaction is too long to search for numbers in the form of the pattern of the settings (more than {limit} characters, or too much work for the matcher), so a number of another invoice in it is not noticed. Read the text yourself before you choose.",
 	NAME_MATCHES: "The counterparty's name {name} has the same words as the name of {party}: {words}.",
 	PARTY_NAME_IN_COUNTERPARTY: "The counterparty's name {name} contains every word of the name of {party}: {words}.",
 	COUNTERPARTY_NAME_IN_PARTY: "Every word of the counterparty's name {name} is in the name of {party}: {words}.",
@@ -263,15 +272,16 @@ def contains(texts: Iterable[str], needle: str) -> bool:
 
 
 def invoice_number(invoice: OpenInvoice, settings: Settings) -> str | None:
-	"""The number a payer writes: the name of a Sales Invoice, the supplier's bill_no of a Purchase Invoice. With a
-	pattern in the settings, only a number that matches it completely."""
+	"""The number a payer writes: the name of a Sales Invoice, the supplier's bill_no of a Purchase Invoice, with its
+	runs of whitespace read as one blank, as the search of a text and Derive from My Invoices read them
+	(safe_pattern.collapsed). With a pattern in the settings, only a number that matches it completely."""
 	if invoice.doctype == SALES_INVOICE:
-		number, pattern = invoice.name, settings.sales_invoice_pattern
+		number, pattern = safe_pattern.collapsed(invoice.name), settings.sales_invoice_pattern
 	else:
 		if not has_value(invoice.bill_no):
 			return None
-		number, pattern = invoice.bill_no.strip(), settings.purchase_invoice_pattern
-	if pattern and not re.fullmatch(pattern, number):
+		number, pattern = safe_pattern.collapsed(invoice.bill_no), settings.purchase_invoice_pattern
+	if pattern and not safe_pattern.compile_pattern(pattern).fullmatch(number):
 		return None
 	return number
 
@@ -337,12 +347,14 @@ def number_shape_token(token: str) -> tuple[tuple[str, int | str], ...]:
 
 
 def numbers_of_pattern(texts: Iterable[str], pattern: str) -> list[str]:
-	"""The numbers of the texts that match a pattern of the settings completely, standing on their own."""
+	"""The numbers of the texts that match a pattern of the settings completely, found as Automatisierungsbote's
+	rules find them (safe_pattern.find_numbers): ignoring case, standing on their own, never inside an amount. A text
+	too long to search names no number."""
+	compiled = safe_pattern.compile_pattern(pattern)
 	found: dict[str, None] = {}
 	for text in texts:
-		for match in re.finditer(rf"(?<![^\W_])(?:{pattern})(?![^\W_])", text):
-			if match.group():
-				found.setdefault(match.group(), None)
+		for number in compiled.numbers(text) or ():
+			found.setdefault(number, None)
 	return list(found)
 
 
@@ -407,11 +419,16 @@ def parties_of_iban(row: BankRow, parties: Iterable[PartyBankAccount]) -> tuple[
 
 
 def notes(
-	row: BankRow, parties: Iterable[PartyBankAccount], names: NameIndex | None = None
+	row: BankRow,
+	parties: Iterable[PartyBankAccount],
+	names: NameIndex | None = None,
+	settings: Settings | None = None,
 ) -> tuple[Reason, ...]:
-	"""A note when the counterparty IBAN of the row is recorded for several parties, and one when its name fits
-	several parties equally well."""
+	"""A note when the counterparty IBAN of the row is recorded for several parties, one when its name fits several
+	parties equally well, and one when a pattern of the settings could not search its text."""
 	found = []
+	if settings is not None and text_not_searched(row, settings):
+		found.append(reason(TEXT_NOT_SEARCHED, limit=str(safe_pattern.MAX_SEARCHED)))
 	accounts = _accounts_of_iban(row, parties)
 	if _several(accounts):
 		named = dict.fromkeys(party_names.label(account.party, account.party_name) for account in accounts)
@@ -426,6 +443,19 @@ def notes(
 	if note is not None:
 		found.append(note)
 	return tuple(found)
+
+
+def text_not_searched(row: BankRow, settings: Settings) -> bool:
+	"""Whether a pattern of the settings could not search a text of the row (safe_pattern.find_numbers gives None):
+	the numbers of that form in it are unknown, so a number of another invoice there is not noticed."""
+	patterns = [
+		pattern for pattern in (settings.sales_invoice_pattern, settings.purchase_invoice_pattern) if pattern
+	]
+	return any(
+		safe_pattern.compile_pattern(pattern).numbers(text) is None
+		for pattern in patterns
+		for text in row.texts
+	)
 
 
 def _party_reasons(party_type: str, party: str, accounts: Sequence[PartyBankAccount]) -> list[Reason]:
@@ -549,10 +579,27 @@ def _against(
 	return found
 
 
+# A discount refused for how the company is taxed on the bank date: the amount still matches it, which the list says
+# without counting it as evidence (these reasons have no tier).
+_NOT_BOOKED = {
+	discount.CASH_ACCOUNTING: DISCOUNT_NOT_BOOKED_CASH_ACCOUNTING,
+	discount.RECEIVED_CONSIDERATION: DISCOUNT_NOT_BOOKED_CASH_ACCOUNTING,
+	discount.TAXATION_UNKNOWN: DISCOUNT_NOT_BOOKED_TAXATION_UNKNOWN,
+	discount.TAX_REGIME_APP_TOO_OLD: DISCOUNT_NOT_BOOKED_TAX_REGIME_APP,
+	discount.TAX_REGIME_APP_FAILED: DISCOUNT_NOT_BOOKED_TAX_REGIME_APP,
+}
+
+
 def _discount_reasons(row: BankRow, invoice: OpenInvoice, settings: Settings) -> list[Reason]:
 	"""Whether the amount is the outstanding amount less the discount of the invoice: within its period, or after
-	it, which leaves to the person whether it is still granted."""
+	it, which leaves to the person whether it is still granted; or within its period while the taxation of the bank
+	date allows no discount, which the reason then says."""
 	offer = discount.offer(invoice, row.date, settings)
+	if isinstance(offer, discount.Refusal) and offer.code in _NOT_BOOKED:
+		allowed = discount.offer(invoice, row.date, replace(settings, taxation=Taxation()))
+		if isinstance(allowed, discount.Offer) and invoice.outstanding - allowed.amount == row.unallocated:
+			return [reason(_NOT_BOOKED[offer.code], date=allowed.until.isoformat())]
+		return []
 	code = AMOUNT_EQUALS_DISCOUNTED
 	if isinstance(offer, discount.Refusal) and offer.code == discount.PERIOD_ENDED:
 		offer = discount.offer(invoice, row.date, settings, late=True)

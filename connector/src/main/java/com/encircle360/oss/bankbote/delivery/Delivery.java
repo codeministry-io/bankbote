@@ -63,6 +63,8 @@ import org.slf4j.LoggerFactory;
  * <p>With statements, each target delivers the statement files of its accounts after all its
  * transactions, so a failing statement never keeps a transaction back: attached to their Bank
  * Accounts, or as Bank Statements of the Bankbote app in the mode {@link StatementMode#DOCUMENT}.
+ * With an earliest date, a statement whose path names a year before the year of that date is not
+ * delivered, only counted.
  *
  * <p>A target is asked once per run, before its first new transaction or statement document, what
  * its Bankbote app holds ({@link ErpNextClient#ping()}). Its transactions carry the structured bank
@@ -167,7 +169,8 @@ public final class Delivery {
    * @param sources the sources in the order the reports give them, each with its own name
    * @param statements where statements come from and go to, or null when they are not delivered
    * @param earliestDate the first booking date that is delivered at all, whatever a run asks for
-   *     and whatever a source returns, or null when every booking date is delivered
+   *     and whatever a source returns, or null when every booking date is delivered; its year is
+   *     also the first year of the statements delivered
    */
   public Delivery(
       List<Source> sources,
@@ -447,13 +450,13 @@ public final class Delivery {
         LOG.warn("the statements of account {} cannot be read: {}", iban, tally.error);
         return;
       }
-      List<Statement> found = scan.statements();
-      tally.found = found.size() + scan.failed();
+      tally.found = scan.statements().size() + scan.failed();
       tally.skipped = scan.skipped();
       tally.failed = scan.failed();
       if (scan.failed() > 0) {
         tally.error = scan.failed() + " statement(s) are larger than the limit";
       }
+      List<Statement> found = fromEarliestYear(scan.statements(), tally);
       if (found.isEmpty()) {
         return;
       }
@@ -496,6 +499,30 @@ public final class Delivery {
         tally.failed += found.size() - done;
         tally.error = e.getMessage();
       }
+    }
+
+    /**
+     * The statements of the year of the earliest date or later, by the year the path names in the
+     * default layout of Hibiscus; a statement whose path names no year is kept and counted. What is
+     * left out is not delivered, so it goes when the earliest date is removed or moved back.
+     */
+    private List<Statement> fromEarliestYear(List<Statement> all, StatementTally tally) {
+      if (earliestDate == null) {
+        return all;
+      }
+      List<Statement> kept = new ArrayList<>();
+      for (Statement statement : all) {
+        Optional<StatementNumber> number = StatementNumber.fromSourcePath(statement.sourcePath());
+        if (number.isEmpty()) {
+          tally.withoutYear++;
+          kept.add(statement);
+        } else if (number.get().year() < earliestDate.getYear()) {
+          tally.beforeEarliestDate++;
+        } else {
+          kept.add(statement);
+        }
+      }
+      return kept;
     }
 
     /**
@@ -918,10 +945,13 @@ public final class Delivery {
     private int existing;
     private int skipped;
     private int failed;
+    private int beforeEarliestDate;
+    private int withoutYear;
     private String error;
 
     StatementReport report() {
-      return new StatementReport(found, delivered, existing, skipped, failed, error);
+      return new StatementReport(
+          found, delivered, existing, skipped, failed, beforeEarliestDate, withoutYear, error);
     }
   }
 

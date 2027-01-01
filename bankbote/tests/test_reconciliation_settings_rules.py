@@ -2,7 +2,7 @@
 
 from unittest import TestCase
 
-from bankbote.reconciliation import facts, settings
+from bankbote.reconciliation import facts, safe_pattern, settings
 from bankbote.reconciliation.settings import Account, ChartAccount, DiscountRow, Refused
 
 COMPANY = "Bankbote Nord GmbH"
@@ -78,6 +78,10 @@ class AccountTest(TestCase):
 	def test_an_expense_account_of_the_company_is_taken_as_fee_account(self):
 		settings.check_fee_account(account(name="4970 Bankgebühren - BBN", root_type="Expense"), COMPANY)
 
+	def test_a_tax_account_is_no_fee_account(self):
+		chosen = account(root_type="Expense", account_type="Tax")
+		self.assert_refused(settings.check_fee_account, chosen, settings.FEE_IS_A_TAX_ACCOUNT, chosen.name)
+
 	def test_a_fee_account_that_is_no_expense_account_is_refused(self):
 		for root_type in ("Asset", "Liability", "Income", "Equity", None):
 			with self.subTest(root_type=root_type):
@@ -141,42 +145,62 @@ class PatternTest(TestCase):
 	def test_no_pattern_is_none(self):
 		for value in (None, "", "   "):
 			with self.subTest(value=value):
-				self.assertIsNone(settings.invoice_pattern(value, settings.SALES_PATTERN_INVALID))
+				self.assertIsNone(settings.invoice_pattern(value))
 
 	def test_a_valid_pattern_is_kept_without_surrounding_blanks(self):
+		self.assertEqual(settings.invoice_pattern(r" RE-\d{4}-\d{4} "), r"RE-\d{4}-\d{4}")
 		self.assertEqual(
-			settings.invoice_pattern(r" RE-\d{4}-\d{4} ", settings.SALES_PATTERN_INVALID), r"RE-\d{4}-\d{4}"
-		)
-		self.assertEqual(
-			settings.invoice_pattern(r"(?i)ER\s?\d+", settings.PURCHASE_PATTERN_INVALID), r"(?i)ER\s?\d+"
+			settings.invoice_pattern(r"ER\s?\d+|RE-[0-9]{2,6}"),
+			r"ER\s?\d+|RE-[0-9]{2,6}",
 		)
 
-	def test_an_invalid_pattern_is_refused_with_the_reason(self):
-		for message in (settings.SALES_PATTERN_INVALID, settings.PURCHASE_PATTERN_INVALID):
-			with self.subTest(message=message), self.assertRaises(Refused) as refused:
-				settings.invoice_pattern(r"RE-(\d{4}", message)
-			self.assertEqual(refused.exception.message, message)
-			(reason,) = refused.exception.arguments
-			self.assertIn("missing ), unterminated subpattern", reason)
+	def test_a_pattern_outside_the_safe_subset_of_the_family_is_refused_with_what_is_allowed(self):
+		for pattern, reason in (
+			(r"(?i)ER\s?\d+", "the match ignores case"),
+			(r"RE-(\d{4})", r"RE-\d+|AR-\d+"),
+			(r"\bRE\d+", "stands on its own"),
+			("RE\\d{60}", "a repetition is at most 50"),
+		):
+			with self.subTest(pattern=pattern), self.assertRaises(Refused) as refused:
+				settings.invoice_pattern(pattern)
+			self.assertEqual(refused.exception.message, settings.PATTERN_OUTSIDE_SUBSET)
+			self.assertEqual(refused.exception.arguments[0], pattern)
+			self.assertIn(reason, str(refused.exception.arguments[1]))
+
+	def test_the_reason_outside_the_subset_is_a_sentence_the_app_translates_on_its_own(self):
+		with self.assertRaises(Refused) as refused:
+			settings.invoice_pattern("RE\\d{60}")
+		reason = refused.exception.arguments[1]
+		self.assertEqual(
+			reason,
+			settings.Sentence(safe_pattern.MESSAGES[safe_pattern.REPETITION_TOO_LARGE], (("limit", "50"),)),
+		)
+		self.assertEqual(str(reason), "a repetition is at most 50")
+
+	def test_the_matcher_alone_decides_what_a_pattern_may_be(self):
+		self.assertEqual(settings.invoice_pattern(r"[\d-z]"), r"[\d-z]")
+		with self.assertRaises(Refused) as refused:
+			settings.invoice_pattern(r"RE-(\d")
+		self.assertEqual(refused.exception.message, settings.PATTERN_OUTSIDE_SUBSET)
+		self.assertEqual(
+			refused.exception.arguments,
+			(r"RE-(\d", settings.Sentence(safe_pattern.MESSAGES[safe_pattern.GROUP])),
+		)
 
 	def test_a_pattern_that_also_matches_an_empty_text_is_taken(self):
 		"""An invoice number must match the pattern completely before it is looked for in a text (facts.Settings),
 		and no invoice number is empty, so such a pattern does no harm."""
 		for pattern in (r"\d*", r"RE-?\d*"):
 			with self.subTest(pattern=pattern):
-				self.assertEqual(
-					settings.invoice_pattern(pattern, settings.PURCHASE_PATTERN_INVALID), pattern
-				)
+				self.assertEqual(settings.invoice_pattern(pattern), pattern)
 
 	def test_the_settings_of_the_rules_are_those_of_the_candidate_search(self):
 		"""What the rules accept, the frozen settings of the candidate search accept too."""
 		self.assertEqual(
 			facts.Settings(
 				transfer_window_days=settings.transfer_window_days(31),
-				sales_invoice_pattern=settings.invoice_pattern(
-					r"RE-\d{4}-\d{4}", settings.SALES_PATTERN_INVALID
-				),
-				purchase_invoice_pattern=settings.invoice_pattern(r"\d*", settings.PURCHASE_PATTERN_INVALID),
+				sales_invoice_pattern=settings.invoice_pattern(r"RE-\d{4}-\d{4}"),
+				purchase_invoice_pattern=settings.invoice_pattern(r"\d*"),
 			).transfer_window_days,
 			31,
 		)
@@ -619,3 +643,23 @@ class ProposalTest(TestCase):
 				with self.subTest(number=default.discount):
 					self.assertEqual(bool(default.name), bool(default.discount))
 					self.assertLessEqual(len(f"{default.discount} - {default.name} - ABCDEFGHIJ"), 140)
+
+
+class RegimeNoteTest(TestCase):
+	"""The note of the settings form on a site where ERP-Germany records the tax regime, for today."""
+
+	def test_says_what_keeps_a_discount_from_being_booked_today_ticked_or_not(self):
+		cases = (
+			(False, facts.TAXATION_UNKNOWN, settings.NOT_RECORDED),
+			(True, facts.TAXATION_UNKNOWN, settings.MARK_NOT_RECORDED),
+			(True, facts.AGREED_CONSIDERATION, settings.MARK_CONFLICT),
+			(False, facts.AGREED_CONSIDERATION, None),
+			(True, facts.RECEIVED_CONSIDERATION, None),
+			(False, facts.RECEIVED_CONSIDERATION, None),
+			(False, facts.TAX_REGIME_APP_TOO_OLD, settings.TAX_REGIME_APP_TOO_OLD),
+			(True, facts.TAX_REGIME_APP_TOO_OLD, settings.TAX_REGIME_APP_TOO_OLD),
+			(False, facts.TAX_REGIME_APP_FAILED, settings.TAX_REGIME_APP_FAILED),
+		)
+		for marked, today, expected in cases:
+			with self.subTest(marked=marked, today=today):
+				self.assertEqual(settings.regime_note(marked, today), expected)

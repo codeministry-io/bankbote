@@ -30,6 +30,7 @@ from bankbote.reconciliation import (
 	icon_reading,
 	money,
 	ranking,
+	tax_regime,
 	transfers,
 	views,
 )
@@ -129,6 +130,19 @@ ACCOUNT_NOT_A_COUNTER_ACCOUNT = (
 	"invoice, book a transfer leg, or enter an expense with input tax as a paid purchase invoice."
 )
 ACCOUNT_IN_ANOTHER_CURRENCY = "The account {0} is kept in {1}. Choose an account in {2}."
+PARTY_LINE_ACCOUNT = (
+	"The account {0} of a line with a party is no receivable or payable account. A party is booked only on such an "
+	"account, or on a liability account by a line that settles it on the side that settles it."
+)
+PARTY_NOT_FOUND = "{0} {1} does not exist, or you may not read it."
+INVOICE_OF_ANOTHER_PARTY = "{0} {1} is an invoice of another party than {2}."
+MORE_THAN_OUTSTANDING = "{0} {1} has {2} outstanding, less than the {3} the voucher gives it."
+PARTY_LINE_TYPES = frozenset({"Receivable", "Payable"})
+SETTLEMENT_WITH_OTHER_LINES = (
+	"The voucher settles a tax account of a tax template together with the account {0}. Such a settlement goes only "
+	"with other settlements of balance sheet accounts and with expenses, never with an income."
+)
+SETTLEMENT_NEVER = frozenset({"Bank", "Cash", "Stock"})
 TAX_ACCOUNT_OF_A_TEMPLATE = (
 	"The account {0} is a tax account of the tax template {1}. The workbench books no tax of its own: enter the "
 	"expense or income with its tax as an invoice. A tax account no tax template uses, such as the account of a "
@@ -264,7 +278,9 @@ def _discount_accounts(rows: Iterable[dict]) -> tuple[DiscountAccount, ...]:
 	return tuple(found.values())
 
 
-def _settings(values: dict, service_ibans: frozenset[str] = frozenset()) -> Settings:
+def _settings(
+	values: dict, service_ibans: frozenset[str] = frozenset(), tax: facts.Taxation | None = None
+) -> Settings:
 	return Settings(
 		transfer_window_days=values.transfer_window_days or 0,
 		transit_account=values.transit_account or "",
@@ -273,8 +289,12 @@ def _settings(values: dict, service_ibans: frozenset[str] = frozenset()) -> Sett
 		purchase_invoice_pattern=values.purchase_invoice_pattern or "",
 		payment_service_ibans=service_ibans,
 		discount_accounts=_discount_accounts(values.get("discount_accounts") or ()),
-		cash_accounting=bool(values.get("cash_accounting")),
+		taxation=tax or facts.Taxation(),
 	)
+
+
+def _taxation(company: str, values: dict, start: date, end: date) -> facts.Taxation:
+	return tax_regime.taxation(company, min(start, end), max(start, end), bool(values.get("cash_accounting")))
 
 
 def own_accounts(company: str) -> list[OwnBankAccount]:
@@ -962,6 +982,7 @@ def read_site(company: str, start: date, end: date, *, with_candidates: bool = T
 	accounts = own_accounts(company)
 	settings = _settings(values, _service_ibans(company, accounts, end))
 	window = timedelta(days=settings.transfer_window_days)
+	settings = replace(settings, taxation=_taxation(company, values, start - window, end + window))
 	meta = frappe.get_meta(BANK_TRANSACTION)
 	found = _open_rows(company, [account.name for account in accounts], start - window, end + window)
 	site = Site(
@@ -983,7 +1004,7 @@ def read_site(company: str, start: date, end: date, *, with_candidates: bool = T
 		too_many = too_many or more
 	if too_many:
 		site.notes.append(views.note(views.TOO_MANY_INVOICES, limit=str(MAX_INVOICES)))
-	if settings.discount_accounts and not settings.cash_accounting:
+	if settings.discount_accounts:
 		site.invoices, more = with_discount_details(
 			company, site.company_currency, site.invoices, _discount_matches(site.rows)
 		)
@@ -1157,7 +1178,7 @@ def _assess(
 		banked=site.banked,
 	)
 	return ranked, (
-		*ranking.notes(row, site.parties, site.names),
+		*ranking.notes(row, site.parties, site.names, site.settings),
 		*ranking.number_notes(ranked),
 		*findings.notes,
 	)
@@ -1223,6 +1244,7 @@ def list_rows(
 			duplicate=row.name in found.duplicates,
 			has_candidates=strong[row.name],
 			lookups=lookups,
+			text_not_searched=ranking.text_not_searched(row, site.settings),
 		)
 
 	return views.list_view(
@@ -1443,7 +1465,7 @@ def plan(values: dict, kind: str, choice: object, proposals: Proposals = NO_PROP
 	row = bank_row(values)
 	company = values.company
 	settings_values = require_settings(company)
-	settings = _settings(settings_values)
+	settings = _settings(settings_values, tax=_taxation(company, settings_values, row.date, row.date))
 	account = next(
 		(item for item in own_accounts(company) if item.name == row.bank_account),
 		None,
@@ -1698,6 +1720,119 @@ def _counter_account(company: str, currency: str, name: str, account: OwnBankAcc
 			currency,
 		)
 	return name
+
+
+def counter_line(
+	company: str, currency: str, line, account: OwnBankAccount, direction: str
+) -> tuple[str, bool, bool]:
+	"""A line of a voucher another app describes (voucher_spec.Line), other than the bank line, checked as the
+	workbench checks its own counter account; returns the root type of its account, whether it settles a tax account
+	of a tax template, and whether it really settles a liability: declared, on an account of root type Liability, on
+	the side that settles it.
+
+	A line that declares it ``settles`` a liability, on the side that settles it (the debit of a withdrawal, the
+	credit of a deposit), may book on a tax account of root type Liability that a tax template uses, and may carry a
+	party on an account of root type Liability that is no payable, as ERPNext allows. Any other party line is on a
+	receivable or payable account; a tax account of a template of any other root type stays refused. A party line
+	needs a party the person may read."""
+	found = frappe.get_list(
+		"Account",
+		filters={"name": line.account, "company": company},
+		fields=["name", "is_group", "disabled", "account_type", "root_type", "account_currency"],
+		limit=1,
+	)
+	if not found:
+		raise refuse("account_not_found", ACCOUNT_NOT_FOUND, line.account, company)
+	(values,) = found
+	if values.is_group or values.disabled:
+		raise refuse("account_not_postable", ACCOUNT_NOT_POSTABLE, line.account)
+	if values.account_currency and values.account_currency != currency:
+		raise refuse(
+			"account_in_another_currency",
+			ACCOUNT_IN_ANOTHER_CURRENCY,
+			line.account,
+			values.account_currency,
+			currency,
+		)
+	settling = (
+		line.settles
+		and values.root_type == "Liability"
+		and (line.debit > 0 if direction == OUT else line.credit > 0)
+	)
+	if line.party:
+		if not frappe.db.exists("Party Type", line.party_type) or not frappe.get_list(
+			line.party_type, filters={"name": line.party}, limit=1
+		):
+			raise refuse("party_not_found", PARTY_NOT_FOUND, _(line.party_type), line.party)
+		if values.account_type in PARTY_LINE_TYPES:
+			return values.root_type, False, settling
+		if not settling or values.account_type in SETTLEMENT_NEVER:
+			raise refuse("party_line_account", PARTY_LINE_ACCOUNT, line.account)
+		return (
+			values.root_type,
+			values.account_type == TAX and bool(tax_template_of(company, line.account)),
+			True,
+		)
+	if settling and values.account_type == TAX:
+		return values.root_type, bool(tax_template_of(company, line.account)), True
+	_counter_account(company, currency, line.account, account)
+	return values.root_type, False, settling
+
+
+def settlement_mix(lines, found: Sequence[tuple[str, bool, bool]], direction: str) -> None:
+	"""A tax account of a tax template is settled only in a voucher whose other counter lines really settle a
+	liability (counter_line) or, on a withdrawal, debit an expense: never with an income, never with an expense on the
+	other side, which would book tax on a payment that no invoice carries. A withdrawal that debits an expense next to
+	a tax settlement has the shape of a payment to the tax office with a charge for late payment and is trusted to the
+	caller."""
+	if not any(template for _root, template, _settles in found):
+		return
+	for line, (root, template, settles) in zip(lines, found, strict=True):
+		if template:
+			continue
+		if settles or (root == "Expense" and direction == OUT and line.debit > 0):
+			continue
+		raise refuse("settlement_with_other_lines", SETTLEMENT_WITH_OTHER_LINES, line.account)
+
+
+def open_references(company: str, spec) -> str:
+	"""Each invoice a payment another app describes (voucher_spec.Spec) gives an amount is an open invoice of the
+	company and of the payment's party, with at least that amount outstanding, and all are booked on one party
+	account, as one payment of the workbench. Returns that party account, or the party's default account of the
+	company for a payment without invoices."""
+	accounts: set[str] = set()
+	for doctype in sorted({item.doctype for item in spec.references}):
+		wanted = [item for item in spec.references if item.doctype == doctype]
+		found = {item.name: item for item in invoices(company, doctype, [item.name for item in wanted])[0]}
+		for item in wanted:
+			invoice = found.get(item.name)
+			if invoice is None:
+				raise refuse("invoice_not_open", INVOICE_NOT_OPEN, _(doctype), item.name, company)
+			if (invoice.party_type, invoice.party) != (spec.party_type, spec.party):
+				raise refuse(
+					"invoice_of_another_party", INVOICE_OF_ANOTHER_PARTY, _(doctype), item.name, spec.party
+				)
+			if invoice.outstanding < item.amount:
+				raise refuse(
+					"more_than_outstanding",
+					MORE_THAN_OUTSTANDING,
+					_(doctype),
+					item.name,
+					money.text(invoice.outstanding),
+					money.text(item.amount),
+				)
+			accounts.add(invoice.party_account)
+			if len(accounts) > 1:
+				raise refuse_sentence(
+					allocation.SEVERAL_PARTY_ACCOUNTS,
+					allocation.TEMPLATES[allocation.SEVERAL_PARTY_ACCOUNTS],
+					{"invoice": item.name},
+				)
+	if accounts:
+		return accounts.pop()
+	from erpnext.accounts.party import get_party_account
+
+	return get_party_account(spec.party_type, spec.party, company)
 
 
 def tax_template_of(company: str, account: str) -> str | None:

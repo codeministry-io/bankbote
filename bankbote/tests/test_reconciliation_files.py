@@ -394,6 +394,12 @@ class DiscountSectionTest(TestCase):
 			],
 		)
 
+	def test_the_box_is_hidden_where_erp_germany_records_the_tax_regime_and_a_note_stays_until_resolved(self):
+		self.assertIn('frm.toggle_display("cash_accounting",!recorded);', self.script)
+		self.assertIn('frm.set_intro(frappe.utils.escape_html(regime.note),"orange");', self.script)
+		self.assertIn('frm.set_value("cash_accounting",0);', self.script)
+		self.assertIn('self.set_onload("tax_regime",', self.source)
+
 	def test_the_account_fields_of_the_table_offer_only_what_the_rules_accept(self):
 		for field in ("tax_account", "item_account", "discount_account"):
 			with self.subTest(field=field):

@@ -4,9 +4,10 @@ import json
 import frappe
 from frappe import _
 from frappe.model.document import Document
+from frappe.utils import getdate
 from frappe.utils.password import remove_encrypted_password
 
-from bankbote.reconciliation import facts, logo_job, settings
+from bankbote.reconciliation import facts, logo_job, number_patterns, settings, tax_regime
 
 DOCTYPE = "Reconciliation Settings"
 ACCOUNT_VALUES = (
@@ -46,6 +47,11 @@ class ReconciliationSettings(Document):
 		transit_account: DF.Link | None
 	# end: auto-generated types
 
+	def onload(self):
+		"""For the form: whether ERP-Germany records the tax regime, which then hides the box, and the note about a
+		box still ticked that ERP-Germany contradicts or does not record for today."""
+		self.set_onload("tax_regime", tax_regime_note(self.company, bool(self.cash_accounting), getdate()))
+
 	def on_update(self):
 		"""Without a provider no key is kept: clearing the provider clears the key."""
 		if not self.logo_provider:
@@ -68,17 +74,13 @@ class ReconciliationSettings(Document):
 				)
 			if self.fee_account:
 				settings.check_fee_account(_account(self.fee_account), self.company)
-			self.sales_invoice_pattern = settings.invoice_pattern(
-				self.sales_invoice_pattern, settings.SALES_PATTERN_INVALID
-			)
-			self.purchase_invoice_pattern = settings.invoice_pattern(
-				self.purchase_invoice_pattern, settings.PURCHASE_PATTERN_INVALID
-			)
+			self.sales_invoice_pattern = settings.invoice_pattern(self.sales_invoice_pattern)
+			self.purchase_invoice_pattern = settings.invoice_pattern(self.purchase_invoice_pattern)
 			rows = self._discount_rows()
 			currency = frappe.get_cached_value("Company", self.company, "default_currency")
 			settings.discount_accounts(rows, self.company, currency)
 		except settings.Refused as refused:
-			frappe.throw(_(refused.message).format(*refused.arguments))
+			frappe.throw(_(refused.message).format(*(_worded(argument) for argument in refused.arguments)))
 		if warning:
 			frappe.msgprint(_(warning[0]).format(*warning[1]), indicator="orange", alert=True)
 		for message, arguments in settings.discount_warnings(rows):
@@ -107,6 +109,27 @@ class ReconciliationSettings(Document):
 				)
 			)
 		return rows
+
+
+def _worded(argument: str | settings.Sentence) -> str:
+	"""An argument of a refusal in the person's language: a Sentence through translation, a name as it is."""
+	if isinstance(argument, settings.Sentence):
+		return _(argument.template).format(**dict(argument.params))
+	return argument
+
+
+def tax_regime_note(company: str, marked: bool, today) -> dict:
+	"""``recorded``: ERP-Germany records the tax regime on this site; ``where`` says where, ``note`` what is wrong
+	for ``today`` (settings.regime_note) or None, ``removable`` whether the note asks to remove the ticked box."""
+	if not company or not tax_regime.app_installed():
+		return {"recorded": False, "where": None, "note": None, "removable": False}
+	note = settings.regime_note(marked, tax_regime.taxation(company, today, today).on(today))
+	return {
+		"recorded": True,
+		"where": _(settings.TAX_REGIME_IN_ERP_GERMANY),
+		"note": _(note) if note else None,
+		"removable": marked and note in (settings.MARK_CONFLICT, settings.MARK_NOT_RECORDED),
+	}
 
 
 @frappe.whitelist(methods=["POST"])
@@ -145,6 +168,40 @@ def logo_status(company: str) -> dict:
 	the job last ran; for the note on the settings form."""
 	frappe.has_permission(DOCTYPE, "read", doc=company, throw=True)
 	return logo_job.status(company)
+
+
+INVOICE_NUMBERS = {"sales": ("Sales Invoice", "name"), "purchase": ("Purchase Invoice", "bill_no")}
+"""Where the numbers of each kind of invoice stand: the name of a sales invoice, the supplier's number of a purchase
+invoice."""
+DERIVE_LIMIT = 2000
+KIND_UNKNOWN = "Choose whether the pattern is for sales or for purchase invoices."
+
+
+@frappe.whitelist(methods=["GET"])
+def derive_invoice_pattern(company: str, kind: str) -> dict:
+	"""Derive from My Invoices: a pattern proposed from the numbers of the company's submitted invoices of a kind
+	that the person may read, the latest first and at most DERIVE_LIMIT, with how many of them it matches completely
+	and an example of each shape it takes. Nothing is saved; the person takes the pattern into the field or not."""
+	frappe.has_permission(DOCTYPE, "write", throw=True)
+	frappe.has_permission("Company", "read", doc=company, throw=True)
+	if kind not in INVOICE_NUMBERS:
+		frappe.throw(_(KIND_UNKNOWN))
+	doctype, field = INVOICE_NUMBERS[kind]
+	numbers = frappe.get_list(
+		doctype,
+		filters={"company": company, "docstatus": 1},
+		pluck=field,
+		order_by="posting_date desc, creation desc",
+		limit_page_length=DERIVE_LIMIT,
+	)
+	derived = number_patterns.derive_pattern(numbers)
+	return {
+		"pattern": derived.pattern,
+		"matched": derived.matched,
+		"total": derived.total,
+		"share": derived.share,
+		"examples": list(derived.examples),
+	}
 
 
 def _whole_number(value: object) -> object:

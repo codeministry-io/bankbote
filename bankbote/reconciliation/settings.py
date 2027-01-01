@@ -3,11 +3,10 @@ for the two legs of a transfer, the optional patterns for invoice numbers, and t
 the rows proposed from the company's chart of accounts. Each refusal carries an English message that the desk
 translates, with the values to put into it, and says what to do instead."""
 
-import re
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 
-from bankbote.reconciliation import facts
+from bankbote.reconciliation import facts, safe_pattern
 
 WINDOW_DAYS = range(1, 32)
 DEFAULT_WINDOW_DAYS = 5
@@ -55,14 +54,41 @@ TRANSIT_NOT_AN_ASSET = (
 	"The transit account {0} is not an asset account. Choose an asset account for money in transit."
 )
 FEE_NOT_AN_EXPENSE = "The fee account {0} is not an expense account. Choose an expense account for bank fees."
-WINDOW_INVALID = "The transfer window must be a whole number of days from 1 to 31."
-SALES_PATTERN_INVALID = (
-	"The pattern for sales invoice numbers is not a valid regular expression ({0}). "
-	"Correct it or leave the field empty."
+FEE_IS_A_TAX_ACCOUNT = (
+	"The fee account {0} is a tax account. Bank fees carry no tax: choose an expense account of no tax kind."
 )
-PURCHASE_PATTERN_INVALID = (
-	"The pattern for purchase invoice numbers is not a valid regular expression ({0}). "
-	"Correct it or leave the field empty."
+PATTERN_OUTSIDE_SUBSET = (
+	"The pattern {0} uses something the matcher of the app family does not read: {1}. Allowed are characters, the "
+	"dot, \\d \\w \\s and \\D \\W \\S, classes such as [A-Z0-9], the repetitions * + ? {{n}} {{n,}} {{n,m}} up to 50, ^ at "
+	"the start and $ at the end of an alternative, and | between alternatives. Letters match without regard to "
+	"case, and a number is found only where it stands on its own."
+)
+WINDOW_INVALID = "The transfer window must be a whole number of days from 1 to 31."
+TAX_REGIME_IN_ERP_GERMANY = (
+	"Whether the company is taxed on payments received, for which no early payment discount is booked, is read for "
+	"each bank date from the Tax Regime of the company in ERP-Germany (tab Legal and Tax of the company)."
+)
+MARK_CONFLICT = (
+	'These settings carry the earlier mark "Taxed on payments received", but ERP-Germany records taxation on '
+	"agreed consideration for today, and the workbench follows ERP-Germany. Check the Tax Regime of the company in "
+	"ERP-Germany; when it is right, remove the mark."
+)
+NOT_RECORDED = (
+	"ERP-Germany records no tax regime of the company for today, so no early payment discount is booked for such a "
+	"day. Record it in the Tax Regime of the company in ERP-Germany (tab Legal and Tax of the company)."
+)
+TAX_REGIME_APP_TOO_OLD = (
+	"The installed ERP-Germany does not give the tax regime of the company: it is older than the first release that "
+	"contains it. No early payment discount is booked until ERP-Germany is updated."
+)
+TAX_REGIME_APP_FAILED = (
+	"ERP-Germany could not give the tax regime of the company for today, so no early payment discount is booked "
+	"for such a day. Check the Tax Regime of the company in ERP-Germany and its installation."
+)
+MARK_NOT_RECORDED = (
+	'These settings carry the earlier mark "Taxed on payments received", and ERP-Germany records no tax regime of '
+	"the company for today, so no early payment discount is booked for such a day. Record the Tax Regime of the "
+	"company in ERP-Germany, then remove the mark."
 )
 DISCOUNT_ROW_SIDE = (
 	"Row {0} of the discount accounts: choose whether the discount is granted to customers or received from "
@@ -129,9 +155,9 @@ MESSAGES = (
 	TRANSIT_OF_ANOTHER_KIND,
 	TRANSIT_NOT_AN_ASSET,
 	FEE_NOT_AN_EXPENSE,
+	FEE_IS_A_TAX_ACCOUNT,
+	PATTERN_OUTSIDE_SUBSET,
 	WINDOW_INVALID,
-	SALES_PATTERN_INVALID,
-	PURCHASE_PATTERN_INVALID,
 	DISCOUNT_ROW_SIDE,
 	DISCOUNT_ROW_MATCH,
 	DISCOUNT_ROW_TAX_ACCOUNT,
@@ -147,6 +173,12 @@ MESSAGES = (
 	DISCOUNT_ACCOUNT_WITHOUT_NUMBER,
 	DISCOUNT_ACCOUNT_CURRENCY,
 	DISCOUNT_ACCOUNT_WITHOUT_RATE,
+	TAX_REGIME_IN_ERP_GERMANY,
+	MARK_CONFLICT,
+	MARK_NOT_RECORDED,
+	NOT_RECORDED,
+	TAX_REGIME_APP_TOO_OLD,
+	TAX_REGIME_APP_FAILED,
 )
 
 # A tax row books on a balance sheet account; ERPNext's German charts give some of them no account type Tax.
@@ -173,10 +205,23 @@ class Account:
 	account_currency: str = ""
 
 
-class Refused(ValueError):
-	"""A value the settings cannot hold; ``message`` is one of MESSAGES, ``arguments`` fill its placeholders."""
+@dataclass(frozen=True)
+class Sentence:
+	"""A part of a message that the caller translates on its own: ``template`` in English with named placeholders,
+	filled by ``params``; as a string, the English sentence."""
 
-	def __init__(self, message: str, *arguments: str):
+	template: str
+	params: tuple[tuple[str, str], ...] = ()
+
+	def __str__(self) -> str:
+		return self.template.format(**dict(self.params))
+
+
+class Refused(ValueError):
+	"""A value the settings cannot hold; ``message`` is one of MESSAGES, ``arguments`` fill its placeholders, a
+	Sentence among them translated on its own."""
+
+	def __init__(self, message: str, *arguments: str | Sentence):
 		super().__init__(message)
 		self.message = message
 		self.arguments = arguments
@@ -215,6 +260,8 @@ def check_fee_account(account: Account, company: str) -> None:
 	_check_account(account, company)
 	if account.root_type != "Expense":
 		raise Refused(FEE_NOT_AN_EXPENSE, account.name)
+	if account.account_type == "Tax":
+		raise Refused(FEE_IS_A_TAX_ACCOUNT, account.name)
 
 
 def transfer_window_days(value: object) -> int:
@@ -223,16 +270,18 @@ def transfer_window_days(value: object) -> int:
 	return value
 
 
-def invoice_pattern(value: str | None, invalid: str) -> str | None:
-	"""A pattern in the syntax of Python's ``re`` that an invoice number must match completely, or None when none
-	is given; ``invalid`` is the message for the field it comes from."""
+def invoice_pattern(value: str | None) -> str | None:
+	"""A pattern of the family's safe subset (safe_pattern) that an invoice number must match completely, or None
+	when none is given. The family's matcher is the only reader of the pattern, in the workbench and in
+	Automatisierungsbote's rules, so it alone decides what a pattern may be."""
 	pattern = (value or "").strip()
 	if not pattern:
 		return None
 	try:
-		re.compile(pattern)
-	except re.error as error:
-		raise Refused(invalid, str(error)) from None
+		safe_pattern.check(pattern)
+	except safe_pattern.PatternError as error:
+		reason = Sentence(safe_pattern.MESSAGES[error.code], tuple(error.params.items()))
+		raise Refused(PATTERN_OUTSIDE_SUBSET, pattern, reason) from None
 	return pattern
 
 
@@ -572,3 +621,19 @@ def propose(
 				MissingAccount(default.side, default.discount, default.name, key.name, parent, disabled)
 			)
 	return Proposal(chart, tuple(rows), tuple(missing))
+
+
+def regime_note(marked: bool, today: str) -> str | None:
+	"""The note of the settings form on a site with ERP-Germany, ``today`` being the taxation ERP-Germany gives for
+	today and ``marked`` the box "Taxed on payments received", which is not read there: an ERP-Germany that does not
+	give the tax regime, no tax regime recorded for today (with the mark, a request to remove it once recorded), or
+	a mark that ERP-Germany contradicts; None when there is nothing to say."""
+	if today == facts.TAX_REGIME_APP_TOO_OLD:
+		return TAX_REGIME_APP_TOO_OLD
+	if today == facts.TAX_REGIME_APP_FAILED:
+		return TAX_REGIME_APP_FAILED
+	if today == facts.TAXATION_UNKNOWN:
+		return MARK_NOT_RECORDED if marked else NOT_RECORDED
+	if today == facts.AGREED_CONSIDERATION and marked:
+		return MARK_CONFLICT
+	return None

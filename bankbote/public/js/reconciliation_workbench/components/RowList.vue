@@ -70,6 +70,13 @@
 							>
 								● {{ __("Proposal waiting") }}
 							</span>
+							<span
+								v-if="row.text_not_searched"
+								class="bankbote-chip"
+								:title="__('The text is too long to search with the pattern of the settings; read it yourself before you choose.')"
+							>
+								⚠ {{ __("Text not searched") }}
+							</span>
 							<span v-if="symbol(row).sign" class="bankbote-symbol" :title="symbol(row).label" :aria-label="symbol(row).label">
 								{{ symbol(row).sign }}
 							</span>

@@ -16,6 +16,7 @@ PURE = (
 	"discount",
 	"views",
 	"settings",
+	"number_patterns",
 	"header",
 	"icons",
 	"logos",
@@ -26,11 +27,13 @@ PURE = (
 	"capture",
 	"capture_names",
 	"capture_bundle",
+	"voucher_spec",
+	"safe_pattern",
 )
 # The only module outside the reconciliation that its pure modules may import: the names of the app's fields.
 ALLOWED = {"bankbote.bank_transaction_fields"}
-# The PDF library of Frappe 16, for the XML an e-invoice carries inside a PDF and the text of a PDF.
-EXTRA = {"einvoice": {"pypdf"}, "capture_bundle": {"pypdf"}}
+# The e-invoice reader of the app family, and the PDF library of Frappe 16 for the text of a PDF.
+EXTRA = {"einvoice": {"einvoice_parser"}, "capture_bundle": {"pypdf"}}
 
 
 def imports(path: Path) -> set[str]:
@@ -64,3 +67,21 @@ class BoundaryTest(TestCase):
 				self.assertEqual(
 					{module for module in imports(APP / name) if "reconciliation" in module}, set()
 				)
+
+	def test_the_settings_form_and_the_patch_read_the_tax_regime_without_the_reading_of_the_workbench(self):
+		"""The settings and the patch must import where the e-invoice reader is not installed yet, as on a site that
+		takes the app without pip; the reading of the workbench imports it, the tax regime module does not."""
+		for path in (
+			APP
+			/ "bankbote_reconciliation"
+			/ "doctype"
+			/ "reconciliation_settings"
+			/ "reconciliation_settings.py",
+			APP / "patches" / "report_cash_accounting_mark.py",
+			APP / "reconciliation" / "tax_regime.py",
+		):
+			with self.subTest(module=path.name):
+				found = imports(path)
+				self.assertNotIn("bankbote.reconciliation.reading", found)
+				self.assertNotIn("bankbote.reconciliation.document_sources", found)
+				self.assertNotIn("bankbote.reconciliation.einvoice", found)
