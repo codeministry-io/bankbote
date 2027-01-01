@@ -2060,36 +2060,80 @@ def _counted_over(doctype: str, name: str) -> str | None:
 	)
 
 
-def _settled_sales_invoices(doctype: str, name: str) -> tuple[dict[str, Decimal], Decimal, date | None]:
-	"""The sales invoices a submitted voucher settles, with what it settles of each, in the order of its rows, what a
-	Payment Entry leaves unallocated with the party, and its posting date (None for a Journal Entry, which never
-	carries a transfer)."""
-	settled: dict[str, Decimal] = {}
+@dataclass(frozen=True)
+class _Settled:
+	"""The sales invoices a submitted voucher settles, with what it settles of each, in the order of its rows, and what
+	it books beside them: ``rest``, what a Payment Entry leaves with the party or allocates to something else, and
+	``customer_account``, the receivable account on which a Journal Entry credits a customer without a sales invoice.
+	``posting_date`` is None for a Journal Entry, which never carries a transfer."""
+
+	invoices: dict[str, Decimal]
+	rest: Decimal = money.ZERO
+	payment_type: str = ""
+	party_type: str = ""
+	customer_account: str = ""
+	posting_date: date | None = None
+
+
+def _settled_sales_invoices(doctype: str, name: str) -> _Settled:
+	invoices: dict[str, Decimal] = {}
 	if doctype == PAYMENT_ENTRY:
-		rows = frappe.get_all(
+		values = frappe.db.get_value(
+			PAYMENT_ENTRY,
+			name,
+			["payment_type", "party_type", "unallocated_amount", "posting_date"],
+			as_dict=True,
+		)
+		rest = money.to_decimal(values.unallocated_amount or 0)
+		for row in frappe.get_all(
 			"Payment Entry Reference",
-			filters={"parenttype": PAYMENT_ENTRY, "parent": name, "reference_doctype": SALES_INVOICE},
-			fields=["reference_name", "allocated_amount"],
+			filters={"parenttype": PAYMENT_ENTRY, "parent": name},
+			fields=["reference_doctype", "reference_name", "allocated_amount"],
 			order_by="idx asc",
+		):
+			amount = money.to_decimal(row.allocated_amount or 0)
+			if row.reference_doctype == SALES_INVOICE:
+				invoices[row.reference_name] = invoices.get(row.reference_name, money.ZERO) + amount
+			else:
+				rest += max(amount, money.ZERO)
+		return _Settled(
+			invoices,
+			rest,
+			values.payment_type or "",
+			values.party_type or "",
+			posting_date=getdate(values.posting_date),
 		)
-		for row in rows:
-			settled[row.reference_name] = settled.get(row.reference_name, money.ZERO) + money.to_decimal(
-				row.allocated_amount or 0
-			)
-		unallocated, posting_date = frappe.db.get_value(
-			PAYMENT_ENTRY, name, ["unallocated_amount", "posting_date"]
-		)
-		return settled, money.to_decimal(unallocated or 0), getdate(posting_date)
+	credited: dict[str, Decimal] = {}
 	for row in frappe.get_all(
 		"Journal Entry Account",
-		filters={"parenttype": JOURNAL_ENTRY, "parent": name, "reference_type": SALES_INVOICE},
-		fields=["reference_name", "credit", "debit"],
+		filters={"parenttype": JOURNAL_ENTRY, "parent": name},
+		fields=["reference_type", "reference_name", "account", "party_type", "credit", "debit"],
 		order_by="idx asc",
 	):
-		settled[row.reference_name] = settled.get(row.reference_name, money.ZERO) + money.to_decimal(
-			(row.credit or 0) - (row.debit or 0)
+		amount = money.to_decimal((row.credit or 0) - (row.debit or 0))
+		if row.reference_type == SALES_INVOICE:
+			invoices[row.reference_name] = invoices.get(row.reference_name, money.ZERO) + amount
+		elif (
+			row.party_type == "Customer"
+			and frappe.get_cached_value("Account", row.account, "account_type") == "Receivable"
+		):
+			credited[row.account] = credited.get(row.account, money.ZERO) + amount
+	account = next((each for each, amount in credited.items() if amount > 0), "")
+	return _Settled(invoices, customer_account=account if money.total(credited.values()) > 0 else "")
+
+
+def _beside_invoices(settings: Settings, settled: _Settled, name: str, day: date) -> dict | None:
+	"""The failed check of a voucher with which a customer pays without a sales invoice, for the reason the interface
+	refuses the same voucher (spec_transfers, taxed_lines): a Payment Entry that settles none and a Journal Entry
+	with a line that credits a customer beside its invoices. None for every other voucher, a payout among them."""
+	refusal = None
+	if settled.customer_account:
+		refusal = cash_accounting.line_refusal(
+			"Customer", "Receivable", settled.customer_account, settings, day
 		)
-	return settled, money.ZERO, None
+	elif settled.payment_type == "Receive" and not any(settled.invoices.values()):
+		refusal = cash_accounting.payment_refusal(settled.payment_type, settled.party_type, 0, settings, day)
+	return _refused_check(refusal, name) if refusal else None
 
 
 def reconciled_bank_date(doctype: str, name: str) -> date | None:
@@ -2112,14 +2156,16 @@ def vat_transfer_check(
 	company: str, settings: Settings, doctype: str, name: str, bank_date: date | None, day: date
 ) -> dict | None:
 	"""The check `vat_transfer` of a voucher booked beside the workbench that is to be assigned, for a company taxed
-	on payments received and only when the voucher settles a sales invoice with tax to transfer; None otherwise. The
+	on payments received and only when the voucher settles a sales invoice with tax to transfer or is a customer's
+	payment without an invoice (_beside_invoices); None otherwise. The
 	voucher passes when it carries what the workbench would have booked: the rule of the transfer applied to the
 	invoices with this voucher as their payment, the other vouchers as earlier ones, on ``bank_date``, the date of the
 	bank transaction, on which the workbench books the transfer. A Journal Entry never carries it (the contract knows
 	the rows in the taxes of a Payment Entry only); without VAT transfer accounts the check fails with
 	vat_transfer_no_pairs, and for a case the rule refuses with vat_transfer_refused, since the workbench would book
 	no such payment, so the person is not sent back to it; among them a Payment Entry with deductions, which settles
-	more or less than it receives, and one of an invoice in another currency than the company. A Payment Entry with
+	more or less than it receives, and one of an invoice in another currency than the company. One that settles such an
+	invoice with only part of its amount fails with vat_transfer_unallocated. A Payment Entry with
 	the right rows dated on another day fails with vat_transfer_date_differs, since the tax is due in the advance
 	return period in which the payment is received (section 13 (1) no. 1 (b) UStG), and without a bank date with
 	vat_transfer_no_bank_date. One whose counter lines of the rows stand on the bank account apart from its own line,
@@ -2129,7 +2175,11 @@ def vat_transfer_check(
 	give it, and so does one under received consideration while its functions for the share of tax are missing."""
 	if not cash_accounting.needs_pairs(settings, day) or doctype not in (PAYMENT_ENTRY, JOURNAL_ENTRY):
 		return None
-	settled, unallocated, posting_date = _settled_sales_invoices(doctype, name)
+	voucher = _settled_sales_invoices(doctype, name)
+	settled = voucher.invoices
+	beside = _beside_invoices(settings, voucher, name, day)
+	if not any(settled.values()) and beside:
+		return beside
 	if not settled:
 		return None
 	details = vat_transfer_details(company, list(settled), settings.vat_transfer_pairs)
@@ -2137,7 +2187,7 @@ def vat_transfer_check(
 		unknown = cash_accounting.unknown_refusal(
 			[invoice for invoice in settled if invoice in details], details, settings, day
 		)
-		return _unknown_check(unknown, name) if unknown else None
+		return _refused_check(unknown, name) if unknown else None
 	own = next(iter(details.values())).transfer_rows if details else ()
 	others = {
 		invoice: replace(
@@ -2159,7 +2209,7 @@ def vat_transfer_check(
 	]
 	own_rows = tuple(row for row in own if row.payment_entry == name)
 	if not taxed and not own_rows:
-		return None
+		return beside
 	invoice = (taxed or list(settled))[0]
 	if not settings.vat_transfer_pairs:
 		return views.check(
@@ -2175,7 +2225,7 @@ def vat_transfer_check(
 		)
 	}
 	paid = allocation.Allocation(
-		amount=money.total(settled.values()) + unallocated,
+		amount=money.total(settled.values()) + voucher.rest,
 		shares=tuple(
 			allocation.Share(
 				invoice=OpenInvoice(
@@ -2201,7 +2251,9 @@ def vat_transfer_check(
 	)
 	if isinstance(found, cash_accounting.Refusal):
 		if found.code in (cash_accounting.APP_TOO_OLD, cash_accounting.APP_FAILED):
-			return _unknown_check(found, name)
+			return _refused_check(found, name)
+		if found.code == cash_accounting.UNALLOCATED:
+			return _refused_check(found, name, invoice=invoice)
 		return views.check(
 			views.VAT_TRANSFER_CHECK, views.VAT_TRANSFER_REFUSED, voucher=name, invoice=invoice
 		)
@@ -2209,12 +2261,12 @@ def vat_transfer_check(
 		return missing
 	if bank_date is None:
 		return views.check(views.VAT_TRANSFER_CHECK, views.VAT_TRANSFER_NO_BANK_DATE, voucher=name)
-	if posting_date != bank_date:
+	if voucher.posting_date != bank_date:
 		return views.check(
 			views.VAT_TRANSFER_CHECK,
 			views.VAT_TRANSFER_DATE_DIFFERS,
 			voucher=name,
-			posting_date=posting_date.isoformat(),
+			posting_date=voucher.posting_date.isoformat(),
 			bank_date=bank_date.isoformat(),
 		)
 	account = _counted_over(doctype, name) if own_rows else None
@@ -2225,9 +2277,11 @@ def vat_transfer_check(
 	return views.check(views.VAT_TRANSFER_CHECK, views.VAT_TRANSFER_CARRIED, voucher=name)
 
 
-def _unknown_check(refusal: cash_accounting.Refusal, voucher: str) -> dict:
-	"""The failed check of a voucher for a reason ERP-Germany gives, which the preview of a payment names alike."""
-	return views.check(views.VAT_TRANSFER_CHECK, refusal.code, voucher=voucher, **dict(refusal.params))
+def _refused_check(refusal: cash_accounting.Refusal, voucher: str, **params: str) -> dict:
+	"""The failed check of a voucher for a reason the preview of a payment or the interface names alike."""
+	return views.check(
+		views.VAT_TRANSFER_CHECK, refusal.code, voucher=voucher, **params, **dict(refusal.params)
+	)
 
 
 def _assignable(

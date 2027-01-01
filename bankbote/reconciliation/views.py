@@ -131,7 +131,8 @@ ROW_HELD = "row_held"
 ROW_DUPLICATE = "row_duplicate"
 CURRENCY_MATCHES = "currency_matches"
 FOREIGN_CURRENCY = "foreign_currency"
-# Only for a company taxed on payments received, when the voucher settles a sales invoice whose tax is not yet due.
+# Only for a company taxed on payments received, when the voucher settles a sales invoice whose tax is not yet due or
+# is a customer's payment without an invoice.
 VAT_TRANSFER_CHECK = "vat_transfer"
 VAT_TRANSFER_CARRIED = "vat_transfer_carried"
 VAT_TRANSFER_MISSING = "vat_transfer_missing"
@@ -140,6 +141,9 @@ VAT_TRANSFER_UNMERGED = "vat_transfer_unmerged"
 VAT_TRANSFER_DATE_DIFFERS = "vat_transfer_date_differs"
 VAT_TRANSFER_NO_BANK_DATE = "vat_transfer_no_bank_date"
 VAT_TRANSFER_REFUSED = "vat_transfer_refused"
+VAT_TRANSFER_NO_INVOICE = cash_accounting.NO_INVOICE
+VAT_TRANSFER_UNALLOCATED = cash_accounting.UNALLOCATED
+VAT_TRANSFER_JOURNAL_CUSTOMER = cash_accounting.JOURNAL_CUSTOMER
 VAT_TRANSFER_TAXATION_UNKNOWN = cash_accounting.TAXATION_UNKNOWN
 VAT_TRANSFER_APP_TOO_OLD = cash_accounting.APP_TOO_OLD
 VAT_TRANSFER_APP_FAILED = cash_accounting.APP_FAILED
@@ -155,6 +159,9 @@ CHECKS = {
 		VAT_TRANSFER_DATE_DIFFERS,
 		VAT_TRANSFER_NO_BANK_DATE,
 		VAT_TRANSFER_REFUSED,
+		VAT_TRANSFER_NO_INVOICE,
+		VAT_TRANSFER_UNALLOCATED,
+		VAT_TRANSFER_JOURNAL_CUSTOMER,
 		VAT_TRANSFER_TAXATION_UNKNOWN,
 		VAT_TRANSFER_APP_TOO_OLD,
 		VAT_TRANSFER_APP_FAILED,
@@ -258,6 +265,26 @@ TEMPLATES = {
 		"{voucher} settles invoice {invoice} in a case for which the workbench books no transfer of output tax, so it "
 		"takes no such voucher either. The preview of a payment of the invoice says why and what to do; a payment the "
 		"workbench does not book is reconciled in ERPNext's Bank Reconciliation Tool."
+	),
+	VAT_TRANSFER_NO_INVOICE: (
+		"{voucher} is a payment from a customer that settles no sales invoice. A company taxed on payments "
+		"received owes the tax it contains, and without an invoice that tax is not settled, so the "
+		"workbench does not assign it. Cancel it and pay the invoices with the workbench, or, if there is "
+		"no invoice yet, settle its tax with your tax advisor and reconcile it in ERPNext's Bank "
+		"Reconciliation Tool."
+	),
+	VAT_TRANSFER_UNALLOCATED: (
+		"{voucher} settles invoice {invoice}, but its amount is more than the sales invoices it settles. "
+		"The tax on an amount a customer pays beside its invoices is not settled for a company taxed on "
+		"payments received, so the workbench does not assign it. Cancel it and pay all the invoices the "
+		"amount is for with the workbench, or settle the tax of the rest with your tax advisor and "
+		"reconcile it in ERPNext's Bank Reconciliation Tool."
+	),
+	VAT_TRANSFER_JOURNAL_CUSTOMER: (
+		"{voucher} credits a customer on {account} without a sales invoice. A company taxed on payments "
+		"received transfers the tax a customer's payment contains, which only a payment of sales invoices "
+		"does, so the workbench does not assign it. Cancel it and pay the invoices with the workbench, or "
+		"settle its tax with your tax advisor and reconcile it in ERPNext's Bank Reconciliation Tool."
 	),
 	VAT_TRANSFER_TAXATION_UNKNOWN: (
 		"{voucher} settles invoice {invoice}, whose tax stands on an account of the VAT transfer accounts, but "

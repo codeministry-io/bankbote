@@ -29,6 +29,9 @@ PASSED_ON = (
 	views.VAT_TRANSFER_DATE_DIFFERS,
 	views.VAT_TRANSFER_NO_BANK_DATE,
 	views.VAT_TRANSFER_REFUSED,
+	views.VAT_TRANSFER_NO_INVOICE,
+	views.VAT_TRANSFER_UNALLOCATED,
+	views.VAT_TRANSFER_JOURNAL_CUSTOMER,
 	views.VAT_TRANSFER_TAXATION_UNKNOWN,
 	views.VAT_TRANSFER_APP_TOO_OLD,
 	views.VAT_TRANSFER_APP_FAILED,
@@ -43,7 +46,8 @@ class _WithoutTransfer(Exception):
 
 def _vat_transfer_refusal(answer: object) -> dict | None:
 	"""The refusal of a confirmed proposal whose voucher settles a sales invoice with tax not yet due of a company
-	taxed on payments received without carrying the transfer of its share; None for every other answer, which is
+	taxed on payments received without carrying the transfer of its share, or is a customer's payment without an
+	invoice; None for every other answer, which is
 	passed on unchanged."""
 	voucher = answer.get("voucher") if isinstance(answer, dict) and answer.get("ok") else None
 	if not isinstance(voucher, dict) or voucher.get("doctype") not in (PAYMENT_ENTRY, JOURNAL_ENTRY):
@@ -105,7 +109,9 @@ def confirm(decision: str | None = None, preview_digest: str | None = None) -> d
 	vat_transfer_no_pairs without VAT transfer accounts, naming the voucher. So is a voucher with the transfer that is
 	not dated on the bank date of the bank transaction the provider reconciled it with, the date on which the
 	workbench books the transfer (vat_transfer_date_differs), or that is reconciled with none (vat_transfer_no_bank_date),
-	and a voucher for a case whose transfer the workbench refuses (vat_transfer_refused). While ERP-Germany does not say
+	a voucher for a case whose transfer the workbench refuses (vat_transfer_refused), and one with which a customer pays
+	without an invoice or more than its invoices (vat_transfer_no_invoice, vat_transfer_journal_customer,
+	vat_transfer_unallocated). While ERP-Germany does not say
 	how the company is taxed on that date, a voucher that settles an invoice with tax on a VAT transfer account is
 	rolled back as well (vat_transfer_taxation_unknown, vat_transfer_app_too_old, vat_transfer_app_failed)."""
 	check_access("write")
