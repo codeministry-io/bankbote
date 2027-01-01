@@ -599,6 +599,17 @@ class ConfirmWithCashAccountingTest(CashAccountingCase):
 				self.assert_nothing_stands(answer, "vat_transfer_taxation_unknown", voucher)
 				self.assertIn("ERP-Germany", answer["message"])
 
+	def test_a_payment_of_a_customer_without_an_invoice_is_rolled_back_and_says_so(self):
+		def books() -> dict:
+			booked.append(s.payment(self.site, 595.0, days_ago=5))
+			return {"doctype": "Payment Entry", "name": booked[0]}
+
+		booked = []
+		fake.PROVIDER.books = books
+		with self.patch_hooks({providers.HOOK: [fake.ENTRY]}):
+			answer = self.as_user(s.ACCOUNTANT, provider_api.confirm, "DEC-0001", DIGEST)
+		self.assert_nothing_stands(answer, "vat_transfer_no_invoice", booked[0])
+
 	def test_without_cash_accounting_the_answer_is_passed_on_unchanged(self):
 		invoice = self.sale(1000.0)
 		s.set_agreed_consideration()

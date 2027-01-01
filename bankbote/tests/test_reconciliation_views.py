@@ -799,6 +799,9 @@ class ChecksTest(TestCase):
 				"vat_transfer_date_differs",
 				"vat_transfer_no_bank_date",
 				"vat_transfer_refused",
+				"vat_transfer_no_invoice",
+				"vat_transfer_unallocated",
+				"vat_transfer_journal_customer",
 				"vat_transfer_taxation_unknown",
 				"vat_transfer_app_too_old",
 				"vat_transfer_app_failed",
@@ -949,6 +952,23 @@ class ChecksTest(TestCase):
 			},
 		)
 		self.assertIn(views.TEMPLATES["vat_transfer_refused"], views.TEXTS)
+
+	def test_the_check_fails_for_what_a_customer_pays_beside_its_invoices_and_says_where_it_is_reconciled(
+		self,
+	):
+		for code, more in (
+			("vat_transfer_no_invoice", {}),
+			("vat_transfer_unallocated", {"invoice": "RE-2027-0003"}),
+			("vat_transfer_journal_customer", {"account": "1400 - Receivables - EX"}),
+		):
+			with self.subTest(code=code):
+				params = {"voucher": "ACC-PAY-2027-00001"} | more
+				check = views.check("vat_transfer", code, **params)
+				self.assertEqual((check["passed"], check["sentence"]["params"]), (False, params))
+				template = check["sentence"]["template"]
+				self.assertTrue(template.format(**params).startswith("ACC-PAY-2027-00001 "))
+				self.assertIn("Bank Reconciliation Tool", template)
+				self.assertIn(template, views.TEXTS)
 
 	def test_the_check_fails_while_erp_germany_does_not_say_how_the_company_is_taxed(self):
 		for code, more in (

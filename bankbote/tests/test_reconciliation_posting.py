@@ -2588,6 +2588,164 @@ class CashAccountingAssignTest(CashAccountingAssignCase):
 		self.assertEqual((check["passed"], check["sentence"]["code"]), (False, "vat_transfer_missing"))
 		self.assert_assigned(row, "Journal Entry", entry.name, False)
 
+	def advance(self, amount: float, *references: tuple[str, str, float], **values) -> str:
+		"""A Payment Entry booked by hand on the bank day of a row five days ago, of the customer unless ``values`` say
+		otherwise, that allocates to the references what they name and leaves the rest with the party."""
+		entry = frappe.get_doc(
+			"Payment Entry", s.payment(self.site, amount, days_ago=5, submit=False, **values)
+		)
+		for doctype, name, allocated in references:
+			entry.append(
+				"references",
+				{"reference_doctype": doctype, "reference_name": name, "allocated_amount": allocated},
+			)
+		entry.save(ignore_permissions=True)
+		entry.submit()
+		return entry.name
+
+	def sales_order(self, amount: float) -> str:
+		order = frappe.get_doc(
+			{
+				"doctype": "Sales Order",
+				"company": COMPANY,
+				"customer": s.CUSTOMER,
+				"transaction_date": s.day(20),
+				"delivery_date": s.day(0),
+				"currency": s.CURRENCY,
+				"selling_price_list": "Bankbote Selling",
+				"items": [{"item_code": s.ITEM_NOT_DUE_19, "qty": 1, "rate": amount}],
+			}
+		).insert(ignore_permissions=True)
+		order.submit()
+		return order.name
+
+	def journal_entry(self, amount: float, *lines: dict) -> str:
+		"""A Journal Entry booked by hand on the bank day of a row five days ago that moves ``amount`` on the bank,
+		received when positive, against the lines."""
+		side = "debit_in_account_currency" if amount > 0 else "credit_in_account_currency"
+		entry = frappe.get_doc(
+			{
+				"doctype": "Journal Entry",
+				"company": COMPANY,
+				"posting_date": s.day(5),
+				"cheque_no": "BKB-HAND-JE",
+				"cheque_date": s.day(5),
+				"accounts": [{"account": self.site.giro_ledger, side: abs(amount)}, *lines],
+			}
+		).insert(ignore_permissions=True)
+		entry.submit()
+		return entry.name
+
+	def customer_line(self, **values) -> dict:
+		return {"account": self.site.receivable, "party_type": "Customer", "party": s.CUSTOMER} | values
+
+	def assert_not_assigned(self, row: str, doctype: str, voucher: str, code: str, **params):
+		"""The check fails with the code, posting refuses the voucher with it and says where it is reconciled."""
+		check = self.vat_check(row, doctype, voucher)
+		self.assertIsNotNone(check, "the voucher passes without the check")
+		self.assertEqual((check["passed"], check["sentence"]["code"]), (False, code))
+		self.assertEqual(check["sentence"]["params"], {"voucher": voucher} | params)
+		answer = self.assert_assigned(row, doctype, voucher, False)
+		self.assertEqual(answer["reason"], code)
+		self.assertIn("Bank Reconciliation Tool", answer["message"])
+
+	def test_a_payment_of_a_customer_without_an_invoice_is_not_assigned_and_says_so(self):
+		"""An advance, allocated to nothing or to a sales order, contains tax nobody can compute yet: refused as the
+		interface refuses it, also for a company without VAT transfer accounts."""
+		for case, references in (
+			("unallocated", ()),
+			("sales order", (("Sales Order", self.sales_order(1000.0), 595.0),)),
+		):
+			with self.subTest(case=case):
+				voucher = self.advance(595.0, *references)
+				self.assert_not_assigned(
+					self.deposit(595.0), "Payment Entry", voucher, "vat_transfer_no_invoice"
+				)
+		s.set_cash_accounting_without_pairs()
+		voucher = self.advance(595.0)
+		self.assert_not_assigned(self.deposit(595.0), "Payment Entry", voucher, "vat_transfer_no_invoice")
+
+	def test_a_payment_that_settles_an_invoice_with_only_part_of_its_amount_is_not_assigned_and_says_so(self):
+		for case, more in (("unallocated", False), ("sales order", True)):
+			with self.subTest(case=case):
+				invoice = self.sale(1000.0)
+				references = [("Sales Invoice", invoice, 1190.0)]
+				references += [("Sales Order", self.sales_order(1000.0), 110.0)] if more else []
+				voucher = self.advance(1300.0, *references)
+				self.assert_not_assigned(
+					self.deposit(1300.0),
+					"Payment Entry",
+					voucher,
+					"vat_transfer_unallocated",
+					invoice=invoice,
+				)
+
+	def test_a_journal_entry_with_a_customer_and_no_invoice_is_not_assigned_and_says_so(self):
+		"""Also one that settles an invoice without tax with a part of its amount and leaves the rest with the
+		customer."""
+		export = s.sales_invoice(500.0)
+		of_export = self.customer_line(
+			credit_in_account_currency=500.0, reference_type="Sales Invoice", reference_name=export
+		)
+		for case, amount, lines in (
+			("nothing settled", 595.0, [self.customer_line(credit_in_account_currency=595.0)]),
+			(
+				"a rest beside an export",
+				600.0,
+				[of_export, self.customer_line(credit_in_account_currency=100.0)],
+			),
+		):
+			with self.subTest(case=case):
+				voucher = self.journal_entry(amount, *lines)
+				self.assert_not_assigned(
+					self.deposit(amount),
+					"Journal Entry",
+					voucher,
+					"vat_transfer_journal_customer",
+					account=self.site.receivable,
+				)
+
+	def test_a_voucher_without_an_invoice_that_is_no_payment_of_a_customer_is_assigned_without_the_check(
+		self,
+	):
+		"""A payment to a supplier, a payout to a customer and a Journal Entry without a customer pass as before, and so
+		does a payment of an invoice without tax that leaves a rest, which the workbench books as well."""
+		export = s.sales_invoice(500.0)
+		payout = self.customer_line(debit_in_account_currency=80.0)
+		income = {
+			"account": self.site.rent,
+			"credit_in_account_currency": 70.0,
+			"cost_center": self.site.cost_center,
+		}
+		for case, amount, doctype, voucher in (
+			("supplier", -90.0, "Payment Entry", self.advance(90.0, payment_type="Pay")),
+			("payout", -80.0, "Journal Entry", self.journal_entry(-80.0, payout)),
+			("no party", 70.0, "Journal Entry", self.journal_entry(70.0, income)),
+			("export", 600.0, "Payment Entry", self.advance(600.0, ("Sales Invoice", export, 500.0))),
+		):
+			with self.subTest(case=case):
+				row = s.bank_row(self.site.giro, amount, days_ago=5)
+				self.assertIsNone(self.vat_check(row, doctype, voucher))
+				self.assert_assigned(row, doctype, voucher, True)
+
+	def test_a_payment_of_a_customer_without_an_invoice_is_assigned_as_before_on_another_taxation(self):
+		"""On agreed consideration, and on a day whose taxation is not known, where only tax on an account of the pairs
+		refuses a voucher."""
+		for case, record in (
+			("agreed", s.set_agreed_consideration),
+			("unknown", lambda: regime.record_regime(COMPANY, (regime.RECEIVED, s.day(4), None))),
+		):
+			with self.subTest(case=case):
+				record()
+				line = self.customer_line(credit_in_account_currency=595.0)
+				for doctype, voucher in (
+					("Payment Entry", self.advance(595.0)),
+					("Journal Entry", self.journal_entry(595.0, line)),
+				):
+					row = self.deposit(595.0)
+					self.assertIsNone(self.vat_check(row, doctype, voucher))
+					self.assert_assigned(row, doctype, voucher, True)
+
 
 class CashAccountingAssignWithoutPairsTest(CashAccountingAssignCase):
 	"""A company marked as taxed on payments received without VAT transfer accounts: a voucher on an invoice with tax
@@ -2710,7 +2868,14 @@ class CashAccountingMonthTest(CashAccountingCase):
 
 
 class KindsWithCashAccountingTest(s.WithCashAccounting, KindsTest):
-	pass
+	def test_an_existing_voucher_is_assigned_and_cleared(self):
+		"""The voucher of the test is an advance of a customer, which is not assigned for this company; one that carries
+		its transfer is (CashAccountingAssignTest)."""
+		payment = s.payment(self.site, 300.0, reference_no="ABC-1")
+		name = s.bank_row(self.site.giro, 300.0, reference="ABC-1")
+		answer = self.post(name, "assign_voucher", {"doctype": "Payment Entry", "name": payment})
+		self.assert_refused(answer, "vat_transfer_no_invoice")
+		self.assertIsNone(frappe.db.get_value("Payment Entry", payment, "clearance_date"))
 
 
 class RefusalWithCashAccountingTest(s.WithCashAccounting, RefusalTest):

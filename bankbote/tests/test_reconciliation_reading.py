@@ -618,6 +618,9 @@ class PermissionTest(ReadingCase):
 
 
 class PreviewTest(ReadingCase):
+	# The checks of the assignment of a customer's payment without an invoice.
+	checks_of_an_advance = ("row", "currency")
+
 	def assert_refused(self, value: dict, reason: str, message: str):
 		self.assertEqual((value["ok"], value["reason"]), (False, reason), value)
 		self.assertIn(message, value["message"])
@@ -700,7 +703,7 @@ class PreviewTest(ReadingCase):
 				"remainder": "100.00",
 			},
 		)
-		self.assertEqual([check["code"] for check in value["checks"]], ["row", "currency"])
+		self.assertEqual(tuple(check["code"] for check in value["checks"]), self.checks_of_an_advance)
 
 	def test_an_assignment_offers_only_what_is_still_unallocated_of_the_voucher(self):
 		payment = s.payment(self.site, 400.0, reference_no="ADV")
@@ -1585,7 +1588,7 @@ class PermissionWithCashAccountingTest(s.WithCashAccounting, PermissionTest):
 
 
 class PreviewWithCashAccountingTest(s.WithCashAccounting, PreviewTest):
-	pass
+	checks_of_an_advance = ("row", "currency", "vat_transfer")
 
 
 class TransitWithCashAccountingTest(s.WithCashAccounting, TransitTest):
