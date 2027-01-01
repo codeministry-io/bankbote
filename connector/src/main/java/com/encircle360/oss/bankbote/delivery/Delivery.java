@@ -37,6 +37,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.OptionalInt;
 import java.util.Set;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
@@ -502,9 +503,10 @@ public final class Delivery {
     }
 
     /**
-     * The statements of the year of the earliest date or later, by the year the path names in the
-     * default layout of Hibiscus; a statement whose path names no year is kept and counted. What is
-     * left out is not delivered, so it goes when the earliest date is removed or moved back.
+     * The statements of the year of the earliest date or later, by the year of the folder its path
+     * begins with (see {@link StatementNumber#yearOf}); a statement whose path names no year is
+     * kept and counted. What is left out is not delivered, so it goes when the earliest date is
+     * removed or moved back.
      */
     private List<Statement> fromEarliestYear(List<Statement> all, StatementTally tally) {
       if (earliestDate == null) {
@@ -512,11 +514,11 @@ public final class Delivery {
       }
       List<Statement> kept = new ArrayList<>();
       for (Statement statement : all) {
-        Optional<StatementNumber> number = StatementNumber.fromSourcePath(statement.sourcePath());
-        if (number.isEmpty()) {
+        OptionalInt year = StatementNumber.yearOf(statement.sourcePath());
+        if (year.isEmpty()) {
           tally.withoutYear++;
           kept.add(statement);
-        } else if (number.get().year() < earliestDate.getYear()) {
+        } else if (year.getAsInt() < earliestDate.getYear()) {
           tally.beforeEarliestDate++;
         } else {
           kept.add(statement);
@@ -630,9 +632,8 @@ public final class Delivery {
                       content,
                       () ->
                           LOG.warn(
-                              "The heading of statement {} of account {} names another year or"
+                              "The heading of a statement of account {} names another year or"
                                   + " number than its file name; neither is sent",
-                              statement.sourceName(),
                               iban))
                   .orElse(null),
               content);

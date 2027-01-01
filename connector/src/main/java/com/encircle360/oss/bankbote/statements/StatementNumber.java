@@ -2,6 +2,7 @@ package com.encircle360.oss.bankbote.statements;
 
 import java.util.Locale;
 import java.util.Optional;
+import java.util.OptionalInt;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -18,6 +19,13 @@ public record StatementNumber(int year, int number) {
 
   /** The folder of the year in which Hibiscus keeps a statement by default. */
   private static final Pattern FOLDER_YEAR = Pattern.compile("([1-9][0-9]{3})/");
+
+  /**
+   * A path below the folder of a year whose name does not begin with another year, as it would in
+   * {@code 2026/2027-010.pdf}.
+   */
+  private static final Pattern PATH_OF_YEAR =
+      Pattern.compile("([1-9][0-9]{3})/(?!(?!\\1)[1-9][0-9]{3}-).+");
 
   /**
    * The year twice, as folder and in the name, and the number as {@code %03d} formats it; the
@@ -41,6 +49,18 @@ public record StatementNumber(int year, int number) {
       return Optional.empty();
     }
     return Optional.of(new StatementNumber(Integer.parseInt(matcher.group(1)), number));
+  }
+
+  /**
+   * The year of a statement by the folder its path below the directory of its account begins with,
+   * also where the name gives no number, such as {@code 2026/2026-010-00001.pdf}. Empty without
+   * such a folder, and when the name begins with another year.
+   */
+  public static OptionalInt yearOf(String sourcePath) {
+    Matcher matcher = PATH_OF_YEAR.matcher(sourcePath);
+    return matcher.matches()
+        ? OptionalInt.of(Integer.parseInt(matcher.group(1)))
+        : OptionalInt.empty();
   }
 
   /**

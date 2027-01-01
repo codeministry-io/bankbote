@@ -177,7 +177,7 @@ Log, summary and health output show the number only masked, in the health output
 
 What is different from an account with an IBAN:
 
-- **Pending card transactions cannot be recognised.** The Hibiscus Server currently does not show for a card account whether a transaction is still pending; Bankbote therefore delivers it like a booked one. If the bank changes it when booking it, it is in ERPNext twice, and the earlier one has to be cancelled there, see [Hibiscus Server](hibiscus.md#accounts-without-an-iban).
+- **Pending card transactions are recognised only by a server that reports them as such.** A Hibiscus Server with HBCI4Java up to 4.1.18 reports every card transaction as booked, and Bankbote delivers it like one; if the bank changes it when booking it, it is in ERPNext twice, and the earlier one has to be cancelled there. A server that tells them apart holds back what the bank has not marked as finalized. See [Hibiscus Server](hibiscus.md#accounts-without-an-iban).
 - **The transactions carry less.** Counterparty, reference and the bank's transaction id are missing; `with bank id` stays 0, and the `transaction_id` follows from booking date, value date, amount and purpose.
 - **No statements.** Bankbote delivers statements only for accounts with an IBAN; a folder that Hibiscus names after the account number counts as files without an account.
 - **Two accounts with the same number** at the Hibiscus Server both get nothing (`the source has 2 accounts with this account number`).
@@ -382,11 +382,11 @@ target unternehmen-a account DE17…0001: found 9, delivered 3, existing 0, pend
 
 ### Statements and the earliest date
 
-A statement is a file, and Bankbote knows no period, statement date or creation date of it: Hibiscus Server has no interface for statements, and Bankbote does not read their content. The only date it has is the **year in the path**, which Hibiscus writes in its default layout `<year>/<year>-<number>.<extension>` below the folder of the account, read as described in [Hibiscus Server](hibiscus.md#electronic-statements). Hibiscus takes that year from the bank; when the bank gives none, from the start, the end or the creation of the statement, and as a last resort the current year. So with `earliest-date` set:
+A statement is a file, and Bankbote knows no period, statement date or creation date of it: Hibiscus Server has no interface for statements, and the heading Bankbote reads for year and number has no part in this. The only date it goes by is the **year of the folder** in the path, which Hibiscus writes in its default layout `<year>/<year>-<number>.<extension>` below the folder of the account (`statements/StatementNumber`, `yearOf`). It holds for every name in that folder, also one with a counter such as `2026/2026-001-00001.pdf`, which Hibiscus gives the further statements of a bank that sends no number. Hibiscus takes that year from the bank; when the bank gives none, from the start, the end or the creation of the statement, and as a last resort the current year. So with `earliest-date` set:
 
 - A statement whose path names a year **before the year** of `earliest-date` is not delivered and counted as `before earliest date`.
 - A statement of the **same or a later year** is delivered. The bound works on whole years: with `earliest-date: 2027-03-01`, the statements of January and February 2027 still come, and so does a statement of 2026 that Hibiscus filed under 2027.
-- A statement whose path does **not follow the default layout**, and so names no year (another folder or name template, a counter such as `2026-010-00001.pdf`, an upper-case extension), is delivered as before and counted as `without a year`, so that it is visible.
+- A statement whose path names **no year**, because it does not begin with the folder of a year (another folder template) or its name begins with another year than its folder, is delivered as before and counted as `without a year`, so that it is visible.
 
 ```text
 target unternehmen-a account DE17…0001: found 9, delivered 3, existing 0, pending 1, failed 0, with bank id 2, before earliest date 5; statements: found 5, delivered 2, existing 0, skipped 0, failed 0, before earliest date 2, without a year 1
